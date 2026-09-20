@@ -1,0 +1,447 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useLocation } from "react-router-dom";
+import { animate, stagger } from "animejs";
+import {
+  Check,
+  ChevronRight,
+  Minus,
+  MoreHorizontal,
+  Square,
+  X,
+} from "lucide-react";
+import { selectIsLoggedIn, useAuthStore } from "@/stores/authStore";
+import { shouldReduceMotion } from "@/utils/motion";
+import type { WindowControl } from "@/types/window-actions";
+import { cn } from "@/lib/utils";
+import type { MenuNode, TopMenu } from "./types";
+
+const APP_LOGO = "0i0";
+const APP_NAME = "0i0";
+const MORE_BUTTON_WIDTH = 64;
+
+function hasEditableFocus(): boolean {
+  const el = document.activeElement as HTMLElement | null;
+  if (!el) return false;
+  if (el.isContentEditable) return true;
+  const tag = el.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA";
+}
+
+function matchShortcut(event: KeyboardEvent, shortcut: string): boolean {
+  const parts = shortcut.split("+").map((part) => part.trim());
+  const key = parts[parts.length - 1].toLowerCase();
+  const needCtrl = parts.some((part) => /^(ctrl|cmd)$/i.test(part));
+  const needShift = parts.some((part) => /^shift$/i.test(part));
+  const needAlt = parts.some((part) => /^alt$/i.test(part));
+
+  const ctrlPressed = event.ctrlKey || event.metaKey;
+  if (needCtrl !== ctrlPressed) return false;
+  if (needShift !== event.shiftKey) return false;
+  if (needAlt !== event.altKey) return false;
+
+  const eventKey = event.key.toLowerCase();
+  if (/^[0-9]$/.test(key)) {
+    return eventKey === key || event.code === `Digit${key}`;
+  }
+  return eventKey === key;
+}
+
+function collectShortcutNodes(
+  items: MenuNode[],
+  result: MenuNode[] = [],
+): MenuNode[] {
+  for (const item of items) {
+    if (item.children) collectShortcutNodes(item.children, result);
+    else if (item.shortcut && !item.nativeShortcut) result.push(item);
+  }
+  return result;
+}
+
+interface MenuListProps {
+  items: MenuNode[];
+  activePath: string;
+  onClose: () => void;
+  flipLeft?: boolean;
+}
+
+function MenuList({ items, activePath, onClose, flipLeft }: MenuListProps) {
+  const [openSubId, setOpenSubId] = useState<string | null>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const itemRefs = useRef<Map<string, HTMLLIElement>>(new Map());
+  const [subPos, setSubPos] = useState<{ top: number; left: number } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (!openSubId) {
+      setSubPos(null);
+      return;
+    }
+    const item = itemRefs.current.get(openSubId);
+    if (!item) return;
+    const rect = item.getBoundingClientRect();
+    setSubPos({ top: rect.top, left: flipLeft ? rect.left : rect.right + 4 });
+  }, [openSubId, flipLeft]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || shouldReduceMotion()) return;
+    const entries = Array.from(
+      list.querySelectorAll<HTMLElement>(":scope > li"),
+    );
+    animate(entries, {
+      opacity: [0, 1],
+      translateY: [-7, 0],
+      duration: 260,
+      delay: stagger(18),
+      ease: "out(3)",
+    });
+  }, [items]);
+
+  const openItem = items.find((item) => item.id === openSubId);
+  const hasChildren = Boolean(openItem?.children?.length);
+
+  return (
+    <>
+      <ul
+        ref={listRef}
+        role="menu"
+        className="min-w-56 max-h-[min(70vh,540px)] overflow-y-auto rounded-xl border border-(--color-border) bg-(--color-bg-secondary) py-1.5 shadow-xl"
+      >
+        {items.map((item) => {
+          const isActive = Boolean(
+            item.activePath && item.activePath === activePath,
+          );
+          const itemHasChildren = Boolean(item.children?.length);
+          const subOpen = openSubId === item.id;
+
+          return (
+            <li
+              key={item.id}
+              ref={(element) => {
+                if (element) itemRefs.current.set(item.id, element);
+                else itemRefs.current.delete(item.id);
+              }}
+              className="relative"
+            >
+              {item.separatorBefore && (
+                <div className="my-1.5 h-px bg-(--color-border)" />
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                disabled={item.disabled}
+                onMouseDown={(event) => event.preventDefault()}
+                onMouseEnter={() =>
+                  setOpenSubId(itemHasChildren ? item.id : null)
+                }
+                onClick={() => {
+                  if (item.disabled) return;
+                  if (itemHasChildren) {
+                    setOpenSubId(subOpen ? null : item.id);
+                    return;
+                  }
+                  item.onSelect?.();
+                  onClose();
+                }}
+                className={`flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left text-[13px] transition-colors ${
+                  item.disabled
+                    ? "cursor-not-allowed text-(--color-text-secondary) opacity-40"
+                    : isActive
+                      ? "bg-(--color-sidebar-active) text-(--color-sidebar-active-text)"
+                      : subOpen
+                        ? "bg-(--color-sidebar-hover) text-(--color-text-primary)"
+                        : "text-(--color-text-primary) hover:bg-(--color-sidebar-hover)"
+                }`}
+              >
+                <span className="flex size-4 shrink-0 items-center justify-center text-(--color-text-secondary)">
+                  {item.checked ? (
+                    <Check className="size-3.5 text-(--color-accent)" />
+                  ) : item.icon ? (
+                    <item.icon className="size-3.5" />
+                  ) : null}
+                </span>
+                <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                {item.shortcut && (
+                  <span className="shrink-0 text-[11px] tabular-nums text-(--color-text-secondary)">
+                    {item.shortcut}
+                  </span>
+                )}
+                {itemHasChildren && (
+                  <ChevronRight className="size-3.5 shrink-0 text-(--color-text-secondary)" />
+                )}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+
+      {openSubId && subPos && hasChildren && (
+        <div
+          className="fixed z-50"
+          style={{ top: subPos.top, left: subPos.left }}
+          onMouseLeave={() => setOpenSubId(null)}
+        >
+          <MenuList
+            items={openItem!.children!}
+            activePath={activePath}
+            onClose={onClose}
+            flipLeft={flipLeft}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+interface HeaderProps {
+  menus: TopMenu[];
+  notificationsSlot?: ReactNode;
+  wechatSlot?: ReactNode;
+}
+
+export function Header({
+  menus,
+  notificationsSlot,
+  wechatSlot,
+}: HeaderProps) {
+  const location = useLocation();
+  const isLoggedIn = useAuthStore(selectIsLoggedIn);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState(menus.length);
+  const barRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const widthsRef = useRef<Map<string, number>>(new Map());
+  const close = useCallback(() => setOpenId(null), []);
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    for (const element of Array.from(list.children) as HTMLElement[]) {
+      const id = element.dataset.menuId;
+      if (id && !widthsRef.current.has(id)) {
+        widthsRef.current.set(id, element.offsetWidth);
+      }
+    }
+  }, [menus]);
+
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    const recalc = () => {
+      const available = bar.clientWidth;
+      if (available <= 0) return;
+      const widths = menus.map((menu) => widthsRef.current.get(menu.id) ?? 0);
+      if (widths.some((width) => width === 0)) {
+        setVisibleCount(menus.length);
+        return;
+      }
+      const total = widths.reduce((sum, width) => sum + width, 0);
+      if (total <= available) {
+        setVisibleCount(menus.length);
+        return;
+      }
+      let used = 0;
+      let count = 0;
+      for (const width of widths) {
+        if (used + width > available - MORE_BUTTON_WIDTH) break;
+        used += width;
+        count += 1;
+      }
+      setVisibleCount(count);
+    };
+    recalc();
+    const observer = new ResizeObserver(recalc);
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [menus]);
+
+  const visibleMenus = menus.slice(0, visibleCount);
+  const overflowMenus = menus.slice(visibleCount);
+
+  const windowControls: {
+    action: WindowControl;
+    label: string;
+    icon: typeof Minus;
+  }[] = [
+    { action: "minimize", label: "最小化", icon: Minus },
+    { action: "maximize", label: "最大化 / 还原", icon: Square },
+    { action: "close", label: "关闭", icon: X },
+  ];
+  const isElectron = Boolean(window.windowActions?.control);
+
+  const overflowItems = useMemo<MenuNode[]>(
+    () =>
+      overflowMenus.map((menu) => ({
+        id: `overflow.${menu.id}`,
+        label: menu.label,
+        children: menu.items,
+      })),
+    [overflowMenus],
+  );
+
+  useEffect(() => {
+    if (!openId) return;
+    const onMouseDown = (event: MouseEvent) => {
+      if (barRef.current && !barRef.current.contains(event.target as Node)) {
+        close();
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    return () => document.removeEventListener("mousedown", onMouseDown);
+  }, [openId, close]);
+
+  useEffect(() => {
+    const shortcutNodes = collectShortcutNodes(menus.flatMap((menu) => menu.items));
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (openId) {
+          event.preventDefault();
+          close();
+        }
+        return;
+      }
+      if (openId && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+        event.preventDefault();
+        const index = menus.findIndex((menu) => menu.id === openId);
+        if (index === -1) return;
+        const next =
+          event.key === "ArrowRight"
+            ? (index + 1) % menus.length
+            : (index - 1 + menus.length) % menus.length;
+        setOpenId(menus[next].id);
+        return;
+      }
+      if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.length === 1) {
+        const target = menus.find(
+          (menu) => menu.mnemonic === event.key.toLowerCase(),
+        );
+        if (target) {
+          event.preventDefault();
+          setOpenId((current) => (current === target.id ? null : target.id));
+          return;
+        }
+      }
+      if (hasEditableFocus()) return;
+      for (const node of shortcutNodes) {
+        if (node.disabled || !node.shortcut) continue;
+        if (matchShortcut(event, node.shortcut)) {
+          event.preventDefault();
+          node.onSelect?.();
+          close();
+          return;
+        }
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [menus, openId, close]);
+
+  const renderTop = (
+    menu: { id: string; label: string; items: MenuNode[] },
+    isOverflow = false,
+  ) => {
+    const isOpen = openId === menu.id;
+    return (
+      <div
+        key={menu.id}
+        data-menu-id={menu.id}
+        className="relative shrink-0 [-webkit-app-region:no-drag]"
+      >
+        <button
+          type="button"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => setOpenId(isOpen ? null : menu.id)}
+          onMouseEnter={() => {
+            if (openId) setOpenId(menu.id);
+          }}
+          className={`flex h-full cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-3 text-[13px] transition-colors ${
+            isOpen
+              ? "bg-(--color-sidebar-hover) text-(--color-text-primary)"
+              : "text-(--color-text-secondary) hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)"
+          }`}
+        >
+          {isOverflow && <MoreHorizontal className="size-3.5" />}
+          {!isOverflow && menu.label}
+        </button>
+        {isOpen && (
+          <div
+            className={`absolute top-full z-40 mt-1 ${
+              isOverflow ? "right-0" : "left-0"
+            }`}
+          >
+            <MenuList
+              items={menu.items}
+              activePath={location.pathname}
+              onClose={close}
+              flipLeft={isOverflow}
+            />
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div
+      ref={barRef}
+      role="menubar"
+      className="[-webkit-app-region:drag] relative z-50 flex h-9 shrink-0 items-stretch gap-0.5 border-b border-(--color-border) bg-(--color-bg-sidebar) px-2"
+    >
+      <div className="flex shrink-0 items-center gap-1.5 pr-3">
+        <span className="flex size-6 items-center justify-center rounded-md bg-(--color-accent) text-[9px] font-bold text-white">
+          {APP_LOGO}
+        </span>
+        <span className="text-[13px] font-semibold text-(--color-text-primary)">
+          {APP_NAME}
+        </span>
+      </div>
+
+      <div ref={listRef} className="flex min-w-0 flex-1 items-stretch gap-0.5">
+        {visibleMenus.map((menu) => renderTop(menu))}
+      </div>
+
+      {overflowItems.length > 0 &&
+        renderTop({ id: "overflow", label: "更多", items: overflowItems }, true)}
+
+      <div className="ml-1 flex shrink-0 items-center gap-0.5">
+        {isLoggedIn && (
+          <div className="[-webkit-app-region:no-drag]">
+            {notificationsSlot}
+          </div>
+        )}
+        <div className="[-webkit-app-region:no-drag]">{wechatSlot}</div>
+
+        {isElectron && (
+          <>
+            <div className="mx-1 h-4 w-px bg-(--color-border)" />
+            {windowControls.map(({ action, label, icon: Icon }) => (
+              <button
+                key={action}
+                type="button"
+                title={label}
+                onClick={() => void window.windowActions?.control(action)}
+                className={cn(
+                  "[-webkit-app-region:no-drag] flex size-7 cursor-pointer items-center justify-center rounded-md text-(--color-text-secondary) transition",
+                  action === "close"
+                    ? "hover:bg-red-500 hover:text-white"
+                    : "hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)",
+                )}
+              >
+                <Icon className="size-3.5" />
+              </button>
+            ))}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,343 @@
+@import "tailwindcss";
+@import "./styles/workspace.css";
+@import "./theme.css";
+
+
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans:
+    "Microsoft YaHei", "微软雅黑", Inter, ui-sans-serif, system-ui,
+    -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --animate-toast-in: toast-in 0.25s ease-out;
+  --animate-card-in: card-in 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-tab-content-in: tab-content-in 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* 右下角通知卡片入场：从下方滑入并淡入 */
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Tab 切换时内容区入场：从下向上滑入并淡入（仅内容区，工具条不动） */
+@keyframes tab-content-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@layer base {
+
+
+  html {
+    min-width: 320px;
+    min-height: 100%;
+    background: var(--color-bg-primary);
+  }
+
+  body {
+    min-width: 320px;
+    min-height: 100vh;
+    margin: 0;
+    background: var(--color-bg-primary);
+    color: var(--color-text-primary);
+    font-family:
+      "Microsoft YaHei",
+      "微软雅黑",
+      -apple-system,
+      BlinkMacSystemFont,
+      "Segoe UI",
+      Roboto,
+      "Helvetica Neue",
+      Arial,
+      "PingFang SC",
+      "Hiragino Sans GB",
+      "Noto Sans CJK SC",
+      sans-serif;
+    transition:
+      background-color 0.3s,
+      color 0.3s;
+  }
+
+  #root {
+    min-height: 100vh;
+    background: transparent;
+  }
+
+  /* Electron 无边框窗口：自定义菜单栏作为窗口标题栏，提供拖拽区 */
+  .app-drag {
+    -webkit-app-region: drag;
+  }
+
+  .app-no-drag {
+    -webkit-app-region: no-drag;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
+
+  /* 鼠标点击后的按钮 / 链接在按 Shift 等修饰键时会被 Chromium
+     切换为 :focus-visible 并绘制默认描边；这里移除浏览器默认轮廓，
+     组件显式设置的 focus-visible 焦点环仍可正常覆盖。 */
+  :where(a, button, [role="button"]):focus-visible {
+    outline: none;
+  }
+
+  code {
+    border-radius: 0.375rem;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: #f1f5f9;
+    padding: 0.125rem 0.375rem;
+    color: #0f172a;
+  }
+
+  .dark code {
+    border-color: rgba(71, 85, 105, 0.5);
+    background: #1e293b;
+    color: #e2e8f0;
+  }
+}
+
+/* ScrollArea 自定义滚动条（@base-ui/react）
+ * 默认隐藏；鼠标移入滚动容器、容器获得焦点或正在滚动时显示。
+ */
+.scroll-area-bar {
+  display: none;
+}
+
+.scroll-area-hover[data-scrollable="true"] .scroll-area-bar {
+  display: block;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+  will-change: opacity;
+}
+
+.scroll-area-hover[data-scrollable="true"]:hover .scroll-area-bar,
+.scroll-area-hover[data-scrollable="true"]:focus-within .scroll-area-bar,
+.scroll-area-hover[data-scrollable="true"] .scroll-area-bar[data-scrolling] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.scroll-area-hover[data-scrollable="true"] .scroll-area-bar-v {
+  top: 8px;
+  right: 6px;
+  bottom: 8px;
+  width: 6px;
+  background: transparent;
+}
+
+.scroll-area-hover[data-scrollable="true"] .scroll-area-bar-h {
+  display: none;
+}
+
+.scroll-area-bar-v {
+  top: 4px;
+  right: 4px;
+  bottom: 4px;
+  width: 6px;
+}
+
+.scroll-area-bar-h {
+  left: 4px;
+  right: 4px;
+  bottom: 4px;
+  height: 6px;
+}
+
+.scroll-area-thumb {
+  border-radius: 9999px;
+  background: #94a3b8;
+  transition: background 0.2s;
+}
+
+.dark .scroll-area-thumb {
+  background: #475569;
+}
+
+.scroll-area-thumb:hover {
+  background: #64748b !important;
+}
+
+.dark .scroll-area-thumb:hover {
+  background: #64748b !important;
+}
+
+/* 全局滚动条：所有滚动容器统一——不占宽度（overlay），悬停对应滚动容器才显示滑块 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+*:hover {
+  scrollbar-color: #94a3b8 transparent;
+}
+.dark *:hover {
+  scrollbar-color: #475569 transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-button {
+  /* 不显示上/下（左/右）指示按钮，只保留滑块 */
+  display: none;
+  width: 0;
+  height: 0;
+}
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background: transparent;
+  transition: background 0.2s;
+}
+*:hover::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+}
+.dark *:hover::-webkit-scrollbar-thumb {
+  background: #475569;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: #64748b !important;
+}
+.dark *::-webkit-scrollbar-thumb:hover {
+  background: #64748b !important;
+}
+
+/* 完全隐藏滚动条：筛选条等横向滚动容器 */
+.scrollbar-none {
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* 登录/注册表单切换过渡动画 */
+@keyframes form-enter {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-form-enter {
+  animation: form-enter 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* 页面切换过渡动画 */
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-page-enter {
+  animation: page-enter 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* 风格弹窗展开/收起动画 */
+@keyframes style-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes style-pop-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+
+.style-pop-in {
+  animation: style-pop-in 0.18s ease-out;
+}
+
+.style-pop-out {
+  animation: style-pop-out 0.15s ease-in forwards;
+}
+
+/* 设置 - 字体大小（实时生效，作用于 html 根节点） */
+html[data-font-size="small"] {
+  font-size: 14px;
+}
+
+html[data-font-size="medium"] {
+  font-size: 16px;
+}
+
+html[data-font-size="large"] {
+  font-size: 18px;
+}
+
+/* 设置 - 减弱动效：关闭非必要的过渡与动画 */
+html.reduce-motion *,
+html.reduce-motion *::before,
+html.reduce-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}

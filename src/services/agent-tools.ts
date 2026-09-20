@@ -1,0 +1,138 @@
+import type { ToolResultPayload } from '@/services/api/client-chat'
+import { executeDesktopTool } from '@/services/desktop-tools'
+import {
+  BROWSER_TOOL_NAMES,
+  executeBrowserTool,
+  isBrowserAvailable,
+  describeBrowserTool,
+} from '@/services/browser-tools'
+import {
+  IMAGE_TOOL_NAMES,
+  describeImageTool,
+  executeImageTool,
+} from '@/services/image-tools'
+
+/** 统一 Agent 工具层：执行器分发入口。工具 schema 已由后端 iot_agent_tools 数据库维护。 */
+const WEB_TOOL_NAMES = new Set(['web_search', 'web_fetch'])
+const TERMINAL_TOOL_NAMES = new Set(['terminal_exec'])
+
+/** 当前运行环境是否具备本地工具执行能力（后端据此从数据库启用工具集） */
+export function hasAgentTools(): boolean {
+  const hasWeb = typeof window !== 'undefined' && Boolean(window.webTools)
+  const hasDesktop = typeof window !== 'undefined' && Boolean(window.desktopTools)
+  const hasTerminal = typeof window !== 'undefined' && Boolean(window.terminalTools)
+  return hasWeb || hasDesktop || hasTerminal || isBrowserAvailable()
+}
+
+/** 解析模型返回的 arguments JSON 字符串 */
+function parseArgs(raw: string): Record<string, unknown> {
+  if (!raw) return {}
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
+
+/** 执行一个终端工具并构造回传结构（失败不抛错，交由模型判断下一步） */
+async function executeTerminalTool(call: {
+  tool_call_id: string
+  name: string
+  arguments: string
+}): Promise<ToolResultPayload> {
+  let result: unknown
+  try {
+    const api = window.terminalTools
+    result = api
+      ? await api.tool(call.name, parseArgs(call.arguments))
+      : { ok: false, error: '终端工具仅在桌面客户端可用' }
+  } catch (e) {
+    result = { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+
+  return {
+    tool_call_id: call.tool_call_id,
+    name: call.name,
+    arguments: call.arguments || '{}',
+    content: typeof result === 'string' ? result : JSON.stringify(result),
+  }
+}
+/** 执行一个联网工具并构造回传结构（失败不抛错，交由模型判断下一步） */
+async function executeWebTool(call: {
+  tool_call_id: string
+  name: string
+  arguments: string
+}): Promise<ToolResultPayload> {
+  let result: unknown
+  try {
+    const api = window.webTools
+    result = api
+      ? await api.tool(call.name, parseArgs(call.arguments))
+      : { ok: false, error: '联网工具仅在桌面客户端可用' }
+  } catch (e) {
+    result = { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+
+  return {
+    tool_call_id: call.tool_call_id,
+    name: call.name,
+    arguments: call.arguments || '{}',
+    content: typeof result === 'string' ? result : JSON.stringify(result),
+  }
+}
+
+/**
+ * 按工具名分派到对应本地执行器。
+ * 未知工具也返回结构化错误，让模型能自行改用别的方式，而不是整轮失败。
+ */
+export async function executeAgentTool(call: {
+  tool_call_id: string
+  name: string
+  arguments: string
+}): Promise<ToolResultPayload> {
+  if (IMAGE_TOOL_NAMES.has(call.name)) return executeImageTool(call)
+  if (BROWSER_TOOL_NAMES.has(call.name)) return executeBrowserTool(call)
+  if (TERMINAL_TOOL_NAMES.has(call.name)) return executeTerminalTool(call)
+  if (WEB_TOOL_NAMES.has(call.name)) return executeWebTool(call)
+  return executeDesktopTool(call)
+}
+
+/** 工具执行中展示给用户的中文说明（对应 Codex 里「正在搜索…」的进度感） */
+export function describeToolCall(name: string, rawArgs: string): string {
+  const args = parseArgs(rawArgs)
+  switch (name) {
+    case 'image_generate':
+      return describeImageTool(rawArgs)
+    case 'open_webpage':
+    case 'browser_search':
+    case 'browser_snapshot':
+    case 'browser_read':
+    case 'browser_click':
+    case 'browser_type':
+    case 'browser_eval':
+    case 'browser_back':
+    case 'browser_forward':
+    case 'browser_reload':
+      return describeBrowserTool(name, rawArgs)
+    case 'web_search':
+      return '联网搜索：' + String(args.query ?? '')
+    case 'web_fetch':
+      return '阅读网页：' + String(args.url ?? '')
+    case 'desktop_write_file':
+      return '写入文件：' + String(args.path ?? '')
+    case 'desktop_read_file':
+      return '读取文件：' + String(args.path ?? '')
+    case 'terminal_exec':
+      return '执行命令：' + String(args.command ?? '')
+    case 'desktop_list_dir':
+      return '查看目录：' + String(args.path ?? '桌面目录')
+    case 'desktop_parse_document':
+      return '解析文件：' + String(args.path ?? '')
+    default:
+      return name
+  }
+}
+
+export { registerBrowserCallbacks } from '@/services/browser-tools'

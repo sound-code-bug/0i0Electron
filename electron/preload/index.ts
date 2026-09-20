@@ -1,0 +1,225 @@
+import { ipcRenderer, contextBridge, webUtils } from 'electron'
+import type { WechatGatewayApi } from '../../src/types/wechat-gateway'
+
+// --------- Expose some API to the Renderer process ---------
+contextBridge.exposeInMainWorld('ipcRenderer', {
+  on(...args: Parameters<typeof ipcRenderer.on>) {
+    const [channel, listener] = args
+    return ipcRenderer.on(channel, (event, ...args) => listener(event, ...args))
+  },
+  off(...args: Parameters<typeof ipcRenderer.off>) {
+    const [channel, ...omit] = args
+    return ipcRenderer.off(channel, ...omit)
+  },
+  send(...args: Parameters<typeof ipcRenderer.send>) {
+    const [channel, ...omit] = args
+    return ipcRenderer.send(channel, ...omit)
+  },
+  invoke(...args: Parameters<typeof ipcRenderer.invoke>) {
+    const [channel, ...omit] = args
+    return ipcRenderer.invoke(channel, ...omit)
+  },
+
+  // You can expose other APTs you need here.
+  // ...
+})
+
+contextBridge.exposeInMainWorld('windowActions', {
+  edit: (action: string) => ipcRenderer.invoke('window:edit', action),
+  view: (action: string) => ipcRenderer.invoke('window:view', action),
+  control: (action: string) => ipcRenderer.invoke('window:control', action),
+})
+
+contextBridge.exposeInMainWorld('desktopTools', {
+  tool: (name: string, args: unknown) => ipcRenderer.invoke('desktop:tool', name, args),
+})
+
+contextBridge.exposeInMainWorld('terminalTools', {
+  tool: (name: string, args: unknown) => ipcRenderer.invoke('terminal:tool', name, args),
+})
+
+contextBridge.exposeInMainWorld('fileTools', {
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
+})
+
+contextBridge.exposeInMainWorld('cacheTools', {
+  clear: () => ipcRenderer.invoke('cache:clear'),
+})
+
+const wechatGatewayApi: WechatGatewayApi = {
+  getStatus: () => ipcRenderer.invoke('wechat:get-status'),
+  startBind: () => ipcRenderer.invoke('wechat:start-bind'),
+  pollBindStatus: () => ipcRenderer.invoke('wechat:poll-status'),
+  cancelBind: () => ipcRenderer.invoke('wechat:cancel-bind'),
+  unbind: () => ipcRenderer.invoke('wechat:unbind'),
+  getBindCredentials: () => ipcRenderer.invoke('wechat:get-bind-credentials'),
+  startPolling: () => ipcRenderer.invoke('wechat:start-polling'),
+  stopPolling: () => ipcRenderer.invoke('wechat:stop-polling'),
+  sendMessage: (to: string, text: string, contextToken?: string) =>
+    ipcRenderer.invoke('wechat:send', to, text, contextToken),
+  onMessage: (callback) => {
+    const listener = (_event: unknown, message: unknown) =>
+      callback(message as Parameters<typeof callback>[0])
+    ipcRenderer.on('wechat:message', listener)
+    return () => ipcRenderer.off('wechat:message', listener)
+  },
+  onStatusChange: (callback) => {
+    const listener = (_event: unknown, status: unknown) =>
+      callback(status as Parameters<typeof callback>[0])
+    ipcRenderer.on('wechat:status', listener)
+    return () => ipcRenderer.off('wechat:status', listener)
+  },
+}
+contextBridge.exposeInMainWorld('wechatGateway', wechatGatewayApi)
+
+// --------- Preload scripts loading ---------
+function domReady(condition: DocumentReadyState[] = ['complete', 'interactive']) {
+  return new Promise(resolve => {
+    if (condition.includes(document.readyState)) {
+      resolve(true)
+    } else {
+      document.addEventListener('readystatechange', () => {
+        if (condition.includes(document.readyState)) {
+          resolve(true)
+        }
+      })
+    }
+  })
+}
+
+const safeDOM = {
+  append(parent: HTMLElement, child: HTMLElement) {
+    if (!Array.from(parent.children).find(e => e === child)) {
+      return parent.appendChild(child)
+    }
+  },
+  remove(parent: HTMLElement, child: HTMLElement) {
+    if (Array.from(parent.children).find(e => e === child)) {
+      return parent.removeChild(child)
+    }
+  },
+}
+
+/**
+ * https://tobiasahlin.com/spinkit
+ * https://connoratherton.com/loaders
+ * https://projects.lukehaas.me/css-loaders
+ * https://matejkustec.github.io/SpinThatShit
+ */
+function useLoading() {
+  const className = `app-loading`
+  let titleText = '0i0'
+  try {
+    titleText =
+      window.localStorage.getItem('system-config-loading-text') ||
+      window.localStorage.getItem('system-config-site-name') ||
+      titleText
+  } catch {
+    // localStorage 不可用时保留默认产品名
+  }
+
+  const styleContent = `
+.app-loading-wrap {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: #f4f7f9;
+  color: #15221b;
+  z-index: 99999;
+}
+.app-loading-wrap.dark {
+  background: #0d0d10;
+  color: #f8fafc;
+}
+.${className} {
+  position: relative;
+  width: 48px;
+  height: 48px;
+}
+.${className}::before {
+  position: absolute;
+  top: 60px;
+  left: 0;
+  width: 48px;
+  height: 5px;
+  content: '';
+  background: rgba(34, 198, 125, 0.38);
+  border-radius: 50%;
+  animation: app-loading-shadow 0.5s linear infinite;
+}
+.${className}::after {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  content: '';
+  background: #22c67d;
+  border-radius: 4px;
+  animation: app-loading-jump 0.5s linear infinite;
+}
+.app-loading-title {
+  margin-top: 66px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+@keyframes app-loading-jump {
+  15% { border-bottom-right-radius: 3px; }
+  25% { transform: translateY(9px) rotate(22.5deg); }
+  50% {
+    border-bottom-right-radius: 40px;
+    transform: translateY(18px) scale(1, 0.9) rotate(45deg);
+  }
+  75% { transform: translateY(9px) rotate(67.5deg); }
+  100% { transform: translateY(0) rotate(90deg); }
+}
+@keyframes app-loading-shadow {
+  0%, 100% { transform: scale(1, 1); }
+  50% { transform: scale(1.2, 1); }
+}
+    `
+  const oStyle = document.createElement('style')
+  const oDiv = document.createElement('div')
+  const oLoader = document.createElement('div')
+  const oTitle = document.createElement('div')
+
+  oStyle.id = 'app-loading-style'
+  oStyle.innerHTML = styleContent
+  oDiv.className = 'app-loading-wrap'
+  if (document.documentElement.classList.contains('dark')) {
+    oDiv.classList.add('dark')
+  }
+  oLoader.className = className
+  oTitle.className = 'app-loading-title'
+  oTitle.textContent = titleText
+  oDiv.append(oLoader, oTitle)
+
+  return {
+    appendLoading() {
+      safeDOM.append(document.head, oStyle)
+      safeDOM.append(document.body, oDiv)
+    },
+    removeLoading() {
+      safeDOM.remove(document.head, oStyle)
+      safeDOM.remove(document.body, oDiv)
+    },
+  }
+}
+
+// ----------------------------------------------------------------------
+
+const { appendLoading, removeLoading } = useLoading()
+domReady().then(appendLoading)
+
+window.onmessage = (ev) => {
+  if (ev.data?.payload === 'removeLoading') removeLoading()
+}
+
+setTimeout(removeLoading, 4999)

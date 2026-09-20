@@ -1,0 +1,112 @@
+import { useEffect, useRef } from 'react'
+import { pollProactive } from '@/services/api/client-proactive'
+import { getClientToken } from '@/services/api'
+import { sendMessageNotification } from '@/services/notification'
+import { attachUrl } from '@/utils/attach'
+import { urlToDataUrl } from '@/utils/image-reference'
+
+/** 全局激活会话 uuid（由对话页设置/清空，供通知判断"用户是否正在查看该会话"） */
+export function setActiveConversationUuid(uuid: string) {
+  ;(window as unknown as { __activeConversationUuid: string }).__activeConversationUuid = uuid
+}
+
+/** 读取当前激活会话 uuid（供通知判断"用户是否正在查看该会话"） */
+export function getActiveConversationUuid(): string {
+  return (window as unknown as { __activeConversationUuid?: string }).__activeConversationUuid ?? ''
+}
+
+/**
+ * 全局主动消息轮询泵（独立于对话页面，挂在 MainLayout 内）。
+ * - 每 60 秒拉取一次全局待推送消息，用户在任意页面都能触发主动消息生成
+ * - 收到消息后确认（ack）移出队列，再通过 CustomEvent('proactive-message') 广播：
+ *   - useConversations 监听 → 刷新会话列表未读数
+ *   - 对话页 useProactiveMessages 监听 → 自动追加到当前会话消息列表
+ * - 通知提示：窗口未聚焦（失焦/最小化）或用户不在该会话时，发系统通知/应用内弹窗
+ */
+export function ProactivePollPump() {
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  /** 已广播的消息 ID 集合（跨轮次去重，避免重复刷新列表） */
+  const receivedIdsRef = useRef(new Set<string>())
+
+  useEffect(() => {
+    const doPoll = async () => {
+      // 未登录时不轮询主动消息，登录后由本定时器继续拉取
+      if (!getClientToken()) return
+      try {
+        const res = await pollProactive()
+        if (res.status !== 200) return
+        const msg = res.data?.message
+        if (!msg?.id || !msg?.content) return
+
+        // 去重：已处理过的消息不再重复广播（消息仅在用户进入对应会话时由
+        // ChatPanel 调用 ackBatchProactive 清零，此后后端不再返回该消息）
+        const msgId = String(msg.id)
+        if (receivedIdsRef.current.has(msgId)) return
+        receivedIdsRef.current.add(msgId)
+
+        // 通知图标：角色照片转 dataURL（原生系统通知无法直接加载相对路径/后端 URL）
+        const agentIconUrl = msg.agent_icon ? attachUrl(msg.agent_icon) : ''
+        let iconDataUrl: string | undefined
+        if (agentIconUrl) {
+          try {
+            iconDataUrl = await urlToDataUrl(agentIconUrl)
+          } catch {
+            iconDataUrl = undefined
+          }
+        }
+
+        // 通知判断：正在查看该会话（窗口聚焦 + 激活会话匹配）时不打扰。
+        // 注意用 document.hasFocus()（窗口失焦即通知），而非 visibilityState（失焦仍为 visible）
+        const watching =
+          document.hasFocus() && !!msg.conversation_uuid && msg.conversation_uuid === getActiveConversationUuid()
+        if (!watching) {
+          void sendMessageNotification({
+            title: msg.agent_name || 'AI 主动消息',
+            body: msg.content.slice(0, 80),
+            source: msg.story_name || '主动对话',
+            icon: iconDataUrl,
+            route: '/dialogue',
+            conversationId: msg.conversation_uuid,
+            agentId: msg.agent_id,
+          })
+        }
+
+        // 广播给列表刷新 / 对话页追加
+        window.dispatchEvent(
+          new CustomEvent('proactive-message', {
+            detail: {
+              // 聊天消息已落库时使用其 ID，和历史接口消息 ID 保持一致，避免刷新后重复显示。
+              id: msg.chat_message_id ?? msg.id,
+              content: msg.content,
+              conversationUuid: msg.conversation_uuid,
+              agentId: msg.agent_id,
+              agentName: msg.agent_name,
+              agentIcon: msg.agent_icon,
+              storyName: msg.story_name,
+              triggerType: msg.trigger_type,
+            },
+          }),
+        )
+
+        // 注：不再在此处 ack 消息。ProactivePollPump 提前 ack 会过早推进已读位置，
+        // 导致 useConversations 监听到事件后刷新列表时未读数已归零，
+        // ConversationList 的红色徽标无法正常显示。
+      } catch {
+        // 全局 poll 静默失败
+      }
+    }
+
+    // 启动后立即跑一次
+    void doPoll()
+    timerRef.current = setInterval(() => void doPoll(), 60_000)
+
+    return () => {
+      if (timerRef.current) {
+        clearInterval(timerRef.current)
+        timerRef.current = null
+      }
+    }
+  }, [])
+
+  return null
+}

@@ -1,0 +1,50 @@
+.bubble-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 80px;
+}
+
+.bubble {
+
+  &:hover {
+    .operatingSpace {
+      opacity: 100;
+    }
+  }
+}
+
+.operatingSpace {}
+
+/* 助手消息 Markdown 渲染：代码块/行内代码统一在这里控制样式，避免 pre 与 code 双重背景。
+   其余元素（p/ul/表格等）由 MessageBubble 的 components 覆写保持间距一致性。 */
+.markdown-body pre {
+  margin: 0 0 0.5em;
+  overflow-x: auto;
+  border-radius: 0.5rem;
+  border: 1px solid var(--code-border, var(--color-border));
+  background: var(--code-bg, rgb(0 0 0 / 0.2));
+  padding: 0.75rem;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.markdown-body pre code {
+  display: block;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 13px;
+  white-space: pre;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--code-text, var(--color-text-primary));
+}
+
+.markdown-body :not(pre) > code {
+  display: inline-block;
+  padding: 0.125rem 0.375rem;
+  border-radius: 0.25rem;
+  border: 1px solid var(--code-inline-border, var(--color-border));
+  background: var(--code-inline-bg, rgb(0 0 0 / 0.08));
+  color: var(--code-text, var(--color-text-primary));
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 13px;
+}

@@ -1,0 +1,63 @@
+import { create } from "zustand";
+
+/* ───────── 类型 ───────── */
+
+export interface SceneItem {
+  id: number;
+  name: string;
+  categoryName?: string;
+  description: string;
+  avatar?: string;
+  cover?: string;
+  image?: string;
+  /** 1 角色 / 2 剧情 / 3 技能 */
+  category: 1 | 2 | 3;
+  useCount: number;
+  auditStatus?: number;
+  /* 编辑表单字段 */
+  identity?: string;
+  personality?: string;
+  storySetting?: string;
+  userSetting?: string;
+  narration?: string;
+  openingLines?: string[];
+  tags?: string[];
+  participantAgentIds?: number[];
+  prompt?: string;
+  /* 技能专属字段（category = 3） */
+  /** 主动 / 被动 / 终极 */
+  skillType?: string;
+  skillCategory?: string;
+  version?: string;
+  triggers?: string[];
+  /** 技能来源：导入 md / 导入压缩包 / 自定义填写 */
+  importSource?: "md" | "zip" | "custom";
+}
+
+export const LABEL: Record<number, string> = { 1: "角色", 2: "剧情", 3: "技能" };
+
+/* ───────── 状态 ───────── */
+
+interface ScenesState {
+  items: SceneItem[];
+  setItems: (items: SceneItem[]) => void;
+  /** 新增创作，返回新 id */
+  addItem: (item: Omit<SceneItem, "id">) => number;
+  /** 按 id 更新创作 */
+  updateItem: (id: number, patch: Partial<SceneItem>) => void;
+}
+
+/** 我的创作列表状态：创建页与列表页共享，保证跳转后数据不丢失。 */
+export const useScenesStore = create<ScenesState>((set, get) => ({
+  items: [],
+  setItems: (items) => set({ items }),
+  addItem: (item) => {
+    const id = get().items.reduce((max, i) => Math.max(max, i.id), 0) + 1;
+    set({ items: [{ ...item, id }, ...get().items] });
+    return id;
+  },
+  updateItem: (id, patch) =>
+    set({
+      items: get().items.map((i) => (i.id === id ? { ...i, ...patch } : i)),
+    }),
+}));

@@ -1,0 +1,1526 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { animate, stagger } from "animejs";
+import {
+  Bell,
+  BellRing,
+  Bot,
+  Check,
+  ChevronRight,
+  CircleHelp,
+  CircleUser,
+  ClipboardPaste,
+  Coins,
+  Compass,
+  Copy,
+  Database,
+  Download,
+  FilePlus2,
+  House,
+  Image,
+  ImagePlus,
+  Info,
+  LogIn,
+  LogOut,
+  Maximize,
+  MessageCircle,
+  MessagesSquare,
+  Minus,
+  Moon,
+  NotebookTabs,
+  PanelLeft,
+  QrCode,
+  Redo2,
+  RefreshCw,
+  Scissors,
+  Settings,
+  Sparkles,
+  Square,
+  Sun,
+  Terminal,
+  TextSelect,
+  Undo2,
+  UserRound,
+  Users,
+  UsersRound,
+  WalletCards,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
+import SettingsDialog from "@/components/settings";
+import WechatMessageRouter from "@/components/WechatMessageRouter";
+import type { SettingsKey } from "@/components/settings/data";
+import { message } from "@/components/ui/message";
+import { checkUpdateNow } from "@/components/update";
+import { useTheme } from "@/contexts/ThemeContext";
+import type { ClientMenuItem } from "@/services/api/client-menu";
+import { bindWechatBot, unbindWechatBot } from "@/services/api/client-user";
+import { selectIsLoggedIn, useAuthStore } from "@/stores/authStore";
+import { useMenuStore } from "@/stores/menuStore";
+import { useSystemConfigStore } from "@/stores/systemConfigStore";
+import {
+  selectUnreadCount,
+  useNotificationStore,
+} from "@/stores/notificationStore";
+import type {
+  WechatBindStatus,
+  WechatGatewayApi,
+  WechatGatewayStatus,
+} from "@/types/wechat-gateway";
+import type {
+  EditAction,
+  ViewAction,
+  WindowControl,
+} from "@/types/window-actions";
+import { shouldReduceMotion } from "@/utils/motion";
+import { cn } from "@/lib/utils";
+import { Header } from "./header";
+import { Sidebar } from "./menu";
+import { ScrollArea } from "./scroll-area";
+import type { MenuContext, MenuNode, NavItem, TopMenu } from "./types";
+
+export type { MenuContext, MenuNode, NavItem, TopMenu } from "./types";
+export { ScrollArea } from "./scroll-area";
+
+
+const ICONS: Record<string, LucideIcon> = {
+  House,
+  Home: House,
+  MessageCircle,
+  MessagesSquare,
+  UserRound,
+  User: UserRound,
+  CircleUser,
+  Users,
+  UsersRound,
+  Image,
+  Picture: Image,
+  ImagePlus,
+  Settings,
+  Setting: Settings,
+  NotebookTabs,
+  Bell,
+  BellRing,
+  Notification: Bell,
+  Coins,
+  WalletCards,
+  MoneyCollect: WalletCards,
+  Sparkles,
+  Bot,
+  Compass,
+};
+
+const DEFAULT_NAV_ITEMS: NavItem[] = [
+  {
+    key: "home",
+    label: "对话工作台",
+    path: "/",
+    icon: House,
+    section: "workspace",
+    shortcut: "Ctrl+1",
+  },
+  {
+    key: "dialogue",
+    label: "会话中心",
+    path: "/dialogue",
+    icon: MessagesSquare,
+    section: "workspace",
+    shortcut: "Ctrl+2",
+  },
+  // {
+  //   key: "groups",
+  //   label: "群聊空间",
+  //   path: "/groups",
+  //   icon: UsersRound,
+  //   section: "workspace",
+  //   shortcut: "Ctrl+3",
+  // },
+  {
+    key: "characters",
+    label: "角色广场",
+    path: "/characters/agents",
+    icon: Compass,
+    section: "create",
+  },
+  {
+    key: "scenes",
+    label: "我的创作",
+    path: "/scenes",
+    icon: Sparkles,
+    section: "create",
+  },
+  {
+    key: "image",
+    label: "图片生成",
+    path: "/imageGeneration",
+    icon: ImagePlus,
+    section: "create",
+  },
+  // {
+  //   key: "notifications",
+  //   label: "消息通知",
+  //   path: "/notifications",
+  //   icon: Bell,
+  //   section: "account",
+  // },
+  {
+    key: "recharge",
+    label: "积分充值",
+    path: "/recharge",
+    icon: Coins,
+    section: "account",
+  },
+  {
+    key: "personal",
+    label: "个人中心",
+    path: "/personal",
+    icon: UserRound,
+    section: "account",
+  },
+];
+
+/* ================================================================== *
+ * 3. 工具函数
+/* ================================================================== *
+ * 9. 页面骨架
+ * ================================================================== */
+
+function sectionForPath(path: string): NavItem["section"] {
+  if (
+    path === "/personal" ||
+    path === "/recharge" ||
+    path === "/notifications" ||
+    path === "/login"
+  ) {
+    return "account";
+  }
+  if (
+    path.startsWith("/chat/characters") ||
+    path === "/scenes" ||
+    path === "/imageGeneration"
+  ) {
+    return "create";
+  }
+  return "workspace";
+}
+
+function toNavItems(items: ClientMenuItem[]): NavItem[] {
+  const leaves: ClientMenuItem[] = [];
+  const visit = (list: ClientMenuItem[]) => {
+    for (const item of list) {
+      if (item.children?.length) visit(item.children);
+      else if (item.path) leaves.push(item);
+    }
+  };
+  visit(items);
+
+  return leaves.map((item, index) => {
+    const iconName = item.icon?.toLowerCase();
+    const iconKey = iconName
+      ? Object.keys(ICONS).find((key) => key.toLowerCase() === iconName)
+      : undefined;
+    return {
+      key: `${item.id || "menu"}:${item.path}`,
+      label: item.label,
+      path: item.path,
+      icon: iconKey ? ICONS[iconKey] : House,
+      shortcut: index < 9 ? `Ctrl+${index + 1}` : undefined,
+      section: sectionForPath(item.path),
+    };
+  });
+}
+
+export async function runViewAction(action: ViewAction): Promise<void> {
+  if (!window.windowActions) return;
+  await window.windowActions.view(action);
+}
+
+export async function runEditAction(action: EditAction): Promise<void> {
+  if (!window.windowActions) return;
+  await window.windowActions.edit(action);
+}
+
+export async function runWindowControl(action: WindowControl): Promise<void> {
+  if (!window.windowActions) return;
+  await window.windowActions.control(action);
+}
+
+/* ================================================================== *
+ * 4. 顶部菜单栏
+ * ================================================================== */
+
+export function buildMenuTree(ctx: MenuContext): TopMenu[] {
+  const isElectron = Boolean(window.windowActions);
+
+  return [
+    {
+      id: "file",
+      label: "文件",
+      mnemonic: "f",
+      items: [
+        {
+          id: "file.new-chat",
+          label: "新建对话",
+          icon: FilePlus2,
+          shortcut: "Ctrl+N",
+          onSelect: () => ctx.navigate("/"),
+        },
+        {
+          id: "file.settings",
+          label: "设置",
+          icon: Settings,
+          shortcut: "Ctrl+,",
+          onSelect: () => ctx.openSettings("system"),
+        },
+        ...(ctx.isLoggedIn
+          ? [
+              {
+                id: "file.logout",
+                label: "退出登录",
+                icon: LogOut,
+                separatorBefore: true,
+                onSelect: ctx.logout,
+              },
+            ]
+          : [
+              {
+                id: "file.login",
+                label: "登录",
+                icon: LogIn,
+                separatorBefore: true,
+                onSelect: () => ctx.navigate("/login"),
+              },
+            ]),
+        {
+          id: "file.close",
+          label: "关闭窗口",
+          icon: X,
+          shortcut: "Alt+F4",
+          nativeShortcut: true,
+          separatorBefore: true,
+          disabled: !isElectron,
+          onSelect: () => void runWindowControl("close"),
+        },
+      ],
+    },
+    {
+      id: "edit",
+      label: "编辑",
+      mnemonic: "e",
+      items: [
+        {
+          id: "edit.undo",
+          label: "撤销",
+          icon: Undo2,
+          shortcut: "Ctrl+Z",
+          disabled: !isElectron,
+          onSelect: () => void runEditAction("undo"),
+        },
+        {
+          id: "edit.redo",
+          label: "重做",
+          icon: Redo2,
+          shortcut: "Ctrl+Y",
+          disabled: !isElectron,
+          onSelect: () => void runEditAction("redo"),
+        },
+        {
+          id: "edit.cut",
+          label: "剪切",
+          icon: Scissors,
+          shortcut: "Ctrl+X",
+          separatorBefore: true,
+          disabled: !isElectron,
+          onSelect: () => void runEditAction("cut"),
+        },
+        {
+          id: "edit.copy",
+          label: "复制",
+          icon: Copy,
+          shortcut: "Ctrl+C",
+          disabled: !isElectron,
+          onSelect: () => void runEditAction("copy"),
+        },
+        {
+          id: "edit.paste",
+          label: "粘贴",
+          icon: ClipboardPaste,
+          shortcut: "Ctrl+V",
+          disabled: !isElectron,
+          onSelect: () => void runEditAction("paste"),
+        },
+        {
+          id: "edit.select-all",
+          label: "全选",
+          icon: TextSelect,
+          shortcut: "Ctrl+A",
+          disabled: !isElectron,
+          onSelect: () => void runEditAction("selectAll"),
+        },
+      ],
+    },
+    {
+      id: "view",
+      label: "视图",
+      mnemonic: "v",
+      items: [
+        {
+          id: "view.sidebar",
+          label: "显示侧边栏",
+          icon: PanelLeft,
+          shortcut: "Ctrl+B",
+          checked: !ctx.sidebarCollapsed,
+          onSelect: ctx.toggleSidebar,
+        },
+        {
+          id: "view.appearance",
+          label: "外观",
+          icon: ctx.theme === "light" ? Sun : Moon,
+          separatorBefore: true,
+          children: [
+            {
+              id: "view.appearance.light",
+              label: "浅色",
+              icon: Sun,
+              checked: ctx.theme === "light",
+              onSelect: () => ctx.applyTheme("light"),
+            },
+            {
+              id: "view.appearance.dark",
+              label: "深色",
+              icon: Moon,
+              checked: ctx.theme === "dark",
+              onSelect: () => ctx.applyTheme("dark"),
+            },
+          ],
+        },
+        {
+          id: "view.zoom-in",
+          label: "放大",
+          icon: ZoomIn,
+          shortcut: "Ctrl+=",
+          separatorBefore: true,
+          disabled: !isElectron,
+          onSelect: () => void runViewAction("zoomIn"),
+        },
+        {
+          id: "view.zoom-out",
+          label: "缩小",
+          icon: ZoomOut,
+          shortcut: "Ctrl+-",
+          disabled: !isElectron,
+          onSelect: () => void runViewAction("zoomOut"),
+        },
+        {
+          id: "view.zoom-reset",
+          label: "实际大小",
+          shortcut: "Ctrl+0",
+          disabled: !isElectron,
+          onSelect: () => void runViewAction("zoomReset"),
+        },
+        {
+          id: "view.fullscreen",
+          label: "全屏",
+          icon: Maximize,
+          shortcut: "F11",
+          nativeShortcut: true,
+          separatorBefore: true,
+          disabled: !isElectron,
+          onSelect: () => void runViewAction("toggleFullScreen"),
+        },
+        {
+          id: "view.reload",
+          label: "重新加载",
+          icon: RefreshCw,
+          shortcut: "Ctrl+R",
+          nativeShortcut: true,
+          separatorBefore: true,
+          disabled: !isElectron,
+          onSelect: () => void runViewAction("reload"),
+        },
+        {
+          id: "view.devtools",
+          label: "开发者工具",
+          icon: Terminal,
+          shortcut: "F12",
+          nativeShortcut: true,
+          disabled: !isElectron,
+          onSelect: () => void runViewAction("toggleDevTools"),
+        },
+      ],
+    },
+    {
+      id: "tools",
+      label: "工具",
+      mnemonic: "t",
+      items: [
+        {
+          id: "tools.data",
+          label: "数据管理",
+          icon: Database,
+          onSelect: () => ctx.openSettings("data"),
+        },
+        {
+          id: "tools.settings",
+          label: "系统设置",
+          icon: Settings,
+          shortcut: "Ctrl+,",
+          separatorBefore: true,
+          onSelect: () => ctx.openSettings("system"),
+        },
+        {
+          id: "tools.account",
+          label: "账户管理",
+          icon: UserRound,
+          onSelect: () => ctx.openSettings("account"),
+        },
+      ],
+    },
+    {
+      id: "window",
+      label: "窗口",
+      mnemonic: "w",
+      items: [
+        {
+          id: "window.minimize",
+          label: "最小化",
+          icon: Minus,
+          disabled: !isElectron,
+          onSelect: () => void runWindowControl("minimize"),
+        },
+        {
+          id: "window.maximize",
+          label: "最大化 / 还原",
+          icon: Square,
+          disabled: !isElectron,
+          onSelect: () => void runWindowControl("maximize"),
+        },
+        {
+          id: "window.close",
+          label: "关闭窗口",
+          icon: X,
+          shortcut: "Alt+F4",
+          nativeShortcut: true,
+          separatorBefore: true,
+          disabled: !isElectron,
+          onSelect: () => void runWindowControl("close"),
+        },
+      ],
+    },
+    {
+      id: "help",
+      label: "帮助",
+      mnemonic: "h",
+      items: [
+        {
+          id: "help.feedback",
+          label: "帮助与反馈",
+          icon: CircleHelp,
+          shortcut: "F1",
+          onSelect: () => ctx.openSettings("help"),
+        },
+        {
+          id: "help.update",
+          label: "检查更新",
+          icon: Download,
+          shortcut: "Ctrl+Shift+U",
+          onSelect: () => void checkUpdateNow(),
+        },
+        {
+          id: "help.about",
+          label: "关于",
+          icon: Info,
+          separatorBefore: true,
+          onSelect: () => ctx.openSettings("about"),
+        },
+      ],
+    },
+  ];
+}
+
+/* ================================================================== *
+ * 5. 消息通知
+ * ================================================================== */
+
+/** 弹窗展开方向：菜单栏向下弹出，侧边栏向右弹出（侧边栏在左，不能被内容区盖住） */
+type PopoverPlacement = "down" | "side";
+
+/** 通知 / 微信 Botclaw 弹窗在菜单栏与侧边栏两种场景下共用的参数 */
+interface SidebarPopoverProps {
+  /** 侧边栏折叠时隐藏（与用户区「外观」按钮的折叠策略一致） */
+  collapsed?: boolean;
+  placement?: PopoverPlacement;
+}
+
+/** 触发按钮：菜单栏保持次级按钮观感，侧边栏对齐「外观」按钮 */
+function popoverTriggerClass(placement: PopoverPlacement): string {
+  return cn(
+    "relative flex size-7 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent transition-colors",
+    placement === "side"
+      ? "rounded-[7px] text-(--color-sidebar-muted) hover:bg-white/[0.07] hover:text-(--color-sidebar-text) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-accent)"
+      : "rounded-md text-(--color-text-secondary) hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)",
+  );
+}
+
+/** 弹窗面板定位：向下（菜单栏）或向右（侧边栏） */
+function popoverPanelClass(placement: PopoverPlacement, width: string): string {
+  return cn(
+    "absolute z-[80] overflow-hidden rounded-xl border border-(--color-border) bg-(--color-bg-secondary) shadow-xl",
+    width,
+    placement === "side"
+      ? "bottom-0 left-[calc(100%+16px)]"
+      : "right-0 top-full mt-1.5",
+  );
+}
+
+function NotificationsPopover({
+  collapsed = false,
+  placement = "down",
+}: SidebarPopoverProps = {}) {
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const items = useNotificationStore((state) => state.notifications);
+  const unread = useNotificationStore(selectUnreadCount);
+  const fetchNotifications = useNotificationStore(
+    (state) => state.fetchNotifications,
+  );
+  const markRead = useNotificationStore((state) => state.markRead);
+  const markAllRead = useNotificationStore((state) => state.markAllRead);
+  const ref = useRef<HTMLDivElement>(null);
+
+  // 侧边栏折叠时收起弹窗
+  useEffect(() => {
+    if (collapsed) setOpen(false);
+  }, [collapsed]);
+
+  useEffect(() => {
+    if (!open) return;
+    void fetchNotifications();
+    const onDown = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [fetchNotifications, open]);
+
+  const typeIcon = (type?: string) => {
+    switch (type) {
+      case "dialogue":
+      case "agent":
+        return <MessageCircle className="size-3.5" />;
+      case "recharge":
+        return <Coins className="size-3.5" />;
+      default:
+        return <BellRing className="size-3.5" />;
+    }
+  };
+
+  return (
+    <div
+      ref={ref}
+      className={cn("relative", collapsed && "hidden max-[900px]:block")}
+    >
+      {/* 触发按钮 */}
+      <button
+        type="button"
+        title="消息通知"
+        onClick={() => setOpen((v) => !v)}
+        className={popoverTriggerClass(placement)}
+      >
+        {unread > 0 ? (
+          <BellRing className="size-3.5" />
+        ) : (
+          <Bell className="size-3.5" />
+        )}
+        {unread > 0 && (
+          <span className="absolute -right-0.5 -top-0.5 flex min-w-[13px] items-center justify-center rounded-full bg-(--color-accent) px-1 text-[9px] font-bold leading-[13px] text-white">
+            {unread > 9 ? "9+" : unread}
+          </span>
+        )}
+      </button>
+
+      {/* 面板 */}
+      {open && (
+        <div
+          className={popoverPanelClass(placement, "w-[260px]")}
+          role="dialog"
+        >
+          {/* ───── 头部 ───── */}
+          <div className="flex items-baseline justify-between border-b border-(--color-border) px-4 py-3 shadow-[0_1px_3px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.3)]">
+            <div className="flex items-baseline gap-2">
+              <h3 className="text-[13px] font-semibold text-(--color-text-primary)">
+                消息通知
+              </h3>
+              {unread > 0 && (
+                <span className="text-[11px] text-(--color-text-secondary)">
+                  {unread} 条未读
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={markAllRead}
+              disabled={unread === 0}
+              className="text-[11px] text-(--color-text-secondary) transition-colors hover:text-(--color-text-primary) disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              全部已读
+            </button>
+          </div>
+
+          {/* ───── 列表 ───── */}
+          <ul className="max-h-[380px] overflow-y-auto">
+            {items.length === 0 ? (
+              <li className="px-4 py-12 text-center text-[12px] text-(--color-text-secondary)">
+                暂无通知
+              </li>
+            ) : (
+              items.map((item) => (
+                <li key={item.id} className="relative">
+                  {/* 未读竖线 */}
+                  {!item.read && (
+                    <span className="absolute left-0 top-1/2 h-6 w-0.5 -translate-y-1/2 rounded-r-full bg-(--color-accent)" />
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      markRead(item.id);
+                      if (item.route) {
+                        navigate(
+                          item.conversationId
+                            ? `${item.route}?conv=${encodeURIComponent(item.conversationId)}`
+                            : item.route,
+                        );
+                        setOpen(false);
+                      }
+                    }}
+                    className={cn(
+                      "flex w-full items-start gap-3 px-4 py-3 text-left transition-colors",
+                      "hover:bg-(--color-sidebar-hover)/60",
+                      !item.read && "bg-(--color-accent)/[0.03]",
+                    )}
+                  >
+                    {/* 图标：细线样式，不抢眼 */}
+                    <span
+                      className={cn(
+                        "mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md",
+                        item.read
+                          ? "text-(--color-text-secondary)/60"
+                          : "text-(--color-accent)",
+                      )}
+                    >
+                      {typeIcon(item.type)}
+                    </span>
+
+                    {/* 内容 */}
+                    <span className="min-w-0 flex-1">
+                      {/* 标题行 + 时间 */}
+                      <span className="flex items-baseline justify-between gap-3">
+                        <span
+                          className={cn(
+                            "min-w-0 truncate text-[12.5px]",
+                            item.read
+                              ? "text-(--color-text-secondary)"
+                              : "font-medium text-(--color-text-primary)",
+                          )}
+                        >
+                          {item.title}
+                        </span>
+                        <span className="shrink-0 text-[10.5px] tabular-nums text-(--color-text-secondary)/60">
+                          {new Date(item.time).toLocaleString("zh-CN")}
+                        </span>
+                      </span>
+
+                      {/* 描述 */}
+                      <span className="mt-0.5 block truncate text-[11.5px] leading-relaxed text-(--color-text-secondary)">
+                        {item.desc}
+                      </span>
+                    </span>
+                  </button>
+
+                  {/* 分隔线（最后一条不加） */}
+                  {item !== items[items.length - 1] && (
+                    <div className="ml-13 mr-4 h-px bg-(--color-border)/50" />
+                  )}
+                </li>
+              ))
+            )}
+          </ul>
+
+          {/* ───── 底部 ───── */}
+          <div className="border-t border-(--color-border) px-4 py-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                navigate("/notifications");
+              }}
+              className="ml-auto flex items-center gap-1 text-[11.5px] text-(--color-text-secondary) transition-colors hover:text-(--color-text-primary)"
+            >
+              查看全部通知
+              <ChevronRight className="size-3" />
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ================================================================== *
+ * 6. 微信 Botclaw
+ * ================================================================== */
+
+/** 扫码绑定阶段（idle：初始 / 已完成） */
+type WechatBindPhase =
+  | "idle"
+  | "loading"
+  | "pending"
+  | "scanned"
+  | "expired"
+  | "error";
+
+/** 扫码结果轮询间隔（ms） */
+const BIND_POLL_INTERVAL = 2000;
+
+function WechatBotPopover({
+  collapsed = false,
+  placement = "down",
+}: SidebarPopoverProps = {}) {
+  const [open, setOpen] = useState(false);
+  const [status, setStatus] = useState<WechatGatewayStatus | null>(null);
+  const [phase, setPhase] = useState<WechatBindPhase>("idle");
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [unbinding, setUnbinding] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const pollTimerRef = useRef<number | null>(null);
+
+  const bound = status?.bound ?? false;
+
+  const stopPollTimer = useCallback(() => {
+    if (pollTimerRef.current) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  /** 发起绑定：向网关取 iLink 二维码，进入等待扫码状态 */
+  const startBind = useCallback(async () => {
+    const gateway = window.wechatGateway;
+    if (!gateway) {
+      message.warning("当前环境未接入微信网关，请在桌面端使用");
+      return;
+    }
+    setPhase("loading");
+    setErrorText(null);
+    setQrDataUrl(null);
+    try {
+      const res = await gateway.startBind();
+      if (!res.success || !res.qrDataUrl) {
+        setPhase("error");
+        setErrorText(res.error || "二维码获取失败，请重试");
+        return;
+      }
+      setQrDataUrl(res.qrDataUrl);
+      setPhase("pending");
+    } catch (err) {
+      setPhase("error");
+      setErrorText(
+        err instanceof Error ? err.message : "二维码获取失败，请重试",
+      );
+    }
+  }, []);
+
+  /** 扫码确认：把网关凭据关联到平台账号，并开启消息长轮询 */
+  const finishBind = useCallback(async (gateway: WechatGatewayApi) => {
+    const credentials = await gateway.getBindCredentials();
+    if (!credentials?.botToken) {
+      setPhase("error");
+      setErrorText("未获取到绑定凭据，请重新扫码");
+      return;
+    }
+
+    try {
+      await bindWechatBot({
+        bot_token: credentials.botToken,
+        ...(credentials.nickname ? { nickname: credentials.nickname } : {}),
+        ...(credentials.avatar ? { avatar: credentials.avatar } : {}),
+      });
+      await useAuthStore.getState().fetchUserInfo();
+    } catch {
+      message.warning("微信已绑定本机，但未关联到平台账号，请登录后重试");
+    }
+
+    try {
+      await gateway.startPolling();
+    } catch {
+      /* 长轮询启动失败不影响绑定结果 */
+    }
+
+    // 先切到已绑定态，再以网关真实状态兜底刷新
+    setStatus({
+      bound: true,
+      nickname: credentials.nickname,
+      avatar: credentials.avatar,
+      polling: true,
+      error: null,
+    });
+    void gateway
+      .getStatus()
+      .then(setStatus)
+      .catch(() => {});
+    setPhase("idle");
+    message.success("微信 Botclaw 绑定成功");
+  }, []);
+
+  // 点击弹窗外 / Esc 关闭
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  // 打开弹窗：同步网关状态；未绑定时自动获取二维码
+  useEffect(() => {
+    if (!open) return;
+    const gateway = window.wechatGateway;
+    if (!gateway) return;
+
+    let cancelled = false;
+    void (async () => {
+      let current: WechatGatewayStatus | null = null;
+      try {
+        current = await gateway.getStatus();
+      } catch {
+        /* 状态读取失败按未绑定处理 */
+      }
+      if (cancelled) return;
+      setStatus(current);
+      if (!current?.bound && phase === "idle") void startBind();
+    })();
+
+    return () => {
+      cancelled = true;
+      // 关闭弹窗只停止界面展示，扫码轮询继续在后台完成绑定。
+    };
+  }, [open, startBind, phase]);
+
+  // 等待扫码期间持续轮询；即使弹窗关闭也继续，避免扫码结果丢失。
+  useEffect(() => {
+    const gateway = window.wechatGateway;
+    if (!gateway) return;
+    if (phase !== "pending" && phase !== "scanned") return;
+
+    let stopped = false;
+    const tick = async () => {
+      if (stopped) return;
+      let next: WechatBindStatus = "pending";
+      try {
+        next = await gateway.pollBindStatus();
+      } catch {
+        /* 单次轮询失败不中断 */
+      }
+      if (stopped) return;
+
+      if (next === "confirmed") {
+        await finishBind(gateway);
+        return;
+      }
+      if (next === "expired") {
+        setQrDataUrl(null);
+        setPhase("expired");
+        setErrorText("二维码已过期，请重新获取");
+        return;
+      }
+      if (next === "error") {
+        setQrDataUrl(null);
+        setPhase("error");
+        setErrorText("绑定失败，请重试");
+        return;
+      }
+      setPhase(next === "scanned" ? "scanned" : "pending");
+      pollTimerRef.current = window.setTimeout(tick, BIND_POLL_INTERVAL);
+    };
+
+    pollTimerRef.current = window.setTimeout(tick, BIND_POLL_INTERVAL);
+    return () => {
+      stopped = true;
+      stopPollTimer();
+    };
+  }, [phase, finishBind, stopPollTimer]);
+
+  // 主进程状态变更时同步绑定态（包括后台完成扫码确认）。
+  useEffect(() => {
+    const gateway = window.wechatGateway;
+    if (!gateway) return;
+    return gateway.onStatusChange((next) => {
+      setStatus(next);
+      if (next.bound) {
+        setQrDataUrl(null);
+        setErrorText(null);
+        setPhase("idle");
+      }
+    });
+  }, []);
+
+  // 侧边栏折叠时收起弹窗
+  useEffect(() => {
+    if (collapsed) setOpen(false);
+  }, [collapsed]);
+
+  /** 解绑：先断本机网关，再解除平台账号关联 */
+  const handleUnbind = async () => {
+    if (unbinding) return;
+    setUnbinding(true);
+    try {
+      const gateway = window.wechatGateway;
+      if (gateway) {
+        await gateway.stopPolling().catch(() => {});
+        await gateway.unbind().catch(() => {});
+      }
+      await unbindWechatBot();
+      setStatus(null);
+      setQrDataUrl(null);
+      setPhase("idle");
+      await useAuthStore.getState().fetchUserInfo();
+      message.success("微信 Botclaw 已解绑");
+    } catch {
+      message.error("解绑失败，请稍后重试");
+    } finally {
+      setUnbinding(false);
+    }
+  };
+
+  /** 保存二维码：把页面实时生成的 SVG 导出为可扫描图片 */
+  const saveQr = () => {
+    if (!qrDataUrl) return;
+    const svg = document.getElementById(
+      "wechat-bot-qr-svg",
+    ) as SVGSVGElement | null;
+    if (!svg) return;
+    const source = new XMLSerializer().serializeToString(svg);
+    const blob = new Blob([source], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "wechat-botclaw-qr.svg";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
+
+  return (
+    <div
+      ref={ref}
+      className={cn("relative", collapsed && "hidden max-[900px]:block")}
+    >
+      <button
+        type="button"
+        title="微信 Botclaw"
+        onClick={() => setOpen((v) => !v)}
+        className={popoverTriggerClass(placement)}
+      >
+        <QrCode className="size-3.5" />
+        {bound && (
+          <span className="absolute bottom-0.5 right-0.5 size-1.5 rounded-full bg-(--color-accent)" />
+        )}
+      </button>
+
+      {open && (
+        <div
+          className={popoverPanelClass(placement, "w-[280px]")}
+          role="dialog"
+        >
+          <div className="flex items-center justify-between border-b border-(--color-border) px-4 py-2.5">
+            <div>
+              <h3 className="text-[13px] font-semibold text-(--color-text-primary)">
+                微信 Botclaw
+              </h3>
+              <p className="mt-0.5 text-[10.5px] text-(--color-text-secondary)">
+                {bound
+                  ? "已绑定，在微信里直接对话"
+                  : "扫码绑定，在微信里直接对话"}
+              </p>
+            </div>
+            {bound && (
+              <span className="flex shrink-0 items-center gap-1 text-[10.5px] text-(--color-accent)">
+                <Check className="size-3" />
+                已绑定
+              </span>
+            )}
+          </div>
+
+          {!window.wechatGateway ? (
+            <p className="px-4 py-6 text-center text-[11px] leading-relaxed text-(--color-text-secondary)">
+              当前环境未接入微信网关（桌面端由 preload 暴露），
+              <br />
+              暂时无法完成扫码绑定。
+            </p>
+          ) : bound ? (
+            <div className="flex flex-col items-center gap-3 px-4 py-4">
+              <span className="grid size-12 place-items-center overflow-hidden rounded-xl bg-(--color-surface-muted) text-(--color-text-secondary) [&>img]:size-full [&>img]:object-cover">
+                {status?.avatar ? (
+                  <img src={status.avatar} alt="" />
+                ) : (
+                  <UserRound className="size-5" />
+                )}
+              </span>
+              <div className="text-center">
+                <strong className="block text-[12.5px] font-medium text-(--color-text-primary)">
+                  {status?.nickname || "微信用户"}
+                </strong>
+                <span className="mt-1 block text-[10.5px] text-(--color-text-secondary)">
+                  {status?.polling
+                    ? "消息监听中，可直接在微信里对话"
+                    : "已绑定，消息监听未开启"}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleUnbind()}
+                disabled={unbinding}
+                className="flex h-8 w-full items-center justify-center rounded-lg border border-(--color-border) text-[11.5px] text-(--color-text-secondary) transition-colors hover:border-red-500/40 hover:text-[#ef6b73] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {unbinding ? "解绑中…" : "解绑微信"}
+              </button>
+            </div>
+          ) : phase === "loading" ? (
+            <div className="flex flex-col items-center gap-2 px-4 py-10 text-[11px] text-(--color-text-secondary)">
+              <RefreshCw className="size-5 animate-spin" />
+              正在获取二维码…
+            </div>
+          ) : qrDataUrl ? (
+            <div className="flex flex-col items-center gap-3 px-4 py-4">
+              <div className="relative overflow-hidden rounded-xl border border-(--color-border) bg-white p-2">
+                <QRCodeSVG
+                  id="wechat-bot-qr-svg"
+                  value={qrDataUrl}
+                  size={180}
+                  level="M"
+                  marginSize={1}
+                  title="微信 Botclaw 二维码"
+                  className="block"
+                />
+              </div>
+
+              <p className="text-center text-[11px] leading-relaxed text-(--color-text-secondary)">
+                {phase === "scanned" ? (
+                  <>
+                    已扫码，请在微信中确认
+                    <br />
+                    确认后即可在微信里继续对话
+                  </>
+                ) : (
+                  <>
+                    打开微信，扫一扫
+                    <br />
+                    绑定后可在微信里继续对话
+                  </>
+                )}
+              </p>
+
+              <div className="flex w-full items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void startBind()}
+                  className="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border border-(--color-border) text-[11.5px] text-(--color-text-secondary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-text-primary)"
+                >
+                  <RefreshCw className="size-3.5" />
+                  刷新二维码
+                </button>
+                <button
+                  type="button"
+                  onClick={saveQr}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-(--color-border) text-(--color-text-secondary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-text-primary)"
+                  title="保存二维码"
+                >
+                  <Download className="size-3.5" />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-3 px-4 py-6">
+              {errorText && (
+                <p className="text-center text-[11px] leading-relaxed text-[#ef6b73]">
+                  {errorText}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => void startBind()}
+                className="flex h-8 items-center justify-center gap-1.5 rounded-lg border border-(--color-border) px-4 text-[11.5px] text-(--color-text-secondary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-text-primary)"
+              >
+                <QrCode className="size-3.5" />
+                获取二维码
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ================================================================== *
+ * 9. 页面骨架
+ * ================================================================== */
+
+interface AppPageShellProps {
+  title: string;
+  description?: ReactNode;
+  icon?: LucideIcon;
+  header?: boolean;
+  eyebrow?: string;
+  actions?: ReactNode;
+  children: ReactNode;
+  scroll?: boolean;
+  className?: string;
+  contentClassName?: string;
+}
+
+export function AppPageShell({
+  title,
+  description,
+  icon: Icon,
+  header = false,
+  eyebrow = "Workspace",
+  actions,
+  children,
+  scroll = true,
+  className = "",
+  contentClassName = "",
+}: AppPageShellProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const targets = Array.from(
+      root.querySelectorAll<HTMLElement>("[data-reveal]"),
+    );
+    if (!targets.length) return;
+    animate(targets, {
+      opacity: [0, 1],
+      translateY: [10, 0],
+      duration: 420,
+      delay: stagger(55, { start: 40 }),
+      ease: "out(3)",
+    });
+  }, [title]);
+
+  return (
+    <div
+      ref={rootRef}
+      className={cn(
+        "flex h-full min-h-0 min-w-0 flex-col bg-(--color-bg-primary) text-(--color-text-primary)",
+        className,
+      )}
+    >
+      {header && (
+        <header
+          className="
+            relative z-10 flex min-h-[72px] flex-none items-center justify-between gap-6
+            border-b border-(--color-border)
+            bg-[color-mix(in_srgb,var(--color-bg-secondary)_90%,transparent)]
+            px-[clamp(18px,2.4vw,32px)] py-[13px] backdrop-blur-[16px]
+            max-[900px]:min-h-[62px] max-[900px]:px-3.5 max-[900px]:py-2.5
+          "
+          data-reveal
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            {Icon && (
+              <span
+                className="
+                  grid size-9 flex-none place-items-center rounded-[9px]
+                  border border-[color-mix(in_srgb,var(--color-accent)_18%,var(--color-border))]
+                  bg-[color-mix(in_srgb,var(--color-accent)_8%,var(--color-bg-secondary))]
+                  text-(--color-accent) [&>svg]:size-4 max-[640px]:hidden
+                "
+                aria-hidden
+              >
+                <Icon />
+              </span>
+            )}
+            <div className="min-w-0">
+              <p className="m-0 mb-0.5 text-[9px] font-bold uppercase tracking-[0.12em] text-(--color-accent)">
+                {eyebrow}
+              </p>
+              <h1 className="m-0 text-[17px] font-[640] leading-[1.3] tracking-[-0.01em] text-(--color-text-primary) max-[640px]:text-[15px]">
+                {title}
+              </h1>
+              {description && (
+                <p className="mt-0.5 overflow-hidden text-[10px] text-ellipsis whitespace-nowrap text-(--color-text-secondary) max-[900px]:hidden">
+                  {description}
+                </p>
+              )}
+            </div>
+          </div>
+          {actions && (
+            <div className="flex flex-none items-center gap-2 max-[640px]:[&>a]:px-[9px] max-[640px]:[&>button]:px-[9px]">
+              {actions}
+            </div>
+          )}
+        </header>
+      )}
+      <div
+        className={cn(
+          "flex-1",
+          scroll ? "overflow-y-auto" : "flex flex-col overflow-hidden",
+          contentClassName,
+        )}
+        data-scroll={scroll ? "true" : "false"}
+        data-reveal
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+
+/* ================================================================== *
+ * 12. 页面过渡
+ * ================================================================== */
+
+export function PageTransition({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || shouldReduceMotion()) return;
+    animate(root, {
+      opacity: [0.72, 1],
+      translateY: [8, 0],
+      duration: 320,
+      ease: "out(3)",
+    });
+  }, [location.pathname, location.search]);
+
+  return (
+    <div ref={rootRef} className="h-full">
+      {children}
+    </div>
+  );
+}
+
+/* ================================================================== *
+ * 13. 主布局
+ * ================================================================== */
+
+interface MainLayoutProps {
+  children: ReactNode;
+  hideSidebar?: boolean;
+}
+
+export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { theme, toggleTheme } = useTheme();
+  const isLoggedIn = useAuthStore(selectIsLoggedIn);
+  const loadConfig = useSystemConfigStore((state) => state.loadConfig);
+  const menus = useMenuStore((state) => state.menus);
+  const loadMenus = useMenuStore((state) => state.loadMenus);
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsKey, setSettingsKey] = useState<SettingsKey>("system");
+
+  useEffect(() => {
+    void loadConfig();
+    void loadMenus();
+  }, [loadConfig, loadMenus]);
+
+  const openSettings = useCallback((key: SettingsKey = "system") => {
+    setSettingsKey(key);
+    setSettingsOpen(true);
+  }, []);
+
+  const handleLogout = useCallback(() => {
+    useAuthStore.getState().clearSession();
+    navigate("/login");
+  }, [navigate]);
+
+  const navItems = useMemo(() => {
+    const remote = toNavItems(menus);
+    if (remote.length === 0) return DEFAULT_NAV_ITEMS;
+    const byPath = new Map(remote.map((item) => [item.path, item]));
+    const defaults = DEFAULT_NAV_ITEMS.map(
+      (item) => byPath.get(item.path) ?? item,
+    );
+    const defaultPaths = new Set(defaults.map((item) => item.path));
+    const seen = new Set<string>();
+    return [
+      ...defaults,
+      ...remote.filter((item) => !defaultPaths.has(item.path)),
+    ].filter((item) => {
+      const identity = item.path || item.key;
+      if (seen.has(identity)) return false;
+      seen.add(identity);
+      return true;
+    });
+  }, [menus]);
+
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [location.pathname]);
+
+  const menuTree = useMemo(
+    () =>
+      buildMenuTree({
+        navigate: (path) => navigate(path),
+        theme,
+        applyTheme: (next) => {
+          if (next !== theme) toggleTheme();
+        },
+        sidebarCollapsed: collapsed,
+        toggleSidebar: () => setCollapsed((value) => !value),
+        openSettings,
+        isLoggedIn,
+        logout: handleLogout,
+        navItems,
+      }),
+    [
+      navigate,
+      theme,
+      toggleTheme,
+      collapsed,
+      openSettings,
+      handleLogout,
+      isLoggedIn,
+      navItems,
+    ],
+  );
+
+  const currentNav = navItems.find((item) =>
+    item.path === "/"
+      ? location.pathname === "/"
+      : location.pathname.startsWith(item.path),
+  );
+
+  const showMenuBar = Boolean(window.windowActions);
+
+  return (
+    <div
+      className="flex h-screen min-w-[320px] flex-col overflow-hidden bg-(--color-bg-primary) text-(--color-text-primary)"
+      data-with-menubar={showMenuBar ? "true" : "false"}
+    >
+      {showMenuBar && (
+        <Header
+          menus={menuTree}
+          notificationsSlot={<NotificationsPopover />}
+          wechatSlot={<WechatBotPopover />}
+        />
+      )}
+
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {!hideSidebar && (
+          <>
+            <div
+              className={cn(
+                "relative z-40 flex-none transition-[width] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)]",
+                "max-[900px]:fixed max-[900px]:bottom-0 max-[900px]:left-0 max-[900px]:top-9 max-[900px]:z-45 max-[900px]:w-[236px] max-[900px]:transition-transform max-[900px]:duration-[220ms] max-[900px]:ease-[cubic-bezier(0.22,1,0.36,1)]",
+                collapsed ? "w-[72px]" : "w-[228px]",
+                mobileNavOpen
+                  ? "max-[900px]:translate-x-0"
+                  : "max-[900px]:translate-x-[-102%]",
+              )}
+              data-collapsed={collapsed ? "true" : "false"}
+              data-mobile-open={mobileNavOpen ? "true" : "false"}
+            >
+              <Sidebar
+                items={navItems}
+                collapsed={collapsed}
+                onToggle={() => setCollapsed((value) => !value)}
+                onOpenSettings={openSettings}
+                notificationsSlot={
+                  <NotificationsPopover collapsed={collapsed} placement="side" />
+                }
+                wechatSlot={
+                  <WechatBotPopover collapsed={collapsed} placement="side" />
+                }
+              />
+            </div>
+            {mobileNavOpen && (
+              <button
+                type="button"
+                className="fixed inset-x-0 bottom-0 top-9 z-35 border-0 bg-[rgba(8,12,10,0.5)] backdrop-blur-[3px]"
+                aria-label="关闭导航"
+                onClick={() => setMobileNavOpen(false)}
+              />
+            )}
+          </>
+        )}
+
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {!hideSidebar && (
+            <div className="hidden max-[900px]:flex max-[900px]:min-h-12 max-[900px]:flex-none max-[900px]:items-center max-[900px]:justify-between max-[900px]:gap-3 max-[900px]:border-b max-[900px]:border-(--color-border) max-[900px]:bg-(--color-bg-secondary) max-[900px]:px-3 max-[900px]:py-[7px]">
+              <button
+                type="button"
+                className="hidden size-8 cursor-pointer place-items-center rounded-lg border border-(--color-border) bg-(--color-bg-primary) text-(--color-text-secondary) max-[900px]:grid"
+                aria-label="打开导航"
+                onClick={() => setMobileNavOpen(true)}
+              >
+                <PanelLeft className="size-4" />
+              </button>
+              <strong className="overflow-hidden text-[11px] text-ellipsis whitespace-nowrap">
+                {currentNav?.label ?? "0i0"}
+              </strong>
+              <span
+                className={cn(
+                  "inline-flex h-6 items-center gap-1.5 rounded-full border border-(--color-border) bg-(--color-bg-secondary) px-2 text-[9px] text-(--color-text-secondary)",
+                  isLoggedIn &&
+                    "border-[color-mix(in_srgb,var(--color-accent)_28%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_7%,var(--color-bg-secondary))] text-(--color-accent)",
+                )}
+                data-accent={isLoggedIn ? "true" : "false"}
+              >
+                {isLoggedIn ? "在线" : "未登录"}
+              </span>
+            </div>
+          )}
+
+          <ScrollArea className="flex-1">
+            <main className="h-full">{children}</main>
+          </ScrollArea>
+        </div>
+      </div>
+
+      <SettingsDialog
+        open={settingsOpen}
+        initialKey={settingsKey}
+        onClose={() => setSettingsOpen(false)}
+      />
+      <WechatMessageRouter />
+    </div>
+  );
+}
+
+export default MainLayout;

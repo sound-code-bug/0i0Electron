@@ -1,0 +1,43 @@
+@reference "tailwindcss";
+
+.featured-card {
+  @apply flex w-80 shrink-0 cursor-pointer gap-4 overflow-hidden rounded-md border bg-(--color-bg-secondary) p-3;
+  @apply transition-all duration-300 ease-out;
+  border-color: var(--color-border);
+}
+
+.featured-card:hover {
+  @apply -translate-y-1;
+  border-color: color-mix(in srgb, var(--color-accent) 40%, transparent);
+  box-shadow:
+    0 8px 24px color-mix(in srgb, var(--color-accent) 12%, transparent),
+    0 2px 8px color-mix(in srgb, var(--color-accent) 8%, transparent);
+}
+
+.featured-card-img {
+  @apply relative size-24 shrink-0 overflow-hidden rounded-md aspect-square;
+  background: var(--color-bg-secondary);
+}
+
+.featured-card-img-skeleton {
+  @apply inset-0 animate-pulse;
+  background: var(--color-bg-secondary);
+}
+
+.featured-card-img-el {
+  @apply size-full;
+}
+
+.featured-card-body {
+  @apply flex min-w-0 flex-col justify-center;
+}
+
+.featured-card-title {
+  @apply truncate text-sm font-semibold;
+  color: var(--color-text-primary);
+}
+
+.featured-card-desc {
+  @apply mt-1 line-clamp-2 text-xs leading-relaxed;
+  color: var(--color-text-secondary);
+}

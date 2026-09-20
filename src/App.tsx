@@ -1,0 +1,84 @@
+import { Suspense, useEffect, useRef } from 'react'
+import { useRoutes, useLocation } from 'react-router-dom'
+import { createTimeline, stagger } from 'animejs'
+import { MainLayout, PageTransition } from '@/layout'
+import AuthGuard from '@/components/AuthGuard'
+import { RealtimeProvider } from '@/components/RealtimeProvider'
+import { ToastProvider } from '@/components/ui/toast'
+import Update from '@/components/update'
+import { shouldReduceMotion } from '@/utils/motion'
+import routes from '~react-pages'
+
+/** 路由懒加载时的占位动画：四根品牌色竖条循环律动 */
+function RouteLoading() {
+  const barsRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const bars = barsRef.current?.querySelectorAll('.route-loading-bar')
+    if (!bars?.length || shouldReduceMotion()) return
+    const timeline = createTimeline({ loop: true })
+    timeline.add(bars, {
+      scaleY: [0.3, 1, 0.3],
+      opacity: [0.35, 1, 0.35],
+      duration: 900,
+      ease: 'inOutSine',
+      delay: stagger(120),
+    })
+    return () => {
+      timeline.pause()
+    }
+  }, [])
+
+  return (
+    <div
+      role="status"
+      aria-label="页面加载中"
+      className="flex h-full min-h-64 w-full items-center justify-center"
+    >
+      <div ref={barsRef} className="flex h-6 items-end gap-1.5">
+        {[0, 1, 2, 3].map((index) => (
+          <span
+            key={index}
+            className="route-loading-bar h-full w-1.5 origin-bottom rounded-full bg-(--color-accent)"
+          />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function AppContent() {
+  const element = useRoutes(routes)
+
+  return (
+    <Suspense fallback={<RouteLoading />}>
+      <PageTransition>{element}</PageTransition>
+    </Suspense>
+  )
+}
+
+function App() {
+  const location = useLocation()
+
+  // 登录页只隐藏侧边栏，顶部菜单栏等全局 UI 仍常驻显示
+  const hideSidebar = location.pathname === '/login'
+
+  return (
+    <ToastProvider>
+      <Update />
+      <RealtimeProvider>
+        <MainLayout hideSidebar={hideSidebar}>
+          {hideSidebar ? (
+            <AppContent />
+          ) : (
+            <AuthGuard>
+              <AppContent />
+            </AuthGuard>
+          )}
+        </MainLayout>
+      </RealtimeProvider>
+    </ToastProvider>
+  )
+}
+
+export default App

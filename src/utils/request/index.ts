@@ -1,0 +1,315 @@
+import axios from 'axios'
+import { getRequestConfig, setBaseURL, setRequestConfig } from './config'
+import {
+  createRequestInterceptor,
+  createResponseFulfilledInterceptor,
+  createResponseRejectedInterceptor,
+  getPendingManager,
+} from './interceptors'
+import { clearToken } from './token'
+import type { ApiRequestConfig } from './types'
+
+/**
+ * 全局 axios 实例：承载统一的拦截器链路。
+ * 业务代码通过 http.get / http.post 亦可直接使用（自动应用拦截器）。
+ */
+export const http = axios.create({
+  baseURL: getRequestConfig().baseURL,
+  timeout: getRequestConfig().timeout,
+  headers: getRequestConfig().headers,
+})
+
+/** ---------- 401 未授权处理 ---------- */
+
+type UnauthorizedHandler = () => void
+const unauthorizedHandlers = new Set<UnauthorizedHandler>()
+
+/**
+ * 订阅 401 事件（例如登录页挂载时同步刷新用户态）。
+ * 返回取消订阅函数。
+ */
+export function onUnauthorized(handler: UnauthorizedHandler): () => void {
+  unauthorizedHandlers.add(handler)
+  return () => unauthorizedHandlers.delete(handler)
+}
+
+function handleUnauthorized(): void {
+  clearToken()
+  unauthorizedHandlers.forEach((fn) => fn())
+}
+
+/** ---------- 401 自动续签 ---------- */
+
+type TokenRefreshHandler = () => Promise<string | null>
+
+let tokenRefreshHandler: TokenRefreshHandler | null = null
+let tokenRefreshPromise: Promise<string | null> | null = null
+
+/**
+ * 注入 token 刷新实现。请求拦截器收到 401 时会调用它，并在成功后自动重放原请求。
+ * 同一时刻的多个 401 共用同一个刷新 Promise，避免并发刷新和重复轮换。
+ */
+export function setTokenRefreshHandler(handler: TokenRefreshHandler | null): void {
+  tokenRefreshHandler = handler
+}
+
+/** 获取新 token；没有注册刷新器或刷新失败时返回 null。 */
+export function refreshTokenOnce(): Promise<string | null> {
+  if (!tokenRefreshHandler) return Promise.resolve(null)
+
+  if (!tokenRefreshPromise) {
+    tokenRefreshPromise = Promise.resolve()
+      .then(() => tokenRefreshHandler?.() ?? null)
+      .catch(() => null)
+      .finally(() => {
+        tokenRefreshPromise = null
+      })
+  }
+
+  return tokenRefreshPromise
+}
+
+/** ---------- 全局错误提示 ---------- */
+
+export type ErrorNotifier = (message: string, error: unknown) => void
+
+let notifier: ErrorNotifier | null = null
+
+/**
+ * 注入全局错误提示实现（例如 UI toast）。
+ * 未注入时默认使用 console.warn 兜底。
+ */
+export function setErrorNotifier(fn: ErrorNotifier | null): void {
+  notifier = fn
+}
+
+function notify(message: string, error: unknown): void {
+  if (notifier) {
+    notifier(message, error)
+  }
+}
+
+/** ---------- 注册拦截器 ---------- */
+
+/** 失败重试执行器：重新走一遍拦截器链路（新 signal，避免复用已 abort 的控制器） */
+function retryExecute(config: ApiRequestConfig): Promise<unknown> {
+  return http.request(config)
+}
+
+http.interceptors.request.use(createRequestInterceptor())
+
+http.interceptors.response.use(
+  // 响应拦截器运行时返回提取后的 data（非 AxiosResponse），
+  // 与 axios 的类型签名不一致，此处用 as never 绕过类型限制（社区标准做法）。
+  createResponseFulfilledInterceptor() as never,
+  createResponseRejectedInterceptor({
+    onUnauthorized: handleUnauthorized,
+    notify,
+    retry: retryExecute,
+    refreshToken: refreshTokenOnce,
+  }),
+)
+
+/** ---------- 通用请求方法（泛型支持） ---------- */
+
+/** 底层请求方法：其余方法均基于此封装 */
+export function request<T = unknown>(config: ApiRequestConfig): Promise<T> {
+  return http.request(config) as Promise<T>
+}
+
+/** GET 请求：泛型 T 为成功响应 data 的类型 */
+export function get<T = unknown>(
+  url: string,
+  params?: Record<string, unknown>,
+  config?: ApiRequestConfig,
+): Promise<T> {
+  return request<T>({ ...config, url, method: 'GET', params })
+}
+
+/** POST 请求 */
+export function post<T = unknown>(
+  url: string,
+  data?: unknown,
+  config?: ApiRequestConfig,
+): Promise<T> {
+  return request<T>({ ...config, url, method: 'POST', data })
+}
+
+/** PUT 请求 */
+export function put<T = unknown>(
+  url: string,
+  data?: unknown,
+  config?: ApiRequestConfig,
+): Promise<T> {
+  return request<T>({ ...config, url, method: 'PUT', data })
+}
+
+/** PATCH 请求 */
+export function patch<T = unknown>(
+  url: string,
+  data?: unknown,
+  config?: ApiRequestConfig,
+): Promise<T> {
+  return request<T>({ ...config, url, method: 'PATCH', data })
+}
+
+/** DELETE 请求 */
+export function del<T = unknown>(
+  url: string,
+  config?: ApiRequestConfig,
+): Promise<T> {
+  return request<T>({ ...config, url, method: 'DELETE' })
+}
+
+/** ---------- 文件上传 / 下载 ---------- */
+
+export interface UploadOptions {
+  /** FormData 中文件字段名（默认 file） */
+  fieldName?: string
+  /** 附加表单字段（随文件一并提交） */
+  formData?: Record<string, string | Blob>
+  /** 上传进度回调 */
+  onProgress?: (percent: number) => void
+  /** 其他请求配置 */
+  config?: ApiRequestConfig
+}
+
+/**
+ * 文件上传：自动构造 FormData，content-type 交由 axios 自动附带 boundary。
+ */
+export function upload<T = unknown>(url: string, file: Blob | File, options: UploadOptions = {}): Promise<T> {
+  const { fieldName = 'file', formData, onProgress, config } = options
+  const { headers: configHeaders, ...requestConfig } = config ?? {}
+  const form = new FormData()
+  form.append(fieldName, file)
+  if (formData) {
+    Object.entries(formData).forEach(([key, value]) => form.append(key, value))
+  }
+  return request<T>({
+    ...requestConfig,
+    url,
+    method: 'POST',
+    data: form,
+    // FormData 必须交给浏览器生成 multipart boundary，不能被全局 JSON Header 覆盖。
+    headers: {
+      ...(configHeaders ?? {}),
+      'Content-Type': undefined,
+    },
+    onUploadProgress: onProgress
+      ? (event) => {
+          if (event.total) {
+            onProgress(Math.round((event.loaded / event.total) * 100))
+          }
+        }
+      : undefined,
+  })
+}
+
+export interface DownloadOptions {
+  /** 保存文件名（缺省时尝试从 Content-Disposition 解析） */
+  fileName?: string
+  /** 请求方法（默认 GET） */
+  method?: 'GET' | 'POST'
+  /** POST 时的请求体 */
+  data?: unknown
+  /** 下载进度回调（0-100） */
+  onProgress?: (percent: number) => void
+  /** 其他请求配置 */
+  config?: ApiRequestConfig
+}
+
+function parseFileNameFromDisposition(disposition: string | undefined, fallback: string): string {
+  if (!disposition) return fallback
+  // 优先解析 filename*=UTF-8''xxx，其次 filename="xxx"
+  const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)
+  if (encoded?.[1]) {
+    try {
+      return decodeURIComponent(encoded[1].trim())
+    } catch {
+      /* ignore */
+    }
+  }
+  const plain = disposition.match(/filename="?([^";]+)"?/i)
+  return plain?.[1]?.trim() || fallback
+}
+
+/** 触发浏览器下载（a 标签 + Blob） */
+export function saveBlob(blob: Blob, fileName: string): void {
+  if (typeof document === 'undefined') return
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+}
+
+/**
+ * 文件下载：以 blob 形式请求并触发浏览器保存。
+ * 内部使用 rawResponse 以读取响应头（文件名）。
+ */
+export async function download(
+  url: string,
+  params?: Record<string, unknown>,
+  options: DownloadOptions = {},
+): Promise<void> {
+  const { fileName, method = 'GET', data, onProgress, config } = options
+  const response = await request<AxiosResponseLike<Blob>>({
+    url,
+    method,
+    params,
+    data,
+    responseType: 'blob',
+    rawResponse: true,
+    onDownloadProgress: onProgress
+      ? (event) => {
+          if (event.total) {
+            onProgress(Math.round((event.loaded / event.total) * 100))
+          }
+        }
+      : undefined,
+    ...config,
+  })
+
+  const blob: Blob = (response as AxiosResponseLike<Blob>).data
+  const disposition = (response as AxiosResponseLike<Blob>).headers?.['content-disposition'] as
+    | string
+    | undefined
+  const resolvedName = fileName ?? parseFileNameFromDisposition(disposition, 'download.bin')
+  saveBlob(blob, resolvedName)
+}
+
+/** ---------- 请求取消 ---------- */
+
+/** 取消全部进行中的请求 */
+export function cancelAll(): void {
+  getPendingManager().abortAll()
+}
+
+/** 按 requestId 定向取消单个请求 */
+export function cancelRequest(requestId: string): boolean {
+  return getPendingManager().cancelByRequestId(requestId)
+}
+
+/** ---------- 再导出 ---------- */
+
+export { setBaseURL, setRequestConfig, getRequestConfig }
+export { ErrorKind, RequestError, isRequestError, toRequestError } from './error'
+export { setToken, getToken, clearToken, setTokenKey } from './token'
+export { setErrorReporter, resetReporter, reportError } from './reporter'
+export { serializeParams } from './interceptors'
+export type {
+  ApiResponse,
+  ApiRequestConfig,
+  DuplicateStrategy,
+  RequestExtendConfig,
+} from './types'
+export type { ReportInfo } from './reporter'
+
+/** 下载内部使用的轻量响应类型（避免对外暴露 axios 泛型细节） */
+type AxiosResponseLike<T> = {
+  data: T
+  headers: Record<string, string | number | undefined>
+}

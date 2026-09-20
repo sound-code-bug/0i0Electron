@@ -1,0 +1,81 @@
+@reference "tailwindcss";
+
+.editor-container {
+  @apply relative rounded-lg border;
+  border-color: var(--color-border);
+  background: var(--color-bg-secondary);
+}
+
+.editor-input {
+  @apply min-h-15 px-4 py-3 text-sm outline-none;
+  color: var(--color-text-primary);
+}
+
+.editor-placeholder {
+  @apply absolute left-4 top-3 text-sm pointer-events-none select-none;
+  color: var(--color-text-secondary);
+}
+
+.editor-paragraph {
+  @apply m-0;
+}
+
+.editor-paragraph:not(:last-child) {
+  @apply mb-2;
+}
+
+.editor-heading-h1 {
+  @apply text-2xl font-semibold mt-0 mb-2;
+}
+
+.editor-heading-h2 {
+  @apply text-xl font-semibold mt-0 mb-2;
+}
+
+.editor-heading-h3 {
+  @apply text-lg font-semibold mt-0 mb-2;
+}
+
+.editor-quote {
+  @apply my-2 pl-4 border-l-4;
+  border-color: var(--color-accent);
+  color: var(--color-text-secondary);
+}
+
+.editor-list-ul {
+  @apply list-disc pl-6 my-2;
+}
+
+.editor-list-ol {
+  @apply list-decimal pl-6 my-2;
+}
+
+.editor-listitem {
+  @apply my-1;
+}
+
+.editor-link {
+  @apply underline cursor-pointer;
+  color: var(--color-accent);
+}
+
+.editor-text-bold {
+  @apply font-bold;
+}
+
+.editor-text-italic {
+  @apply italic;
+}
+
+.editor-text-underline {
+  @apply underline;
+}
+
+.editor-text-strikethrough {
+  @apply line-through;
+}
+
+.editor-text-code {
+  @apply px-1 py-0.5 rounded font-mono text-[0.9em];
+  background: var(--color-sidebar-hover);
+}

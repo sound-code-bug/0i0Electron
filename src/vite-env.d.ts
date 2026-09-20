@@ -1,0 +1,89 @@
+/// <reference types="vite/client" />
+/// <reference types="vite-plugin-pages/client-react" />
+
+import type { SettingsStorageApi } from './types/settings-storage'
+import type { WindowActionsApi } from './types/window-actions'
+import type { WechatGatewayApi } from './types/wechat-gateway'
+import type { DesktopToolsApi, FileToolsApi, WebToolsApi, TerminalToolsApi } from './types/desktop-tools'
+import type { BrowserViewApi } from './types/browser-view'
+import type { CacheToolsApi } from './types/cache-tools'
+
+declare global {
+interface ImportMetaEnv {
+  readonly VITE_WS_URL?: string
+    /** 接口基础地址（不同环境通过 .env.development / .env.production 切换） */
+    readonly VITE_API_BASE_URL?: string
+    /** 附件/图片服务域名（桌面端生产环境必填，Web 同源部署可留空走相对路径） */
+    readonly VITE_ATTACH_BASE_URL?: string
+    /** 更新检查接口基地址（缺省时开发走本机 haokaApi、生产取自 VITE_API_BASE_URL） */
+    readonly VITE_UPDATE_API_BASE?: string
+    /** 更新安装包下载域名（缺省时开发走本机 haokaApi、生产取自 VITE_ATTACH_BASE_URL） */
+    readonly VITE_UPDATE_ATTACH_BASE?: string
+    /** 请求超时时间（毫秒），默认 15000 */
+    readonly VITE_REQUEST_TIMEOUT?: string
+    /** Google OAuth Client ID（缺省时使用登录页内置配置） */
+    readonly VITE_GOOGLE_CLIENT_ID?: string
+  }
+
+  interface ImportMeta {
+    readonly env: ImportMetaEnv
+  }
+
+  interface Window {
+    // expose in the `electron/preload/index.ts`
+    ipcRenderer: import('electron').IpcRenderer
+    /**
+     * 桌面端消息通知 API（由 preload 暴露；浏览器环境不存在，需先判空）
+     */
+    notify?: {
+      isSupported(): Promise<boolean>
+      show(payload: unknown): Promise<import('@/types/notification').NotifyResult>
+      incoming(raw: unknown): void
+      onClicked(cb: (payload: import('@/types/notification').NotifyPayload) => void): () => void
+    }
+    /**
+     * 设置与记忆本地文件存储 API（由 preload 暴露；浏览器环境不存在，需先判空）。
+     * 存储真实系统文件（userData 目录 JSON），非浏览器 localStorage。
+     */
+    settingsStorage?: SettingsStorageApi
+    /**
+     * 窗口动作 API（由 preload 暴露；浏览器环境不存在，需先判空）。
+     * 顶部菜单栏的「编辑」「视图」分类通过它调用原生 webContents 能力。
+     */
+    windowActions?: WindowActionsApi
+    /**
+     * 桌面本地工具 API（由 preload 暴露；浏览器环境不存在，需先判空）。
+     * 聊天 AI 通过 Function Calling 调用，直接读写桌面文件。
+     */
+    desktopTools?: DesktopToolsApi
+    /**
+     * 文件工具 API（由 preload 暴露；浏览器环境不存在，需先判空）。
+     * 用于把拖拽/上传的 File 对象转换成本机绝对路径。
+     */
+    fileTools?: FileToolsApi
+    /**
+     * 联网研究工具 API（由 preload 暴露；浏览器环境不存在，需先判空）。
+     * 提供 web_search / web_fetch，让 AI 能自主搜索与阅读网页。
+     */
+    webTools?: WebToolsApi
+    /**
+     * 终端工具 API（由 preload 暴露；浏览器环境不存在，需先判空）。
+     * 提供 terminal_exec，让 AI 能在本机执行 shell 命令。
+     */
+    terminalTools?: TerminalToolsApi
+    /**
+     * 浏览器视图 API（由 preload 暴露；浏览器环境不存在，需先判空）。
+     * 侧边栏浏览器弹窗模式：openPopup / closePopup / evalJs。
+     */
+    browserView?: BrowserViewApi
+    /** 客户端缓存清理 API（仅 Electron 环境可用） */
+    cacheTools?: CacheToolsApi
+    /**
+     * 微信 ClawBot 网关 API（由 preload 暴露；浏览器环境不存在，需先判空）。
+     * 绑定/收发消息/长轮询，对接微信官方 iLink Bot 协议（ilinkai.weixin.qq.com）。
+     */
+    wechatGateway?: WechatGatewayApi
+  }
+}
+
+export {}

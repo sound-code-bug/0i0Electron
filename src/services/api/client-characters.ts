@@ -1,0 +1,592 @@
+/**
+ * 客户端角色（专家 / 技能）API。
+ *
+ * 对应后端路由（需要 customerAuth token）：
+ * - GET /client/agents           专家/角色列表
+ * - GET /client/agents/{id}      专家/角色详情
+ * - GET /client/agents/featured  精选角色（随机）
+ * - GET /client/agents/top       热度排名
+ * - GET /client/skill            技能列表
+ * - POST /client/agents          提交智能体（创建并进入审核）
+ *
+ * 响应格式约定：{ status, info, data }，其中 status === 200 表示成功。
+ * 列表接口 data 包裹为 { data: [...] }，详情接口 data 为对象。
+ * 注意：该格式无 code 字段，请求层按非标准响应原样透出，不进入业务错误分支。
+ */
+import { del, get, post, put, upload } from '@/utils/request'
+
+/** 后端统一响应包装（status=200 成功） */
+export interface ApiResp<T> {
+  status: number
+  info: string
+  data: T
+}
+
+/** 图片上传响应（status 非 code，拦截器不解包） */
+export interface UploadImageResult {
+  status: number
+  info: string
+  data: {
+    src: {
+      photo_src: string
+    }
+  }
+}
+
+/** 专家/角色 */
+export interface Agent {
+  id: number
+  name: string
+  category_name?: string
+  description?: string
+  narration?: string
+  avatar?: string
+  cover?: string
+  image?: string
+  text_model?: string
+  is_default?: number
+  business_keywords?: string
+  opening_lines?: string[]
+  participant_agent_ids?: number[]
+  usage_count?: number
+  /** 累计对话会话数（热度排名依据，删除聊天记录不回退） */
+  chat_count?: number
+  /** 后端累计热度字段（agents/top 返回） */
+  total_chats?: number
+  /** 分类：1=角色，2=剧情 */
+  category?: number
+  /** 文本风格标签（后端 formatAgent 从 agents.tags 返回，如 ["古风","治愈"]） */
+  tags?: string[]
+}
+
+/** 专家/角色详情（agents/{id} 返回） */
+export interface AgentDetail {
+  name: string
+  /** 分类：1=角色，2=剧情 */
+  category?: number
+  category_name?: string
+  description?: string
+  narration?: string
+  opening_lines?: string[]
+  /** 角色头像（剧情通常为空） */
+  avatar?: string
+  /** 内容封面（角色和剧情均可能有） */
+  cover?: string
+  /** 列表/详情展示图：角色优先头像，剧情优先封面 */
+  image?: string
+  /** 人设（取自 prompt 设定，为空时用固定默认文案） */
+  soul?: string
+  /** 真实身份 */
+  Identity?: string
+  /** 性格描述 */
+  Personality?: string
+  /** 累计对话数 */
+  chats: number
+  likes: number
+  rating: number
+  /** 类型标识（dialogue / character / skill 等） */
+  character?: string
+  /** 内容分类标签 */
+  tags?: string[]
+  /** 剧情参与角色的 ID 列表 */
+  participant_agent_ids?: number[]
+  /** 剧情参与角色完整信息 */
+  participants?: Array<{
+    id: number
+    name: string
+    avatar: string
+    description: string
+  }>
+}
+
+/** 技能（后端返回 id/name/category/remark，无图片） */
+export interface Skill {
+  id: number
+  name: string
+  image?: string
+  description?: string
+  owner?: string
+  points?: number
+  /** 技能分类 */
+  category?: string
+  /** 技能说明 */
+  remark?: string
+  source?: string
+  installed_count?: number
+  rating?: number
+  tags?: string[]
+  version?: string
+  created_at?: string
+}
+
+/** 专家/角色列表（data 内层包裹 { data: [...] }）
+ * 参数：category(1=角色 2=剧情) / tag(文本风格标签，如"古风") / keyword / page / pageSize
+ */
+export function getAgents(
+  params?: Record<string, unknown>,
+): Promise<ApiResp<{ data: Agent[]; total?: number }>> {
+  return get('/client/agents', params, { repeatable: true })
+}
+
+/** 角色/剧情/技能统计（GET /client/agents/stats，供页面顶部 tabs 栏计数）
+ * - roleplay：启用角色数（category=1）
+ * - story：启用剧情数（category=2）
+ * - skills：启用技能数
+ * - categories：按 tags 展开聚合的文本分类计数（如 [{name:"古风", count:3}]）
+ */
+export interface AgentStats {
+  total: number
+  roleplay: number
+  story: number
+  skills: number
+  categories: { name: string; count: number }[]
+}
+
+/** 拉取角色/剧情/技能统计（GET /client/agents/stats） */
+export function getAgentStats(): Promise<ApiResp<AgentStats>> {
+  return get('/client/agents/stats', undefined, { repeatable: true })
+}
+
+/** 当前可用角色分类及数量 */
+export interface AgentCategory {
+  name: string
+  count: number
+}
+
+export function getAgentCategories(): Promise<
+  ApiResp<{ data: AgentCategory[]; total: number }>
+> {
+  return get('/client/agents/categories', undefined, { repeatable: true })
+}
+
+/** 我创建的 Agent（agents/mine 返回） */
+export interface MyAgent {
+  id: number
+  name: string
+  category_name?: string
+  description?: string
+  avatar?: string
+  cover?: string
+  /** 分类：1=角色，2=剧情 */
+  category?: number
+  identity?: string
+  personality?: string
+  /** 剧情设定（剧情类 Agent 的世界观/背景） */
+  story_setting?: string
+  /** 用户设定（剧情类 Agent 中用户扮演的角色） */
+  user_setting?: string
+  narration?: string
+  participant_agent_ids?: number[]
+  opening_lines?: string[]
+  system_prompt?: string
+  temperature?: number
+  max_tokens?: number
+  enable_memory?: boolean
+  knowledge_base?: string[]
+  risk_enabled?: boolean
+  sensitive_words?: string
+  sensitive_action?: 'block' | 'replace' | 'review'
+  enable_rate_limit?: boolean
+  rate_limit_per_minute?: number
+  blocked_reply?: string
+  boundary?: string
+  text_model?: string
+  image_model?: string
+  tts_model?: string
+  status?: number
+  tags?: string[]
+  audit_status?: number
+  audit_reason?: string | null
+  created_at?: string
+  updated_at?: string
+}
+
+/** 我创建的 Agent 列表（data 内层包裹 { data: [...] }）
+ * 参数：category(1=角色 2=剧情 3=技能) / audit_status(1=已发布 0=审核中 -1=审核失败) / page / pageSize
+ */
+export function getMyAgents(
+  params?: Record<string, unknown>,
+): Promise<ApiResp<{ data: MyAgent[]; total?: number }>> {
+  return get('/client/agents/mine', params, { repeatable: true })
+}
+
+/** 我创建的 Agent 详情（包含待审核内容） */
+export function getMyAgentDetail(
+  id: number | string,
+): Promise<ApiResp<MyAgent>> {
+  return get(`/client/agents/mine/${id}`, undefined, {
+    repeatable: true,
+    skipErrorToast: true,
+  })
+}
+
+/** 专家/角色详情 */
+export function getAgentDetail(id: number | string): Promise<ApiResp<AgentDetail>> {
+  return get(`/client/agents/${id}`, undefined, { repeatable: true })
+}
+
+/** 精选角色（随机，data 内层包裹 { data: [...] }） */
+export function getFeaturedAgents(): Promise<ApiResp<{ data: Agent[] }>> {
+  return get('/client/agents/featured', undefined, { repeatable: true })
+}
+
+/** 热度排名（data 内层包裹 { data: [...] }） */
+export function getTopAgents(): Promise<ApiResp<{ data: Agent[] }>> {
+  return get('/client/agents/top', undefined, { repeatable: true })
+}
+
+/** 后台标记的首页通用助手（0i0） */
+export function getHomeAssistant(): Promise<ApiResp<Agent>> {
+  return get('/client/agents/home-assistant', undefined, { repeatable: true })
+}
+
+/** 技能列表（data 内层包裹 { data: [...] }） */
+export function getSkills(params?: Record<string, unknown>): Promise<ApiResp<{ data: Skill[] }>> {
+  return get('/client/skills', params, { repeatable: true })
+}
+
+/** 技能分类列表（去重，data 为字符串数组） */
+export function getSkillCategories(): Promise<ApiResp<string[]>> {
+  return get('/client/skills/categories', undefined, { repeatable: true })
+}
+
+/** 我安装的技能（与用户绑定，skills/mine 返回） */
+export interface InstalledSkill {
+  skill_id: number
+  name: string
+  category?: string
+  /** 技能说明 */
+  remark?: string
+  description?: string
+  avatar?: string
+  icon?: string
+  installed_at?: string
+  installed_count?: number
+  owner?: string
+  rating?: number
+  source?: string
+  tags?: string[]
+  version?: string
+  /** 是否启用 */
+  is_enabled: boolean
+}
+
+/** 我创建的技能（算作个人作品，不等同于已安装技能） */
+export interface CreatedSkill {
+  skill_id: number
+  name: string
+  category?: string
+  remark?: string
+  description?: string
+  icon?: string
+  body?: string
+  owner?: string
+  source?: string
+  version?: string
+  tags?: string[]
+  installed_count?: number
+  audit_status?: number
+  created_at?: string
+  updated_at?: string
+}
+
+/** 我喜欢的内容 */
+export interface FavoriteAgent {
+  id: number
+  name: string
+  description: string
+  image: string
+  avatar: string
+  cover: string
+  category: number
+  category_name: string
+  tags: string[]
+}
+
+/** 我安装的技能列表 */
+export function getMySkills(): Promise<ApiResp<{ data: InstalledSkill[] }>> {
+  return get('/client/skills/mine', undefined, { repeatable: true })
+}
+
+/** 我创建的技能列表 */
+export function getMyCreatedSkills(
+  params?: Record<string, unknown>,
+): Promise<ApiResp<{ data: CreatedSkill[]; total?: number }>> {
+  return get('/client/skills/created', params, { repeatable: true })
+}
+
+/** 我创建的技能详情（包含待审核内容） */
+export function getMyCreatedSkillDetail(
+  id: number | string,
+): Promise<ApiResp<CreatedSkill>> {
+  return get(`/client/skills/created/${id}`, undefined, {
+    repeatable: true,
+    skipErrorToast: true,
+  })
+}
+
+/** 我喜欢 */
+export function getFavoriteAgents(): Promise<
+  ApiResp<{ data: FavoriteAgent[]; ids: number[] }>
+> {
+  return get('/client/agents/favorites', undefined, { repeatable: true })
+}
+
+export function favoriteAgent(
+  id: number | string,
+): Promise<ApiResp<{ is_favorited: boolean }>> {
+  return post(`/client/agents/${id}/favorite`)
+}
+
+export function unfavoriteAgent(
+  id: number | string,
+): Promise<ApiResp<{ is_favorited: boolean }>> {
+  return del(`/client/agents/${id}/favorite`, { skipErrorToast: true })
+}
+
+/** 后端工具定义项（Function Calling schema + 分组/标签元数据） */
+export interface AgentToolDef {
+  type: 'function'
+  function: {
+    name: string
+    description: string
+    parameters: Record<string, unknown>
+  }
+  _group: string
+  _label: string
+}
+
+/** 拉取后端可用的工具定义列表（GET /client/agent-tools） */
+export function getAgentTools(): Promise<ApiResp<{ tools: AgentToolDef[] }>> {
+  return get('/client/agent-tools', undefined, { repeatable: true })
+}
+
+/** 安装技能：创建/恢复用户与技能的绑定并默认启用 */
+export function installSkill(skillId: number): Promise<ApiResp<InstalledSkill>> {
+  return post('/client/skills/install', { skill_id: skillId })
+}
+
+/** 开关已安装技能 */
+export function toggleSkill(
+  skillId: number,
+  enabled: boolean,
+): Promise<ApiResp<InstalledSkill>> {
+  return put('/client/skills/toggle', {
+    skill_id: skillId,
+    enabled: enabled ? 1 : 0,
+  })
+}
+
+/**
+ * 提交智能体（角色/剧情，创建并进入审核）
+ * POST /client/agents
+ */
+export function createAgent(data: {
+  name: string
+  description?: string
+  icon?: string
+  category?: number
+  identity?: string
+  personality?: string
+  story_setting?: string
+  user_setting?: string
+  narration?: string
+  participant_agent_ids?: number[]
+  opening_lines?: string[]
+  prompt?: string
+  temperature?: number
+  max_tokens?: number
+  enable_memory?: boolean
+  knowledge_base?: string[]
+  risk_enabled?: boolean
+  sensitive_words?: string
+  sensitive_action?: 'block' | 'replace' | 'review'
+  enable_rate_limit?: boolean
+  rate_limit_per_minute?: number
+  blocked_reply?: string
+  boundary?: string
+  text_model?: string
+}): Promise<ApiResp<{ id: number }>> {
+  return post('/client/agents/submit', data)
+}
+
+/**
+ * 修改我创建的 Agent（修改后重新进入审核）
+ * PUT /client/agents/{id}
+ */
+export function updateMyAgent(
+  id: number | string,
+  data: {
+    name: string
+    category_name?: string
+    description?: string
+    avatar?: string
+    icon?: string
+    category?: number
+    identity?: string
+    personality?: string
+    story_setting?: string
+    user_setting?: string
+    narration?: string
+    participant_agent_ids?: number[]
+    opening_lines?: string[]
+    prompt?: string
+    temperature?: number
+    max_tokens?: number
+    enable_memory?: boolean
+    knowledge_base?: string[]
+    risk_enabled?: boolean
+    sensitive_words?: string
+    sensitive_action?: 'block' | 'replace' | 'review'
+    enable_rate_limit?: boolean
+    rate_limit_per_minute?: number
+    blocked_reply?: string
+    boundary?: string
+    text_model?: string
+  },
+): Promise<ApiResp<{ id: number }>> {
+  return put(`/client/agents/${id}`, data)
+}
+
+/**
+ * 删除我创建的 Agent
+ * DELETE /client/agents/{id}
+ */
+export function deleteMyAgent(id: number | string): Promise<ApiResp<null>> {
+  // 调用方自行 toast 错误，关闭全局 toast，避免重复提示
+  return del(`/client/agents/${id}`, { skipErrorToast: true })
+}
+
+/**
+ * AI 生成 / 优化角色设定（身份/性格/提示词）
+ * POST /client/agents/optimize-prompt
+ * target: all=按需求生成全部 / identity | personality | prompt=优化单项
+ */
+export function optimizeAgentPromptApi(data: {
+  requirement: string
+  /** 单项优化时的现有内容 */
+  content?: string
+  target?: 'all' | 'identity' | 'personality' | 'prompt'
+  text_model_id?: number
+}): Promise<ApiResp<{ identity: string; personality: string; prompt: string }>> {
+  // 组件内自行展示错误，关闭全局 toast，避免重复提示
+  return post('/client/agents/optimize-prompt', data, { skipErrorToast: true })
+}
+
+/** 对话式创建：单轮消息 */
+export interface ComposeMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+/** 对话式创建：AI 收集到的字段草稿（按分类返回对应字段） */
+export interface ComposeDraft {
+  /** 1=角色 2=剧情 */
+  category: number
+  name: string
+  description: string
+  /** 角色：身份设定 */
+  identity?: string
+  /** 角色：性格设定 */
+  personality?: string
+  /** 剧情：世界观/背景/主线 */
+  story_setting?: string
+  /** 剧情：用户扮演的角色 */
+  user_setting?: string
+  prompt: string
+}
+
+/** 对话式创建：接口返回 */
+export interface ComposeResult {
+  /** 字段是否已收集完整（true 时 draft 可直接提交） */
+  done: boolean
+  /** AI 对用户说的话（追问下一个问题 / 告知已完成） */
+  reply: string
+  draft: ComposeDraft
+  /** 仍缺少的字段名 */
+  missing: string[]
+}
+
+/**
+ * 对话式创建 Agent：多轮自然语言问答逐步收集设定
+ * POST /client/agents/compose
+ *
+ * 首轮只传 category + message（关键词即可，如「一个毒舌但心软的女医生」），
+ * 后续把上一轮的 messages 与 draft 一起回传，实现增量补全。
+ */
+export function composeAgentApi(data: {
+  /** 1=角色 2=剧情 */
+  category: number
+  /** 用户本轮的回答/补充 */
+  message: string
+  /** 已有对话记录（前端持有） */
+  messages?: ComposeMessage[]
+  /** 上一轮返回的草稿 */
+  draft?: Partial<ComposeDraft>
+}): Promise<ApiResp<ComposeResult>> {
+  return post('/client/agents/compose', data, { skipErrorToast: true })
+}
+
+export interface TestAgentConfigPayload {
+  type: 'role' | 'plot'
+  name: string
+  identity?: string
+  personality?: string
+  story_setting?: string
+  user_setting?: string
+  prompt?: string
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>
+}
+
+export interface TestAgentConfigResult {
+  reply: string
+}
+
+/** 用当前表单草稿调用真实模型测试，不创建 Agent、不写入会话。 */
+export function testAgentConfig(
+  data: TestAgentConfigPayload,
+): Promise<ApiResp<TestAgentConfigResult>> {
+  return post('/client/agents/test-chat', data, { skipErrorToast: true })
+}
+
+/**
+ * 提交技能（创建并进入审核）
+ * POST /client/skills
+ */
+export function createSkill(data: {
+  name: string
+  description?: string
+  icon?: string
+  category?: string
+  version?: string
+  body?: string
+  points?: number
+  tags?: string[]
+}): Promise<ApiResp<{ skill_id: number }>> {
+  return post('/client/skills', data)
+}
+
+/** 修改我创建的技能，修改后重新进入审核 */
+export function updateMyCreatedSkill(
+  id: number | string,
+  data: {
+    name?: string
+    description?: string
+    icon?: string
+    category?: string
+    version?: string
+    body?: string
+    tags?: string[]
+  },
+): Promise<ApiResp<CreatedSkill>> {
+  return put(`/client/skills/${id}`, data)
+}
+
+/**
+ * 图片上传（无需登录，公共接口）
+ * POST /upLoadImage → 代理到 /api/v1/upLoadImage
+ * @returns data.src 为上传后的相对路径
+ */
+export function uploadImage(photo: File | Blob): Promise<UploadImageResult> {
+  return upload('/upLoadImage', photo, { fieldName: 'photo' })
+}
