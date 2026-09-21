@@ -1,13 +1,21 @@
-import { Download, Trash2 } from 'lucide-react'
+import { Download, PencilLine, Trash2 } from 'lucide-react'
 import type { GeneratedImage } from './types'
 
 interface Props {
   image: GeneratedImage
   onSelect: () => void
+  onDownload: () => void
+  onEdit: () => void
   onDelete: () => void
 }
 
-export default function HistoryItem({ image, onSelect, onDelete }: Props) {
+export default function HistoryItem({
+  image,
+  onSelect,
+  onDownload,
+  onEdit,
+  onDelete,
+}: Props) {
   return (
     <div
       onClick={onSelect}
@@ -27,12 +35,23 @@ export default function HistoryItem({ image, onSelect, onDelete }: Props) {
           type="button"
           onClick={(event) => {
             event.stopPropagation()
-            window.open(image.url, '_blank')
+            onDownload()
           }}
           className="flex size-6 items-center justify-center rounded-md bg-white/15 text-white backdrop-blur transition-colors hover:bg-white/25"
           title="下载"
         >
           <Download className="size-3" />
+        </button>
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation()
+            onEdit()
+          }}
+          className="flex size-6 items-center justify-center rounded-md bg-white/15 text-white backdrop-blur transition-colors hover:bg-white/25"
+          title="修改"
+        >
+          <PencilLine className="size-3" />
         </button>
         <button
           type="button"

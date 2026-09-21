@@ -1,0 +1,45 @@
+import type { DialogueMessage } from "../data";
+
+function messageKey(message: DialogueMessage): string {
+  if (message.role === "user") {
+    return `user:${message.text}`;
+  }
+  if (message.role === "narration") {
+    return `narration:${message.text}`;
+  }
+  return `ai:${message.lines.join("\n")}`;
+}
+
+/**
+ * 历史接口返回时，保留尚未被后端历史确认的本地乐观消息。
+ *
+ * 首条消息可能在历史请求返回前发出；如果直接替换消息列表，用户刚发送的
+ * 气泡会被旧历史覆盖。这里优先使用服务端消息去重，只追加服务端尚未包含的
+ * 负数临时 ID 消息。
+ */
+export function mergeLoadedDialogueMessages(
+  loadedMessages: DialogueMessage[],
+  localMessages: DialogueMessage[],
+): DialogueMessage[] {
+  const loadedCounts = new Map<string, number>();
+  for (const message of loadedMessages) {
+    const key = messageKey(message);
+    loadedCounts.set(key, (loadedCounts.get(key) ?? 0) + 1);
+  }
+
+  const pendingMessages = localMessages.filter(
+    (message) => typeof message.id === "number" && message.id < 0,
+  );
+  const merged = [...loadedMessages];
+  for (const message of pendingMessages) {
+    const key = messageKey(message);
+    const matchedCount = loadedCounts.get(key) ?? 0;
+    if (matchedCount > 0) {
+      loadedCounts.set(key, matchedCount - 1);
+      continue;
+    }
+    merged.push(message);
+  }
+
+  return merged;
+}

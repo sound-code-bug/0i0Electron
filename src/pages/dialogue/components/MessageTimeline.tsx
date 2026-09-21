@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { ArrowDown } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowDown, LoaderCircle } from "lucide-react";
 import {
   characters,
   type DialogueCharacter,
@@ -8,27 +8,47 @@ import {
 } from "../data";
 import { shouldReduceMotion } from "@/utils/motion";
 import DialogueIconButton from "./DialogueIconButton";
+import ImageGenerating from "./ImageGenerating";
 import Message from "./Message";
 import Thinking from "./Thinking";
 
 interface MessageTimelineProps {
   messages: DialogueMessage[];
+  conversationId?: string;
   thinking: DialogueCharacterId | null;
   thinkingReasoning?: string;
   streamMode: boolean;
   followSignal: number;
   roleplayCharacter?: DialogueCharacter;
+  historyLoading?: boolean;
+  historyHasMore?: boolean;
+  historyLoadingOlder?: boolean;
+  imageGenerating?: boolean;
+  onLoadOlder?: () => Promise<boolean>;
 }
 
 export default function MessageTimeline({
   messages,
+  conversationId = "",
   thinking,
   thinkingReasoning = "",
   streamMode,
   followSignal,
   roleplayCharacter,
+  historyLoading = false,
+  historyHasMore = false,
+  historyLoadingOlder = false,
+  imageGenerating = false,
+  onLoadOlder,
 }: MessageTimelineProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const loadingOlderRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
+  const pendingPrependRef = useRef<{
+    firstMessageId: DialogueMessage["id"] | undefined;
+    scrollHeight: number;
+    scrollTop: number;
+  } | null>(null);
   const [isNearBottom, setIsNearBottom] = useState(true);
   const hasStreamingReasoning = messages.some(
     (item) =>
@@ -49,9 +69,69 @@ export default function MessageTimeline({
   }, [followSignal]);
 
   useEffect(() => {
+    setIsNearBottom(true);
+    pendingPrependRef.current = null;
+    loadingOlderRef.current = false;
+    requestAnimationFrame(() => {
+      const container = scrollRef.current;
+      if (container) lastScrollTopRef.current = container.scrollTop;
+      scrollToBottom("auto");
+    });
+  }, [conversationId]);
+
+  useEffect(() => {
     if (!isNearBottom) return;
     scrollToBottom(shouldReduceMotion() ? "auto" : "smooth");
-  }, [messages, thinking, isNearBottom]);
+  }, [messages, thinking, imageGenerating, isNearBottom]);
+
+  useLayoutEffect(() => {
+    const pending = pendingPrependRef.current;
+    if (!pending) return;
+    if (messages[0]?.id === pending.firstMessageId) return;
+
+    const container = scrollRef.current;
+    if (container) {
+      container.scrollTop =
+        pending.scrollTop + (container.scrollHeight - pending.scrollHeight);
+    }
+    pendingPrependRef.current = null;
+  }, [messages]);
+
+  useEffect(() => {
+    if (historyLoadingOlder) return;
+    const pending = pendingPrependRef.current;
+    if (pending && messages[0]?.id === pending.firstMessageId) {
+      pendingPrependRef.current = null;
+    }
+  }, [historyLoadingOlder, messages]);
+
+  const loadOlderMessages = async () => {
+    const container = scrollRef.current;
+    if (
+      !container ||
+      !historyHasMore ||
+      historyLoadingOlder ||
+      loadingOlderRef.current ||
+      !onLoadOlder
+    ) {
+      return;
+    }
+
+    loadingOlderRef.current = true;
+    setIsNearBottom(false);
+    pendingPrependRef.current = {
+      firstMessageId: messages[0]?.id,
+      scrollHeight: container.scrollHeight,
+      scrollTop: container.scrollTop,
+    };
+
+    try {
+      const prepended = await onLoadOlder();
+      if (!prepended) pendingPrependRef.current = null;
+    } finally {
+      loadingOlderRef.current = false;
+    }
+  };
 
   return (
     <>
@@ -61,7 +141,11 @@ export default function MessageTimeline({
           const container = scrollRef.current;
           if (!container) return;
           const { scrollTop, scrollHeight, clientHeight } = container;
+          // 过滤首屏渲染和自动置底产生的 scroll，只响应用户向上滚动。
+          const scrollingUp = scrollTop < lastScrollTopRef.current - 1;
+          lastScrollTopRef.current = scrollTop;
           setIsNearBottom(scrollHeight - scrollTop - clientHeight < 150);
+          if (scrollingUp && scrollTop <= 200) void loadOlderMessages();
         }}
         className="scrollbar-hide h-full overflow-y-auto"
         style={{ paddingTop: "20vh", paddingBottom: "34vh" }}
@@ -80,7 +164,18 @@ export default function MessageTimeline({
               characterOverride={roleplayCharacter}
             />
           ))}
-          {thinking && (
+          {historyLoading && messages.length === 0 && (
+            <div className="flex justify-center">
+              <LoaderCircle
+                className="size-5 animate-spin text-(--dlg-text-muted)"
+                aria-label="正在加载对话"
+              />
+            </div>
+          )}
+          {imageGenerating && (
+            <ImageGenerating character={roleplayCharacter} />
+          )}
+          {thinking && !imageGenerating && (
             <Thinking
               character={
                 roleplayCharacter ??

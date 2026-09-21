@@ -35,3 +35,49 @@ export async function fileToDataUrl(file: File): Promise<string> {
     URL.revokeObjectURL(objectUrl)
   }
 }
+
+export function imageFilename(url: string): string {
+  const pathname = url.split('?')[0]?.split('#')[0] ?? ''
+  const name = pathname.split('/').pop()?.trim()
+  return name || `generated-image-${Date.now()}.jpg`
+}
+
+interface DesktopDownloadResult {
+  ok?: boolean
+  canceled?: boolean
+  error?: string
+}
+
+/**
+ * 保存生成图片。
+ *
+ * Electron 环境走主进程原生保存对话框；浏览器开发环境使用 Blob 下载。
+ * 返回 false 表示用户取消了保存。
+ */
+export async function downloadImageFile(url: string): Promise<boolean> {
+  if (window.ipcRenderer?.invoke) {
+    try {
+      const result = (await window.ipcRenderer.invoke('image:download', {
+        url,
+      })) as DesktopDownloadResult
+      if (result?.canceled) return false
+      if (result?.ok) return true
+    } catch {
+      // 旧版主进程没有该 IPC 时继续走浏览器下载。
+    }
+  }
+
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`图片下载失败（HTTP ${response.status}）`)
+
+  const blob = await response.blob()
+  const objectUrl = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = objectUrl
+  anchor.download = imageFilename(url)
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+  return true
+}

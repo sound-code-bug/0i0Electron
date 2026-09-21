@@ -9,9 +9,9 @@ import {
   type DialogueMessage,
 } from "../data";
 import DialogueIconButton from "./DialogueIconButton";
+import ImageMessage from "./ImageMessage";
 import { ToolChips } from "./MessageBubble";
 import ReasoningBlock from "./ReasoningBlock";
-import { attachUrl } from "@/utils/attach";
 import { normalizeMarkdownSource, SAFE_REHYPE_PLUGINS } from "@/utils/markdown";
 import "../style/index.scss";
 
@@ -128,7 +128,7 @@ export default function Message({
 
     return (
       <div className="group flex justify-end animate-fade-up">
-        <div className="relative max-w-[70%] text-right">
+        <div className="relative max-w-[95%] text-right">
           <div className="mb-2 text-[10px] uppercase tracking-[0.25em] text-(--dlg-text-faint)">
             你
           </div>
@@ -160,6 +160,7 @@ export default function Message({
       emotion: "",
       avatarUrl: item.speakerAvatarUrl,
     };
+
   return (
     <div className="animate-fade-up">
       <div className="mb-3 flex items-center gap-3">
@@ -174,8 +175,8 @@ export default function Message({
           {character.name}
         </span>
       </div>
-      <div className="space-y-3 pl-9">
-        {item.reasoning && (
+      <div className="space-y-3">
+        {!item.imageUrl && item.reasoning && (
           <ReasoningBlock
             messageId={String(item.id)}
             reasoning={item.reasoning}
@@ -183,39 +184,29 @@ export default function Message({
             onToggle={() => setReasoningExpanded((value) => !value)}
           />
         )}
-        {(item.tools?.length ?? 0) > 0 && <ToolChips tools={item.tools} />}
-        {item.lines.map((line, index) => (
-          <div
-            key={`${item.id}-${index}`}
-            className="markdown-body w-fit max-w-[86%] rounded-2xl rounded-tl-sm border border-(--dlg-border) bg-(--dlg-surface-strong) px-4 py-3 text-[16px] font-light leading-[1.9] text-(--dlg-text)"
-          >
-            {item.streaming ? (
-              <span className="whitespace-pre-wrap">{line}</span>
-            ) : (
-              <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
-                rehypePlugins={SAFE_REHYPE_PLUGINS}
-                components={MARKDOWN_COMPONENTS}
-              >
-                {normalizeMarkdownSource(line)}
-              </ReactMarkdown>
-            )}
-          </div>
-        ))}
-        {item.imageUrl && (
-          <button
-            type="button"
-            onClick={() => window.open(attachUrl(item.imageUrl ?? ""), "_blank")}
-            className="block max-w-[86%] cursor-zoom-in overflow-hidden rounded-2xl border border-(--dlg-border) bg-(--dlg-surface-strong) p-0"
-            title="查看原图"
-          >
-            <img
-              src={attachUrl(item.imageUrl)}
-              alt="生成图片"
-              className="max-h-[440px] w-full object-contain"
-            />
-          </button>
+        {!item.imageUrl && (item.tools?.length ?? 0) > 0 && (
+          <ToolChips tools={item.tools} />
         )}
+        {!item.imageUrl &&
+          item.lines.map((line, index) => (
+            <div
+              key={`${item.id}-${index}`}
+              className="markdown-body w-fit max-w-[86%] rounded-2xl rounded-tl-sm border border-(--dlg-border) bg-(--dlg-surface-strong) px-4 py-3 text-[16px] font-light leading-[1.9] text-(--dlg-text)"
+            >
+              {item.streaming ? (
+                <span className="whitespace-pre-wrap">{line}</span>
+              ) : (
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  rehypePlugins={SAFE_REHYPE_PLUGINS}
+                  components={MARKDOWN_COMPONENTS}
+                >
+                  {normalizeMarkdownSource(line)}
+                </ReactMarkdown>
+              )}
+            </div>
+          ))}
+        {item.imageUrl && <ImageMessage imageUrl={item.imageUrl} />}
       </div>
     </div>
   );

@@ -261,24 +261,55 @@ function buildImageGenerationForm(params: ImageGenerateRequest): FormData {
   return form
 }
 
+function buildImageGenerationPayload(
+  params: ImageGenerateRequest,
+): Record<string, unknown> {
+  return {
+    prompt: params.prompt,
+    negative_prompt: params.negative_prompt,
+    model: params.model,
+    agent_id: params.agentId,
+    size: params.size,
+    n: params.n,
+    style: params.style,
+    references: params.references,
+    images: params.images,
+  }
+}
+
+function encodeImagePayloadHeader(params: ImageGenerateRequest): string {
+  // 参考图会显著增大请求，Header 只用于纯文本生成的无损兜底。
+  if (params.images?.length || params.references?.length) return ''
+
+  const payload = buildImageGenerationPayload(params)
+  const bytes = new TextEncoder().encode(JSON.stringify(payload))
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  const encoded = btoa(binary)
+
+  return encoded.length <= 12000 ? encoded : ''
+}
+
 async function postImageGeneration(
   params: ImageGenerateRequest,
   traceId: string,
-  promptFallback?: string,
+  useJsonBody = false,
 ): Promise<ImageGenerateResponse> {
   const controller = new AbortController()
   const timeout = globalThis.setTimeout(() => controller.abort(), 120000)
-  const query = promptFallback
-    ? `?prompt=${encodeURIComponent(promptFallback)}`
-    : ''
-  const body = buildImageGenerationForm(params)
+  const body = useJsonBody
+    ? JSON.stringify(buildImageGenerationPayload(params))
+    : buildImageGenerationForm(params)
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'X-Image-Trace-Id': traceId,
   }
+  if (useJsonBody) headers['Content-Type'] = 'application/json'
+  const payloadHeader = encodeImagePayloadHeader(params)
+  if (payloadHeader) headers['X-Image-Payload'] = payloadHeader
 
   try {
-    const response = await clientFetch(`${API_BASE_URL}/client/image/generate${query}`, {
+    const response = await clientFetch(`${API_BASE_URL}/client/image/generate`, {
       method: 'POST',
       redirect: 'error',
       headers,
@@ -331,6 +362,50 @@ async function postImageGeneration(
   } finally {
     globalThis.clearTimeout(timeout)
   }
+}
+
+function parseImageLogTime(value?: string | null): number {
+  if (!value) return Number.NaN
+  return Date.parse(value.replace(' ', 'T'))
+}
+
+async function recoverImageFromLogs(
+  prompt: string,
+  since: number,
+  timeoutMs = 10000,
+): Promise<ImageGenerateResponse | null> {
+  const deadline = Date.now() + timeoutMs
+
+  while (Date.now() <= deadline) {
+    try {
+      const response = await getClientImageLogs(50)
+      const matched = (response.data?.list ?? []).find((item) => {
+        if (item.prompt !== prompt || !item.image_url) return false
+        const createdAt = parseImageLogTime(item.created_at)
+        return !Number.isFinite(createdAt) || createdAt >= since - 5000
+      })
+
+      if (matched?.image_url) {
+        return {
+          status: 200,
+          info: '生成成功',
+          data: {
+            log_id: matched.id,
+            image_url: matched.image_url,
+            image_urls: [matched.image_url],
+            revised_prompt: null,
+            text_model: matched.model ?? undefined,
+          },
+        }
+      }
+    } catch {
+      // 图片实际生成期间日志接口偶发失败时继续等待下一次轮询。
+    }
+
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 500))
+  }
+
+  return null
 }
 
 function normalizeImageGenerateResponse(payload: unknown): ImageGenerateResponse {
@@ -507,20 +582,46 @@ export async function generateClientImage(
     references: params.references?.length ?? 0,
   })
 
+  const startedAt = Date.now()
+
   try {
     return await postImageGeneration(params, traceId)
   } catch (error) {
-    // 无参考图时，query 只作为最后兜底；有参考图时禁止降级，避免静默丢失参考图。
-    const canFallback = !params.images?.length && !params.references?.length
-    const promptFallback =
-      encodeURIComponent(params.prompt).length <= 6000 ? params.prompt : ''
-
-    if (!canFallback || !promptFallback || !isMissingPromptError(error)) {
+    if (!isMissingPromptError(error)) {
       console.error(`[image-generation] trace=${traceId}`, error)
       throw error
     }
 
-    return postImageGeneration(params, `${traceId}-retry`, promptFallback)
+    // 长耗时请求可能已完成落库，但响应链路丢失了图片结果。
+    const recovered = await recoverImageFromLogs(params.prompt, startedAt)
+    if (recovered) {
+      console.warn(`[image-generation] trace=${traceId} recovered from logs`)
+      return recovered
+    }
+
+    // 无参考图时使用短 JSON body 再试一次，避免 multipart body 被网关丢弃。
+    if (params.images?.length || params.references?.length) {
+      console.error(`[image-generation] trace=${traceId}`, error)
+      throw error
+    }
+
+    const retryStartedAt = Date.now()
+    try {
+      return await postImageGeneration(params, `${traceId}-retry`, true)
+    } catch (retryError) {
+      const retried = await recoverImageFromLogs(
+        params.prompt,
+        Math.min(startedAt, retryStartedAt),
+      )
+      if (retried) {
+        console.warn(
+          `[image-generation] trace=${traceId}-retry recovered from logs`,
+        )
+        return retried
+      }
+      console.error(`[image-generation] trace=${traceId}-retry`, retryError)
+      throw retryError
+    }
   }
 }
 

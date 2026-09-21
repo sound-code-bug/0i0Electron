@@ -51,9 +51,43 @@
   animation: dialogue-caret-blink 0.9s steps(1) infinite;
 }
 
+@keyframes dialogue-image-progress {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes dialogue-image-shimmer {
+  0% {
+    transform: translateX(-140%);
+  }
+  100% {
+    transform: translateX(140%);
+  }
+}
+
+.dialogue-image-progress {
+  animation: dialogue-image-progress 1.4s ease-in-out infinite;
+}
+
+.dialogue-image-shimmer {
+  background: linear-gradient(
+    105deg,
+    transparent 30%,
+    rgba(255, 255, 255, 0.12) 48%,
+    transparent 66%
+  );
+  animation: dialogue-image-shimmer 1.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-up,
-  .typewriter-caret {
+  .typewriter-caret,
+  .dialogue-image-progress,
+  .dialogue-image-shimmer {
     animation: none;
   }
 }

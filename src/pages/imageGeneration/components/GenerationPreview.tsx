@@ -80,6 +80,8 @@ export default function GenerationPreview({ generation }: Props) {
     count,
     setPreviewOpen,
     generate,
+    downloadImage,
+    editImage,
     deleteImage,
     clearHistory,
     setPrompt,
@@ -112,6 +114,8 @@ export default function GenerationPreview({ generation }: Props) {
           <CurrentImagePreview
             image={current}
             onFullscreen={() => setPreviewOpen(true)}
+            onDownload={() => void downloadImage(current)}
+            onEdit={() => editImage(current)}
             onRegenerate={() => void generate()}
           />
         ) : (
@@ -140,6 +144,8 @@ export default function GenerationPreview({ generation }: Props) {
                     setCurrent(image)
                     setPreviewOpen(true)
                   }}
+                  onDownload={() => void downloadImage(image)}
+                  onEdit={() => editImage(image)}
                   onDelete={() => void deleteImage(image.id)}
                 />
               ))}

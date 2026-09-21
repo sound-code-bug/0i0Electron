@@ -13,7 +13,7 @@ export interface WebToolsApi {
 
 /** 由 preload 暴露的桌面工具 API */
 export interface DesktopToolsApi {
-  /** 执行单个桌面基础工具（desktop_list_dir / desktop_read_file / desktop_write_file） */
+  /** 执行单个桌面工具（文件、文档和系统媒体信息等） */
   tool(name: string, args: unknown): Promise<DesktopToolResult>
 }
 

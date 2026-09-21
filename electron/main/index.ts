@@ -1,4 +1,4 @@
-import { app, BrowserWindow, session, shell, ipcMain } from 'electron'
+import { app, BrowserWindow, dialog, net, session, shell, ipcMain } from 'electron'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -7,6 +7,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { installPendingUpdateOnBoot, update } from './update'
 import { registerWechatGatewayHandlers } from './wechat-gateway'
+import { readCurrentMedia } from './current-media'
 
 const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -208,6 +209,56 @@ ipcMain.handle('cache:clear', async () => {
   }
 })
 
+ipcMain.handle('image:download', async (event, payload: { url?: string } = {}) => {
+  const url = String(payload.url ?? '').trim()
+  if (!/^https?:\/\//i.test(url)) {
+    return { ok: false, error: '图片地址无效' }
+  }
+
+  try {
+    const parsed = new URL(url)
+    const extension = path.extname(parsed.pathname).slice(1).toLowerCase()
+    const allowedExtensions = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp']
+    const suffix = allowedExtensions.includes(extension) ? extension : 'jpg'
+    const remoteName = path.basename(parsed.pathname)
+    const filename = (remoteName || `generated-image-${Date.now()}.${suffix}`).replace(
+      /[<>:"/\\|?*\u0000-\u001f]/g,
+      '_',
+    )
+
+    const options = {
+      defaultPath: path.join(app.getPath('downloads'), filename),
+      filters: [
+        {
+          name: '图片',
+          extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'],
+        },
+      ],
+    }
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    const result = owner
+      ? await dialog.showSaveDialog(owner, options)
+      : await dialog.showSaveDialog(options)
+
+    if (result.canceled || !result.filePath) {
+      return { ok: false, canceled: true }
+    }
+
+    const response = await net.fetch(url)
+    if (!response.ok) {
+      return { ok: false, error: `下载失败（HTTP ${response.status}）` }
+    }
+
+    await fs.writeFile(result.filePath, Buffer.from(await response.arrayBuffer()))
+    return { ok: true, path: result.filePath }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+})
+
 ipcMain.handle(
   'window:view',
   (
@@ -243,6 +294,11 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
       const value = String(input ?? '').trim()
       if (!value) return desktopRoot
       return path.isAbsolute(value) ? value : path.join(desktopRoot, value)
+    }
+
+    if (name === 'desktop_now_playing') {
+      const media = await readCurrentMedia()
+      return { ok: true, data: media }
     }
 
     if (name === 'desktop_get_skill_workspace') {

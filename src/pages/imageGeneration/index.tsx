@@ -12,6 +12,11 @@ export default function ImageGeneration() {
       {generation.previewOpen && generation.current && (
         <FullscreenPreview
           image={generation.current}
+          onDownload={() => void generation.downloadImage(generation.current!)}
+          onEdit={() => {
+            generation.editImage(generation.current!)
+            generation.setPreviewOpen(false)
+          }}
           onClose={() => generation.setPreviewOpen(false)}
         />
       )}

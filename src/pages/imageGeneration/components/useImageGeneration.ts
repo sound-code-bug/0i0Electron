@@ -10,11 +10,12 @@ import {
   createEmptyRefs,
   RATIOS,
   REF_TYPES,
+  STYLES,
   type ImageRatio,
   type ImageStyle,
 } from './constants'
 import type { GeneratedImage, RefKey, RefSlot } from './types'
-import { fileToDataUrl } from './utils'
+import { downloadImageFile, fileToDataUrl } from './utils'
 
 export function useImageGeneration() {
   const [prompt, setPrompt] = useState('')
@@ -27,6 +28,7 @@ export function useImageGeneration() {
   const [current, setCurrent] = useState<GeneratedImage | null>(null)
   const [history, setHistory] = useState<GeneratedImage[]>([])
   const [previewOpen, setPreviewOpen] = useState(false)
+  const [editSource, setEditSource] = useState<GeneratedImage | null>(null)
 
   const [refs, setRefs] = useState<Record<RefKey, RefSlot>>(createEmptyRefs)
 
@@ -67,6 +69,7 @@ export function useImageGeneration() {
         size: size ? `${size.w}x${size.h}` : undefined,
         n: count,
         style,
+        images: editSource ? [editSource.url] : undefined,
         references: REF_TYPES.flatMap(({ key }) => {
           const slot = refs[key]
           return slot.dataUrl
@@ -99,6 +102,7 @@ export function useImageGeneration() {
       )
       setCurrent(generatedImages[0] ?? null)
       setHistory((items) => [...generatedImages, ...items].slice(0, 20))
+      setEditSource(null)
     } catch (error) {
       message.error(error instanceof Error ? error.message : '图片生成失败')
     } finally {
@@ -133,6 +137,34 @@ export function useImageGeneration() {
     setHistory([])
     setCurrent(null)
   }
+
+  const downloadImage = async (image: GeneratedImage) => {
+    try {
+      const saved = await downloadImageFile(image.url)
+      if (saved) message.success('图片已保存')
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '图片下载失败')
+    }
+  }
+
+  const editImage = (image: GeneratedImage) => {
+    setEditSource(image)
+    setCurrent(image)
+    setPrompt(image.prompt)
+
+    const matchedRatio = RATIOS.find(
+      (item) => item.value === image.ratio || `${item.w}x${item.h}` === image.ratio,
+    )
+    if (matchedRatio) setRatio(matchedRatio.value)
+
+    if (STYLES.some((item) => item.value === image.style)) {
+      setStyle(image.style as ImageStyle)
+    }
+
+    message.info('已进入图片修改模式，请调整提示词后重新生成')
+  }
+
+  const removeEditSource = () => setEditSource(null)
 
   const changeReference = async (key: RefKey, file?: File) => {
     if (!file) return
@@ -180,8 +212,12 @@ export function useImageGeneration() {
     history,
     previewOpen,
     setPreviewOpen,
+    editSource,
     refs,
     generate,
+    downloadImage,
+    editImage,
+    removeEditSource,
     deleteImage,
     clearHistory,
     changeReference,

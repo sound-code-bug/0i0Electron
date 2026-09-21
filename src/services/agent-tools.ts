@@ -130,6 +130,8 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '查看目录：' + String(args.path ?? '桌面目录')
     case 'desktop_parse_document':
       return '解析文件：' + String(args.path ?? '')
+    case 'desktop_now_playing':
+      return '查看当前播放媒体'
     default:
       return name
   }

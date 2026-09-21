@@ -181,8 +181,8 @@ export const ToolChips = memo(function ToolChips({
 
   const renderTool = (tool: ToolRecord) => {
     const clickable = tool.name === 'open_webpage' && !!onOpenToolLink
-    const chipClass =
-      'inline-flex max-w-full items-center gap-1.5 rounded-lg border border-(--color-border) bg-(--color-bg-secondary) px-2 py-1 text-[11px] text-(--color-text-secondary)'
+    const rowClass =
+      'flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] text-(--color-text-secondary)'
     const statusIcon = tool.status === 'running' ? (
       <Loader2 className="size-3 shrink-0 animate-spin text-(--color-accent)" />
     ) : tool.status === 'error' ? (
@@ -198,7 +198,9 @@ export const ToolChips = memo(function ToolChips({
         ) : (
           <Wrench className="size-3 shrink-0 opacity-60" />
         )}
-        <span className="truncate">{tool.label || tool.name}</span>
+        <span className="min-w-0 flex-1 truncate text-left">
+          {tool.label || tool.name}
+        </span>
       </>
     )
 
@@ -209,7 +211,7 @@ export const ToolChips = memo(function ToolChips({
           type="button"
           title="点击在侧边栏打开"
           onClick={() => onOpenToolLink?.(tool)}
-          className={`${chipClass} cursor-pointer transition-colors hover:border-(--color-accent)/40 hover:text-(--color-text-primary)`}
+          className={`${rowClass} cursor-pointer transition-colors hover:bg-(--color-bg-secondary) hover:text-(--color-text-primary)`}
         >
           {content}
         </button>
@@ -217,7 +219,7 @@ export const ToolChips = memo(function ToolChips({
     }
 
     return (
-      <div key={tool.id} className={chipClass}>
+      <div key={tool.id} className={rowClass}>
         {content}
       </div>
     )
@@ -244,13 +246,7 @@ export const ToolChips = memo(function ToolChips({
         </button>
       )}
       {showDetails && (
-        <div
-          className={
-            collapsible
-              ? 'flex max-h-44 w-full flex-col items-start gap-1 overflow-y-auto pr-1'
-              : 'flex max-w-full flex-wrap items-start gap-1'
-          }
-        >
+        <div className="flex w-full flex-col gap-0.5">
           {tools.map(renderTool)}
         </div>
       )}

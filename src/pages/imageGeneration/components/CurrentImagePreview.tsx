@@ -1,4 +1,4 @@
-import { Download, Maximize2, RefreshCw } from 'lucide-react'
+import { Download, Maximize2, PencilLine, RefreshCw } from 'lucide-react'
 import ActionButton from './ActionButton'
 import { STYLES } from './constants'
 import type { GeneratedImage } from './types'
@@ -6,12 +6,16 @@ import type { GeneratedImage } from './types'
 interface Props {
   image: GeneratedImage
   onFullscreen: () => void
+  onDownload: () => void
+  onEdit: () => void
   onRegenerate: () => void
 }
 
 export default function CurrentImagePreview({
   image,
   onFullscreen,
+  onDownload,
+  onEdit,
   onRegenerate,
 }: Props) {
   return (
@@ -32,7 +36,12 @@ export default function CurrentImagePreview({
           <ActionButton
             icon={<Download className="size-3.5" />}
             label="下载"
-            onClick={() => window.open(image.url, '_blank')}
+            onClick={onDownload}
+          />
+          <ActionButton
+            icon={<PencilLine className="size-3.5" />}
+            label="修改"
+            onClick={onEdit}
           />
           <ActionButton
             icon={<RefreshCw className="size-3.5" />}

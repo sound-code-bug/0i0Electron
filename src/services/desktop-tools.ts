@@ -89,38 +89,6 @@ export function getDesktopToolDefs(): unknown[] {
   return DESKTOP_TOOLS as unknown as unknown[]
 }
 
-/**
- * 判断用户消息是否可能涉及本机桌面/文件操作。
- *
- * 桌面工具只在明显命中“保存 / 生成文件 / 桌面 / 文件系统”等意图时注入，
- * 避免普通闲聊也带上 Function Calling schema，导致部分模型/网关改为
- * 整段返回、破坏逐字流式体验。
- */
-const DESKTOP_FILE_RE =
-  /(保存|存到|存储|写入|新建|创建|生成|导出|下载到|放到|提取|读取|查看|列出).{0,12}(桌面|文件|目录|文件夹|本地|脚本|文档|html|md|txt|py|js|json|css)/i
-
-const DESKTOP_LOCATION_RE =
-  /(桌面|桌面上|本地|文件系统|目录|文件夹|我的电脑).{0,8}(有|什么|文件|目录|保存|生成|创建|新建|查看|列)?/i
-
-const DESKTOP_EXT_RE = /\.(html|htm|md|txt|py|js|json|css|bat|sh|pdf|docx?|xlsx?)\b/i
-
-const ABSOLUTE_PATH_RE = /[A-Z]:\\[^\s]{2,}/i
-
-const DESKTOP_VERB_RE =
-  /(帮我)?(存|建|写|生成|创建|保存|导出|下载).{0,10}(文件|html|脚本|文档|md|txt|py|js|json|css|桌面)/i
-
-export function isDesktopToolRequest(message: string): boolean {
-  if (!message) return false
-  const text = message
-  return (
-    DESKTOP_FILE_RE.test(text) ||
-    DESKTOP_LOCATION_RE.test(text) ||
-    DESKTOP_EXT_RE.test(text) ||
-    DESKTOP_VERB_RE.test(text) ||
-    ABSOLUTE_PATH_RE.test(text)
-  )
-}
-
 /** 解析模型返回的 arguments JSON 字符串 */
 function parseArgs(raw: string): Record<string, unknown> {
   if (!raw) return {}

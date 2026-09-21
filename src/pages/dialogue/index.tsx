@@ -24,6 +24,7 @@ import {
   type RoleplayConversation,
 } from "./data";
 import { buildOutgoingMessage } from "./utils/composer";
+import { mergeLoadedDialogueMessages } from "./utils/history";
 import {
   getConversationMessages,
   getConversationState,
@@ -50,11 +51,8 @@ import {
   isBrowserAvailable,
   isBrowserToolRequest,
 } from "@/services/browser-tools";
-import {
-  DESKTOP_TOOLS,
-  isDesktopToolRequest,
-} from "@/services/desktop-tools";
-import { IMAGE_TOOLS } from "@/services/image-tools";
+import { getDesktopToolDefs } from "@/services/desktop-tools";
+import { IMAGE_TOOLS, IMAGE_TOOL_NAMES } from "@/services/image-tools";
 import { takeHomeEntry } from "@/services/home-entry";
 import { useAuthStore } from "@/stores/authStore";
 import { useWechatConversationUuids } from "./hooks/useWechatConversations";
@@ -64,6 +62,24 @@ const DEFAULT_IDENTITY: DialogueIdentity = {
   name: "旅人",
   avatar: "旅",
   desc: "一个路过旧车站的人，话不多，但观察细致。",
+};
+
+const HISTORY_PAGE_SIZE = 20;
+
+interface ConversationHistoryState {
+  loaded: boolean;
+  loading: boolean;
+  loadingOlder: boolean;
+  hasMore: boolean;
+  nextBeforeId: number | null;
+}
+
+const EMPTY_HISTORY_STATE: ConversationHistoryState = {
+  loaded: false,
+  loading: false,
+  loadingOlder: false,
+  hasMore: false,
+  nextBeforeId: null,
 };
 
 function toDialogueIdentity(user: UserInfo): DialogueIdentity {
@@ -79,8 +95,10 @@ function toDialogueIdentity(user: UserInfo): DialogueIdentity {
 }
 
 function isAvatarUrl(value: string): boolean {
-  return /^(https?:|data:|file:|\/)/i.test(value) ||
-    /\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(value);
+  return (
+    /^(https?:|data:|file:|\/)/i.test(value) ||
+    /\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(value)
+  );
 }
 
 function toToolRecords(
@@ -148,9 +166,7 @@ function toDialogueConversation(item: Conversation): DialogueConversation {
 
   const agentName = item.agent_name?.trim() || item.title?.trim() || "角色";
   const agentIcon = item.agent_icon?.trim() || "";
-  const agentAvatarUrl = agentIcon && isAvatarUrl(agentIcon)
-    ? agentIcon
-    : "";
+  const agentAvatarUrl = agentIcon && isAvatarUrl(agentIcon) ? agentIcon : "";
   const agentAvatar = agentAvatarUrl
     ? Array.from(agentName)[0] || "角"
     : agentIcon || Array.from(agentName)[0] || "角";
@@ -174,11 +190,13 @@ function toDialogueConversation(item: Conversation): DialogueConversation {
 function toDialogueMessages(messages: ChatMessage[]): DialogueMessage[] {
   return (messages ?? []).flatMap((message) => {
     if (message.msg_type === "narration") {
-      return [{
-        id: message.id,
-        role: "narration" as const,
-        text: message.content,
-      }];
+      return [
+        {
+          id: message.id,
+          role: "narration" as const,
+          text: message.content,
+        },
+      ];
     }
     if (message.msg_type === "story" && message.metadata) {
       const storyItems: DialogueMessage[] = [];
@@ -205,22 +223,26 @@ function toDialogueMessages(messages: ChatMessage[]): DialogueMessage[] {
       if (storyItems.length > 0) return storyItems;
     }
     if (message.role === "user") {
-      return [{
-        id: message.id,
-        role: "user" as const,
-        text: message.content,
-      }];
+      return [
+        {
+          id: message.id,
+          role: "user" as const,
+          text: message.content,
+        },
+      ];
     }
     const imageUrl = message.image_url?.trim();
-    return [{
-      id: message.id,
-      role: "ai" as const,
-      charId: "su" as const,
-      lines: message.content ? [message.content] : [],
-      imageUrl: imageUrl || undefined,
-      reasoning: message.reasoning_content || undefined,
-      tools: toToolRecords(message.tools),
-    }];
+    return [
+      {
+        id: message.id,
+        role: "ai" as const,
+        charId: "su" as const,
+        lines: message.content ? [message.content] : [],
+        imageUrl: imageUrl || undefined,
+        reasoning: message.reasoning_content || undefined,
+        tools: toToolRecords(message.tools),
+      },
+    ];
   });
 }
 
@@ -245,12 +267,62 @@ function dialogueMessageText(message?: DialogueMessage): string {
     : message.text;
 }
 
+function getGeneratedImageUrls(result: ToolResultPayload): string[] {
+  if (!IMAGE_TOOL_NAMES.has(result.name)) return [];
+
+  try {
+    const payload = JSON.parse(result.content || "{}") as {
+      ok?: boolean;
+      image_url?: unknown;
+    };
+    const imageUrl =
+      payload.ok && typeof payload.image_url === "string"
+        ? payload.image_url.trim()
+        : "";
+    return imageUrl ? [imageUrl] : [];
+  } catch {
+    return [];
+  }
+}
+
+function getImageGenerationPrompt(text: string): string | null {
+  const normalized = text.trim();
+  const asksToCreate = /^(?:请|麻烦)?(?:帮我|给我)?(?:生成|绘制|制作|创建|画|生图)/i.test(
+    normalized,
+  );
+  const hasImageTarget =
+    /(图片|图像|照片|海报|插画|生图)/i.test(normalized);
+  const isDrawCommand = /^(?:请|麻烦)?(?:帮我|给我)?画/i.test(normalized);
+  if (!asksToCreate || (!hasImageTarget && !isDrawCommand)) {
+    return null;
+  }
+
+  const prompt = normalized
+    .replace(
+      /^(?:请|麻烦)?(?:帮我|给我)?(?:生成|绘制|制作|创建|画)(?:一张|一幅|一个)?(?:图片|图像|照片|海报|插画)?[:：]?\s*/i,
+      "",
+    )
+    .trim();
+  return prompt || normalized;
+}
+
 export default function Dialogue() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const [conversations, setConversations] =
     useState<DialogueConversation[]>(initialConversations);
   const [activeId, setActiveId] = useState("");
+  const [imageGeneratingConversationId, setImageGeneratingConversationId] =
+    useState<string | null>(null);
+  const [historyStates, setHistoryStates] = useState<
+    Record<string, ConversationHistoryState>
+  >({});
+  const historyStatesRef = useRef<
+    Record<string, ConversationHistoryState>
+  >({});
+  const historyRequestSeqRef = useRef<Record<string, number>>({});
+  const activatedHistoryRef = useRef<Set<string>>(new Set());
+  const optimisticMessageIdRef = useRef(-1);
   const [thinking, setThinking] = useState<DialogueCharacterId | null>(null);
   const [thinkingReasoning, setThinkingReasoning] = useState("");
   const [speaking, setSpeaking] = useState<DialogueCharacterId>("su");
@@ -345,7 +417,10 @@ export default function Dialogue() {
           conversation.id === conversationId
             ? {
                 ...conversation,
-                messages,
+                messages: mergeLoadedDialogueMessages(
+                  messages,
+                  conversation.messages,
+                ),
                 ...(conversation.type === "story"
                   ? {
                       scene: {
@@ -362,7 +437,123 @@ export default function Dialogue() {
     [],
   );
 
-  const ensurePendingConversation = useCallback(async (): Promise<string | null> => {
+  const updateHistoryState = useCallback(
+    (
+      conversationId: string,
+      patch: Partial<ConversationHistoryState>,
+    ) => {
+      const previous =
+        historyStatesRef.current[conversationId] ?? EMPTY_HISTORY_STATE;
+      const next = {
+        ...historyStatesRef.current,
+        [conversationId]: { ...previous, ...patch },
+      };
+      historyStatesRef.current = next;
+      setHistoryStates(next);
+    },
+    [],
+  );
+
+  const loadConversationHistory = useCallback(
+    async (conversationId: string, beforeId?: number): Promise<boolean> => {
+      if (!conversationId || !getClientToken()) return false;
+      if (!activatedHistoryRef.current.has(conversationId)) return false;
+
+      const current =
+        historyStatesRef.current[conversationId] ?? EMPTY_HISTORY_STATE;
+      const initial = beforeId === undefined;
+      if (current.loading || current.loadingOlder) return false;
+      if (initial && current.loaded) return true;
+      if (!initial && (!current.loaded || !current.hasMore)) return false;
+
+      const seq = (historyRequestSeqRef.current[conversationId] ?? 0) + 1;
+      historyRequestSeqRef.current[conversationId] = seq;
+      updateHistoryState(
+        conversationId,
+        initial ? { loading: true } : { loadingOlder: true },
+      );
+
+      try {
+        const response = await getConversationMessages(conversationId, {
+          limit: HISTORY_PAGE_SIZE,
+          before_id: beforeId,
+        });
+        if (historyRequestSeqRef.current[conversationId] !== seq) return false;
+
+        const sourceMessages = response.data?.messages ?? [];
+        if (initial) {
+          replaceConversationMessages(conversationId, sourceMessages);
+        } else if (sourceMessages.length > 0) {
+          const olderMessages = toDialogueMessages(sourceMessages);
+          setConversations((currentConversations) =>
+            currentConversations.map((conversation) => {
+              if (conversation.id !== conversationId) return conversation;
+              const existingIds = new Set(
+                conversation.messages.map((item) => item.id),
+              );
+              const uniqueOlder = olderMessages.filter(
+                (item) => !existingIds.has(item.id),
+              );
+              return uniqueOlder.length > 0
+                ? {
+                    ...conversation,
+                    messages: [...uniqueOlder, ...conversation.messages],
+                  }
+                : conversation;
+            }),
+          );
+        }
+
+        const oldestId = sourceMessages[0]?.id;
+        updateHistoryState(conversationId, {
+          loaded: true,
+          hasMore:
+            response.data?.has_more ??
+            sourceMessages.length === HISTORY_PAGE_SIZE,
+          nextBeforeId:
+            response.data?.next_before_id ??
+            (typeof oldestId === "number" ? oldestId : null),
+        });
+        return initial || sourceMessages.length > 0;
+      } catch {
+        return false;
+      } finally {
+        updateHistoryState(
+          conversationId,
+          initial ? { loading: false } : { loadingOlder: false },
+        );
+      }
+    },
+    [replaceConversationMessages, updateHistoryState],
+  );
+
+  const activateConversation = useCallback(
+    (conversationId: string) => {
+      if (!conversationId) return;
+
+      activatedHistoryRef.current.add(conversationId);
+      setActiveId(conversationId);
+      navigate(`/dialogue?uuid=${encodeURIComponent(conversationId)}`, {
+        replace: true,
+      });
+      void loadConversationHistory(conversationId);
+    },
+    [loadConversationHistory, navigate],
+  );
+
+  const loadOlderMessages = useCallback(async (): Promise<boolean> => {
+    if (!activeId) return false;
+    const state =
+      historyStatesRef.current[activeId] ?? EMPTY_HISTORY_STATE;
+    if (!state.loaded || !state.hasMore || state.nextBeforeId === null) {
+      return false;
+    }
+    return loadConversationHistory(activeId, state.nextBeforeId);
+  }, [activeId, loadConversationHistory]);
+
+  const ensurePendingConversation = useCallback(async (): Promise<
+    string | null
+  > => {
     const targetId = pendingAgentsId || pendingAgentId;
     if (!targetId || !getClientToken()) return null;
     if (pendingStartRef.current) return pendingStartRef.current;
@@ -370,18 +561,12 @@ export default function Dialogue() {
     const startPromise = (async () => {
       const started = await startConversation(Number(targetId));
       const conversationId = started.data.uuid;
-      const history = await getConversationMessages(conversationId, {
-        limit: 200,
-      }).catch(() => null);
-      const initialMessages = toDialogueMessages(
-        history?.data?.messages ?? [],
-      );
 
       setActiveId(conversationId);
       setConversations((current) => {
         const mapped = {
           ...toDialogueConversation(started.data as any),
-          messages: initialMessages,
+          messages: [],
         };
         return [
           mapped,
@@ -454,7 +639,7 @@ export default function Dialogue() {
             : "") ?? "";
         const targetConversationId = requested ? selected : items[0]?.uuid;
         if (!pendingAgentId && !pendingAgentsId && targetConversationId) {
-          setActiveId(targetConversationId);
+          activateConversation(targetConversationId);
         }
       })
       .catch(() => {
@@ -464,52 +649,34 @@ export default function Dialogue() {
       active = false;
     };
   }, [
+    activateConversation,
     conversationUuidParam,
     mergeServerConversations,
     pendingAgentId,
     pendingAgentsId,
   ]);
 
-  // 微信消息到达后刷新会话列表；正在查看该会话时同步最新消息历史。
+  // 微信消息到达后刷新会话列表；历史消息只通过点击会话列表加载。
   useEffect(() => {
-    const handleWechatMessage = (event: Event) => {
+    const handleWechatMessage = () => {
       if (!getClientToken()) return;
-      const detail = (event as CustomEvent).detail as
-        | { conversationUuid?: string }
-        | undefined;
       void getConversations(1, 200)
         .then((response) => {
           mergeServerConversations(response.data?.data ?? []);
         })
         .catch(() => {});
-      const conversationId = detail?.conversationUuid;
-      if (conversationId && conversationId === activeId) {
-        void getConversationMessages(conversationId, { limit: 200 })
-          .then((response) => {
-            replaceConversationMessages(
-              conversationId,
-              response.data?.messages ?? [],
-            );
-          })
-          .catch(() => {});
-      }
     };
     window.addEventListener("wechat-message", handleWechatMessage);
     return () =>
       window.removeEventListener("wechat-message", handleWechatMessage);
-  }, [activeId, mergeServerConversations, replaceConversationMessages]);
+  }, [mergeServerConversations]);
 
   useEffect(() => {
     if (activeId || (!pendingAgentId && !pendingAgentsId)) return;
     void ensurePendingConversation().catch((error) => {
       message.error(error instanceof Error ? error.message : "创建会话失败");
     });
-  }, [
-    activeId,
-    ensurePendingConversation,
-    pendingAgentId,
-    pendingAgentsId,
-  ]);
+  }, [activeId, ensurePendingConversation, pendingAgentId, pendingAgentsId]);
 
   useEffect(() => {
     if (!activeId || !getClientToken()) return;
@@ -531,28 +698,15 @@ export default function Dialogue() {
       .catch(() => {
         // 新会话或未配置单独身份时保留全局身份。
       });
-    void getConversationMessages(activeId, { limit: 200 })
-      .then((response) => {
-        if (!active) return;
-        replaceConversationMessages(
-          activeId,
-          response.data?.messages ?? [],
-        );
-      })
-      .catch(() => {
-        // 新会话可能还没有消息。
-      });
     return () => {
       active = false;
     };
-  }, [activeId, replaceConversationMessages]);
+  }, [activeId]);
 
   const active = conversations.find(
     (conversation) => conversation.id === activeId,
   );
-  const isWechatConversation = Boolean(
-    activeId && wechatUuids.has(activeId),
-  );
+  const isWechatConversation = Boolean(activeId && wechatUuids.has(activeId));
   const isGroup = active?.type === "group";
   const isStory = active?.type === "story";
   const currentLocalIdentity = localIdentities[activeId] ?? null;
@@ -603,7 +757,9 @@ export default function Dialogue() {
       if (updated) setGlobalIdentity(toDialogueIdentity(updated));
       message.success("全局身份已保存");
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "保存全局身份失败");
+      message.error(
+        error instanceof Error ? error.message : "保存全局身份失败",
+      );
     } finally {
       setSavingGlobalIdentity(false);
     }
@@ -662,7 +818,9 @@ export default function Dialogue() {
           ...current,
           [activeId]: previous,
         }));
-        message.error(error instanceof Error ? error.message : "恢复全局身份失败");
+        message.error(
+          error instanceof Error ? error.message : "恢复全局身份失败",
+        );
       } finally {
         setSavingLocalIdentity(false);
       }
@@ -689,7 +847,9 @@ export default function Dialogue() {
       message.success("已启用当前会话独立身份");
     } catch (error) {
       setLocalIdentities((current) => ({ ...current, [activeId]: previous }));
-      message.error(error instanceof Error ? error.message : "启用会话身份失败");
+      message.error(
+        error instanceof Error ? error.message : "启用会话身份失败",
+      );
     } finally {
       setSavingLocalIdentity(false);
     }
@@ -745,10 +905,12 @@ export default function Dialogue() {
 
     let conversationId = activeId;
     const storyMode = active?.type === "story";
+    const requestedImagePrompt = storyMode
+      ? null
+      : getImageGenerationPrompt(text);
     if (!conversationId && (pendingAgentsId || pendingAgentId)) {
       try {
-        conversationId =
-          (await ensurePendingConversation()) || "";
+        conversationId = (await ensurePendingConversation()) || "";
       } catch (error) {
         message.error(error instanceof Error ? error.message : "创建会话失败");
         return;
@@ -766,7 +928,11 @@ export default function Dialogue() {
               ...conversation,
               messages: [
                 ...conversation.messages,
-                { id: Date.now(), role: "user", text },
+                {
+                  id: optimisticMessageIdRef.current--,
+                  role: "user",
+                  text,
+                },
               ],
               last: text,
               time: "刚刚",
@@ -775,11 +941,14 @@ export default function Dialogue() {
       ),
     );
     setFollowSignal((value) => value + 1);
+    setThinking(speaking);
+    setThinkingReasoning("");
+    if (requestedImagePrompt) {
+      setImageGeneratingConversationId(conversationId);
+    }
 
     if (conversationId) {
       const streamingMessageId = Date.now() + 1;
-      if (thinkingMode) setThinking("su");
-      setThinkingReasoning("");
       void (async () => {
         try {
           const requestTools = storyMode
@@ -789,13 +958,64 @@ export default function Dialogue() {
                 ...(isBrowserAvailable() || isBrowserToolRequest(text)
                   ? (BROWSER_TOOLS as unknown as unknown[])
                   : []),
-                ...(isDesktopToolRequest(text) && window.desktopTools
-                  ? (DESKTOP_TOOLS as unknown as unknown[])
-                  : []),
+                ...(getDesktopToolDefs() as unknown as unknown[]),
               ];
           let toolResults: ToolResultPayload[] = [];
           let toolRoundReasoning = "";
           const maxToolRounds = 20;
+          let generatedImageId = Date.now() + 1000;
+          const generatedImageUrls: string[] = [];
+
+          const appendGeneratedImages = (
+            imageUrls: string[],
+            removeMessageIds: number[] = [],
+          ) => {
+            setConversations((current) =>
+              current.map((conversation) => {
+                if (conversation.id !== conversationId) return conversation;
+
+                const existingImageUrls = new Set(
+                  conversation.messages.flatMap((item) =>
+                    item.role === "ai" && item.imageUrl ? [item.imageUrl] : [],
+                  ),
+                );
+                const newImageUrls = imageUrls.filter(
+                  (url) => !existingImageUrls.has(url),
+                );
+                if (newImageUrls.length === 0) return conversation;
+
+                const explicitRemoveIds = new Set(removeMessageIds);
+                const messages = conversation.messages.filter(
+                  (item) =>
+                    !(
+                      explicitRemoveIds.has(item.id) ||
+                      (item.id === streamingMessageId &&
+                        item.role === "ai" &&
+                        !item.lines.join("").trim() &&
+                        !item.reasoning)
+                    ),
+                );
+                const imageMessages: DialogueMessage[] = newImageUrls.map(
+                  (imageUrl) => ({
+                    id: generatedImageId++,
+                    role: "ai",
+                    charId: speaking,
+                    lines: [],
+                    imageUrl,
+                  }),
+                );
+
+                return {
+                  ...conversation,
+                  messages: [...messages, ...imageMessages],
+                  last: "[图片]",
+                  time: "刚刚",
+                };
+              }),
+            );
+            setFollowSignal((value) => value + 1);
+            setThinking(null);
+          };
 
           for (let round = 0; round <= maxToolRounds; round += 1) {
             if (round > 0) {
@@ -828,6 +1048,7 @@ export default function Dialogue() {
 
             const commitAssistantText = (streaming: boolean) => {
               if (storyMode) return;
+              if (generatedImageUrls.length > 0) return;
               if (!visibleAssistantText && !assistantText && streaming) {
                 return;
               }
@@ -915,6 +1136,9 @@ export default function Dialogue() {
               await parseSSEStream(
                 stream,
                 (event, payload) => {
+                  if (event.startsWith("story_") || event === "story") {
+                    setThinking(null);
+                  }
                   if (
                     event === "story_narration" ||
                     event === "story_narration_replace"
@@ -931,10 +1155,12 @@ export default function Dialogue() {
                         const messages = [...conversation.messages];
                         const index = messages.findIndex(
                           (item) =>
-                            item.id === firstId &&
-                            item.role === "narration",
+                            item.id === firstId && item.role === "narration",
                         );
-                        if (index >= 0 && messages[index]?.role === "narration") {
+                        if (
+                          index >= 0 &&
+                          messages[index]?.role === "narration"
+                        ) {
                           const currentMessage = messages[index];
                           messages[index] = {
                             ...currentMessage,
@@ -1010,9 +1236,7 @@ export default function Dialogue() {
                                       ...item,
                                       lines: replace
                                         ? [content]
-                                        : [
-                                            `${item.lines.join("")}${content}`,
-                                          ],
+                                        : [`${item.lines.join("")}${content}`],
                                     }
                                   : item,
                               ),
@@ -1106,7 +1330,11 @@ export default function Dialogue() {
                       ),
                     );
                   }
-                  if (event === "chunk" && typeof payload.content === "string") {
+                  if (
+                    event === "chunk" &&
+                    typeof payload.content === "string"
+                  ) {
+                    setThinking(null);
                     assistantText += payload.content;
                     queueAssistantText(payload.content);
                   }
@@ -1115,7 +1343,9 @@ export default function Dialogue() {
                     typeof payload.content === "string"
                   ) {
                     assistantReasoning += payload.content;
-                    setThinkingReasoning((current) => current + payload.content);
+                    setThinkingReasoning(
+                      (current) => current + payload.content,
+                    );
                   }
                   if (event === "tool_call") {
                     pendingToolCalls.push({
@@ -1147,13 +1377,18 @@ export default function Dialogue() {
                   }>;
                 };
               };
-              if (payload.info && payload.info !== "回复成功" && !payload.data) {
+              if (
+                payload.info &&
+                payload.info !== "回复成功" &&
+                !payload.data
+              ) {
                 throw new Error(payload.info);
               }
               const data = payload.data ?? {};
               assistantText = String(data.content ?? "");
               assistantReasoning = String(data.reasoning_content ?? "");
               visibleAssistantText = assistantText;
+              setThinking(null);
               awaitingTools = Boolean(data.awaiting_tools);
               for (const call of data.tool_calls ?? []) {
                 pendingToolCalls.push({
@@ -1177,80 +1412,40 @@ export default function Dialogue() {
 
             const results: ToolResultPayload[] = [];
             for (const call of pendingToolCalls) {
-              results.push(await executeAgentTool(call));
+              const isImageCall = IMAGE_TOOL_NAMES.has(call.name);
+              if (isImageCall) {
+                setImageGeneratingConversationId(conversationId);
+              }
+              const result = await executeAgentTool(call);
+              if (isImageCall) setImageGeneratingConversationId(null);
+              results.push(result);
+
+              const resultImageUrls = getGeneratedImageUrls(result);
+              if (resultImageUrls.length > 0) {
+                generatedImageUrls.push(...resultImageUrls);
+              }
             }
             toolRoundReasoning = assistantReasoning;
             toolResults = [...toolResults, ...results];
           }
 
+          if (generatedImageUrls.length > 0) {
+            appendGeneratedImages(generatedImageUrls, [streamingMessageId]);
+          }
+
           setThinking(null);
           setThinkingReasoning("");
+          setImageGeneratingConversationId(null);
           const response = await getConversations(1, 200);
-          const items = response.data?.data ?? [];
-          const mapped = items.map(toDialogueConversation);
-          const messageResponse = await getConversationMessages(conversationId, {
-            limit: 200,
-          });
-          const sourceMessages = messageResponse.data?.messages ?? [];
-          const messages = toDialogueMessages(sourceMessages);
-          const choices = toStoryChoices(sourceMessages);
-          setConversations(
-            mapped.map((conversation) =>
-              conversation.id === conversationId
-                ? {
-                    ...conversation,
-                    messages,
-                    ...(conversation.type === "story"
-                      ? {
-                          scene: {
-                            ...conversation.scene,
-                            choices,
-                          },
-                        }
-                      : {}),
-                  }
-                : conversation,
-            ),
-          );
+          mergeServerConversations(response.data?.data ?? []);
           setActiveId(conversationId);
         } catch (error) {
           setThinking(null);
           setThinkingReasoning("");
-          try {
-            const messageResponse = await getConversationMessages(conversationId, {
-              limit: 200,
-            });
-            const sourceMessages = messageResponse.data?.messages ?? [];
-            const persistedMessages = toDialogueMessages(sourceMessages);
-            const choices = toStoryChoices(sourceMessages);
-            setConversations((current) =>
-              current.map((conversation) =>
-                conversation.id === conversationId
-                  ? {
-                      ...conversation,
-                      messages: persistedMessages,
-                      ...(conversation.type === "story"
-                        ? {
-                            scene: {
-                              ...conversation.scene,
-                              choices,
-                            },
-                          }
-                        : {}),
-                      last:
-                        dialogueMessageText(
-                          persistedMessages[persistedMessages.length - 1],
-                        ) ||
-                        conversation.last,
-                      time: persistedMessages.length ? "刚刚" : conversation.time,
-                    }
-                  : conversation,
-              ),
-            );
-          } catch {
-            // 保留本地错误提示，历史同步失败不覆盖原始错误。
-          }
-          message.error(error instanceof Error ? error.message : "消息发送失败");
+          setImageGeneratingConversationId(null);
+          message.error(
+            error instanceof Error ? error.message : "消息发送失败",
+          );
         }
       })();
       return;
@@ -1301,12 +1496,7 @@ export default function Dialogue() {
         visible={leftVisible}
         onMouseEnter={() => setLeftHover(true)}
         onMouseLeave={() => setLeftHover(false)}
-        onSelect={(id) => {
-          setActiveId(id);
-          navigate(`/dialogue?uuid=${encodeURIComponent(id)}`, {
-            replace: true,
-          });
-        }}
+        onSelect={activateConversation}
         onCreate={createConversation}
         onCollapse={() => {
           setLeftOpen(false);
@@ -1321,9 +1511,7 @@ export default function Dialogue() {
         isStory={isStory}
         sceneProgress={active?.type === "story" ? active.scene.progress : 0}
         globalIdentity={globalIdentity}
-        globalAvatarUrl={
-          authUserInfo?.avatar || authUserInfo?.user_pic || ""
-        }
+        globalAvatarUrl={authUserInfo?.avatar || authUserInfo?.user_pic || ""}
         roleplayCharacter={roleplayCharacter}
         currentLocalIdentity={currentLocalIdentity}
         savingGlobalIdentity={savingGlobalIdentity}
@@ -1374,17 +1562,27 @@ export default function Dialogue() {
 
         <MessageTimeline
           messages={active?.messages ?? []}
+          conversationId={activeId}
           thinking={thinking}
           thinkingReasoning={thinkingReasoning}
           streamMode={streamMode}
           followSignal={followSignal}
           roleplayCharacter={roleplayCharacter}
+          historyLoading={historyStates[activeId]?.loading ?? false}
+          historyHasMore={historyStates[activeId]?.hasMore ?? false}
+          historyLoadingOlder={
+            historyStates[activeId]?.loadingOlder ?? false
+          }
+          imageGenerating={imageGeneratingConversationId === activeId}
+          onLoadOlder={loadOlderMessages}
         />
 
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30">
           <div className="pointer-events-auto mx-auto w-full max-w-[760px] px-6 pb-5">
-            {active?.type === "story" && !isWechatConversation && showHints && (
-              active.scene.choices.length > 0 ? (
+            {active?.type === "story" &&
+              !isWechatConversation &&
+              showHints &&
+              (active.scene.choices.length > 0 ? (
                 <StoryChoices
                   choices={active.scene.choices}
                   onChoose={(choice) => send(choice.text)}
@@ -1393,8 +1591,7 @@ export default function Dialogue() {
                 <div className="mb-4 rounded-xl border border-(--dlg-border) bg-(--dlg-surface)/80 px-4 py-3 text-center text-xs text-(--dlg-text-muted) backdrop-blur-xl">
                   暂无可选剧情提示，可以直接输入你的行动。
                 </div>
-              )
-            )}
+              ))}
             <DialogueComposer
               isGroup={isGroup}
               isStory={isStory}

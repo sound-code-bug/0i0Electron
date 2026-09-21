@@ -47,7 +47,7 @@ function ModeButton({ icon: Icon, label, active, onClick }: ModeButtonProps) {
       }`}
     >
       <Icon className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
-      {label}1
+      {label}
     </button>
   );
 }

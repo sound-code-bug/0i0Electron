@@ -1,12 +1,19 @@
-import { X } from 'lucide-react'
+import { Download, PencilLine, X } from 'lucide-react'
 import type { GeneratedImage } from './types'
 
 interface Props {
   image: GeneratedImage
   onClose: () => void
+  onDownload: () => void
+  onEdit: () => void
 }
 
-export default function FullscreenPreview({ image, onClose }: Props) {
+export default function FullscreenPreview({
+  image,
+  onClose,
+  onDownload,
+  onEdit,
+}: Props) {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-sm animate-[fadeIn_0.2s_ease]"
@@ -21,13 +28,35 @@ export default function FullscreenPreview({ image, onClose }: Props) {
           console.error('[image-generation] 预览图片加载失败', image.url)
         }
       />
-      <button
-        type="button"
-        onClick={onClose}
-        className="absolute right-6 top-6 flex size-10 items-center justify-center rounded-full bg-white/10 text-white backdrop-blur transition-colors hover:bg-white/20"
+      <div
+        className="absolute right-6 top-6 flex items-center gap-2 rounded-full bg-white/10 p-1 backdrop-blur"
+        onClick={(event) => event.stopPropagation()}
       >
-        <X className="size-5" />
-      </button>
+        <button
+          type="button"
+          onClick={onDownload}
+          title="下载图片"
+          className="flex size-9 items-center justify-center rounded-full text-white transition-colors hover:bg-white/20"
+        >
+          <Download className="size-4" />
+        </button>
+        <button
+          type="button"
+          onClick={onEdit}
+          title="修改图片"
+          className="flex size-9 items-center justify-center rounded-full text-white transition-colors hover:bg-white/20"
+        >
+          <PencilLine className="size-4" />
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          title="关闭预览"
+          className="flex size-9 items-center justify-center rounded-full text-white transition-colors hover:bg-white/20"
+        >
+          <X className="size-4" />
+        </button>
+      </div>
     </div>
   )
 }

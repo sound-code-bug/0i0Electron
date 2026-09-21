@@ -1,5 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent } from 'react'
-import { ImagePlus, Loader2, Sparkles, Wand2, X } from 'lucide-react'
+import { ImagePlus, Loader2, PencilLine, Sparkles, Wand2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { RATIOS, REF_TYPES, STYLES } from './constants'
 import type { ImageGenerationController } from './useImageGeneration'
@@ -24,8 +24,10 @@ export default function PromptPanel({ generation }: Props) {
     count,
     setCount,
     generating,
+    editSource,
     refs,
     generate,
+    removeEditSource,
     changeReference,
     removeReference,
     updateReferenceWeight,
@@ -51,7 +53,9 @@ export default function PromptPanel({ generation }: Props) {
         <div className="flex size-7 items-center justify-center rounded-lg bg-(--color-accent)/15">
           <Wand2 className="size-3.5 text-(--color-accent)" />
         </div>
-        <h1 className="text-[14px] font-semibold">文生图</h1>
+        <h1 className="text-[14px] font-semibold">
+          {editSource ? '图片修改' : '文生图'}
+        </h1>
       </div>
 
       <div className="flex-1 space-y-5 overflow-y-auto p-5">
@@ -77,6 +81,35 @@ export default function PromptPanel({ generation }: Props) {
             ⌘ + Enter 快速生成
           </p>
         </div>
+
+        {editSource && (
+          <div className="rounded-xl border border-(--color-accent)/25 bg-(--color-accent)/8 p-3">
+            <div className="flex items-center gap-3">
+              <img
+                src={editSource.url}
+                alt="待修改图片"
+                className="size-14 shrink-0 rounded-lg object-cover"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 text-[12px] font-medium">
+                  <PencilLine className="size-3.5 text-(--color-accent)" />
+                  修改图片
+                </div>
+                <p className="mt-1 line-clamp-2 text-[10.5px] leading-relaxed text-(--color-text-secondary)">
+                  当前图片会作为参考图，新的提示词会用于生成修改结果
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={removeEditSource}
+                title="退出修改模式"
+                className="flex size-6 shrink-0 items-center justify-center rounded-md text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-red-500 dark:hover:text-red-400"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         <div>
           <div className="mb-2 flex items-baseline justify-between">
@@ -293,6 +326,11 @@ export default function PromptPanel({ generation }: Props) {
             <>
               <Loader2 className="size-4 animate-spin" />
               生成中…
+            </>
+          ) : editSource ? (
+            <>
+              <PencilLine className="size-4" />
+              生成修改图
             </>
           ) : (
             <>
