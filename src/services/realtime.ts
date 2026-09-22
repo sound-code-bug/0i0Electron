@@ -10,12 +10,26 @@ export interface RealtimeEvent<T = Record<string, unknown>> {
 type RealtimeListener = (event: RealtimeEvent) => void
 
 function resolveWebSocketUrl(): string {
-  const configured = import.meta.env.VITE_WS_URL as string | undefined
-  if (configured) return configured
+  const configured = (import.meta.env.VITE_WS_URL as string | undefined)?.trim()
+  const pageProtocol =
+    typeof window === 'undefined' ? '' : window.location.protocol
+  const pageHost = typeof window === 'undefined' ? '' : window.location.host
 
-  if (typeof window !== 'undefined' && window.location.protocol !== 'file:') {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    return `${protocol}//${window.location.host}/ws`
+  // 浏览器页面始终走同源 WebSocket，避免 HTTPS 页面连接不安全的 ws://。
+  if (pageHost && (pageProtocol === 'http:' || pageProtocol === 'https:')) {
+    const path =
+      configured && configured.startsWith('/') ? configured : '/ws'
+    const protocol = pageProtocol === 'https:' ? 'wss:' : 'ws:'
+    return `${protocol}//${pageHost}${path}`
+  }
+
+  if (configured && /^wss?:\/\//i.test(configured)) {
+    return configured
+  }
+
+  // Electron file:// 页面：连接本机 6001 的 Node WebSocket 服务。
+  if (configured && configured.startsWith('/')) {
+    return `ws://127.0.0.1:6001${configured}`
   }
 
   return 'ws://127.0.0.1:6001/ws'

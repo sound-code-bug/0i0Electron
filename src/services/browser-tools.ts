@@ -1,4 +1,10 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
+import {
+  acquireBrowserAgentLease,
+  finishBrowserAgentLease,
+  isBrowserAgentLeaseCurrent,
+  type BrowserControlError,
+} from './browser-control'
 
 /**
  * 侧边栏浏览器工具集（Function Calling）。
@@ -353,13 +359,37 @@ export function normalizeBrowserUrl(raw: string): string {
   return `http://${value}`
 }
 
-async function evalInBrowser(script: string): Promise<unknown> {
+function controlError(error: BrowserControlError) {
+  return {
+    ok: false,
+    error: {
+      code: error.code,
+      message: error.message,
+    },
+  }
+}
+
+function lostControlError() {
+  return controlError({
+    code: 'BROWSER_CONTROL_LOST',
+    message: '用户已接管浏览器，本次操作已取消。',
+  })
+}
+
+async function evalInBrowser(label: string, script: string): Promise<unknown> {
   const cb = browserCallbacks
   if (!cb) {
     return { ok: false, error: '侧边栏浏览器尚未就绪' }
   }
+
+  const lease = acquireBrowserAgentLease(label)
+  if (!lease.ok) return controlError(lease.error)
+
   try {
     const raw = await cb.evalJs(script)
+    if (!isBrowserAgentLeaseCurrent(lease.generation)) {
+      return lostControlError()
+    }
     if (typeof raw === 'string') {
       try {
         return JSON.parse(raw)
@@ -376,6 +406,8 @@ async function evalInBrowser(script: string): Promise<unknown> {
         message: err instanceof Error ? err.message : String(err),
       },
     }
+  } finally {
+    finishBrowserAgentLease(lease.generation)
   }
 }
 
@@ -413,8 +445,20 @@ export async function executeBrowserTool(call: {
           result = { ok: false, error: '当前页面不支持侧边栏浏览器，无法打开网页' }
           break
         }
-        browserCallbacks.sidebar(url)
-        result = { ok: true, data: { mode: 'sidebar', url, message: '已在侧边栏浏览器中打开：' + url } }
+        const lease = acquireBrowserAgentLease('打开网页')
+        if (!lease.ok) {
+          result = controlError(lease.error)
+          break
+        }
+        try {
+          browserCallbacks.sidebar(url)
+          result = {
+            ok: true,
+            data: { mode: 'sidebar', url, message: '已在侧边栏浏览器中打开：' + url },
+          }
+        } finally {
+          finishBrowserAgentLease(lease.generation, '已打开网页')
+        }
         break
       }
 
@@ -429,25 +473,34 @@ export async function executeBrowserTool(call: {
           break
         }
         const url = buildSearchUrl(query)
-        browserCallbacks.sidebar(url)
-        result = {
-          ok: true,
-          data: {
-            mode: 'sidebar',
-            query,
-            url,
-            message: `已在侧边栏浏览器中搜索：${query}`,
-          },
+        const lease = acquireBrowserAgentLease('搜索网页')
+        if (!lease.ok) {
+          result = controlError(lease.error)
+          break
+        }
+        try {
+          browserCallbacks.sidebar(url)
+          result = {
+            ok: true,
+            data: {
+              mode: 'sidebar',
+              query,
+              url,
+              message: `已在侧边栏浏览器中搜索：${query}`,
+            },
+          }
+        } finally {
+          finishBrowserAgentLease(lease.generation, '已打开搜索结果')
         }
         break
       }
 
       case 'browser_snapshot':
-        result = await evalInBrowser(collectInteractiveScript())
+        result = await evalInBrowser('分析页面元素', collectInteractiveScript())
         break
 
       case 'browser_read':
-        result = await evalInBrowser(readScript())
+        result = await evalInBrowser('阅读页面内容', readScript())
         break
 
       case 'browser_click': {
@@ -455,7 +508,7 @@ export async function executeBrowserTool(call: {
           index: typeof args.index === 'number' ? args.index : undefined,
           selector: typeof args.selector === 'string' ? args.selector : undefined,
         }
-        result = await evalInBrowser(clickScript(target))
+        result = await evalInBrowser('点击页面元素', clickScript(target))
         break
       }
 
@@ -469,7 +522,7 @@ export async function executeBrowserTool(call: {
           index: typeof args.index === 'number' ? args.index : undefined,
           selector: typeof args.selector === 'string' ? args.selector : undefined,
         }
-        result = await evalInBrowser(typeScript(target, text))
+        result = await evalInBrowser('输入页面文本', typeScript(target, text))
         break
       }
 
@@ -479,20 +532,20 @@ export async function executeBrowserTool(call: {
           result = { ok: false, error: '缺少 script 参数' }
           break
         }
-        result = await evalInBrowser(evalScript(script))
+        result = await evalInBrowser('执行页面脚本', evalScript(script))
         break
       }
 
       case 'browser_back':
-        result = await evalInBrowser(navScript('back'))
+        result = await evalInBrowser('后退一页', navScript('back'))
         break
 
       case 'browser_forward':
-        result = await evalInBrowser(navScript('forward'))
+        result = await evalInBrowser('前进一页', navScript('forward'))
         break
 
       case 'browser_reload':
-        result = await evalInBrowser(navScript('reload'))
+        result = await evalInBrowser('刷新页面', navScript('reload'))
         break
 
       default:

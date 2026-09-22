@@ -5,9 +5,14 @@ import {
   isBrowserToolRequest,
   registerBrowserCallbacks,
 } from "./browser-tools";
+import {
+  resetBrowserControl,
+  takeOverBrowser,
+} from "./browser-control";
 
 afterEach(() => {
   registerBrowserCallbacks(null);
+  resetBrowserControl("test cleanup");
 });
 
 describe("browser tool planning", () => {
@@ -51,6 +56,32 @@ describe("browser_search execution", () => {
         query: "AI 短剧 教程",
         url: expectedUrl,
       },
+    });
+  });
+});
+
+describe("browser control ownership", () => {
+  it("does not execute page actions while the user controls the browser", async () => {
+    let executed = false;
+    registerBrowserCallbacks({
+      sidebar() {},
+      async evalJs() {
+        executed = true;
+        return null;
+      },
+    });
+    takeOverBrowser("user takeover");
+
+    const result = await executeBrowserTool({
+      tool_call_id: "call-2",
+      name: "browser_click",
+      arguments: JSON.stringify({ selector: "#submit" }),
+    });
+
+    expect(executed).toBe(false);
+    expect(JSON.parse(result.content)).toMatchObject({
+      ok: false,
+      error: { code: "BROWSER_USER_CONTROL" },
     });
   });
 });
