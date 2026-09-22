@@ -1,0 +1,2 @@
+function e(e){return e.role===`user`?`user:${e.text}`:e.role===`narration`?`narration:${e.text}`:`ai:${e.lines.join(`
+`)}`}function t(t,n){let r=new Map;for(let n of t){let t=e(n);r.set(t,(r.get(t)??0)+1)}let i=n.filter(e=>typeof e.id==`number`&&e.id<0),a=[...t];for(let t of i){let n=e(t),i=r.get(n)??0;if(i>0){r.set(n,i-1);continue}a.push(t)}return a}export{t as mergeLoadedDialogueMessages};

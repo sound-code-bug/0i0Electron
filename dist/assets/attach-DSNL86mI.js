@@ -1,0 +1,1 @@
+function e(e){if(!e)return``;if(/^(blob:|data:|https?:|file:)/i.test(e))return e;let t=`http://0i0.com.cn/`.replace(/\/$/,``),n=``;return n=e.startsWith(`/attach/attach`)?e:e.startsWith(`/attach`)?`/attach${e}`:(e.startsWith(`attach/`),`/attach/${e}`),t?`${t}${n}`:n}export{e as t};

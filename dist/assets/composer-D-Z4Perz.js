@@ -1,0 +1,1 @@
+function e(e,t){return`${e}${t}`}function t(e,t){let n=e.trim();return t?`${n}\n\n[附件] ${t}`:n}function n({isGroup:e,isStory:t,identityName:n,responderName:r}){return e?`对全体成员说…`:t?`或自由说点什么，影响剧情走向…`:`以「${n||`你`}」的身份对 ${r||`角色`} 说…`}export{e as appendInputText,t as buildOutgoingMessage,n as getComposerPlaceholder};
