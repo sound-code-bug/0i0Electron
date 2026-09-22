@@ -11,6 +11,7 @@
 import { loadAgentMemory, saveAgentMemory } from '@/services/agent-memory'
 import { clientFetch } from '@/services/api/index'
 import { hermesMemory } from '@/services/hermes-memory'
+import { resolveApiBaseURL } from '@/utils/request'
 
 /** 每多少轮对话触发一次自动提炼 */
 const DISTILL_INTERVAL = 20
@@ -36,7 +37,7 @@ export function resetTurnCount(agentName: string): void {
 }
 
 /** API 基地址 */
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? '/Api'
+const API_BASE_URL = resolveApiBaseURL()
 
 /**
  * 提炼 soul.md：用模型从旧 soul + Hermes 记忆事实中生成新的人格定义。

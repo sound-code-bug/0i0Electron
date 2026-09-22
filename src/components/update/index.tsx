@@ -11,7 +11,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react'
-import { getRequestConfig } from '@/utils/request'
+import { getRequestConfig, resolveApiBaseURL } from '@/utils/request'
 import Modal from '@/components/update/modal'
 import Progress from '@/components/update/progress'
 import { message } from '@/components/ui/message'
@@ -54,7 +54,7 @@ function resolveUpdateEndpoints(): UpdateEndpoints {
   const updateApi = import.meta.env.VITE_UPDATE_API_BASE
   const updateAttach = import.meta.env.VITE_UPDATE_ATTACH_BASE
   if (updateApi && updateAttach) {
-    return { apiBase: updateApi, attachBase: updateAttach }
+    return { apiBase: resolveApiBaseURL(updateApi), attachBase: updateAttach }
   }
   if (configured.startsWith('http')) {
     return { apiBase: configured, attachBase: attachEnv || new URL(configured).origin }

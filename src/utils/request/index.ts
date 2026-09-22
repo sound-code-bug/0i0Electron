@@ -296,6 +296,7 @@ export function cancelRequest(requestId: string): boolean {
 /** ---------- 再导出 ---------- */
 
 export { setBaseURL, setRequestConfig, getRequestConfig }
+export { resolveApiBaseURL } from './base-url'
 export { ErrorKind, RequestError, isRequestError, toRequestError } from './error'
 export { setToken, getToken, clearToken, setTokenKey } from './token'
 export { setErrorReporter, resetReporter, reportError } from './reporter'

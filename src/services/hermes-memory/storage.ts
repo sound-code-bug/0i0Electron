@@ -11,13 +11,14 @@ import type { HermesFact, HermesSnapshot, ExtractionResult } from './types'
 import { hermesEngine, isSameFact } from './engine'
 import { FACT_CATEGORY_META } from './types'
 import { clientFetch } from '@/services/api/index'
+import { resolveApiBaseURL } from '@/utils/request'
 
 /** 本地存储键（独立于旧记忆系统，不与 memories.json 冲突） */
 const STORAGE_KEY = 'hermes-facts'
 /** 后端 API 路径 */
 const API_BASE = '/client/hermes-memory'
-/** API 基地址：dev 走 Vite 代理（/Api），本地开发为完整地址（VITE_API_BASE_URL，如 http://localhost:8091/Api） */
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? '/Api'
+/** API 基地址：Web 走同源 /Api，Electron 自动使用正式域名。 */
+const API_BASE_URL = resolveApiBaseURL()
 
 // ==================== 本地存储 ====================
 

@@ -10,6 +10,7 @@
 import type { HermesFact, FactCategory, ExtractionResult } from './types'
 import { FACT_CATEGORY_META } from './types'
 import { clientFetch } from '@/services/api/index'
+import { resolveApiBaseURL } from '@/utils/request'
 
 // ==================== 工具函数 ====================
 
@@ -88,7 +89,7 @@ export function isSameFact(a: string, b: string, threshold = 0.68): boolean {
 
 // ==================== LLM 事实提取 ====================
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? '/Api'
+const API_BASE_URL = resolveApiBaseURL()
 
 const VALID_CATEGORIES = new Set<FactCategory>([
   'identity', 'preference', 'relationship', 'decision', 'knowledge', 'event',

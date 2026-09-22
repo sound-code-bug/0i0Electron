@@ -18,13 +18,14 @@ import {
   isRequestError,
   RequestError,
   ErrorKind,
+  resolveApiBaseURL,
 } from '@/utils/request'
 import { clientFetch } from './index'
 import type { ApiResult } from './index'
 import type { ApiResp } from './client-characters'
 
-/** API 基地址：dev 走 Vite 代理（/Api），本地开发为完整地址（VITE_API_BASE_URL，如 http://localhost:8091/Api） */
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? '/Api'
+/** API 基地址：Web 走同源 /Api，Electron 自动使用正式域名。 */
+const API_BASE_URL = resolveApiBaseURL()
 
 /** 对话消息（后端返回字段为 snake_case） */
 export interface ChatMessageTool {

@@ -1,11 +1,12 @@
 import type { DuplicateStrategy } from './types'
+import { resolveApiBaseURL } from './base-url'
 import { DEFAULT_ERROR_MESSAGES, type ErrorMessages } from './error'
 
 /**
  * 全局请求配置。
  *
  * - baseURL 优先读取环境变量 `VITE_API_BASE_URL`（不同环境通过 .env.development / .env.production 切换），
- *   未配置时回退为相对路径 `/api`（配合 Vite dev 代理或 Electron 主进程转发）。
+ *   Web 使用同源 `/Api`，Electron 自动转换为正式域名下的 `/Api`。
  * - timeout 优先读取 `VITE_REQUEST_TIMEOUT`（毫秒），默认 15 秒。
  */
 export interface RequestConfig {
@@ -18,7 +19,7 @@ export interface RequestConfig {
 }
 
 export const defaultConfig: RequestConfig = {
-  baseURL: (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/Api',
+  baseURL: resolveApiBaseURL(),
   timeout: Number(import.meta.env.VITE_REQUEST_TIMEOUT ?? 15000),
   headers: {
     'Content-Type': 'application/json',
