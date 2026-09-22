@@ -25,6 +25,25 @@ describe("browser tool planning", () => {
       BROWSER_TOOLS.some((tool) => tool.function.name === "browser_search"),
     ).toBe(true);
   });
+
+  it("requires opening a named site before its internal search", () => {
+    const searchTool = BROWSER_TOOLS.find(
+      (tool) => tool.function.name === "browser_search",
+    );
+    const openTool = BROWSER_TOOLS.find(
+      (tool) => tool.function.name === "open_webpage",
+    );
+
+    expect(searchTool?.function.description).toContain(
+      "必须先 open_webpage 打开指定站点首页",
+    );
+    expect(searchTool?.function.description).toContain(
+      "禁止调用本工具直接搜全网",
+    );
+    expect(openTool?.function.description).toContain(
+      "必须先用本工具打开对应站点首页",
+    );
+  });
 });
 
 describe("browser_search execution", () => {
@@ -58,6 +77,7 @@ describe("browser_search execution", () => {
       },
     });
   });
+
 });
 
 describe("browser control ownership", () => {

@@ -15,7 +15,7 @@ import {
  *
  * 通过聊天让 AI 打开/操作网页：
  * - open_webpage        在对话页右侧的侧边栏浏览器中打开 URL（所有浏览器操作的前置）
- * - browser_search      用关键词在侧边栏浏览器中打开搜索结果（用户只给关键词时使用）
+ * - browser_search      用关键词打开全网搜索结果（仅用于未指定站点的开放式搜索）
  * - browser_snapshot    列出页面可交互元素（含 index，供 click/type 使用）
  * - browser_read        读取页面正文
  * - browser_click       按 index/selector 点击
@@ -122,7 +122,7 @@ export const BROWSER_TOOLS = [
     function: {
       name: 'open_webpage',
       description:
-        '在侧边栏浏览器中打开一个明确的网页地址或本地文件（必须最先调用！所有浏览器操作的前置步骤）。用户明确给出网页地址、站名或本地文件路径时使用。只有关键词、要求搜索或“找一个教程/资料/视频”时，不要猜 URL，改用 browser_search。必须实际调用工具，不能只用文字声称已打开。参数 url 可以是 http://、https:// 开头的网页地址，也可以是本机文件：传 file:///C:/Users/xxx/Desktop/index.html 或直接传 Windows 路径 C:\\Users\\xxx\\Desktop\\index.html（自动转 file://）。打开后可用 browser_snapshot → browser_click/browser_type → browser_read 等工具链操作页面。',
+        '在侧边栏浏览器中打开一个明确的网页地址或本地文件（所有浏览器操作的前置步骤）。当用户指定具体站点或平台并要求在站内寻找内容时，必须先用本工具打开对应站点首页，再调用 browser_snapshot、browser_type、browser_click、browser_read 完成站内搜索，禁止把站内任务降级为 browser_search。用户给出明确 URL 或本地文件路径时也使用本工具。参数 url 支持 http://、https:// 和本机文件路径；打开后可用 browser_snapshot → browser_click/browser_type → browser_read 等工具链操作页面。必须实际调用工具，不能只用文字声称已打开。',
       parameters: {
         type: 'object',
         properties: {
@@ -140,7 +140,7 @@ export const BROWSER_TOOLS = [
     function: {
       name: 'browser_search',
       description:
-        '在侧边栏浏览器中用关键词搜索。用户只给出要找的内容、教程、资料或视频，没有提供具体网址时，必须调用此工具，不能编造 URL，也不能只回复搜索结果。执行后继续用 browser_snapshot / browser_read 阅读真实搜索结果，再从结果中选择页面打开。',
+        '用关键词打开全网搜索结果，仅用于用户没有指定站点或平台的开放式搜索。若用户要求在具体站点或平台内寻找内容，禁止调用本工具直接搜全网；必须先 open_webpage 打开指定站点首页，再 browser_snapshot → browser_type/browser_click → browser_read 完成站内搜索。不要为了省步骤把站名拼进 query 后跳过打开站点。执行后继续用 browser_snapshot / browser_read 阅读真实结果，不能只回复搜索结果。',
       parameters: {
         type: 'object',
         properties: {
