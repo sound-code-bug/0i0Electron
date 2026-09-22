@@ -5,6 +5,10 @@ import {
   isBrowserAgentLeaseCurrent,
   type BrowserControlError,
 } from './browser-control'
+import {
+  buildAgentClickScript,
+  buildAgentTypeScript,
+} from './browser-agent-visual'
 
 /**
  * 侧边栏浏览器工具集（Function Calling）。
@@ -73,31 +77,11 @@ function resolveElementScript(target: { index?: number; selector?: string }): st
 }
 
 function clickScript(target: { index?: number; selector?: string }): string {
-  return `(() => {
-  const el = ${resolveElementScript(target)}
-  if (!el) return JSON.stringify({ ok: false, error: '未找到目标元素，请先用 browser_snapshot 获取有效索引' })
-  el.scrollIntoView({ block: 'center' })
-  el.focus()
-  el.click()
-  const text = (el.innerText || el.value || el.getAttribute('aria-label') || '')
-    .toString().replace(/\\s+/g, ' ').trim().slice(0, ${MAX_SNIPPET_LEN})
-  return JSON.stringify({ ok: true, data: { tag: el.tagName.toLowerCase(), text } })
-})()`
+  return buildAgentClickScript(resolveElementScript(target), MAX_SNIPPET_LEN)
 }
 
 function typeScript(target: { index?: number; selector?: string }, text: string): string {
-  return `(() => {
-  const el = ${resolveElementScript(target)}
-  if (!el) return JSON.stringify({ ok: false, error: '未找到目标元素，请先用 browser_snapshot 获取有效索引' })
-  el.focus()
-  const proto = (el instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement).prototype
-  const setter = Object.getOwnPropertyDescriptor(proto, 'value') && Object.getOwnPropertyDescriptor(proto, 'value').set
-  if (setter) setter.call(el, ${JSON.stringify(text)})
-  else el.value = ${JSON.stringify(text)}
-  el.dispatchEvent(new Event('input', { bubbles: true }))
-  el.dispatchEvent(new Event('change', { bubbles: true }))
-  return JSON.stringify({ ok: true, data: { tag: el.tagName.toLowerCase() } })
-})()`
+  return buildAgentTypeScript(resolveElementScript(target), text)
 }
 
 function readScript(): string {
@@ -372,7 +356,7 @@ function controlError(error: BrowserControlError) {
 function lostControlError() {
   return controlError({
     code: 'BROWSER_CONTROL_LOST',
-    message: '用户已接管浏览器，本次操作已取消。',
+    message: '浏览器控制权已变更，本次操作已取消。',
   })
 }
 

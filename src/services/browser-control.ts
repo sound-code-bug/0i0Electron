@@ -1,8 +1,9 @@
 /**
  * 侧边栏浏览器的控制权状态。
  *
- * Agent 每次操作前都会申请一份短期租约。用户接管后 generation 会递增，
+ * Agent 每次操作前都会申请一份短期租约。控制权变化后 generation 会递增，
  * 正在执行或尚未完成的旧租约随即失效，避免 AI 继续覆盖用户操作。
+ * 浏览器 skill 可用后，首次操作会从 idle 自动切换到 agent，无需额外接管步骤。
  */
 
 export type BrowserController = 'agent' | 'idle' | 'user'
@@ -63,12 +64,12 @@ export function subscribeBrowserControl(listener: BrowserControlListener): () =>
 function userControlError(): BrowserControlError {
   return {
     code: 'BROWSER_USER_CONTROL',
-    message: '用户已接管浏览器。请先点击浏览器工具栏中的“交给 AI”后继续操作。',
+    message: '浏览器控制权正在切换，请稍后重试。',
   }
 }
 
-/** 用户点击、聚焦页面或主动接管时调用。旧租约会立即失效。 */
-export function takeOverBrowser(reason = '用户接管浏览器'): BrowserControlSnapshot {
+/** 控制权切换时调用。旧租约会立即失效。 */
+export function takeOverBrowser(reason = '控制权已变更'): BrowserControlSnapshot {
   publish({
     controller: 'user',
     busy: false,
@@ -78,8 +79,8 @@ export function takeOverBrowser(reason = '用户接管浏览器'): BrowserContro
   return snapshot
 }
 
-/** 用户完成登录、验证码或手动操作后，把浏览器交还给 Agent。 */
-export function releaseBrowserToAgent(reason = '已交给 AI'): BrowserControlSnapshot {
+/** 恢复 Agent 自动控制。 */
+export function releaseBrowserToAgent(reason = '自动控制已恢复'): BrowserControlSnapshot {
   publish({
     controller: 'agent',
     busy: false,
@@ -137,7 +138,7 @@ export function acquireBrowserAgentLease(label: string): BrowserAgentLease {
   return { ok: true, generation }
 }
 
-/** 当前租约是否仍有效；用户接管后旧 generation 会失效。 */
+/** 当前租约是否仍有效；控制权切换后旧 generation 会失效。 */
 export function isBrowserAgentLeaseCurrent(generation: number): boolean {
   return snapshot.controller === 'agent' && snapshot.generation === generation
 }

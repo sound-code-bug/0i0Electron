@@ -1,14 +1,8 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Bot, Hand, LoaderCircle } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BrowserSidebarState } from '@/types/browser-view'
+import { CANCEL_BROWSER_VISUAL_SCRIPT } from '@/services/browser-agent-visual'
 import { normalizeBrowserUrl } from '@/services/browser-tools'
-import {
-  getBrowserControlSnapshot,
-  releaseBrowserToAgent,
-  resetBrowserControl,
-  subscribeBrowserControl,
-  takeOverBrowser,
-} from '@/services/browser-control'
+import { resetBrowserControl } from '@/services/browser-control'
 
 /**
  * Electron webview 标签的 JSX 类型声明
@@ -50,11 +44,11 @@ interface WebviewTag extends HTMLElement {
   /** 在 webview 页面上下文中执行 JS，返回求值结果（供 AI 浏览器操作工具使用） */
   executeJavaScript(script: string): Promise<unknown>
   addEventListener(
-    type: 'did-start-loading' | 'did-stop-loading' | 'page-title-updated' | 'did-navigate' | 'did-navigate-in-page' | 'did-fail-load' | 'dom-ready' | 'did-crash' | 'render-process-gone' | 'focus' | 'blur',
+    type: 'did-start-loading' | 'did-stop-loading' | 'page-title-updated' | 'did-navigate' | 'did-navigate-in-page' | 'did-fail-load' | 'dom-ready' | 'did-crash' | 'render-process-gone',
     listener: EventListener,
   ): void
   removeEventListener(
-    type: 'did-start-loading' | 'did-stop-loading' | 'page-title-updated' | 'did-navigate' | 'did-navigate-in-page' | 'did-fail-load' | 'dom-ready' | 'did-crash' | 'render-process-gone' | 'focus' | 'blur',
+    type: 'did-start-loading' | 'did-stop-loading' | 'page-title-updated' | 'did-navigate' | 'did-navigate-in-page' | 'did-fail-load' | 'dom-ready' | 'did-crash' | 'render-process-gone',
     listener: EventListener,
   ): void
   /** 拦截新窗口请求（Electron 42 仍可能触发该兼容事件） */
@@ -88,6 +82,8 @@ export interface BrowserSidebarProps {
 export interface BrowserControlApi {
   /** 执行 JS 并返回结果。webview 未就绪时抛出错误。 */
   evalJs(script: string): Promise<unknown>
+  /** 立即停止页面内的光标动画和后续点击/输入。 */
+  cancelAction(): Promise<void>
 }
 
 /** 默认侧边栏宽度（占视口比例） */
@@ -95,9 +91,6 @@ const DEFAULT_WIDTH_RATIO = 0.45
 const MIN_WIDTH = 320
 /** 拖拽时最大宽度（占父容器比例） */
 const MAX_WIDTH_RATIO = 0.75
-/** 忽略 AI 导航/聚焦后立刻触发的 focus，避免把程序化聚焦误判成用户接管 */
-const USER_TAKEOVER_FOCUS_DELAY_MS = 500
-
 export default function BrowserSidebar({
   isOpen,
   onToggle,
@@ -133,13 +126,6 @@ export default function BrowserSidebar({
   const requestedUrlRef = useRef(url || '')
   /** webview 是否已 dom-ready（响应式，用于外部 URL 变更同步） */
   const [webviewReady, setWebviewReady] = useState(false)
-  const browserControl = useSyncExternalStore(
-    subscribeBrowserControl,
-    getBrowserControlSnapshot,
-    getBrowserControlSnapshot,
-  )
-  const isUserControlled = browserControl.controller === 'user'
-  const previousBusyRef = useRef(false)
 
   // 控制接口：webview 就绪后通过 onControlReady 暴露给外部（AI 浏览器操作工具）
   const controlRef = useRef<BrowserControlApi | null>(null)
@@ -160,6 +146,15 @@ export default function BrowserSidebar({
           throw new Error('浏览器页面已关闭')
         }
         return wv.executeJavaScript(script)
+      },
+      async cancelAction() {
+        const wv = webviewRef.current
+        if (!wv || !readyRef.current) return
+        try {
+          await wv.executeJavaScript(CANCEL_BROWSER_VISUAL_SCRIPT)
+        } catch {
+          /* The page may have navigated before cancellation reached it. */
+        }
       },
     }
   }
@@ -270,16 +265,6 @@ export default function BrowserSidebar({
     applyNavigation(url)
   }, [url, webviewReady, applyNavigation])
 
-  // AI 完成动作后主动释放 webview 焦点。这样用户下一次点击页面时，
-  // focus 事件能够稳定触发“用户接管”，不会因为焦点早已在 guest 中而漏掉。
-  useEffect(() => {
-    const wasBusy = previousBusyRef.current
-    previousBusyRef.current = browserControl.busy
-    if (wasBusy && !browserControl.busy && !isUserControlled && isOpen) {
-      webviewRef.current?.blur()
-    }
-  }, [browserControl.busy, isOpen, isUserControlled])
-
   // 注册 webview 事件 → 同步状态 + 回调父组件
   useEffect(() => {
     // 侧边栏关闭时 webview 已卸载：复位就绪状态并通知控制接口失效，
@@ -326,16 +311,6 @@ export default function BrowserSidebar({
       syncState()
     }
     const onTitleUpdated = () => syncState()
-    const onGuestFocus = () => {
-      const control = getBrowserControlSnapshot()
-      if (
-        control.controller === 'agent' &&
-        !control.busy &&
-        Date.now() - control.updatedAt > USER_TAKEOVER_FOCUS_DELAY_MS
-      ) {
-        takeOverBrowser('用户已进入浏览器页面')
-      }
-    }
     const onNavigate = (e: Event) => {
       const navUrl = (e as Event & { url?: string }).url || wv.getURL()
       if (!navUrl || navUrl === 'about:blank') return
@@ -394,7 +369,6 @@ export default function BrowserSidebar({
     wv.addEventListener('did-start-loading', onStartLoading)
     wv.addEventListener('did-stop-loading', onStopLoading)
     wv.addEventListener('page-title-updated', onTitleUpdated)
-    wv.addEventListener('focus', onGuestFocus)
     wv.addEventListener('did-navigate', onNavigate)
     wv.addEventListener('did-navigate-in-page', onNavigate)
     wv.addEventListener('did-fail-load', onFailLoad)
@@ -407,7 +381,6 @@ export default function BrowserSidebar({
       wv.removeEventListener('did-start-loading', onStartLoading)
       wv.removeEventListener('did-stop-loading', onStopLoading)
       wv.removeEventListener('page-title-updated', onTitleUpdated)
-      wv.removeEventListener('focus', onGuestFocus)
       wv.removeEventListener('did-navigate', onNavigate)
       wv.removeEventListener('did-navigate-in-page', onNavigate)
       wv.removeEventListener('did-fail-load', onFailLoad)
@@ -553,40 +526,6 @@ export default function BrowserSidebar({
             if (e.key === 'Enter') navigateTo(e.currentTarget.value)
           }}
         />
-
-        <button
-          type="button"
-          data-browser-control
-          aria-pressed={isUserControlled}
-          title={
-            isUserControlled
-              ? `当前由用户控制，点击交给 AI`
-              : `${browserControl.busy ? 'AI 正在操作，点击可立即接管' : '点击接管浏览器'}`
-          }
-          onClick={() => {
-            if (isUserControlled) {
-              releaseBrowserToAgent('用户已将浏览器交给 AI')
-            } else {
-              takeOverBrowser('用户点击接管浏览器')
-            }
-          }}
-          className={`flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors ${
-            isUserControlled
-              ? 'border-(--color-accent) bg-(--color-accent)/10 text-(--color-accent)'
-              : browserControl.busy
-                ? 'border-amber-500/60 text-amber-600'
-                : 'border-(--color-border) text-(--color-text-secondary) hover:border-(--color-accent) hover:text-(--color-accent)'
-          }`}
-        >
-          {browserControl.busy && !isUserControlled ? (
-            <LoaderCircle className="size-3.5 animate-spin" />
-          ) : isUserControlled ? (
-            <Bot className="size-3.5" />
-          ) : (
-            <Hand className="size-3.5" />
-          )}
-          <span>{isUserControlled ? '交给 AI' : '接管'}</span>
-        </button>
 
         {/* 弹出窗口 */}
         {showPopupButton && onOpenPopup && (

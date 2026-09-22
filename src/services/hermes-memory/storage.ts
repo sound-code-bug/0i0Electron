@@ -91,7 +91,7 @@ async function saveLocal(snapshot: HermesSnapshot): Promise<void> {
 /** 同步到后端（静默，失败不影响） */
 async function syncToBackend(snapshot: HermesSnapshot): Promise<void> {
   try {
-    await clientFetch(`/Api${API_BASE}/sync`, {
+    await clientFetch(`${API_BASE_URL}${API_BASE}/sync`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
