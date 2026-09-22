@@ -1,0 +1,1 @@
+import{Fn as e,Nn as t,Ot as n}from"./index-BSrHtZQ_.js";var r=n();function i(){let{id:n}=e(),i=n&&/^\d+$/.test(n)?n:``;return(0,r.jsx)(t,{to:i?`/dialogue?agent=${encodeURIComponent(i)}`:`/dialogue`,replace:!0})}export{i as default};
