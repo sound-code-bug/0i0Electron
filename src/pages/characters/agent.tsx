@@ -486,7 +486,7 @@ function HeroAgent({ agent, total, onOpen }) {
           "
           style={{ "--mx": "50%", "--my": "50%" }}
         >
-          <Cover src={IMAGE_URL} seed={String(agent.id)} name={agent.name} />
+          <Cover src={agent.image} seed={String(agent.id)} name={agent.name} />
 
           {/* 鼠标光晕 */}
           <div
@@ -831,7 +831,7 @@ function RankRow({ agent, rank }) {
         </span>
 
         <span className="relative h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-(--color-border)">
-          <Cover src={IMAGE_URL} seed={String(agent.id)} name={agent.name} />
+          <Cover src={agent.image} seed={String(agent.id)} name={agent.name} />
         </span>
 
         <span className="min-w-0 flex-1">

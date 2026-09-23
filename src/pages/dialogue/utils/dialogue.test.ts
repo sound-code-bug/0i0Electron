@@ -8,6 +8,13 @@ import {
 } from "./composer";
 import { filterConversations } from "./search";
 import { createStreamReducer } from "./sse-reducer";
+import {
+  applyStoryState,
+  buildStoryMessages,
+  toDialogueCharacter,
+  toDialogueConversation,
+  toDialogueMessages,
+} from "./dialogue-data";
 
 describe("dialogue search", () => {
   it("keeps the original list for an empty query", () => {
@@ -74,6 +81,180 @@ describe("dialogue composer helpers", () => {
   });
 });
 
+describe("dialogue story messages", () => {
+  it("builds narration and character dialogue as separate messages", () => {
+    expect(
+      buildStoryMessages(100, "雨落在码头。", [
+        { speaker: "唐可可", content: "你从哪条船下来的？" },
+      ]),
+    ).toEqual([
+      {
+        id: 100,
+        role: "narration",
+        text: "雨落在码头。",
+      },
+      {
+        id: 101,
+        role: "ai",
+        charId: "story-唐可可",
+        speakerName: "唐可可",
+        lines: ["你从哪条船下来的？"],
+        streaming: false,
+      },
+    ]);
+  });
+
+  it("marks the final message with the long-term memory usage count", () => {
+    expect(
+      buildStoryMessages(
+        200,
+        "雨落在码头。",
+        [{ speaker: "唐可可", content: "你从哪条船下来的？" }],
+        false,
+        4,
+      ),
+    ).toEqual([
+      {
+        id: 200,
+        role: "narration",
+        text: "雨落在码头。",
+      },
+      {
+        id: 201,
+        role: "ai",
+        charId: "story-唐可可",
+        speakerName: "唐可可",
+        lines: ["你从哪条船下来的？"],
+        streaming: false,
+        memoryUsed: 4,
+      },
+    ]);
+  });
+
+  it("restores memory usage when loading stored history", () => {
+    expect(
+      toDialogueMessages([
+        {
+          id: 10,
+          role: "assistant",
+          content: "",
+          created_at: "",
+          msg_type: "story",
+          metadata: {
+            narration: "雨落在码头。",
+            dialogue: [{ speaker: "唐可可", content: "你从哪条船下来的？" }],
+            agent_memory_used: 3,
+          },
+        },
+      ]),
+    ).toEqual([
+      {
+        id: 10_000,
+        role: "narration",
+        text: "雨落在码头。",
+      },
+      {
+        id: 10_001,
+        role: "ai",
+        charId: "story-唐可可",
+        speakerName: "唐可可",
+        lines: ["你从哪条船下来的？"],
+        memoryUsed: 3,
+      },
+    ]);
+  });
+});
+
+describe("dialogue conversation mapping", () => {
+  it("maps story state and excludes the story host from character members", () => {
+    const conversation = toDialogueConversation({
+      id: 1,
+      uuid: "story-1",
+      agent_id: 25,
+      text_model: "deepseek",
+      title: "长安夜行录",
+      story_name: "长安夜行录",
+      last_message_at: "",
+      created_at: "",
+      unread_count: 0,
+      members: [25, 19, 20],
+      story_state: {
+        chapter: "第一幕·迷雾初起",
+        progress: 2,
+      },
+    });
+
+    expect(conversation.type).toBe("story");
+    if (conversation.type !== "story") return;
+    expect(conversation.scene.members).toEqual(["19", "20"]);
+    expect(conversation.scene.progress).toBe(2);
+    expect(conversation.scene.chapter).toBe("第一幕·迷雾初起");
+  });
+
+  it("updates story progress without replacing unrelated scene state", () => {
+    const conversation = toDialogueConversation({
+      id: 3,
+      uuid: "story-3",
+      agent_id: 25,
+      text_model: "deepseek",
+      title: "长安夜行录",
+      story_name: "长安夜行录",
+      last_message_at: "",
+      created_at: "",
+      unread_count: 0,
+      members: [25, 19],
+      story_state: { progress: 8, chapter: "第二幕" },
+    });
+
+    const updated = applyStoryState(conversation, {
+      progress: 120,
+      chapter: "第三幕",
+    });
+
+    expect(updated.type).toBe("story");
+    if (updated.type !== "story") return;
+    expect(updated.scene.progress).toBe(100);
+    expect(updated.scene.chapter).toBe("第三幕");
+    expect(updated.scene.members).toEqual(["19"]);
+  });
+
+  it("maps agent details into a display character", () => {
+    expect(
+      toDialogueCharacter("19", {
+        name: "顾清岚",
+        avatar: "/storage/gu-qinglan.png",
+        description: "夜巡司校尉",
+      }),
+    ).toMatchObject({
+      id: "19",
+      name: "顾清岚",
+      tagline: "夜巡司校尉",
+      avatarUrl: "/storage/gu-qinglan.png",
+    });
+  });
+
+  it("supports member objects and removes duplicate IDs", () => {
+    const conversation = toDialogueConversation({
+      id: 2,
+      uuid: "group-1",
+      agent_id: 1,
+      text_model: "deepseek",
+      title: "测试群聊",
+      conv_type: 2,
+      last_message_at: "",
+      created_at: "",
+      unread_count: 0,
+      members: [{ agent_id: 25 }, { id: "19" }, { agent_id: 25 }],
+    });
+
+    expect(conversation.type).toBe("group");
+    expect(conversation.type === "group" ? conversation.members : []).toEqual([
+      "25",
+      "19",
+    ]);
+  });
+});
+
 describe("dialogue SSE stream", () => {
   it("keeps narration and character dialogue in separate message types", () => {
     const reducer = createStreamReducer({ nextId: () => "stream-root" });
@@ -111,7 +292,7 @@ describe("dialogue SSE stream", () => {
     const frames = [
       'event: reasoning\ndata: {"content":"先确认用户的问题"}\n\n',
       'event: chunk\ndata: {"content":"这是最终回答","message_index":0}\n\n',
-      "event: done\ndata: {\"conversation_id\":\"conversation-1\"}\n\n",
+      'event: done\ndata: {"conversation_id":"conversation-1"}\n\n',
     ];
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {

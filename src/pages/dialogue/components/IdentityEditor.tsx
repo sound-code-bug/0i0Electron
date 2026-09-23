@@ -1,4 +1,4 @@
-import { Loader2 } from "lucide-react";
+import { Camera, Loader2 } from "lucide-react";
 import { attachUrl } from "@/utils/attach";
 import type { DialogueIdentity } from "../data";
 
@@ -8,6 +8,7 @@ interface IdentityEditorProps {
   hint?: string;
   avatarUrl?: string;
   onSave?: () => void;
+  onEditProfile?: () => void;
   saving?: boolean;
   saveDisabled?: boolean;
 }
@@ -18,6 +19,7 @@ export default function IdentityEditor({
   hint,
   avatarUrl,
   onSave,
+  onEditProfile,
   saving = false,
   saveDisabled = false,
 }: IdentityEditorProps) {
@@ -31,6 +33,17 @@ export default function IdentityEditor({
         <div className="text-[10px] tracking-wide text-(--dlg-text-faint)">
           {hint}
         </div>
+      )}
+
+      {onEditProfile && (
+        <button
+          type="button"
+          onClick={onEditProfile}
+          className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-(--dlg-border) bg-(--dlg-surface) text-[12px] text-(--dlg-text-mid) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
+        >
+          <Camera className="size-3.5" />
+          编辑头像与资料
+        </button>
       )}
 
       <div>

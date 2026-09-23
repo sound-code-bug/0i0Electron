@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BrowserSidebarState } from '@/types/browser-view'
-import { CANCEL_BROWSER_VISUAL_SCRIPT } from '@/services/browser-agent-visual'
-import { normalizeBrowserUrl } from '@/services/browser-tools'
+import {
+  BROWSER_VISUAL_RUNTIME_SCRIPT,
+  CANCEL_BROWSER_VISUAL_SCRIPT,
+} from '@/services/browser-agent-visual'
+import {
+  normalizeBrowserUrl,
+  type BrowserEvalOptions,
+} from '@/services/browser-tools'
 import { resetBrowserControl } from '@/services/browser-control'
 
 /**
@@ -81,7 +87,9 @@ export interface BrowserSidebarProps {
 /** 浏览器控制接口：在 webview 中执行 JS（供 AI 浏览器操作工具调用） */
 export interface BrowserControlApi {
   /** 执行 JS 并返回结果。webview 未就绪时抛出错误。 */
-  evalJs(script: string): Promise<unknown>
+  evalJs(script: string, options?: BrowserEvalOptions): Promise<unknown>
+  /** 导航到指定 URL，并在页面加载完成后返回。 */
+  open(url: string): Promise<void>
   /** 立即停止页面内的光标动画和后续点击/输入。 */
   cancelAction(): Promise<void>
 }
@@ -128,10 +136,11 @@ export default function BrowserSidebar({
   const [webviewReady, setWebviewReady] = useState(false)
 
   // 控制接口：webview 就绪后通过 onControlReady 暴露给外部（AI 浏览器操作工具）
+  const openRef = useRef<((url: string) => Promise<void>) | null>(null)
   const controlRef = useRef<BrowserControlApi | null>(null)
   if (!controlRef.current) {
     controlRef.current = {
-      async evalJs(script: string) {
+      async evalJs(script: string, options?: BrowserEvalOptions) {
         const wv = webviewRef.current
         if (!wv || !readyRef.current) {
           throw new Error('浏览器尚未就绪')
@@ -142,10 +151,35 @@ export default function BrowserSidebar({
             setTimeout(() => reject(new Error('页面加载超时，请重试')), 15000)
           }),
         ])
+        if (options?.waitForIdle) {
+          // 站内链接、回车搜索等由页面自身触发的导航不会经过 open()。
+          // 只在快照/阅读前等待，普通点击和输入不再承担固定延迟。
+          await new Promise((resolve) => setTimeout(resolve, 45))
+          const deadline = Date.now() + 15000
+          while (Date.now() < deadline) {
+            let loading = false
+            try {
+              loading = webviewRef.current?.isLoading() ?? false
+            } catch {
+              break
+            }
+            if (!loading) break
+            await new Promise((resolve) => setTimeout(resolve, 80))
+          }
+          if (webviewRef.current?.isLoading()) {
+            throw new Error('页面加载超时，请重试')
+          }
+          await new Promise((resolve) => setTimeout(resolve, 45))
+        }
         if (!webviewRef.current || !readyRef.current) {
           throw new Error('浏览器页面已关闭')
         }
         return wv.executeJavaScript(script)
+      },
+      async open(url: string) {
+        const open = openRef.current
+        if (!open) throw new Error('浏览器尚未就绪')
+        await open(url)
       },
       async cancelAction() {
         const wv = webviewRef.current
@@ -225,6 +259,23 @@ export default function BrowserSidebar({
     }
   }, [])
 
+  openRef.current = async (target: string) => {
+    const url = normalizeBrowserUrl(target)
+    if (!url) throw new Error('无效的浏览器地址')
+    if (!webviewRef.current || !readyRef.current) {
+      throw new Error('浏览器尚未就绪')
+    }
+
+    applyNavigation(url)
+    onUrlChange(url)
+    await Promise.race([
+      navigationReadyRef.current,
+      new Promise<void>((_, reject) => {
+        setTimeout(() => reject(new Error('页面加载超时，请重试')), 15000)
+      }),
+    ])
+  }
+
   /** 输入什么就打开什么：网页地址 / file:// / 本地 Windows 路径统一归一化 */
   const navigateTo = useCallback(
     (target: string) => {
@@ -279,11 +330,20 @@ export default function BrowserSidebar({
     const wv = webviewRef.current
     if (!wv) return
 
-    const onDomReady = () => {
+    const onDomReady = async () => {
       readyRef.current = true
       crashCountRef.current = 0
       setWebviewReady(true)
       syncState()
+
+      // Install the persistent cursor before exposing browser tools. It remains
+      // visible in idle state and is recreated after every full navigation.
+      try {
+        await wv.executeJavaScript(BROWSER_VISUAL_RUNTIME_SCRIPT)
+      } catch {
+        /* A restrictive page may still allow the action-time fallback check. */
+      }
+
       // 暴露控制接口给外部（AI 浏览器操作工具）
       onControlReadyRef.current?.(controlRef.current)
       // 执行挂起的导航（打开侧边栏后立刻输入地址的场景）

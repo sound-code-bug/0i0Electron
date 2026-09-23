@@ -74,6 +74,8 @@ export interface NarrationMessage {
   id: number;
   role: "narration";
   text: string;
+  /** 本轮实际使用的长期记忆条数 */
+  memoryUsed?: number;
 }
 
 export interface UserMessage {
@@ -95,6 +97,8 @@ export interface AiMessage {
   imageUrl?: string;
   /** 正在接收流式数据；此时正文按纯文本渲染，结束后再按 Markdown 渲染 */
   streaming?: boolean;
+  /** 本轮实际使用的长期记忆条数 */
+  memoryUsed?: number;
 }
 
 export type DialogueMessage = NarrationMessage | UserMessage | AiMessage;

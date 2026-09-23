@@ -19,79 +19,92 @@ import {
   RequestError,
   ErrorKind,
   resolveApiBaseURL,
-} from '@/utils/request'
-import { clientFetch } from './index'
-import type { ApiResult } from './index'
-import type { ApiResp } from './client-characters'
+} from "@/utils/request";
+import { clientFetch } from "./index";
+import type { ApiResult } from "./index";
+import type { ApiResp } from "./client-characters";
 
 /** API 基地址：Web 走同源 /Api，Electron 自动使用正式域名。 */
-const API_BASE_URL = resolveApiBaseURL()
+const API_BASE_URL = resolveApiBaseURL();
 
 /** 对话消息（后端返回字段为 snake_case） */
 export interface ChatMessageTool {
-  id: string
-  name: string
-  arguments: string
-  status: 'running' | 'done' | 'error'
-  result?: string
+  id: string;
+  name: string;
+  arguments: string;
+  status: "running" | "done" | "error";
+  result?: string;
 }
 
 export interface ChatMessage {
-  id: number
-  role: 'user' | 'assistant' | 'system'
-  content: string
-  created_at: string
+  id: number;
+  role: "user" | "assistant" | "system";
+  content: string;
+  created_at: string;
   /** 毫秒时间戳（时间分隔 / 排序用，优先于 created_at 解析） */
-  ts?: number
-  reasoning_content?: string
-  prompt_tokens?: number
-  completion_tokens?: number
-  total_tokens?: number
+  ts?: number;
+  reasoning_content?: string;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
   /** 本轮消耗积分（历史接口按消息回填） */
-  points_consumed?: number
+  points_consumed?: number;
   /** 历史消息中聚合的工具调用记录（Function Calling 中间消息合并到回复） */
-  tools?: ChatMessageTool[]
+  tools?: ChatMessageTool[];
   /** 图片消息地址（图片生成消息，历史接口从 JSON 内容提取） */
-  image_url?: string
+  image_url?: string;
   /** 消息类型标记（后端扩展消息类型） */
-  msg_type?: string
+  msg_type?: string;
   /** 剧情消息解析后的结构化内容 */
   metadata?: {
-    narration?: string
-    dialogue?: Array<{ speaker?: string; content?: string }>
-    choices?: Array<{ id?: string; text?: string }>
-  }
+    narration?: string;
+    dialogue?: Array<{ speaker?: string; content?: string }>;
+    choices?: Array<{ id?: string; text?: string }>;
+    /** 本轮生成前实际注入的长期记忆条数 */
+    agent_memory_used?: number;
+  };
 }
 
 /** 对话会话列表项 */
 export interface Conversation {
-  id: number
-  uuid: string
-  agent_id: number
-  text_model: string
-  title: string
-  last_message_at: string
-  created_at: string
-  agent_name?: string | null
-  agent_icon?: string | null
-  last_message_content?: string
+  id: number;
+  uuid: string;
+  agent_id: number;
+  text_model: string;
+  title: string;
+  last_message_at: string;
+  created_at: string;
+  agent_name?: string | null;
+  agent_icon?: string | null;
+  last_message_content?: string;
   /** 微信式未读数：最后已读之后的对方消息数（进入会话即清零） */
-  unread_count: number
+  unread_count: number;
   /** 会话类型：1=普通对话 2=群聊 */
-  conv_type?: number
-  /** 群聊成员 */
-  members?: Array<{ agent_id: number; name: string; icon: string }>
+  conv_type?: number;
+  /** 群聊/剧情成员：兼容后端返回成员 ID 或成员对象 */
+  members?: Array<
+    | number
+    | string
+    | {
+        id?: number | string;
+        agent_id?: number | string;
+        name?: string;
+        icon?: string;
+      }
+  >;
   /** 剧情群聊的剧情名称 */
-  story_name?: string | null
+  story_name?: string | null;
+  /** 剧情会话的当前状态（场景、章节、模型估算进度等） */
+  story_state?: null | Record<string, unknown>;
 }
 
 /** 后端分页返回结构 */
 export interface ConversationPage {
-  data: Conversation[]
-  iTotalRecords: number
-  iTotalDisplayRecords: number
-  page: number
-  pageSize: number
+  data: Conversation[];
+  iTotalRecords: number;
+  iTotalDisplayRecords: number;
+  page: number;
+  pageSize: number;
 }
 
 /**
@@ -101,165 +114,172 @@ export interface ConversationPage {
  */
 export interface ConversationMessagesResponse {
   data: {
-    conversation_id: string
-    agent_id: number
-    agent?: { name: string; icon: string } | null
-    title: string
-    text_model: string
-    messages: ChatMessage[]
+    conversation_id: string;
+    agent_id: number;
+    agent?: { name: string; icon: string } | null;
+    title: string;
+    text_model: string;
+    messages: ChatMessage[];
     /** 是否还有更早的消息（用于向上滚动分页） */
-    has_more?: boolean
+    has_more?: boolean;
     /** 下一页应传入的 before_id（当前页最旧消息 id） */
-    next_before_id?: number | null
-    total_messages?: number
-    limit?: number
-  }
+    next_before_id?: number | null;
+    total_messages?: number;
+    limit?: number;
+  };
 }
 
 /** 流式对话请求 */
 export interface ChatRequest {
   /** 对话 uuid（新对话不传） */
-  conversationUuid?: string
-  message: string
+  conversationUuid?: string;
+  message: string;
   /** 关联技能/专家 id（可选） */
-  skillId?: number
+  skillId?: number;
   /** 多个技能 id（可选） */
-  skillIds?: number[]
+  skillIds?: number[];
   /** 技能实时查询参数（可选）：技能接口的查询值，例如卡号/单号/关键词；
    *  不传时后端从消息中自动提取 */
-  queryValue?: string
+  queryValue?: string;
   /** 指定 Agent ID（不传取默认 Agent） */
-  agentId?: number
+  agentId?: number;
   /** 工具定义列表（Function Calling，可选） */
-  tools?: unknown[]
+  tools?: unknown[];
   /** 使用后端数据库中的工具集，由后端 LLM 筛选本轮真正需要的工具 */
-  useAgentTools?: boolean
+  useAgentTools?: boolean;
   /** 本地工具执行结果（续传，可选） */
-  toolResults?: ToolResultPayload[]
+  toolResults?: ToolResultPayload[];
   /** 触发工具调用的助手思考内容（think 模式下必须随 tool_results 回传） */
-  assistantReasoningContent?: string
+  assistantReasoningContent?: string;
   /** 是否流式返回（可选，默认 true） */
-  stream?: boolean
+  stream?: boolean;
   /** 是否分段回复（可选，默认 true） */
-  splitReply?: boolean,
+  splitReply?: boolean;
   /** 技能自动匹配（默认开启；关闭后只使用手动选中的 skillIds） */
-  skillAutoMatch?: boolean
+  skillAutoMatch?: boolean;
   /** 首页选择的角色、剧情或技能，仅作为当前轮附加资源 */
-  contextBindings?: HomeContextBinding[]
+  contextBindings?: HomeContextBinding[];
   /** 思考模式：auto / enabled / disabled（默认 auto） */
-  thinkingMode?: 'auto' | 'enabled' | 'disabled'
+  thinkingMode?: "auto" | "enabled" | "disabled";
   /** 会话 uuid（新对话不传，与 conversationUuid 互为别名，后者优先） */
-  uuid?: string
+  uuid?: string;
   /** 允许在已有对话中切换 Agent（微信路由使用，避免已有会话绑定旧角色导致微信角色选择失效） */
-  allowAgentSwitch?: boolean
+  allowAgentSwitch?: boolean;
 }
 
 /** 本地工具调用结果（回传给后端继续工具循环） */
 export interface ToolResultPayload {
-  tool_call_id: string
-  name: string
-  arguments: string
-  content: string
+  tool_call_id: string;
+  name: string;
+  arguments: string;
+  content: string;
 }
 
 /** SSE 事件载荷 */
 export interface SSEPayload {
-  [key: string]: unknown
+  [key: string]: unknown;
 }
 
 /** SSE 事件回调 */
-export type SSEHandler = (event: string, payload: SSEPayload) => void
+export type SSEHandler = (event: string, payload: SSEPayload) => void;
 
 /** 编辑消息请求 */
 export interface EditMessageRequest {
-  content: string
+  content: string;
 }
 
 /** 文生图 / 图改图请求 */
 export interface ImageReference {
-  type: 'face' | 'character' | 'action'
-  image: string
-  weight?: number
+  type: "face" | "character" | "action";
+  image: string;
+  weight?: number;
 }
 
 export interface ImageGenerateRequest {
   /** 画面描述（必填） */
-  prompt: string
+  prompt: string;
   /** 尺寸，如 1024x1024（可选，缺省用模型配置） */
-  size?: string
+  size?: string;
   /** 指定图片生成模型（可选，匹配 iot_ai_model 的 model/name；缺省用后台默认文生图模型） */
-  model?: string
+  model?: string;
   /** 当前对话 Agent ID（可选，缺省时按 model 或默认模型；对话内生成应传此值以使用 Agent 配置的图片模型） */
-  agentId?: number
+  agentId?: number;
   /** 当前会话 uuid（可选，后端可据此绑定 Agent 解析图片模型） */
-  uuid?: string
+  uuid?: string;
   /** 结构化参考图；后端会按类型生成明确约束 */
-  references?: ImageReference[]
+  references?: ImageReference[];
   /** 兼容旧调用的通用参考图：URL 或 data:image base64（可选，最多 4 张） */
-  images?: string[]
+  images?: string[];
   /** 生成数量，范围 1-4；是否支持多图由具体图片模型决定 */
-  n?: number
+  n?: number;
   /** 画面风格，由后端转换为模型提示词 */
-  style?: '3d' | 'anime' | 'none' | 'oil' | 'pixel' | 'realistic' | 'watercolor'
+  style?:
+    | "3d"
+    | "anime"
+    | "none"
+    | "oil"
+    | "pixel"
+    | "realistic"
+    | "watercolor";
   /** Stability 专属：负面提示词（不想要的元素，如 anime/illustration/3d render）；缺省由后端按风格自动补充 */
-  negative_prompt?: string
+  negative_prompt?: string;
   /** Stability 专属：随机种子（0-4294967294），同 seed+prompt 可复现 */
-  seed?: number
+  seed?: number;
   /** Stability 专属：子模型 sd3.5-large / sd3.5-large-turbo / sd3.5-medium */
-  stability_model?: string
+  stability_model?: string;
   /** Stability 专属：生成模式 text-to-image / image-to-image */
-  mode?: string
+  mode?: string;
   /** Stability 专属：图生图变换强度 0-1（默认 0.7） */
-  strength?: number
+  strength?: number;
   /** Stability 专属：CFG 引导强度 */
-  cfg_scale?: number
+  cfg_scale?: number;
 }
 
 /** 文生图 / 图改图响应 */
 export interface ImageGenerateResponse {
-  status: number
-  info: string
+  status: number;
+  info: string;
   data: {
-    log_id?: number
-    image_url: string
-    image_urls?: string[]
-    revised_prompt?: string | null
-    text_model?: string
-  }
+    log_id?: number;
+    image_url: string;
+    image_urls?: string[];
+    revised_prompt?: string | null;
+    text_model?: string;
+  };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+  return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
-    : null
+    : null;
 }
 
 function buildImageGenerationForm(params: ImageGenerateRequest): FormData {
-  const form = new FormData()
+  const form = new FormData();
   const appendText = (key: string, value: unknown) => {
-    if (value === undefined || value === null || value === '') return
-    form.append(key, String(value))
-  }
+    if (value === undefined || value === null || value === "") return;
+    form.append(key, String(value));
+  };
 
-  appendText('prompt', params.prompt)
-  appendText('negative_prompt', params.negative_prompt)
-  appendText('model', params.model)
-  appendText('agent_id', params.agentId)
-  appendText('size', params.size)
-  appendText('n', params.n)
-  appendText('style', params.style)
+  appendText("prompt", params.prompt);
+  appendText("negative_prompt", params.negative_prompt);
+  appendText("model", params.model);
+  appendText("agent_id", params.agentId);
+  appendText("size", params.size);
+  appendText("n", params.n);
+  appendText("style", params.style);
 
   params.references?.forEach((reference, index) => {
-    form.append(`references[${index}][type]`, reference.type)
-    form.append(`references[${index}][image]`, reference.image)
-    appendText(`references[${index}][weight]`, reference.weight)
-  })
+    form.append(`references[${index}][type]`, reference.type);
+    form.append(`references[${index}][image]`, reference.image);
+    appendText(`references[${index}][weight]`, reference.weight);
+  });
 
   params.images?.forEach((image, index) => {
-    form.append(`images[${index}]`, image)
-  })
+    form.append(`images[${index}]`, image);
+  });
 
-  return form
+  return form;
 }
 
 function buildImageGenerationPayload(
@@ -275,20 +295,20 @@ function buildImageGenerationPayload(
     style: params.style,
     references: params.references,
     images: params.images,
-  }
+  };
 }
 
 function encodeImagePayloadHeader(params: ImageGenerateRequest): string {
   // 参考图会显著增大请求，Header 只用于纯文本生成的无损兜底。
-  if (params.images?.length || params.references?.length) return ''
+  if (params.images?.length || params.references?.length) return "";
 
-  const payload = buildImageGenerationPayload(params)
-  const bytes = new TextEncoder().encode(JSON.stringify(payload))
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  const encoded = btoa(binary)
+  const payload = buildImageGenerationPayload(params);
+  const bytes = new TextEncoder().encode(JSON.stringify(payload));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  const encoded = btoa(binary);
 
-  return encoded.length <= 12000 ? encoded : ''
+  return encoded.length <= 12000 ? encoded : "";
 }
 
 async function postImageGeneration(
@@ -296,39 +316,46 @@ async function postImageGeneration(
   traceId: string,
   useJsonBody = false,
 ): Promise<ImageGenerateResponse> {
-  const controller = new AbortController()
-  const timeout = globalThis.setTimeout(() => controller.abort(), 120000)
+  const controller = new AbortController();
+  const timeout = globalThis.setTimeout(() => controller.abort(), 120000);
   const body = useJsonBody
     ? JSON.stringify(buildImageGenerationPayload(params))
-    : buildImageGenerationForm(params)
+    : buildImageGenerationForm(params);
   const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'X-Image-Trace-Id': traceId,
-  }
-  if (useJsonBody) headers['Content-Type'] = 'application/json'
-  const payloadHeader = encodeImagePayloadHeader(params)
-  if (payloadHeader) headers['X-Image-Payload'] = payloadHeader
+    Accept: "application/json",
+    "X-Image-Trace-Id": traceId,
+  };
+  if (useJsonBody) headers["Content-Type"] = "application/json";
+  const payloadHeader = encodeImagePayloadHeader(params);
+  if (payloadHeader) headers["X-Image-Payload"] = payloadHeader;
 
   try {
-    const response = await clientFetch(`${API_BASE_URL}/client/image/generate`, {
-      method: 'POST',
-      redirect: 'error',
-      headers,
-      body,
-      signal: controller.signal,
-    })
+    const response = await clientFetch(
+      `${API_BASE_URL}/client/image/generate`,
+      {
+        method: "POST",
+        redirect: "error",
+        headers,
+        body,
+        signal: controller.signal,
+      },
+    );
 
-    const text = await response.text()
-    let payload: unknown = null
+    const text = await response.text();
+    let payload: unknown = null;
     try {
-      payload = text ? JSON.parse(text) : null
+      payload = text ? JSON.parse(text) : null;
     } catch {
-      payload = { message: text }
+      payload = { message: text };
     }
 
     if (!response.ok) {
-      const root = asRecord(payload)
-      const message = String(root?.info ?? root?.message ?? `图片生成失败（HTTP ${response.status}）`)
+      const root = asRecord(payload);
+      const message = String(
+        root?.info ??
+          root?.message ??
+          `图片生成失败（HTTP ${response.status}）`,
+      );
       throw new RequestError({
         kind: response.status >= 500 ? ErrorKind.Server : ErrorKind.Unknown,
         message,
@@ -336,38 +363,39 @@ async function postImageGeneration(
         code: response.status,
         data: payload,
         raw: { response: { status: response.status, data: payload } },
-      })
+      });
     }
 
-    return normalizeImageGenerateResponse(payload)
+    return normalizeImageGenerateResponse(payload);
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
+    if (error instanceof DOMException && error.name === "AbortError") {
       throw new RequestError({
         kind: ErrorKind.Timeout,
-        message: '图片生成超时，请稍后重试',
-        code: 'ECONNABORTED',
+        message: "图片生成超时，请稍后重试",
+        code: "ECONNABORTED",
         raw: error,
-      })
+      });
     }
 
     if (error instanceof TypeError && /redirect/i.test(error.message)) {
       throw new RequestError({
         kind: ErrorKind.Network,
-        message: '图片生成接口发生重定向，请检查 VITE_API_BASE_URL 是否为最终接口地址',
-        code: 'IMAGE_GENERATE_REDIRECT',
+        message:
+          "图片生成接口发生重定向，请检查 VITE_API_BASE_URL 是否为最终接口地址",
+        code: "IMAGE_GENERATE_REDIRECT",
         raw: error,
-      })
+      });
     }
 
-    throw error
+    throw error;
   } finally {
-    globalThis.clearTimeout(timeout)
+    globalThis.clearTimeout(timeout);
   }
 }
 
 function parseImageLogTime(value?: string | null): number {
-  if (!value) return Number.NaN
-  return Date.parse(value.replace(' ', 'T'))
+  if (!value) return Number.NaN;
+  return Date.parse(value.replace(" ", "T"));
 }
 
 async function recoverImageFromLogs(
@@ -375,21 +403,21 @@ async function recoverImageFromLogs(
   since: number,
   timeoutMs = 10000,
 ): Promise<ImageGenerateResponse | null> {
-  const deadline = Date.now() + timeoutMs
+  const deadline = Date.now() + timeoutMs;
 
   while (Date.now() <= deadline) {
     try {
-      const response = await getClientImageLogs(50)
+      const response = await getClientImageLogs(50);
       const matched = (response.data?.list ?? []).find((item) => {
-        if (item.prompt !== prompt || !item.image_url) return false
-        const createdAt = parseImageLogTime(item.created_at)
-        return !Number.isFinite(createdAt) || createdAt >= since - 5000
-      })
+        if (item.prompt !== prompt || !item.image_url) return false;
+        const createdAt = parseImageLogTime(item.created_at);
+        return !Number.isFinite(createdAt) || createdAt >= since - 5000;
+      });
 
       if (matched?.image_url) {
         return {
           status: 200,
-          info: '生成成功',
+          info: "生成成功",
           data: {
             log_id: matched.id,
             image_url: matched.image_url,
@@ -397,153 +425,172 @@ async function recoverImageFromLogs(
             revised_prompt: null,
             text_model: matched.model ?? undefined,
           },
-        }
+        };
       }
     } catch {
       // 图片实际生成期间日志接口偶发失败时继续等待下一次轮询。
     }
 
-    await new Promise((resolve) => globalThis.setTimeout(resolve, 500))
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 500));
   }
 
-  return null
+  return null;
 }
 
-function normalizeImageGenerateResponse(payload: unknown): ImageGenerateResponse {
-  const root = asRecord(payload)
-  if (!root) throw new Error('图片生成响应格式不正确')
+function normalizeImageGenerateResponse(
+  payload: unknown,
+): ImageGenerateResponse {
+  const root = asRecord(payload);
+  if (!root) throw new Error("图片生成响应格式不正确");
 
   // 同时兼容 { status, info, data } 和请求拦截器解包后的 data。
-  const body = asRecord(root.data) ?? root
-  const urls: string[] = []
-  const rawUrls = body.image_urls
+  const body = asRecord(root.data) ?? root;
+  const urls: string[] = [];
+  const rawUrls = body.image_urls;
 
   if (Array.isArray(rawUrls)) {
     rawUrls.forEach((url) => {
-      if (typeof url === 'string' && url.trim()) urls.push(url.trim())
-    })
-  } else if (typeof rawUrls === 'string' && rawUrls.trim()) {
-    urls.push(rawUrls.trim())
+      if (typeof url === "string" && url.trim()) urls.push(url.trim());
+    });
+  } else if (typeof rawUrls === "string" && rawUrls.trim()) {
+    urls.push(rawUrls.trim());
   }
 
   if (urls.length === 0) {
-    for (const key of ['image_url', 'url', 'image']) {
-      const value = body[key]
-      if (typeof value === 'string' && value.trim()) {
-        urls.push(value.trim())
-        break
+    for (const key of ["image_url", "url", "image"]) {
+      const value = body[key];
+      if (typeof value === "string" && value.trim()) {
+        urls.push(value.trim());
+        break;
       }
     }
   }
 
   if (urls.length === 0) {
-    const message = String(root.info ?? root.message ?? body.info ?? body.message ?? '')
-    throw new Error(message || '模型未返回图片')
+    const message = String(
+      root.info ?? root.message ?? body.info ?? body.message ?? "",
+    );
+    throw new Error(message || "模型未返回图片");
   }
 
   return {
     status: Number(root.status ?? root.code ?? 200),
-    info: String(root.info ?? root.message ?? ''),
+    info: String(root.info ?? root.message ?? ""),
     data: {
       log_id:
-        typeof body.log_id === 'number' || typeof body.log_id === 'string'
+        typeof body.log_id === "number" || typeof body.log_id === "string"
           ? Number(body.log_id)
           : undefined,
       image_url: urls[0],
       image_urls: urls,
       revised_prompt:
-        typeof body.revised_prompt === 'string' ? body.revised_prompt : null,
-      text_model: typeof body.text_model === 'string' ? body.text_model : undefined,
+        typeof body.revised_prompt === "string" ? body.revised_prompt : null,
+      text_model:
+        typeof body.text_model === "string" ? body.text_model : undefined,
     },
-  }
+  };
 }
 
 export interface HomeContextBinding {
-  type: 'agent' | 'story' | 'skill'
-  id: number
-  name: string
-  description?: string
+  type: "agent" | "story" | "skill";
+  id: number;
+  name: string;
+  description?: string;
 }
 
 /** 图片生成记录（关键词回看） */
 export interface ImageGenLogItem {
-  id: number
-  prompt: string
-  negative_prompt?: string | null
-  model?: string | null
-  size?: string | null
-  image_url?: string | null
-  created_at?: string | null
+  id: number;
+  prompt: string;
+  negative_prompt?: string | null;
+  model?: string | null;
+  size?: string | null;
+  image_url?: string | null;
+  created_at?: string | null;
 }
 
 /** 图片生成记录响应 */
 export interface ImageGenLogsResponse {
-  status: number
-  info: string
+  status: number;
+  info: string;
   data: {
-    total: number
-    list: ImageGenLogItem[]
-  }
+    total: number;
+    list: ImageGenLogItem[];
+  };
 }
 
 /** 对话列表 API 响应 */
-export type ConversationListResponse = ApiResult<ConversationPage>
+export type ConversationListResponse = ApiResult<ConversationPage>;
 
 export interface StartedConversation {
-  agent_icon?: null | string
-  agent_id: number
-  agent_name?: null | string
-  chat_mode: 'roleplay' | 'story' | string
-  id: number
-  title: string
+  agent_icon?: null | string;
+  agent_id: number;
+  agent_name?: null | string;
+  chat_mode: "roleplay" | "story" | string;
+  conv_type?: number;
+  id: number;
+  members?: Array<number | string | Record<string, unknown>>;
+  story_name?: null | string;
+  story_state?: null | Record<string, unknown>;
+  title: string;
   user_identity?: null | {
-    name: string
-    avatar?: string
-    description?: string
-  }
-  uuid: string
+    name: string;
+    avatar?: string;
+    description?: string;
+  };
+  uuid: string;
 }
 
 export function startConversation(
   agentId: number,
 ): Promise<ApiResp<StartedConversation>> {
-  return post('/client/conversations/start', { agent_id: agentId })
+  return post("/client/conversations/start", { agent_id: agentId });
 }
 
-export function getConversationState(
-  uuid: string,
-): Promise<
+export function getConversationState(uuid: string): Promise<
   ApiResp<{
-    chat_mode: string
-    story_state: Record<string, unknown>
+    chat_mode: string;
+    story_state: Record<string, unknown>;
     user_identity?: null | {
-      avatar?: string
-      description?: string
-      name: string
-    }
+      avatar?: string;
+      description?: string;
+      name: string;
+    };
   }>
 > {
-  return get(`/client/conversations/${uuid}/state`, undefined, { repeatable: true })
+  return get(`/client/conversations/${uuid}/state`, undefined, {
+    repeatable: true,
+  });
 }
 
 export function updateConversationIdentity(
   uuid: string,
   identity: { avatar?: string; description?: string; name: string },
 ): Promise<ApiResp<unknown>> {
-  return put(`/client/conversations/${uuid}/identity`, identity)
+  return put(`/client/conversations/${uuid}/identity`, identity);
 }
 
-export function resetConversationIdentity(uuid: string): Promise<ApiResp<null>> {
-  return del(`/client/conversations/${uuid}/identity`)
+export function resetConversationIdentity(
+  uuid: string,
+): Promise<ApiResp<null>> {
+  return del(`/client/conversations/${uuid}/identity`);
 }
 
 /** 对话列表（keyword 按标题 / 消息内容模糊搜索） */
-export function getConversations(page = 1, perPage = 20, keyword = ''): Promise<ConversationListResponse> {
+export function getConversations(
+  page = 1,
+  perPage = 20,
+  keyword = "",
+): Promise<ConversationListResponse> {
   return get(
-    '/client/conversations',
-    { page, pageSize: perPage, ...(keyword.trim() ? { keyword: keyword.trim() } : {}) },
+    "/client/conversations",
+    {
+      page,
+      pageSize: perPage,
+      ...(keyword.trim() ? { keyword: keyword.trim() } : {}),
+    },
     { repeatable: true },
-  )
+  );
 }
 
 /** 对话消息历史 */
@@ -553,16 +600,21 @@ export function getConversationMessages(
 ): Promise<ConversationMessagesResponse> {
   return get(
     `/client/conversations/${uuid}/messages`,
-    { limit: params?.limit ?? 20, ...(params?.before_id ? { before_id: params.before_id } : {}) },
+    {
+      limit: params?.limit ?? 20,
+      ...(params?.before_id ? { before_id: params.before_id } : {}),
+    },
     { repeatable: true, skipErrorToast: true },
-  )
+  );
 }
 
 /** 会话类型探测：1=单聊(角色对话) 2=群聊（避免用群聊消息接口探测产生 404） */
 export function getConversationType(
   uuid: string,
 ): Promise<ApiResp<{ conv_type: 1 | 2; uuid: string }>> {
-  return get(`/client/conversations/${uuid}/type`, undefined, { skipErrorToast: true })
+  return get(`/client/conversations/${uuid}/type`, undefined, {
+    skipErrorToast: true,
+  });
 }
 
 /** 文生图 / 图改图：调用后台默认文生图模型生成图片 */
@@ -570,114 +622,121 @@ export async function generateClientImage(
   rawParams: ImageGenerateRequest,
 ): Promise<ImageGenerateResponse> {
   const traceId =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
-      : `image-${Date.now()}-${Math.random().toString(16).slice(2)}`
+      : `image-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
-  const params = rawParams
+  const params = rawParams;
 
-  console.warn('[image-generation] request', {
+  console.warn("[image-generation] request", {
     traceId,
-    hasPrompt: typeof params.prompt === 'string' && params.prompt.trim().length > 0,
+    hasPrompt:
+      typeof params.prompt === "string" && params.prompt.trim().length > 0,
     images: params.images?.length ?? 0,
     references: params.references?.length ?? 0,
-  })
+  });
 
-  const startedAt = Date.now()
+  const startedAt = Date.now();
 
   try {
-    return await postImageGeneration(params, traceId)
+    return await postImageGeneration(params, traceId);
   } catch (error) {
     if (!isMissingPromptError(error)) {
-      console.error(`[image-generation] trace=${traceId}`, error)
-      throw error
+      console.error(`[image-generation] trace=${traceId}`, error);
+      throw error;
     }
 
     // 长耗时请求可能已完成落库，但响应链路丢失了图片结果。
-    const recovered = await recoverImageFromLogs(params.prompt, startedAt)
+    const recovered = await recoverImageFromLogs(params.prompt, startedAt);
     if (recovered) {
-      console.warn(`[image-generation] trace=${traceId} recovered from logs`)
-      return recovered
+      console.warn(`[image-generation] trace=${traceId} recovered from logs`);
+      return recovered;
     }
 
     // 无参考图时使用短 JSON body 再试一次，避免 multipart body 被网关丢弃。
     if (params.images?.length || params.references?.length) {
-      console.error(`[image-generation] trace=${traceId}`, error)
-      throw error
+      console.error(`[image-generation] trace=${traceId}`, error);
+      throw error;
     }
 
-    const retryStartedAt = Date.now()
+    const retryStartedAt = Date.now();
     try {
-      return await postImageGeneration(params, `${traceId}-retry`, true)
+      return await postImageGeneration(params, `${traceId}-retry`, true);
     } catch (retryError) {
       const retried = await recoverImageFromLogs(
         params.prompt,
         Math.min(startedAt, retryStartedAt),
-      )
+      );
       if (retried) {
         console.warn(
           `[image-generation] trace=${traceId}-retry recovered from logs`,
-        )
-        return retried
+        );
+        return retried;
       }
-      console.error(`[image-generation] trace=${traceId}-retry`, retryError)
-      throw retryError
+      console.error(`[image-generation] trace=${traceId}-retry`, retryError);
+      throw retryError;
     }
   }
 }
 
 function isMissingPromptError(error: unknown): boolean {
-  if (!isRequestError(error) || error.status !== 422) return false
+  if (!isRequestError(error) || error.status !== 422) return false;
 
-  const raw = error.raw as {
-    response?: { data?: { errors?: { prompt?: unknown } } }
-  } | undefined
+  const raw = error.raw as
+    | {
+        response?: { data?: { errors?: { prompt?: unknown } } };
+      }
+    | undefined;
 
-  return Array.isArray(raw?.response?.data?.errors?.prompt)
+  return Array.isArray(raw?.response?.data?.errors?.prompt);
 }
 
 /** 图片生成记录：查看最近生成时实际使用的关键词 */
 export function getClientImageLogs(limit = 50): Promise<ImageGenLogsResponse> {
-  return get('/client/image/generate/logs', { limit }, { repeatable: true, skipErrorToast: true })
+  return get(
+    "/client/image/generate/logs",
+    { limit },
+    { repeatable: true, skipErrorToast: true },
+  );
 }
 
 /** 删除单条图片生成记录 */
 export function deleteClientImageLog(id: number): Promise<ApiResp<boolean>> {
-  return del(`/client/image/generate/logs/${id}`)
+  return del(`/client/image/generate/logs/${id}`);
 }
 
 /** 删除单个对话 */
 export function deleteConversation(uuid: string): Promise<ApiResult<null>> {
-  return del(`/client/conversations/${uuid}`)
+  return del(`/client/conversations/${uuid}`);
 }
 
 /** 批量删除所有对话 */
 export function deleteAllConversations(): Promise<ApiResult<null>> {
-  return del('/client/conversations')
+  return del("/client/conversations");
 }
 
 /** 角色信息响应 */
 export interface AgentInfoResponse {
-  status: number
-  info: string
+  status: number;
+  info: string;
   data: {
     /** 会话 uuid（后续 chat 请求必须传入） */
-    uuid: string
+    uuid: string;
     /** 会话标题 */
-    title: string
+    title: string;
     /** 绑定的智能体 ID */
-    agent_id: number
+    agent_id: number;
     /** 智能体名称 */
-    agent_name: string
+    agent_name: string;
     /** 智能体头像 */
-    agent_icon: string
+    agent_icon: string;
     /** 使用的模型 */
-    text_model: string
+    text_model: string;
     /** 最后一条消息时间 */
-    last_message_at: string
+    last_message_at: string;
     /** 创建时间 */
-    created_at: string
-  }
+    created_at: string;
+  };
 }
 
 /**
@@ -686,47 +745,53 @@ export interface AgentInfoResponse {
  * 后端优先按 uuid 取会话绑定角色，会话尚未创建时回退到 agent_id。
  * 内置 in-flight 缓存：相同 (uuid, agentId) 的并发请求共享同一个 Promise，避免 StrictMode 等场景重复调用。
  */
-const agentInfoCache = new Map<string, Promise<AgentInfoResponse>>()
+const agentInfoCache = new Map<string, Promise<AgentInfoResponse>>();
 
-export function getAgentInfo(uuid: string, agentId?: number): Promise<AgentInfoResponse> {
-  const cacheKey = `${uuid}:${agentId ?? ''}`
-  const inflight = agentInfoCache.get(cacheKey)
-  if (inflight) return inflight
+export function getAgentInfo(
+  uuid: string,
+  agentId?: number,
+): Promise<AgentInfoResponse> {
+  const cacheKey = `${uuid}:${agentId ?? ""}`;
+  const inflight = agentInfoCache.get(cacheKey);
+  if (inflight) return inflight;
 
   const promise = get(
-    '/client/chat/agent-info',
+    "/client/chat/agent-info",
     agentId ? { uuid, agent_id: agentId } : { uuid },
     { repeatable: true },
-  ) as Promise<AgentInfoResponse>
+  ) as Promise<AgentInfoResponse>;
 
   promise.finally(() => {
-    agentInfoCache.delete(cacheKey)
-  })
+    agentInfoCache.delete(cacheKey);
+  });
 
-  agentInfoCache.set(cacheKey, promise)
-  return promise
+  agentInfoCache.set(cacheKey, promise);
+  return promise;
 }
 
 /** 重新生成 / 编辑消息的请求参数（与 chat 请求参数对齐） */
 export interface RegenerateOptions {
-  stream?: boolean
-  splitReply?: boolean
+  stream?: boolean;
+  splitReply?: boolean;
 }
 
 /** SSE 重新生成连接数限制 */
-let regenAbortController: AbortController | null = null
+let regenAbortController: AbortController | null = null;
 /** SSE 编辑消息连接数限制 */
-let editAbortController: AbortController | null = null
+let editAbortController: AbortController | null = null;
 
 /** 从失败响应中提取后端 info 作为错误消息（积分不足等业务提示） */
-async function extractErrorMessage(response: Response, fallback: string): Promise<string> {
+async function extractErrorMessage(
+  response: Response,
+  fallback: string,
+): Promise<string> {
   // 401 未登录统一固定友好文案，避免透出后端原始 message / 状态码
   if (response.status === 401) {
-    return '您的账号未登录 暂不支持此功能，登录后重试'
+    return "您的账号未登录 暂不支持此功能，登录后重试";
   }
   try {
     const body = await response.json();
-    if (body && typeof body.info === 'string' && body.info) {
+    if (body && typeof body.info === "string" && body.info) {
       return body.info;
     }
   } catch {
@@ -742,13 +807,13 @@ export async function streamRegenerate(
   opts: RegenerateOptions = {},
   signal?: AbortSignal,
 ): Promise<{ stream: ReadableStream<Uint8Array>; response: Response }> {
-  regenAbortController?.abort()
-  regenAbortController = new AbortController()
-  const effectiveSignal = signal ?? regenAbortController.signal
+  regenAbortController?.abort();
+  regenAbortController = new AbortController();
+  const effectiveSignal = signal ?? regenAbortController.signal;
   const response = await clientFetch(`${API_BASE_URL}/client/chat/regenerate`, {
-    method: 'POST',
+    method: "POST",
     headers: {
-      'Content-Type': 'application/json',
+      "Content-Type": "application/json",
     },
     body: JSON.stringify({
       uuid: conversationUuid,
@@ -757,15 +822,17 @@ export async function streamRegenerate(
       split_reply: opts.splitReply === false ? 0 : 1,
     }),
     signal: effectiveSignal,
-  })
+  });
   if (!response.ok) {
-    throw new Error(await extractErrorMessage(response, `重新生成失败（${response.status}）`))
+    throw new Error(
+      await extractErrorMessage(response, `重新生成失败（${response.status}）`),
+    );
   }
-  const stream = response.body
+  const stream = response.body;
   if (!stream) {
-    throw new Error('浏览器不支持 ReadableStream')
+    throw new Error("浏览器不支持 ReadableStream");
   }
-  return { stream, response }
+  return { stream, response };
 }
 
 /** 编辑用户消息并重新生成（SSE 流式，后端 PUT /conversations/{uuid}/messages/{id}） */
@@ -775,33 +842,38 @@ export async function streamEditMessage(
   params: { content: string } & RegenerateOptions,
   signal?: AbortSignal,
 ): Promise<{ stream: ReadableStream<Uint8Array>; response: Response }> {
-  editAbortController?.abort()
-  editAbortController = new AbortController()
-  const effectiveSignal = signal ?? editAbortController.signal
-  const response = await clientFetch(`${API_BASE_URL}/client/conversations/${conversationUuid}/messages/${messageId}`, {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
+  editAbortController?.abort();
+  editAbortController = new AbortController();
+  const effectiveSignal = signal ?? editAbortController.signal;
+  const response = await clientFetch(
+    `${API_BASE_URL}/client/conversations/${conversationUuid}/messages/${messageId}`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        content: params.content,
+        stream: params.stream === false ? 0 : 1,
+        split_reply: params.splitReply === false ? 0 : 1,
+      }),
+      signal: effectiveSignal,
     },
-    body: JSON.stringify({
-      content: params.content,
-      stream: params.stream === false ? 0 : 1,
-      split_reply: params.splitReply === false ? 0 : 1,
-    }),
-    signal: effectiveSignal,
-  })
+  );
   if (!response.ok) {
-    throw new Error(await extractErrorMessage(response, `编辑消息失败（${response.status}）`))
+    throw new Error(
+      await extractErrorMessage(response, `编辑消息失败（${response.status}）`),
+    );
   }
-  const stream = response.body
+  const stream = response.body;
   if (!stream) {
-    throw new Error('浏览器不支持 ReadableStream')
+    throw new Error("浏览器不支持 ReadableStream");
   }
-  return { stream, response }
+  return { stream, response };
 }
 
 /** SSE 流式对话连接数限制：防止并发重复调用 */
-let chatAbortController: AbortController | null = null
+let chatAbortController: AbortController | null = null;
 
 /** SSE 流式对话：连接 /client/chat，返回 ReadableStream 供逐行消费 */
 export async function streamChat(
@@ -809,25 +881,29 @@ export async function streamChat(
   signal?: AbortSignal,
 ): Promise<{ stream: ReadableStream<Uint8Array>; response: Response }> {
   // 取消上一次未完成的流式请求，防止并发重复调用
-  chatAbortController?.abort()
-  chatAbortController = new AbortController()
+  chatAbortController?.abort();
+  chatAbortController = new AbortController();
 
-  const effectiveSignal = signal ?? chatAbortController.signal
+  const effectiveSignal = signal ?? chatAbortController.signal;
   const response = await clientFetch(`${API_BASE_URL}/client/chat`, {
-    method: 'POST',
+    method: "POST",
     headers: {
-      'Content-Type': 'application/json',
+      "Content-Type": "application/json",
     },
     body: JSON.stringify({
       message: params.message,
       ...(params.conversationUuid ? { uuid: params.conversationUuid } : {}),
       ...(params.skillId ? { skill_id: params.skillId } : {}),
-      ...(params.skillIds && params.skillIds.length ? { skill_ids: params.skillIds } : {}),
+      ...(params.skillIds && params.skillIds.length
+        ? { skill_ids: params.skillIds }
+        : {}),
       ...(params.queryValue ? { query_value: params.queryValue } : {}),
       ...(params.agentId ? { agent_id: params.agentId } : {}),
       ...(params.tools && params.tools.length ? { tools: params.tools } : {}),
       ...(params.useAgentTools ? { use_db_tools: 1 } : {}),
-      ...(params.toolResults && params.toolResults.length ? { tool_results: params.toolResults } : {}),
+      ...(params.toolResults && params.toolResults.length
+        ? { tool_results: params.toolResults }
+        : {}),
       ...(params.assistantReasoningContent
         ? { assistant_reasoning_content: params.assistantReasoningContent }
         : {}),
@@ -842,15 +918,20 @@ export async function streamChat(
       ...(params.allowAgentSwitch ? { allow_agent_switch: 1 } : {}),
     }),
     signal: effectiveSignal,
-  })
+  });
   if (!response.ok) {
-    throw new Error(await extractErrorMessage(response, `流式对话请求失败（${response.status})`))
+    throw new Error(
+      await extractErrorMessage(
+        response,
+        `流式对话请求失败（${response.status})`,
+      ),
+    );
   }
-  const stream = response.body
+  const stream = response.body;
   if (!stream) {
-    throw new Error('浏览器不支持 ReadableStream')
+    throw new Error("浏览器不支持 ReadableStream");
   }
-  return { stream, response }
+  return { stream, response };
 }
 
 /**
@@ -863,40 +944,40 @@ export async function parseSSEStream(
   onDone: () => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const reader = stream.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-  let currentEvent = ''
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let currentEvent = "";
   /** 已收到 done 事件：后端可能发送 done 后不立即关闭 SSE 连接，
    *  继续等待会导致调用方一直挂起（如群聊 sending 不结束）。收到 done 即视为本轮结束。 */
-  let sawDone = false
+  let sawDone = false;
 
   const abortHandler = () => {
-    reader.cancel().catch(() => { })
-  }
-  signal?.addEventListener('abort', abortHandler, { once: true })
+    reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener("abort", abortHandler, { once: true });
 
   try {
     while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
+      const { done, value } = await reader.read();
+      if (done) break;
 
-      buffer += decoder.decode(value, { stream: true })
-      const lines = buffer.split('\n')
-      buffer = lines.pop() ?? ''
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
 
       for (const raw of lines) {
-        const line = raw.replace(/\r$/, '')
-        if (line.startsWith('event:')) {
-          currentEvent = line.slice(6).trim()
-        } else if (line.startsWith('data:')) {
-          const jsonStr = line.slice(5).trim()
-          if (!jsonStr) continue
+        const line = raw.replace(/\r$/, "");
+        if (line.startsWith("event:")) {
+          currentEvent = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr) continue;
           try {
-            const parsed = JSON.parse(jsonStr) as SSEPayload
-            onEvent(currentEvent || 'message', parsed)
-            if (currentEvent === 'done') {
-              sawDone = true
+            const parsed = JSON.parse(jsonStr) as SSEPayload;
+            onEvent(currentEvent || "message", parsed);
+            if (currentEvent === "done") {
+              sawDone = true;
             }
           } catch {
             // 非 JSON 行（如注释）跳过
@@ -904,11 +985,11 @@ export async function parseSSEStream(
         }
       }
       // 本轮已到 done：主动结束，不再等待连接关闭
-      if (sawDone) break
+      if (sawDone) break;
     }
-    onDone()
+    onDone();
   } finally {
-    signal?.removeEventListener('abort', abortHandler)
-    reader.releaseLock()
+    signal?.removeEventListener("abort", abortHandler);
+    reader.releaseLock();
   }
 }

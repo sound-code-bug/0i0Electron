@@ -34,9 +34,11 @@ const INTERACTIVE_SELECTOR =
 /** 正文文本最大返回长度（避免撑爆模型上下文） */
 const MAX_TEXT_LEN = 6000
 /** 元素文本片段截断长度 */
-const MAX_SNIPPET_LEN = 80
+const MAX_SNIPPET_LEN = 64
 /** 单次快照最大元素数，避免每个隐藏节点都进入模型上下文 */
-const MAX_SNAPSHOT_ITEMS = 160
+const MAX_SNAPSHOT_ITEMS = 120
+/** 链接地址截断长度；保留路径和必要查询参数，去掉无关跟踪参数 */
+const MAX_HREF_LEN = 160
 
 /** ---------- 注入脚本构造 ---------- */
 
@@ -44,9 +46,11 @@ function collectInteractiveScript(): string {
   return `(() => {
   const seen = new Set()
   const items = []
-  Array.from(document.querySelectorAll('${INTERACTIVE_SELECTOR}')).forEach((el, i) => {
-    if (items.length >= ${MAX_SNAPSHOT_ITEMS}) return
-    if (seen.has(el)) return
+  const nodes = Array.from(document.querySelectorAll('${INTERACTIVE_SELECTOR}'))
+  for (let i = 0; i < nodes.length; i += 1) {
+    if (items.length >= ${MAX_SNAPSHOT_ITEMS}) break
+    const el = nodes[i]
+    if (seen.has(el)) continue
     seen.add(el)
     const style = window.getComputedStyle(el)
     if (
@@ -54,34 +58,91 @@ function collectInteractiveScript(): string {
       style.visibility === 'hidden' ||
       Number(style.opacity) === 0 ||
       el.getClientRects().length === 0
-    ) return
+    ) continue
     const text = (el.innerText || el.value || el.getAttribute('aria-label') || el.placeholder || '')
       .toString().replace(/\\s+/g, ' ').trim().slice(0, ${MAX_SNIPPET_LEN})
     const tag = el.tagName.toLowerCase()
-    const info = { index: i, tag, text, visible: true }
-    if (tag === 'a' && el.href) info.href = el.href
-    if (el.type) info.type = el.type
+    // Feed images often render duplicate blank anchors. Keep icon buttons with an
+    // accessible label, but drop empty decorative links to shrink the model context.
+    if (!text && tag === 'a') continue
+
+    const info = { index: i, tag }
+    if (text) info.text = text
+    if (tag === 'input' && el.type) info.type = el.type
     if (el.placeholder) info.placeholder = el.placeholder
+    if (el.isContentEditable || el.getAttribute('contenteditable') === 'true') {
+      info.editable = true
+    }
+    const role = el.getAttribute('role')
+    if (role) info.role = role
+    if (tag === 'a' && el.href) {
+      let href = el.href
+      try {
+        const parsed = new URL(el.href, location.href)
+        for (const key of [
+          'xsec_token',
+          'xsec_source',
+          'source',
+          'channel_type',
+          'parent_page_channel_type',
+          'track_id',
+        ]) {
+          parsed.searchParams.delete(key)
+        }
+        href = parsed.origin + parsed.pathname
+        const query = parsed.searchParams.toString()
+        if (query) href += '?' + query
+      } catch {
+        /* Keep the raw href for unusual link formats. */
+      }
+      info.href = href.slice(0, ${MAX_HREF_LEN})
+    }
     items.push(info)
+  }
+  return JSON.stringify({
+    ok: true,
+    data: {
+      url: location.href.slice(0, 300),
+      title: document.title.slice(0, 160),
+      items,
+    },
   })
-  return JSON.stringify({ ok: true, data: { url: location.href, title: document.title, items } })
 })()`
 }
 
-function resolveElementScript(target: { index?: number; selector?: string }): string {
+function resolveElementScript(target: { index?: number; selector?: string; text?: string }): string {
   if (target.selector) {
     return `document.querySelector(${JSON.stringify(target.selector)})`
+  }
+  if (target.text) {
+    return `Array.from(document.querySelectorAll('${INTERACTIVE_SELECTOR}')).find((el) => {
+      const style = window.getComputedStyle(el)
+      if (
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        Number(style.opacity) === 0 ||
+        el.getClientRects().length === 0 ||
+        el.disabled
+      ) return false
+      const label = (el.innerText || el.value || el.getAttribute('aria-label') || el.title || el.placeholder || '')
+        .toString().replace(/\\s+/g, ' ').trim()
+      return label === ${JSON.stringify(target.text)} || label.includes(${JSON.stringify(target.text)})
+    })`
   }
   const index = typeof target.index === 'number' ? target.index : 0
   return `Array.from(document.querySelectorAll('${INTERACTIVE_SELECTOR}'))[${index}]`
 }
 
-function clickScript(target: { index?: number; selector?: string }): string {
+function clickScript(target: { index?: number; selector?: string; text?: string }): string {
   return buildAgentClickScript(resolveElementScript(target), MAX_SNIPPET_LEN)
 }
 
-function typeScript(target: { index?: number; selector?: string }, text: string): string {
-  return buildAgentTypeScript(resolveElementScript(target), text)
+function typeScript(
+  target: { index?: number; selector?: string; text?: string },
+  text: string,
+  submit = false,
+): string {
+  return buildAgentTypeScript(resolveElementScript(target), text, submit)
 }
 
 function readScript(): string {
@@ -140,13 +201,18 @@ export const BROWSER_TOOLS = [
     function: {
       name: 'browser_search',
       description:
-        '用关键词打开全网搜索结果，仅用于用户没有指定站点或平台的开放式搜索。若用户要求在具体站点或平台内寻找内容，禁止调用本工具直接搜全网；必须先 open_webpage 打开指定站点首页，再 browser_snapshot → browser_type/browser_click → browser_read 完成站内搜索。不要为了省步骤把站名拼进 query 后跳过打开站点。执行后继续用 browser_snapshot / browser_read 阅读真实结果，不能只回复搜索结果。',
+        '打开搜索结果页。用户没有指定站点时执行全网搜索；用户指定小红书、知乎、百度、哔哩哔哩等具体站点时，必须把站点地址或域名传入 site_url 执行站内搜索，不要调用 open_webpage 后再手工点搜索框。执行后继续用 browser_snapshot / browser_read 阅读真实结果，不能只回复搜索结果。',
       parameters: {
         type: 'object',
         properties: {
           query: {
             type: 'string',
             description: '要搜索的关键词，例如“AI 短剧 教程”',
+          },
+          site_url: {
+            type: 'string',
+            description:
+              '站内搜索时必填：目标站点地址或域名，例如 https://www.xiaohongshu.com、知乎。全网搜索时留空。',
           },
         },
         required: ['query'],
@@ -177,12 +243,13 @@ export const BROWSER_TOOLS = [
     function: {
       name: 'browser_click',
       description:
-        '点击页面中的元素。index 参数来自 browser_snapshot 返回的元素索引（推荐）；也可用 selector 指定 CSS 选择器（与 index 二选一，优先 index）。',
+        '点击页面中的元素。优先用 text 按按钮/链接文字定位；也可用 index（来自刚刚的 browser_snapshot）或 selector。页面重绘后 index 可能失效，此时不要继续使用旧 index，应重新 browser_snapshot 或改用 text。',
       parameters: {
         type: 'object',
         properties: {
           index: { type: 'number', description: 'browser_snapshot 返回的元素索引' },
           selector: { type: 'string', description: 'CSS 选择器，例如 "#search-btn" 或 ".nav a"' },
+          text: { type: 'string', description: '按钮或链接上的可见文字，例如“搜索”“评论”“发布”' },
         },
         required: [],
       },
@@ -193,13 +260,17 @@ export const BROWSER_TOOLS = [
     function: {
       name: 'browser_type',
       description:
-        '在输入框/文本域中输入文本（兼容 React/Vue 受控组件）。index 参数来自 browser_snapshot 返回的元素索引（推荐）；也可用 selector 指定 CSS 选择器。',
+        '在输入框、文本域或 contenteditable 编辑框中输入文本（兼容 React/Vue 受控组件）。index 来自刚刚的 browser_snapshot，也可用 selector。搜索框输入完成后应传 submit=true 直接回车提交，避免页面重绘导致 index 失效。内容输入完成后必须重新 browser_snapshot 再继续操作。',
       parameters: {
         type: 'object',
         properties: {
           index: { type: 'number', description: 'browser_snapshot 返回的元素索引' },
           selector: { type: 'string', description: 'CSS 选择器（与 index 二选一，优先 index）' },
           text: { type: 'string', description: '要输入的文本内容' },
+          submit: {
+            type: 'boolean',
+            description: '输入后按下 Enter。搜索框、站内检索等需要直接提交时设为 true；评论发布应优先点击发布按钮。',
+          },
         },
         required: ['text'],
       },
@@ -251,12 +322,17 @@ export const BROWSER_TOOL_NAMES = new Set(BROWSER_TOOLS.map((t) => t.function.na
 /** ---------- 回调注册（聊天面板挂载时注入） ---------- */
 
 export interface BrowserCallbacks {
-  /** 在侧边栏浏览器中导航到指定 URL */
-  sidebar(url: string): void
+  /** 在侧边栏浏览器中导航到指定 URL，并在页面加载完成后返回 */
+  sidebar(url: string): Promise<void> | void
   /** 在侧边栏 webview 中执行 JS，返回 JSON-safe 结果 */
-  evalJs(script: string): Promise<unknown>
+  evalJs(script: string, options?: BrowserEvalOptions): Promise<unknown>
   /** 在独立弹出窗口中打开（可选，无则 open_webpage 仅走侧边栏） */
   popup?(url: string): Promise<unknown>
+}
+
+export interface BrowserEvalOptions {
+  /** 执行前等待页面 loading 结束；仅快照、阅读和导航后需要。 */
+  waitForIdle?: boolean
 }
 
 let browserCallbacks: BrowserCallbacks | null = null
@@ -360,7 +436,11 @@ function lostControlError() {
   })
 }
 
-async function evalInBrowser(label: string, script: string): Promise<unknown> {
+async function evalInBrowser(
+  label: string,
+  script: string,
+  options?: BrowserEvalOptions,
+): Promise<unknown> {
   const cb = browserCallbacks
   if (!cb) {
     return { ok: false, error: '侧边栏浏览器尚未就绪' }
@@ -370,7 +450,7 @@ async function evalInBrowser(label: string, script: string): Promise<unknown> {
   if (!lease.ok) return controlError(lease.error)
 
   try {
-    const raw = await cb.evalJs(script)
+    const raw = await cb.evalJs(script, options)
     if (!isBrowserAgentLeaseCurrent(lease.generation)) {
       return lostControlError()
     }
@@ -397,6 +477,141 @@ async function evalInBrowser(label: string, script: string): Promise<unknown> {
 
 function buildSearchUrl(query: string): string {
   return `https://www.bing.com/search?q=${encodeURIComponent(query)}`
+}
+
+const SITE_ALIASES: Record<string, string> = {
+  小红书: 'https://www.xiaohongshu.com',
+  知乎: 'https://www.zhihu.com',
+  百度: 'https://www.baidu.com',
+  哔哩哔哩: 'https://www.bilibili.com',
+  B站: 'https://www.bilibili.com',
+}
+
+export function normalizeSiteUrl(raw: string): string {
+  const value = raw.trim()
+  if (!value) return ''
+  return normalizeBrowserUrl(SITE_ALIASES[value] || value)
+}
+
+/**
+ * Known platforms expose stable search result URLs. Using them avoids relying on
+ * dynamic element indexes after a search box or suggestion panel rerenders.
+ */
+export function buildSiteSearchUrl(siteUrl: string, query: string): string {
+  let parsed: URL
+  try {
+    parsed = new URL(siteUrl)
+  } catch {
+    return ''
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '')
+  const encoded = encodeURIComponent(query)
+  if (host === 'xiaohongshu.com' || host.endsWith('.xiaohongshu.com')) {
+    return `https://www.xiaohongshu.com/search_result?keyword=${encoded}&source=web_search_result_notes`
+  }
+  if (host === 'baidu.com' || host.endsWith('.baidu.com')) {
+    return `https://www.baidu.com/s?wd=${encoded}`
+  }
+  if (host === 'bing.com' || host.endsWith('.bing.com')) {
+    return `https://www.bing.com/search?q=${encoded}`
+  }
+  if (host === 'zhihu.com' || host.endsWith('.zhihu.com')) {
+    return `https://www.zhihu.com/search?type=content&q=${encoded}`
+  }
+  if (host === 'bilibili.com' || host.endsWith('.bilibili.com')) {
+    return `https://search.bilibili.com/all?keyword=${encoded}`
+  }
+  return ''
+}
+
+/**
+ * Generic fallback for sites without a known search URL. The actual Enter key is
+ * dispatched on the next task so the IPC call can return before navigation starts.
+ */
+function siteSearchScript(query: string): string {
+  return `(() => {
+  const value = ${JSON.stringify(query)}
+  const candidates = Array.from(document.querySelectorAll(
+    'input[type="search"],input[placeholder],input[aria-label],[contenteditable="true"],[role="searchbox"]',
+  ))
+  const el = candidates.find((candidate) => {
+    const style = window.getComputedStyle(candidate)
+    return (
+      style.display !== 'none' &&
+      style.visibility !== 'hidden' &&
+      Number(style.opacity) !== 0 &&
+      candidate.getClientRects().length > 0 &&
+      !candidate.disabled
+    )
+  })
+  if (!el) {
+    return JSON.stringify({ ok: false, error: '未找到可见的站内搜索框，请改用 browser_snapshot 后手动操作。' })
+  }
+
+  const isInput = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+  if (isInput) {
+    const prototype =
+      el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, 'value')
+    const setter = descriptor && descriptor.set
+    if (setter) setter.call(el, value)
+    else el.value = value
+    try {
+      el.dispatchEvent(new InputEvent('input', {
+        bubbles: true,
+        composed: true,
+        inputType: 'insertText',
+        data: value,
+      }))
+    } catch {
+      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
+    }
+  } else {
+    el.focus({ preventScroll: true })
+    if (typeof document.execCommand === 'function') {
+      document.execCommand('selectAll', false)
+      document.execCommand('delete', false)
+      document.execCommand('insertText', false, value)
+    }
+    if ((el.textContent || '') !== value) el.textContent = value
+    try {
+      el.dispatchEvent(new InputEvent('input', {
+        bubbles: true,
+        composed: true,
+        inputType: 'insertText',
+        data: value,
+      }))
+    } catch {
+      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
+    }
+  }
+  el.dispatchEvent(new Event('change', { bubbles: true, composed: true }))
+
+  window.setTimeout(() => {
+    const keyboardInit = {
+      key: 'Enter',
+      code: 'Enter',
+      keyCode: 13,
+      which: 13,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: window,
+    }
+    el.dispatchEvent(new KeyboardEvent('keydown', keyboardInit))
+    el.dispatchEvent(new KeyboardEvent('keypress', keyboardInit))
+    el.dispatchEvent(new KeyboardEvent('keyup', keyboardInit))
+  }, 25)
+
+  return JSON.stringify({
+    ok: true,
+    data: {
+      submitted: true,
+      placeholder: el.getAttribute('placeholder') || el.getAttribute('aria-label') || '',
+    },
+  })
+})()`
 }
 
 /**
@@ -435,7 +650,7 @@ export async function executeBrowserTool(call: {
           break
         }
         try {
-          browserCallbacks.sidebar(url)
+          await browserCallbacks.sidebar(url)
           result = {
             ok: true,
             data: { mode: 'sidebar', url, message: '已在侧边栏浏览器中打开：' + url },
@@ -448,29 +663,76 @@ export async function executeBrowserTool(call: {
 
       case 'browser_search': {
         const query = typeof args.query === 'string' ? args.query.trim() : ''
+        const rawSiteUrl = typeof args.site_url === 'string' ? args.site_url.trim() : ''
         if (!query) {
           result = { ok: false, error: '缺少搜索关键词 query' }
           break
         }
-        if (!isBrowserAvailable() || !browserCallbacks?.sidebar) {
+        const cb = browserCallbacks
+        if (!isBrowserAvailable() || !cb?.sidebar) {
           result = { ok: false, error: '当前页面不支持侧边栏浏览器，无法搜索网页' }
           break
         }
-        const url = buildSearchUrl(query)
-        const lease = acquireBrowserAgentLease('搜索网页')
+
+        const siteUrl = rawSiteUrl ? normalizeSiteUrl(rawSiteUrl) : ''
+        if (rawSiteUrl && !/^https?:\/\//i.test(siteUrl)) {
+          result = { ok: false, error: 'site_url 必须是有效的 http:// 或 https:// 站点地址' }
+          break
+        }
+        const directSiteSearchUrl = siteUrl ? buildSiteSearchUrl(siteUrl, query) : ''
+        const url = directSiteSearchUrl || (siteUrl ? siteUrl : buildSearchUrl(query))
+        const lease = acquireBrowserAgentLease(siteUrl ? '站内搜索' : '搜索网页')
         if (!lease.ok) {
           result = controlError(lease.error)
           break
         }
         try {
-          browserCallbacks.sidebar(url)
+          await cb.sidebar(url)
+
+          // Unknown platforms: open the homepage, fill its search box, and press Enter.
+          if (siteUrl && !directSiteSearchUrl) {
+            const rawSubmit = await cb.evalJs(siteSearchScript(query), {
+              waitForIdle: false,
+            })
+            const submitted: Record<string, unknown> =
+              typeof rawSubmit === 'string'
+                ? (JSON.parse(rawSubmit) as Record<string, unknown>)
+                : rawSubmit && typeof rawSubmit === 'object'
+                  ? (rawSubmit as Record<string, unknown>)
+                  : {}
+            if (submitted.ok !== true) {
+              result = {
+                ok: false,
+                error:
+                  typeof submitted.error === 'string'
+                    ? submitted.error
+                    : '站内搜索框提交失败',
+              }
+              break
+            }
+            await new Promise((resolve) => setTimeout(resolve, 180))
+            result = {
+              ok: true,
+              data: {
+                mode: 'site',
+                query,
+                site_url: siteUrl,
+                message: `已在 ${siteUrl} 内搜索：${query}`,
+              },
+            }
+            break
+          }
+
           result = {
             ok: true,
             data: {
-              mode: 'sidebar',
+              mode: siteUrl ? 'site' : 'sidebar',
               query,
+              site_url: siteUrl || undefined,
               url,
-              message: `已在侧边栏浏览器中搜索：${query}`,
+              message: siteUrl
+                ? `已在站内搜索：${query}`
+                : `已在侧边栏浏览器中搜索：${query}`,
             },
           }
         } finally {
@@ -480,19 +742,26 @@ export async function executeBrowserTool(call: {
       }
 
       case 'browser_snapshot':
-        result = await evalInBrowser('分析页面元素', collectInteractiveScript())
+        result = await evalInBrowser('分析页面元素', collectInteractiveScript(), {
+          waitForIdle: true,
+        })
         break
 
       case 'browser_read':
-        result = await evalInBrowser('阅读页面内容', readScript())
+        result = await evalInBrowser('阅读页面内容', readScript(), {
+          waitForIdle: true,
+        })
         break
 
       case 'browser_click': {
         const target = {
           index: typeof args.index === 'number' ? args.index : undefined,
           selector: typeof args.selector === 'string' ? args.selector : undefined,
+          text: typeof args.text === 'string' ? args.text.trim() : undefined,
         }
-        result = await evalInBrowser('点击页面元素', clickScript(target))
+        result = await evalInBrowser('点击页面元素', clickScript(target), {
+          waitForIdle: false,
+        })
         break
       }
 
@@ -502,11 +771,14 @@ export async function executeBrowserTool(call: {
           result = { ok: false, error: '缺少 text 参数' }
           break
         }
+        const submit = args.submit === true
         const target = {
           index: typeof args.index === 'number' ? args.index : undefined,
           selector: typeof args.selector === 'string' ? args.selector : undefined,
         }
-        result = await evalInBrowser('输入页面文本', typeScript(target, text))
+        result = await evalInBrowser('输入页面文本', typeScript(target, text, submit), {
+          waitForIdle: false,
+        })
         break
       }
 
@@ -516,7 +788,9 @@ export async function executeBrowserTool(call: {
           result = { ok: false, error: '缺少 script 参数' }
           break
         }
-        result = await evalInBrowser('执行页面脚本', evalScript(script))
+        result = await evalInBrowser('执行页面脚本', evalScript(script), {
+          waitForIdle: false,
+        })
         break
       }
 
@@ -560,9 +834,9 @@ export function describeBrowserTool(name: string, rawArgs: string): string {
     case 'browser_read':
       return '阅读页面内容'
     case 'browser_click':
-      return '点击元素：' + String(args.selector ?? args.index ?? '')
+      return '点击元素：' + String(args.text ?? args.selector ?? args.index ?? '')
     case 'browser_type':
-      return '输入文本'
+      return args.submit === true ? '输入并提交文本' : '输入文本'
     case 'browser_eval':
       return '执行脚本'
     case 'browser_back':

@@ -11,12 +11,17 @@ import DialogueIconButton from "./DialogueIconButton";
 import ImageGenerating from "./ImageGenerating";
 import Message from "./Message";
 import Thinking from "./Thinking";
+import type { ToolRecord } from "../types";
+import { useDialogueCharactersContext } from "../contexts/DialogueCharactersContext";
 
 interface MessageTimelineProps {
   messages: DialogueMessage[];
   conversationId?: string;
   thinking: DialogueCharacterId | null;
   thinkingReasoning?: string;
+  thinkingNotes?: string;
+  thinkingDraft?: string;
+  thinkingTools?: ToolRecord[];
   streamMode: boolean;
   followSignal: number;
   roleplayCharacter?: DialogueCharacter;
@@ -25,6 +30,7 @@ interface MessageTimelineProps {
   historyLoadingOlder?: boolean;
   imageGenerating?: boolean;
   onLoadOlder?: () => Promise<boolean>;
+  onOpenLink?: (url: string) => void;
 }
 
 export default function MessageTimeline({
@@ -32,6 +38,9 @@ export default function MessageTimeline({
   conversationId = "",
   thinking,
   thinkingReasoning = "",
+  thinkingNotes = "",
+  thinkingDraft = "",
+  thinkingTools = [],
   streamMode,
   followSignal,
   roleplayCharacter,
@@ -40,7 +49,9 @@ export default function MessageTimeline({
   historyLoadingOlder = false,
   imageGenerating = false,
   onLoadOlder,
+  onOpenLink,
 }: MessageTimelineProps) {
+  const dialogueCharacters = useDialogueCharactersContext();
   const scrollRef = useRef<HTMLDivElement>(null);
   const loadingOlderRef = useRef(false);
   const lastScrollTopRef = useRef(0);
@@ -52,9 +63,7 @@ export default function MessageTimeline({
   const [isNearBottom, setIsNearBottom] = useState(true);
   const hasStreamingReasoning = messages.some(
     (item) =>
-      item.role === "ai" &&
-      item.streaming &&
-      Boolean(item.reasoning?.trim()),
+      item.role === "ai" && item.streaming && Boolean(item.reasoning?.trim()),
   );
 
   const scrollToBottom = (behavior: ScrollBehavior = "smooth") => {
@@ -151,7 +160,7 @@ export default function MessageTimeline({
         style={{ paddingTop: "20vh", paddingBottom: "34vh" }}
       >
         <div
-          className="mx-auto max-w-[680px] space-y-10 px-6"
+          className="mx-auto max-w-[1120px] space-y-10 px-6"
           role="log"
           aria-label="对话消息"
         >
@@ -162,6 +171,7 @@ export default function MessageTimeline({
               isLatest={index === messages.length - 1}
               streamMode={streamMode}
               characterOverride={roleplayCharacter}
+              onOpenLink={onOpenLink}
             />
           ))}
           {historyLoading && messages.length === 0 && (
@@ -172,13 +182,12 @@ export default function MessageTimeline({
               />
             </div>
           )}
-          {imageGenerating && (
-            <ImageGenerating character={roleplayCharacter} />
-          )}
+          {imageGenerating && <ImageGenerating character={roleplayCharacter} />}
           {thinking && !imageGenerating && (
             <Thinking
               character={
                 roleplayCharacter ??
+                dialogueCharacters.byId[thinking] ??
                 characters[thinking] ?? {
                   id: thinking,
                   name: "角色",
@@ -190,6 +199,9 @@ export default function MessageTimeline({
                 }
               }
               reasoning={hasStreamingReasoning ? "" : thinkingReasoning}
+              notes={hasStreamingReasoning ? "" : thinkingNotes}
+              draft={hasStreamingReasoning ? "" : thinkingDraft}
+              tools={thinkingTools}
             />
           )}
         </div>

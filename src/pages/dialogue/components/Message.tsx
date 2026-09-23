@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { Copy, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Brain, ChevronDown, ChevronUp, Copy } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -13,6 +13,8 @@ import ImageMessage from "./ImageMessage";
 import { ToolChips } from "./MessageBubble";
 import ReasoningBlock from "./ReasoningBlock";
 import { normalizeMarkdownSource, SAFE_REHYPE_PLUGINS } from "@/utils/markdown";
+import { attachUrl } from "@/utils/attach";
+import { useDialogueCharactersContext } from "../contexts/DialogueCharactersContext";
 import "../style/index.scss";
 
 const MARKDOWN_COMPONENTS: Components = {
@@ -80,15 +82,56 @@ interface MessageProps {
   isLatest: boolean;
   streamMode?: boolean;
   characterOverride?: DialogueCharacter;
+  onOpenLink?: (url: string) => void;
+}
+
+function MemoryBadge({ count }: { count?: number }) {
+  if (!count || count <= 0) return null;
+  return (
+    <span
+      title={`本轮使用了 ${count} 条长期记忆`}
+      className="inline-flex items-center gap-1 rounded-full border border-(--dlg-border) bg-(--dlg-surface)/70 px-2 py-0.5 text-[10px] text-(--dlg-text-muted)"
+    >
+      <Brain className="size-3" />
+      长期记忆 {count}
+    </span>
+  );
 }
 
 export default function Message({
   item,
   characterOverride,
+  onOpenLink,
 }: MessageProps) {
+  const dialogueCharacters = useDialogueCharactersContext();
   const [copied, setCopied] = useState(false);
   const [reasoningExpanded, setReasoningExpanded] = useState(true);
+  const [narrationExpanded, setNarrationExpanded] = useState(false);
   const copiedTimerRef = useRef<number | null>(null);
+  const markdownComponents = useMemo<Components>(
+    () => ({
+      ...MARKDOWN_COMPONENTS,
+      a: ({ children, href }) => {
+        const url = typeof href === "string" ? href.trim() : "";
+        return (
+          <a
+            href={url || undefined}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-(--dlg-accent-text) underline underline-offset-2"
+            onClick={(event) => {
+              if (!url || !onOpenLink) return;
+              event.preventDefault();
+              onOpenLink(url);
+            }}
+          >
+            {children}
+          </a>
+        );
+      },
+    }),
+    [onOpenLink],
+  );
 
   useEffect(() => {
     return () => {
@@ -99,18 +142,43 @@ export default function Message({
   }, []);
 
   if (item.role === "narration") {
+    const canCollapse = item.text.length > 220;
     return (
       <div className="flex justify-center animate-fade-up">
-        <div className="max-w-[80%] rounded-xl bg-(--dlg-surface)/60 px-5 py-3 text-center text-[13px] italic leading-loose tracking-wide text-(--dlg-text-muted) ring-1 ring-(--dlg-border)">
-          <div className="mb-2 flex items-center justify-center gap-1.5 text-[10px] not-italic tracking-[0.24em] text-(--dlg-accent-text)">
-            <Sparkles
-              className="size-3.5"
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-            旁白
+        <div className="w-fit max-w-[80%]">
+          <div
+            className={`rounded-xl bg-(--dlg-surface)/60 px-5 py-3 text-center text-[13px] italic leading-loose tracking-wide text-(--dlg-text-muted) ring-1 ring-(--dlg-border) ${
+              canCollapse && !narrationExpanded
+                ? "max-h-32 overflow-hidden"
+                : ""
+            }`}
+          >
+            {item.text}
           </div>
-          <div className="whitespace-pre-wrap">{item.text}</div>
+          {item.memoryUsed ? (
+            <div className="mt-1 flex justify-center">
+              <MemoryBadge count={item.memoryUsed} />
+            </div>
+          ) : null}
+          {canCollapse && (
+            <button
+              type="button"
+              className="mx-auto mt-1 flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-(--dlg-text-faint) transition-colors hover:text-(--dlg-text)"
+              onClick={() => setNarrationExpanded((value) => !value)}
+            >
+              {narrationExpanded ? (
+                <>
+                  <ChevronUp className="size-3" />
+                  收起旁白
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="size-3" />
+                  展开旁白
+                </>
+              )}
+            </button>
+          )}
         </div>
       </div>
     );
@@ -148,8 +216,13 @@ export default function Message({
     );
   }
 
-  const character =
-    characterOverride ??
+  const loadedCharacter =
+    dialogueCharacters.byId[item.charId] ??
+    (item.speakerName
+      ? dialogueCharacters.byName[item.speakerName]
+      : undefined);
+  const character = characterOverride ??
+    loadedCharacter ??
     characters[item.charId] ?? {
       id: item.charId,
       name: item.speakerName || "角色",
@@ -164,6 +237,13 @@ export default function Message({
   return (
     <div className="animate-fade-up">
       <div className="mb-3 flex items-center gap-3">
+        {character.avatarUrl && (
+          <img
+            src={attachUrl(character.avatarUrl)}
+            alt={character.name}
+            className="size-8 shrink-0 rounded-full border border-(--dlg-border) object-cover"
+          />
+        )}
         <span
           className="h-px w-6"
           style={{ background: character.color, opacity: 0.5 }}
@@ -174,6 +254,7 @@ export default function Message({
         >
           {character.name}
         </span>
+        <MemoryBadge count={item.memoryUsed} />
       </div>
       <div className="space-y-3">
         {!item.imageUrl && item.reasoning && (
@@ -191,7 +272,7 @@ export default function Message({
           item.lines.map((line, index) => (
             <div
               key={`${item.id}-${index}`}
-              className="markdown-body w-fit max-w-[86%] rounded-2xl rounded-tl-sm border border-(--dlg-border) bg-(--dlg-surface-strong) px-4 py-3 text-[16px] font-light leading-[1.9] text-(--dlg-text)"
+              className="markdown-body w-fit max-w-[60%] rounded-2xl rounded-tl-sm border border-(--dlg-border) bg-(--dlg-surface-strong) px-4 py-3 text-[16px] font-light leading-[1.9] text-(--dlg-text)"
             >
               {item.streaming ? (
                 <span className="whitespace-pre-wrap">{line}</span>
@@ -199,7 +280,7 @@ export default function Message({
                 <ReactMarkdown
                   remarkPlugins={[remarkGfm]}
                   rehypePlugins={SAFE_REHYPE_PLUGINS}
-                  components={MARKDOWN_COMPONENTS}
+                  components={markdownComponents}
                 >
                   {normalizeMarkdownSource(line)}
                 </ReactMarkdown>

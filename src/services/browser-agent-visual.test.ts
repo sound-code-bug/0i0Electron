@@ -60,6 +60,12 @@ class FakeInputElement extends FakeElement {
   }
 }
 
+class FakeContentEditableElement extends FakeElement {
+  override tagName = 'DIV'
+  isContentEditable = true
+  textContent = ''
+}
+
 class FakeTextareaElement extends FakeElement {
   override tagName = 'TEXTAREA'
 }
@@ -81,10 +87,64 @@ function createVisualTestContext(deferFrames = false) {
       return new FakeElement()
     },
   }
+  let pendingMotion:
+    | {
+        resolve: (value: { ok: boolean; cancelled: boolean; x: number; y: number }) => void
+      }
+    | null = null
   const window = {
     innerWidth: 1200,
     innerHeight: 800,
   } as Record<string, unknown> & { innerWidth: number; innerHeight: number }
+  const cursor = {
+    cancelled: false,
+    state: 'idle',
+    pulses: 0,
+    targets: 0,
+    position: { x: 120, y: 120 },
+    paths: [] as Array<Array<{ x: number; y: number }>>,
+    ensure() {
+      return true
+    },
+    setState(state: string) {
+      this.state = state
+    },
+    showTarget() {
+      this.targets += 1
+    },
+    hideTarget() {
+      this.targets -= 1
+    },
+    pulse() {
+      this.pulses += 1
+    },
+    movePath(points: Array<{ x: number; y: number }>) {
+      this.paths.push(points)
+      this.position = points[points.length - 1] ?? this.position
+      if (!deferFrames) {
+        return Promise.resolve({
+          ok: true,
+          cancelled: this.cancelled,
+          ...this.position,
+        })
+      }
+      return new Promise<{ ok: boolean; cancelled: boolean; x: number; y: number }>(
+        (resolve) => {
+          pendingMotion = { resolve }
+        },
+      )
+    },
+    cancel() {
+      this.cancelled = true
+      pendingMotion?.resolve({
+        ok: false,
+        cancelled: true,
+        ...this.position,
+      })
+      pendingMotion = null
+    },
+  }
+  window.__AGENT_VISIBLE_CURSOR__ = cursor
   let now = 0
   const frames: Array<(time: number) => void> = []
 
@@ -109,6 +169,7 @@ function createVisualTestContext(deferFrames = false) {
       'InputEvent',
       'PointerEvent',
       'MouseEvent',
+      'KeyboardEvent',
       'HTMLInputElement',
       'HTMLTextAreaElement',
       '__target',
@@ -132,6 +193,7 @@ function createVisualTestContext(deferFrames = false) {
         return 1
       },
       () => {},
+      FakeEvent,
       FakeEvent,
       FakeEvent,
       FakeEvent,
@@ -162,9 +224,11 @@ describe('browser visual executor', () => {
     expect(target.events).toContain('mousedown')
     expect(target.events).toContain('click')
     expect(target.events).toContain('mouseup')
-    expect(
-      context.documentElement.children[0].getAttribute('data-ai-browser-visual'),
-    ).not.toBeNull()
+    expect(context.window.__AGENT_VISIBLE_CURSOR__).toMatchObject({
+      state: 'idle',
+      pulses: 1,
+      targets: 0,
+    })
   })
 
   it('types through the controlled-input setter and emits input events', async () => {
@@ -182,6 +246,41 @@ describe('browser visual executor', () => {
     expect(target.events).toContain('change')
   })
 
+  it('presses Enter after typing when submit is requested', async () => {
+    const context = createVisualTestContext()
+    const target = new FakeInputElement()
+
+    const raw = await context.run(
+      buildAgentTypeScript('__target', '风光', true),
+      target,
+    )
+
+    expect(JSON.parse(raw), raw).toMatchObject({
+      ok: true,
+      data: { tag: 'input', length: 2, submitted: true },
+    })
+    expect(target.events).toContain('keydown')
+    expect(target.events).toContain('keypress')
+    expect(target.events).toContain('keyup')
+  })
+
+  it('supports contenteditable editors used by comment boxes', async () => {
+    const context = createVisualTestContext()
+    const target = new FakeContentEditableElement()
+
+    const raw = await context.run(
+      buildAgentTypeScript('__target', '风景很好', true),
+      target,
+    )
+
+    expect(JSON.parse(raw), raw).toMatchObject({
+      ok: true,
+      data: { editable: true, length: 4, submitted: true },
+    })
+    expect(target.textContent).toBe('风景很好')
+    expect(target.events).toContain('input')
+  })
+
   it('marks an in-flight visual action as cancelled on user takeover', async () => {
     const context = createVisualTestContext(true)
     const target = new FakeElement()
@@ -189,13 +288,17 @@ describe('browser visual executor', () => {
     await Promise.resolve()
 
     const raw = await context.run(CANCEL_BROWSER_VISUAL_SCRIPT, target)
-    const state = context.window.__AI_BROWSER_VISUAL__ as { cancelled: boolean }
+    const state = context.window.__AGENT_VISIBLE_CURSOR__ as {
+      cancelled: boolean
+      state: string
+    }
 
     expect(JSON.parse(raw), raw).toMatchObject({
       ok: true,
       data: { cancelled: true },
     })
     expect(state.cancelled).toBe(true)
+    expect(state.state).toBe('idle')
 
     await context.flushFrames()
     const clickResult = JSON.parse(await clickPromise) as {

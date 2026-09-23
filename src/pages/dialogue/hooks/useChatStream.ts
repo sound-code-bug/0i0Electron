@@ -14,6 +14,12 @@ import { urlToDataUrl } from '@/utils/image-reference'
 import { getActiveConversationUuid } from '@/components/ProactivePollPump'
 import { createStreamReducer } from '../utils/sse-reducer'
 import { formatTime, nowTime, parseTime } from '../utils/format'
+import {
+  MAX_IDENTICAL_TOOL_CALLS,
+  MAX_TOOL_ROUNDS,
+  repeatedToolCallResult,
+  toolCallSignature,
+} from '../utils/tool-loop'
 import type { ChatOptions, MessageView, MessageVersion } from '../types'
 import type { RealtimeEvent } from '@/services/realtime'
 
@@ -237,6 +243,11 @@ export function useChatStream({
       // 工具续传：首轮为 opts.message；工具执行后置空并携带 toolResults 继续
       let pendingMessage = opts.message ?? ''
       let pendingToolResults = opts.toolResults
+      /**
+       * DeepSeek 等思考模型要求：触发 tool_calls 的 assistant 消息，
+       * 在下一轮随 tool_results 回传时必须带上原始 reasoning_content。
+       */
+      let assistantReasoningContent = ''
       let sawErrorEvent = false
       let lastReply = ''
       /**
@@ -245,15 +256,17 @@ export function useChatStream({
        */
       const agentToolDefsEnabled = hasAgentTools()
       /** 自主工具轮次上限：允许「搜索 → 读页 → 再搜」这类多步研究，同时防止死循环 */
-      const maxToolRounds = 20
       let toolRound = 0
+      let forceFinal = false
+      const toolAttempts = new Map<string, number>()
+      let lastToolSignature = ''
 
       try {
         console.log('chat uuid:', opts.uuid || conversationIdRef.current || conversationUuid || '(无)')
 
         // 工具循环：模型自主调用本地工具（联网研究 / 桌面文件）→ 前端执行 → 回传后端继续
         for (;;) {
-          const shouldSendTools = agentToolDefsEnabled
+          const shouldSendTools = agentToolDefsEnabled && !forceFinal
           const { stream, response } = await streamChat(
             {
               message: pendingMessage,
@@ -268,12 +281,14 @@ export function useChatStream({
               agentId: agentId && agentId > 0 ? agentId : undefined,
               useAgentTools: shouldSendTools ? true : undefined,
               toolResults: pendingToolResults,
+              assistantReasoningContent: assistantReasoningContent || undefined,
             },
             controller.signal,
           )
 
           const reducer = reducerRef.current
           const pendingToolCalls: Array<{ tool_call_id: string; name: string; arguments: string }> = []
+          let roundReasoning = ''
           let awaitingTools = false
           const dispatch = (event: string, payload: SSEPayload) => {
             if (event === 'error') {
@@ -310,6 +325,9 @@ export function useChatStream({
             }
             if (event === 'awaiting_tools') {
               awaitingTools = true
+            }
+            if (event === 'reasoning' && typeof payload.content === 'string') {
+              roundReasoning += payload.content
             }
             queueStreamEvent(event, payload)
           }
@@ -411,12 +429,15 @@ export function useChatStream({
           flushPendingEvents()
 
           if (sawErrorEvent) break
+          if (forceFinal && awaitingTools) break
 
           // 本地工具（联网研究 / 桌面文件）：前端执行后回传 tool_results，让模型继续下一步
           if (awaitingTools && pendingToolCalls.length > 0) {
+            assistantReasoningContent = roundReasoning
             toolRound += 1
-            if (toolRound > maxToolRounds) {
-              // 轮次耗尽：告知模型停止调用并直接作答，避免无限研究
+            if (toolRound >= MAX_TOOL_ROUNDS) {
+              // 轮次耗尽：关闭工具并强制模型基于已有结果收尾。
+              forceFinal = true
               pendingToolResults = [
                 ...(pendingToolResults ?? []),
                 ...pendingToolCalls.map((call) => ({
@@ -425,7 +446,7 @@ export function useChatStream({
                   arguments: call.arguments || '{}',
                   content: JSON.stringify({
                     ok: false,
-                    error: '本轮工具调用次数已达上限，请立即基于已获得的信息直接回答用户。',
+                    error: '工具调用轮次已达上限，已停止继续调用。请立即基于已有结果给出最终答复。',
                   }),
                 })),
               ]
@@ -436,6 +457,26 @@ export function useChatStream({
             const results: ToolResultPayload[] = []
             for (const call of pendingToolCalls) {
               if (controller.signal.aborted) break
+
+              const signature = toolCallSignature(call)
+              if (signature !== lastToolSignature) {
+                toolAttempts.clear()
+                lastToolSignature = signature
+              }
+              const attempts = (toolAttempts.get(signature) ?? 0) + 1
+              toolAttempts.set(signature, attempts)
+              if (attempts > MAX_IDENTICAL_TOOL_CALLS) {
+                const repeated = repeatedToolCallResult(call)
+                results.push(repeated)
+                queueStreamEvent('tool_result', {
+                  tool_call_id: repeated.tool_call_id,
+                  name: repeated.name,
+                  arguments: repeated.arguments,
+                  content: repeated.content,
+                })
+                continue
+              }
+
               const result = await executeAgentTool(call)
               results.push(result)
               // 以 tool_result 事件更新消息里的工具状态为「已完成」

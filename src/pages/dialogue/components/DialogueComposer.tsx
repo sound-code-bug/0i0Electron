@@ -23,12 +23,12 @@ import { message } from "@/components/ui/message";
 import { useSpeechInput } from "@/hooks/useSpeechInput";
 import { getMySkills, type InstalledSkill } from "@/services/api/client-characters";
 import { appendInputText, getComposerPlaceholder } from "../utils/composer";
+import { useDialogueIdentity } from "../contexts/DialogueIdentityContext";
 import DialogueIconButton from "./DialogueIconButton";
 
 interface DialogueComposerProps {
   isGroup: boolean;
   isStory: boolean;
-  identityName: string;
   responderName?: string;
   showHints: boolean;
   disabled?: boolean;
@@ -39,7 +39,6 @@ interface DialogueComposerProps {
 export default function DialogueComposer({
   isGroup,
   isStory,
-  identityName,
   responderName,
   showHints,
   disabled = false,
@@ -55,6 +54,7 @@ export default function DialogueComposer({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const skillMenuRef = useRef<HTMLDivElement>(null);
+  const identity = useDialogueIdentity();
 
   const insertIntoInput = useCallback((value: string) => {
     setInput((current) => appendInputText(current, value));
@@ -207,7 +207,7 @@ export default function DialogueComposer({
                 : getComposerPlaceholder({
                     isGroup,
                     isStory,
-                    identityName,
+                    identityName: identity.effectiveIdentity.name,
                     responderName,
                   })
             }

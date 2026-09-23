@@ -38,7 +38,10 @@ export default function EditProfileModal({
   const mountedRef = useRef(true)
 
   useEffect(() => {
-    return () => { mountedRef.current = false }
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
   }, [])
 
   /** 选择头像后立即上传至服务器拿到链接，点“保存”时再把该地址提交给服务器 */

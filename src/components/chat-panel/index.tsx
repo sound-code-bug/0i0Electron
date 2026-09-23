@@ -674,18 +674,26 @@ export default function ChatPanel({
   // 注入浏览器工具回调：AI 调用 open_webpage 时自动打开侧边栏 / 弹窗
   useEffect(() => {
     registerBrowserCallbacks({
-      sidebar(url: string) {
-        setBrowserUrl(url)
+      async sidebar(url: string) {
         setSidebarOpen(true)
+        const startedAt = Date.now()
+        while (!browserControlRef.current && Date.now() - startedAt < 15000) {
+          await new Promise((resolve) => setTimeout(resolve, 50))
+        }
+        const control = browserControlRef.current
+        if (!control) {
+          throw new Error('侧边栏浏览器启动超时，请重试')
+        }
+        await control.open(url)
       },
       async popup(url: string) {
         const res = await window.browserView?.openPopup(url)
         if (!res?.ok) throw new Error(res?.error?.message ?? '打开弹出窗口失败')
       },
       // 浏览器操作工具（snapshot/click/type/read/eval）：侧边栏优先，弹窗走主进程 IPC
-      async evalJs(script: string) {
+      async evalJs(script: string, options) {
         if (browserControlRef.current) {
-          return browserControlRef.current.evalJs(script)
+          return browserControlRef.current.evalJs(script, options)
         }
         const res = await window.browserView?.evalJs?.(script)
         if (!res?.ok) throw new Error(res?.error?.message ?? '浏览器操作失败：请先打开网页')

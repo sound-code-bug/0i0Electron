@@ -3,15 +3,27 @@ import { createTimeline, stagger } from "animejs";
 import type { DialogueCharacter } from "../data";
 import { shouldReduceMotion } from "@/utils/motion";
 import ReasoningBlock from "./ReasoningBlock";
+import { ToolChips } from "./MessageBubble";
+import type { ToolRecord } from "../types";
 
 interface ThinkingProps {
   character: DialogueCharacter;
   reasoning?: string;
+  notes?: string;
+  draft?: string;
+  tools?: ToolRecord[];
 }
 
-export default function Thinking({ character, reasoning = "" }: ThinkingProps) {
+export default function Thinking({
+  character,
+  reasoning = "",
+  notes = "",
+  draft = "",
+  tools = [],
+}: ThinkingProps) {
   const dotsRef = useRef<HTMLDivElement>(null);
   const [reasoningExpanded, setReasoningExpanded] = useState(true);
+  const thinkingText = [reasoning, notes, draft].filter(Boolean).join("\n\n");
 
   useEffect(() => {
     if (!dotsRef.current || shouldReduceMotion()) return;
@@ -53,14 +65,19 @@ export default function Thinking({ character, reasoning = "" }: ThinkingProps) {
           />
         ))}
         <span className="ml-2 text-xs tracking-wider text-(--dlg-text-muted)">
-          正在斟酌…
+          正在思考…
         </span>
       </div>
-      {reasoning && (
+      {tools.length > 0 && (
+        <div className="ml-9 mt-3">
+          <ToolChips tools={tools} />
+        </div>
+      )}
+      {thinkingText && (
         <div className="ml-9 mt-3">
           <ReasoningBlock
             messageId="dialogue-thinking"
-            reasoning={reasoning}
+            reasoning={thinkingText}
             streaming
             expanded={reasoningExpanded}
             onToggle={() => setReasoningExpanded((value) => !value)}

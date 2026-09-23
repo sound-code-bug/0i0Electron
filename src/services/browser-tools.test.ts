@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   BROWSER_TOOLS,
+  buildSiteSearchUrl,
   executeBrowserTool,
   isBrowserToolRequest,
   registerBrowserCallbacks,
@@ -34,19 +35,70 @@ describe("browser tool planning", () => {
       (tool) => tool.function.name === "open_webpage",
     );
 
-    expect(searchTool?.function.description).toContain(
-      "必须先 open_webpage 打开指定站点首页",
-    );
-    expect(searchTool?.function.description).toContain(
-      "禁止调用本工具直接搜全网",
-    );
+    expect(searchTool?.function.description).toContain("site_url");
     expect(openTool?.function.description).toContain(
       "必须先用本工具打开对应站点首页",
+    );
+  });
+
+  it("exposes submit and visible-text targeting for dynamic pages", () => {
+    const typeTool = BROWSER_TOOLS.find(
+      (tool) => tool.function.name === "browser_type",
+    );
+    const clickTool = BROWSER_TOOLS.find(
+      (tool) => tool.function.name === "browser_click",
+    );
+
+    expect(typeTool?.function.parameters.properties).toHaveProperty("submit");
+    expect(clickTool?.function.parameters.properties).toHaveProperty("text");
+  });
+
+  it("builds stable Xiaohongshu and Baidu search URLs", () => {
+    expect(
+      buildSiteSearchUrl("https://www.xiaohongshu.com", "风光"),
+    ).toBe(
+      "https://www.xiaohongshu.com/search_result?keyword=" +
+        encodeURIComponent("风光") +
+        "&source=web_search_result_notes",
+    );
+    expect(buildSiteSearchUrl("https://www.baidu.com", "风光")).toBe(
+      "https://www.baidu.com/s?wd=" + encodeURIComponent("风光"),
     );
   });
 });
 
 describe("browser_search execution", () => {
+  it("waits for sidebar navigation before reporting success", async () => {
+    let finishNavigation: (() => void) | null = null;
+    let navigationFinished = false;
+    registerBrowserCallbacks({
+      sidebar() {
+        return new Promise<void>((resolve) => {
+          finishNavigation = () => {
+            navigationFinished = true;
+            resolve();
+          };
+        });
+      },
+      async evalJs() {
+        return null;
+      },
+    });
+
+    const pending = executeBrowserTool({
+      tool_call_id: "call-open-wait",
+      name: "open_webpage",
+      arguments: JSON.stringify({ url: "https://www.xiaohongshu.com" }),
+    });
+    await Promise.resolve();
+
+    expect(navigationFinished).toBe(false);
+    finishNavigation?.();
+    const result = await pending;
+    expect(navigationFinished).toBe(true);
+    expect(JSON.parse(result.content)).toMatchObject({ ok: true });
+  });
+
   it("opens an encoded search result page in the sidebar", async () => {
     const openedUrls: string[] = [];
     registerBrowserCallbacks({
@@ -74,6 +126,41 @@ describe("browser_search execution", () => {
         mode: "sidebar",
         query: "AI 短剧 教程",
         url: expectedUrl,
+      },
+    });
+  });
+
+  it("opens the platform search URL instead of clicking a dynamic search button", async () => {
+    const openedUrls: string[] = [];
+    registerBrowserCallbacks({
+      sidebar(url) {
+        openedUrls.push(url);
+      },
+      async evalJs() {
+        return null;
+      },
+    });
+
+    const result = await executeBrowserTool({
+      tool_call_id: "call-site-search",
+      name: "browser_search",
+      arguments: JSON.stringify({
+        site_url: "小红书",
+        query: "风光",
+      }),
+    });
+
+    expect(openedUrls).toEqual([
+      "https://www.xiaohongshu.com/search_result?keyword=" +
+        encodeURIComponent("风光") +
+        "&source=web_search_result_notes",
+    ]);
+    expect(JSON.parse(result.content)).toMatchObject({
+      ok: true,
+      data: {
+        mode: "site",
+        query: "风光",
+        site_url: "https://www.xiaohongshu.com",
       },
     });
   });

@@ -4,11 +4,15 @@ import {
   characters,
   type DialogueCharacter,
   type DialogueCharacterId,
-  type DialogueIdentity,
 } from "../data";
 import { attachUrl } from "@/utils/attach";
 import IdentityEditor from "./IdentityEditor";
 import { Switch } from "@/components/ui/switch";
+import { message } from "@/components/ui/message";
+import EditProfileModal from "@/components/settings/components/EditProfileModal";
+import { useDialogueIdentity } from "../contexts/DialogueIdentityContext";
+import { useDialogueCharactersContext } from "../contexts/DialogueCharactersContext";
+import { useAuthStore } from "@/stores/authStore";
 
 interface CharacterIdentitySidebarProps {
   visible: boolean;
@@ -16,22 +20,10 @@ interface CharacterIdentitySidebarProps {
   speaking: DialogueCharacterId;
   isStory: boolean;
   sceneProgress: number;
-  globalIdentity: DialogueIdentity;
-  globalAvatarUrl?: string;
   roleplayCharacter?: DialogueCharacter;
-  currentLocalIdentity: DialogueIdentity | null;
-  savingGlobalIdentity?: boolean;
-  savingLocalIdentity?: boolean;
-  canSaveGlobalIdentity?: boolean;
-  canSaveLocalIdentity?: boolean;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
   onSpeakingChange: (id: DialogueCharacterId) => void;
-  onGlobalIdentityChange: (identity: DialogueIdentity) => void;
-  onSaveGlobalIdentity?: () => void;
-  onUseLocalIdentity: (enabled: boolean) => void;
-  onLocalIdentityChange: (identity: DialogueIdentity) => void;
-  onSaveLocalIdentity?: () => void;
   onClose: () => void;
 }
 
@@ -41,25 +33,26 @@ export default function CharacterIdentitySidebar({
   speaking,
   isStory,
   sceneProgress,
-  globalIdentity,
-  globalAvatarUrl,
   roleplayCharacter,
-  currentLocalIdentity,
-  savingGlobalIdentity,
-  savingLocalIdentity,
-  canSaveGlobalIdentity = true,
-  canSaveLocalIdentity = true,
   onMouseEnter,
   onMouseLeave,
   onSpeakingChange,
-  onGlobalIdentityChange,
-  onSaveGlobalIdentity,
-  onUseLocalIdentity,
-  onLocalIdentityChange,
-  onSaveLocalIdentity,
   onClose,
 }: CharacterIdentitySidebarProps) {
-  const [identityTab, setIdentityTab] = useState<"global" | "current">("global");
+  const [identityTab, setIdentityTab] = useState<"global" | "current">(
+    "global",
+  );
+  const [profileEditing, setProfileEditing] = useState(false);
+  const identity = useDialogueIdentity();
+  const { byId: loadedCharacters } = useDialogueCharactersContext();
+  const authUserInfo = useAuthStore((state) => state.userInfo);
+  const userIdentity = identity.effectiveIdentity;
+  const userName = userIdentity.name.trim() || "用户";
+  const userAvatar =
+    userIdentity.avatar.trim() || Array.from(userName)[0] || "你";
+  const userAvatarUrl = identity.currentLocalIdentity
+    ? ""
+    : identity.globalAvatarUrl;
 
   return (
     <div
@@ -93,11 +86,57 @@ export default function CharacterIdentitySidebar({
             </button>
           </div>
           <div className="space-y-2">
+            {isStory && (
+              <div
+                className="flex w-full items-center gap-3 rounded-xl border p-2.5 text-left"
+                style={{
+                  background: "#5B8DEF14",
+                  borderColor: "#5B8DEF50",
+                }}
+              >
+                <div
+                  className="flex size-9 shrink-0 items-center justify-center rounded-full text-sm"
+                  style={{
+                    background: "#5B8DEF30",
+                    border: "1px solid #5B8DEF50",
+                    color: "#5B8DEF",
+                  }}
+                >
+                  {userAvatarUrl ? (
+                    <img
+                      src={attachUrl(userAvatarUrl)}
+                      alt={userName}
+                      className="size-full rounded-full object-cover"
+                    />
+                  ) : (
+                    userAvatar
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[12px] text-(--dlg-text)">
+                    {userName}
+                  </div>
+                  <div className="truncate text-[10px] text-(--dlg-text-muted)">
+                    {userIdentity.desc.trim() || "当前剧情身份"}
+                  </div>
+                </div>
+                <span
+                  className="shrink-0 rounded-full px-1.5 py-0.5 text-[9px]"
+                  style={{
+                    background: "#5B8DEF30",
+                    color: "#5B8DEF",
+                  }}
+                >
+                  你
+                </span>
+              </div>
+            )}
             {members.map((memberId) => {
               const character =
                 roleplayCharacter && members.length === 1
                   ? roleplayCharacter
-                  : characters[memberId] || {
+                  : loadedCharacters[memberId] ||
+                    characters[memberId] || {
                       id: memberId,
                       name: "角色",
                       avatar: "角",
@@ -109,7 +148,7 @@ export default function CharacterIdentitySidebar({
               const characterAvatarUrl =
                 roleplayCharacter && members.length === 1
                   ? roleplayCharacter.avatarUrl
-                  : undefined;
+                  : character.avatarUrl;
               const isSpeaking = speaking === memberId;
               return (
                 <button
@@ -220,13 +259,16 @@ export default function CharacterIdentitySidebar({
 
             {identityTab === "global" ? (
               <IdentityEditor
-                identity={globalIdentity}
-                onChange={onGlobalIdentityChange}
-                avatarUrl={globalAvatarUrl}
+                identity={identity.globalIdentity}
+                onChange={identity.setGlobalIdentity}
+                avatarUrl={identity.globalAvatarUrl}
                 hint="保存后同步到账号资料，所有会话默认使用"
-                onSave={onSaveGlobalIdentity}
-                saving={savingGlobalIdentity}
-                saveDisabled={!canSaveGlobalIdentity}
+                onSave={() => void identity.saveGlobalIdentity()}
+                onEditProfile={
+                  authUserInfo ? () => setProfileEditing(true) : undefined
+                }
+                saving={identity.savingGlobalIdentity}
+                saveDisabled={!identity.canSaveGlobalIdentity}
               />
             ) : (
               <>
@@ -240,20 +282,22 @@ export default function CharacterIdentitySidebar({
                     </div>
                   </div>
                   <Switch
-                    checked={Boolean(currentLocalIdentity)}
-                    onCheckedChange={onUseLocalIdentity}
+                    checked={Boolean(identity.currentLocalIdentity)}
+                    onCheckedChange={(enabled) =>
+                      void identity.setLocalIdentityEnabled(enabled)
+                    }
                     aria-label="使用独立身份"
                   />
                 </div>
 
-                {currentLocalIdentity ? (
+                {identity.currentLocalIdentity ? (
                   <IdentityEditor
-                    identity={currentLocalIdentity}
-                    onChange={onLocalIdentityChange}
+                    identity={identity.currentLocalIdentity}
+                    onChange={identity.setLocalIdentity}
                     hint="只影响当前会话"
-                    onSave={onSaveLocalIdentity}
-                    saving={savingLocalIdentity}
-                    saveDisabled={!canSaveLocalIdentity}
+                    onSave={() => void identity.saveLocalIdentity()}
+                    saving={identity.savingLocalIdentity}
+                    saveDisabled={!identity.canSaveLocalIdentity}
                   />
                 ) : (
                   <div className="rounded-xl border border-(--dlg-border-soft) bg-(--dlg-surface) p-3 text-[11px] leading-relaxed text-(--dlg-text-muted)">
@@ -270,32 +314,48 @@ export default function CharacterIdentitySidebar({
               当前生效
             </div>
             <div className="flex items-center gap-3">
-              {!currentLocalIdentity && globalAvatarUrl ? (
+              {!identity.currentLocalIdentity && identity.globalAvatarUrl ? (
                 <img
-                  src={attachUrl(globalAvatarUrl)}
+                  src={attachUrl(identity.globalAvatarUrl)}
                   alt="当前用户头像"
                   className="size-9 shrink-0 rounded-full object-cover"
                 />
               ) : (
                 <div className="flex size-9 items-center justify-center rounded-full bg-(--dlg-surface-strong) text-sm text-(--dlg-text-mid)">
-                  {currentLocalIdentity?.avatar ||
-                    globalIdentity.avatar ||
-                    globalIdentity.name?.[0] ||
+                  {identity.currentLocalIdentity?.avatar ||
+                    identity.globalIdentity.avatar ||
+                    identity.globalIdentity.name?.[0] ||
                     "?"}
                 </div>
               )}
               <div className="min-w-0">
                 <div className="truncate text-[12px] text-(--dlg-text)">
-                  {currentLocalIdentity?.name || globalIdentity.name || "未命名"}
+                  {identity.currentLocalIdentity?.name ||
+                    identity.globalIdentity.name ||
+                    "未命名"}
                 </div>
                 <div className="truncate text-[10px] text-(--dlg-text-muted)">
-                  {currentLocalIdentity ? "来自当前会话" : "来自全局"}
+                  {identity.currentLocalIdentity ? "来自当前会话" : "来自全局"}
                 </div>
               </div>
             </div>
           </div>
         </div>
       </aside>
+      {profileEditing && authUserInfo && (
+        <EditProfileModal
+          user={authUserInfo}
+          onClose={() => setProfileEditing(false)}
+          onSuccess={() => setProfileEditing(false)}
+          notify={(text, type) => {
+            if (type === "error") {
+              message.error(text);
+            } else {
+              message.success(text);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }
