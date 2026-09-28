@@ -147,11 +147,10 @@ export default function Message({
       <div className="flex justify-center animate-fade-up">
         <div className="w-fit max-w-[80%]">
           <div
-            className={`rounded-xl bg-(--dlg-surface)/60 px-5 py-3 text-center text-[13px] italic leading-loose tracking-wide text-(--dlg-text-muted) ring-1 ring-(--dlg-border) ${
-              canCollapse && !narrationExpanded
+            className={`rounded-xl bg-(--dlg-surface)/60 px-5 py-3 text-center text-[13px] italic leading-loose tracking-wide text-(--dlg-text-muted) ring-1 ring-(--dlg-border) ${canCollapse && !narrationExpanded
                 ? "max-h-32 overflow-hidden"
                 : ""
-            }`}
+              }`}
           >
             {item.text}
           </div>
@@ -224,15 +223,15 @@ export default function Message({
   const character = characterOverride ??
     loadedCharacter ??
     characters[item.charId] ?? {
-      id: item.charId,
-      name: item.speakerName || "角色",
-      avatar: "角",
-      color: "#64748B",
-      tagline: "",
-      status: "",
-      emotion: "",
-      avatarUrl: item.speakerAvatarUrl,
-    };
+    id: item.charId,
+    name: item.speakerName || "角色",
+    avatar: "角",
+    color: "#64748B",
+    tagline: "",
+    status: "",
+    emotion: "",
+    avatarUrl: item.speakerAvatarUrl,
+  };
 
   return (
     <div className="animate-fade-up">
@@ -272,7 +271,7 @@ export default function Message({
           item.lines.map((line, index) => (
             <div
               key={`${item.id}-${index}`}
-              className="markdown-body w-fit max-w-[60%] rounded-2xl rounded-tl-sm border border-(--dlg-border) bg-(--dlg-surface-strong) px-4 py-3 text-[16px] font-light leading-[1.9] text-(--dlg-text)"
+              className="markdown-body w-fit max-w-[60%] rounded-2xl rounded-tl-sm border border-(--dlg-border) bg-(--dlg-surface-strong) px-4 py-3 text-[16px] font-light leading-[1.9] text-(--dlg-text) ml-10"
             >
               {item.streaming ? (
                 <span className="whitespace-pre-wrap">{line}</span>

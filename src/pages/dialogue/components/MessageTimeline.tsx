@@ -160,7 +160,7 @@ export default function MessageTimeline({
         style={{ paddingTop: "20vh", paddingBottom: "34vh" }}
       >
         <div
-          className="mx-auto max-w-[1120px] space-y-10 px-6"
+          className="mx-auto max-w-[780px] space-y-10 px-6"
           role="log"
           aria-label="对话消息"
         >

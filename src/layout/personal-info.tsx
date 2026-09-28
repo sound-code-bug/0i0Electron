@@ -123,14 +123,14 @@ export function PersonalInfo({
         ) : (
           <div className="space-y-2">
             <div className="flex items-center gap-2.5 px-1 pt-0.5">
-              <span className="grid size-[30px] flex-none place-items-center rounded-lg bg-white/[0.06] text-(--color-sidebar-muted)">
+              <span className="grid size-10 flex-none place-items-center rounded-lg bg-white/6 text-(--color-sidebar-muted)">
                 <UserRound className="size-4" />
               </span>
               <span className="min-w-0 flex-1">
-                <strong className="block text-[11.5px] font-semibold text-(--color-sidebar-text)">
+                <strong className="block text-xs font-semibold text-(--color-sidebar-text)">
                   未登录
                 </strong>
-                <span className="mt-0.5 block truncate text-[9.5px] text-(--color-sidebar-muted)">
+                <span className="mt-0.5 block truncate text-xs text-(--color-sidebar-muted)">
                   登录后同步账户与积分
                 </span>
               </span>
@@ -174,21 +174,21 @@ export function PersonalInfo({
             border border-(--color-sidebar-border) bg-(--color-bg-sidebar) p-2
             text-(--color-sidebar-text) shadow-[0_18px_46px_rgba(0,0,0,0.22)]
             before:pointer-events-none before:absolute before:inset-x-0 before:top-0
-            before:h-16 before:bg-gradient-to-b before:from-white/[0.04] before:to-transparent
+            before:h-16 before:bg-linear-to-b before:from-white/4 before:to-transparent
             animate-[sidebar-user-menu-enter_160ms_cubic-bezier(0.22,1,0.36,1)]
           "
           role="menu"
           aria-label="Account menu"
         >
-          <div className="flex min-w-0 items-center gap-2.5 px-2 pb-[9px] pt-[7px]">
-            <span className="grid size-[30px] flex-none place-items-center rounded-lg bg-[rgba(34,198,125,0.16)] text-[11px] font-bold text-[#a8f3cd] [&>img]:size-full [&>img]:rounded-[inherit] [&>img]:object-cover [&>svg]:size-[15px]">
+          <div className="flex min-w-0 items-center gap-2.5 px-2 pb-2.25 pt-1.75">
+            <span className="grid size-10 flex-none place-items-center rounded-lg bg-[rgba(34,198,125,0.16)] text-[11px] font-bold text-[#a8f3cd] [&>img]:object-cover">
               {userInfo?.avatar ? (
                 <img src={userInfo.avatar} alt="" />
               ) : (
                 <UserRound />
               )}
             </span>
-            <div className="min-w-0 [&>strong]:block [&>strong]:truncate [&>strong]:text-xs [&>strong]:font-[650] [&>strong]:text-(--color-sidebar-text) [&>span]:mt-0.5 [&>span]:block [&>span]:truncate [&>span]:text-[10px] [&>span]:text-(--color-sidebar-muted)">
+            <div className="min-w-0 [&>strong]:0] [&>0] [&>strong]:text-(--color-sidebar-text) [&>span]:mt-0.5 [&>span]:block [&>span]:truncate [&>span]:text-xs [&-(--color-sidebar-muted)">
               <strong>{displayName}</strong>
               <span>{displayAccount}</span>
             </div>
@@ -205,7 +205,7 @@ export function PersonalInfo({
           >
             <UserRound />
             <span>个人中心</span>
-            <ChevronRight className="!size-[13px] !opacity-55" />
+            <ChevronRight className="size-3.25 opacity-55" />
           </button>
           <div className={staticItemClass} role="menuitem">
             <Fingerprint />
@@ -218,7 +218,7 @@ export function PersonalInfo({
             <em>{displayPoints}</em>
           </div>
 
-          <div className="mx-[7px] my-[5px] h-px bg-(--color-sidebar-border)" />
+          <div className="mx-1.75 my-1.25 h-px bg-(--color-sidebar-border)" />
 
           <button
             type="button"
@@ -251,7 +251,7 @@ export function PersonalInfo({
             <span>问题反馈</span>
           </button>
 
-          <div className="mx-[7px] my-[5px] h-px bg-(--color-sidebar-border)" />
+          <div className="mx-1.75 my-1.25 h-px bg-(--color-sidebar-border)" />
 
           <button
             type="button"
@@ -272,9 +272,9 @@ export function PersonalInfo({
         className={cn(
           "flex flex-col items-center gap-1 rounded-[9px] border border-(--color-sidebar-border) bg-white/[0.035] p-1.5 transition-colors",
           menuOpen &&
-            "border-[color-mix(in_srgb,var(--color-accent)_32%,var(--color-sidebar-border))] bg-[color-mix(in_srgb,var(--color-accent)_7%,transparent)]",
+          "border-[color-mix(in_srgb,var(--color-accent)_32%,var(--color-sidebar-border))] bg-[color-mix(in_srgb,var(--color-accent)_7%,transparent)]",
           collapsed &&
-            "justify-center border-transparent bg-transparent max-[900px]:justify-start max-[900px]:border-(--color-sidebar-border) max-[900px]:bg-white/[0.035] max-[900px]:p-[9px]",
+          "justify-center border-transparent bg-transparent max-[900px]:justify-start max-[900px]:border-(--color-sidebar-border) max-[900px]:bg-white/[0.035] max-[900px]:p-1.5",
         )}
       >
         <div className="flex w-full items-center">
@@ -285,12 +285,12 @@ export function PersonalInfo({
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen((open) => !open)}
             className={cn(
-              "flex min-w-0 flex-1 cursor-pointer items-center gap-[9px] rounded-[7px] border-0 bg-transparent p-0.5 text-left text-inherit",
+              "flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[7px] border-0 bg-transparent p-0.5 text-left text-inherit",
               "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-accent)",
               collapsed && "flex-none",
             )}
           >
-            <span className="grid size-[30px] flex-none place-items-center rounded-lg bg-[rgba(34,198,125,0.16)] text-[11px] font-bold text-[#a8f3cd] [&>img]:size-full [&>img]:rounded-[inherit] [&>img]:object-cover [&>svg]:size-[15px]">
+            <span className="grid size-10 flex-none place-items-center rounded-lg bg-[rgba(34,198,125,0.16)] text-[11px] font-bold text-[#a8f3cd]">
               {userInfo?.avatar ? (
                 <img src={userInfo.avatar} alt="" />
               ) : (
@@ -298,7 +298,7 @@ export function PersonalInfo({
               )}
             </span>
             {!collapsed && (
-              <span className="min-w-0 flex-1 [&>strong]:block [&>strong]:truncate [&>strong]:text-[11px] [&>strong]:font-semibold [&>strong]:text-(--color-sidebar-text) [&>span]:mt-0.5 [&>span]:block [&>span]:truncate [&>span]:text-[9px] [&>span]:text-(--color-sidebar-muted)">
+              <span className="min-w-0 flex-1 [&>strong]:font-semibold  [&>span]:mt-0.5 [&>span]:block [&>span]:truncate [&>span]:text-xs [&>span]:text-(--color-sidebar-muted)">
                 <strong>{displayName}</strong>
                 <span>{displayAccount}</span>
               </span>
@@ -311,7 +311,7 @@ export function PersonalInfo({
               title="账户菜单"
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((open) => !open)}
-              className="grid h-7 w-6 flex-none cursor-pointer place-items-center rounded-[7px] border-0 bg-transparent text-(--color-sidebar-muted) transition-colors hover:bg-white/[0.07] hover:text-(--color-sidebar-text) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-accent) [&>svg]:size-3.5 [&>svg]:transition-transform [&>svg]:duration-[180ms]"
+              className="grid h-7 w-6 flex-none cursor-pointer place-items-center rounded-[7px] border-0 bg-transparent text-(--color-sidebar-muted) hover:bg-white/[0.07] hover:text-(--color-sidebar-text) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-accent) [&>svg]:size-3.5 [&>svg]:transition-transform [&>svg]:duration-[180ms]"
             >
               <ChevronDown className={menuOpen ? "rotate-180" : undefined} />
             </button>
@@ -325,7 +325,7 @@ export function PersonalInfo({
             title="外观"
             onClick={toggleTheme}
             className={cn(
-              "grid size-7 cursor-pointer place-items-center rounded-[7px] border-0 bg-transparent text-(--color-sidebar-muted) transition-colors hover:bg-white/[0.07] hover:text-(--color-sidebar-text) [&>svg]:size-3.5",
+              "grid size-7 cursor-pointer place-items-center rounded-[7px] border-0 bg-transparent text-(--color-sidebar-muted) hover:bg-white/[0.07] hover:text-(--color-sidebar-text)",
               collapsed && "hidden max-[900px]:grid",
             )}
           >

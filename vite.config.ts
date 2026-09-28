@@ -40,8 +40,7 @@ export default defineConfig(({ command }) => {
         '/Api': {
           changeOrigin: true,
           rewrite: (path) => path.replace(/^\/Api/, ''),
-          // mock代理目标地址
-          target: 'http://localhost:8077/api/v1',
+          target: 'https://0i0.com.cn:8099/Api',
           ws: true,
           configure: (proxy) => {
             proxy.on('proxyReq', (proxyReq, req) => {
@@ -67,15 +66,12 @@ export default defineConfig(({ command }) => {
         },
         '/ws': {
           changeOrigin: true,
-          target: 'ws://127.0.0.1:6001',
+          target: 'wss://0i0.com.cn:8092',
           ws: true,
         },
-        // 静态附件：与线上网关行为一致（网关会剥掉一层 /attach），后端实际以 /attach/xxx 提供文件，
-        // 因此这里同样剥掉一层，使 attachUrl() 拼出的 /attach/attach/xxx 能正确落到后端。
         '/attach': {
           changeOrigin: true,
-          rewrite: (path) => path.replace(/^\/attach/, ''),
-          target: 'http://localhost:8077',
+          target: 'https://0i0.com.cn:8099',
         },
       },
     },
