@@ -73,7 +73,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   personalizedRec: true,
   newContentPush: true,
   longTermMemory: true,
-  autoSummarize: false,
+  /** 默认开启：与服务端「未设置时按开启处理」保持一致 */
+  autoSummarize: true,
   modelId: 'balanced',
   temperature: 0.7,
   maxTokens: 2048,

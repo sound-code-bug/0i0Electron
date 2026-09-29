@@ -289,6 +289,8 @@ export function useDialogueChat({
           let visibleAssistantText = "";
           let pendingAssistantText = "";
           let streamTimer: number | null = null;
+          // 流式落盘节流：避免每 16ms 全量重渲染消息列表
+          let lastStreamCommitAt = 0;
           let streamError = "";
           const streamDrainWaiters: Array<() => void> = [];
           const pendingToolCalls: Array<{
@@ -346,6 +348,12 @@ export function useDialogueChat({
               const take = Math.max(1, Math.ceil(characters.length / 60));
               visibleAssistantText += characters.slice(0, take).join("");
               pendingAssistantText = characters.slice(take).join("");
+            }
+            // 流式渲染：把已排到前台的文本写回消息列表，气泡才会逐字增长
+            const now = Date.now();
+            if (visibleAssistantText && now - lastStreamCommitAt >= 60) {
+              lastStreamCommitAt = now;
+              commitAssistantText(true);
             }
             if (!pendingAssistantText && streamTimer !== null) {
               window.clearInterval(streamTimer);

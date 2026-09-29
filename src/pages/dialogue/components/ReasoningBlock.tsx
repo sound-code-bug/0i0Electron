@@ -97,7 +97,7 @@ export default memo(function ReasoningBlock({
   const renderedReasoning = streaming ? deferredReasoning : reasoning
 
   return (
-    <div className="w-full max-w-full">
+    <div className="w-full max-w-full pl-10">
       <button
         onClick={() => onToggle(messageId)}
         className="flex cursor-pointer select-none items-center gap-1 text-[11px] text-(--color-text-secondary)"

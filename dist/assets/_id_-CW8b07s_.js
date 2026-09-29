@@ -1,1 +1,0 @@
-import{Bn as e,Mt as t,Rn as n}from"./index-Rri1WYnr.js";var r=t();function i(){let{id:t}=e(),i=t&&/^\d+$/.test(t)?t:``;return(0,r.jsx)(n,{to:i?`/dialogue?agent=${encodeURIComponent(i)}`:`/dialogue`,replace:!0})}export{i as default};

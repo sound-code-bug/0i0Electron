@@ -148,8 +148,8 @@ export default function Message({
         <div className="w-fit max-w-[80%]">
           <div
             className={`rounded-xl bg-(--dlg-surface)/60 px-5 py-3 text-center text-[13px] italic leading-loose tracking-wide text-(--dlg-text-muted) ring-1 ring-(--dlg-border) ${canCollapse && !narrationExpanded
-                ? "max-h-32 overflow-hidden"
-                : ""
+              ? "max-h-32 overflow-hidden"
+              : ""
               }`}
           >
             {item.text}
@@ -271,7 +271,7 @@ export default function Message({
           item.lines.map((line, index) => (
             <div
               key={`${item.id}-${index}`}
-              className="markdown-body w-fit max-w-[60%] rounded-2xl rounded-tl-sm border border-(--dlg-border) bg-(--dlg-surface-strong) px-4 py-3 text-[16px] font-light leading-[1.9] text-(--dlg-text) ml-10"
+              className="markdown-body max-w-[85%] rounded-2xl rounded-tl-sm border border-(--dlg-border) bg-(--dlg-surface-strong) px-4 py-3 text-[16px] font-light leading-[1.9] text-(--dlg-text) ml-10"
             >
               {item.streaming ? (
                 <span className="whitespace-pre-wrap">{line}</span>

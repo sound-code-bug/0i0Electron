@@ -39,6 +39,29 @@ export interface MemoryListResponse {
   total: number
 }
 
+/**
+ * 角色长期记忆（后端 agent_memories）。
+ *
+ * 与 MemoryItem 的区别：这不是用户手动维护的片段，而是每轮对话结束后
+ * 由 AI 自动提炼、按「用户 + 角色」分别保存的记忆，会真正注入后续对话。
+ */
+export interface AgentMemoryItem {
+  id: string
+  agentId: number
+  agentName: string
+  category: string
+  content: string
+  importance: number
+  lastUsedAt: string | null
+  createdAt: string | null
+  updatedAt: string | null
+}
+
+export interface AgentMemoryListResponse {
+  items: AgentMemoryItem[]
+  total: number
+}
+
 export interface SettingsExportData {
   settings: Partial<AppSettings>
   memory: MemoryItem[]
@@ -90,6 +113,28 @@ export function deleteMemory(id: string): Promise<ClientApiResult<null>> {
 /** 清空全部记忆 */
 export function clearAllMemories(): Promise<ClientApiResult<null>> {
   return del('/client/memory/all', requestConfig)
+}
+
+/** 获取角色长期记忆列表（可按角色过滤） */
+export function getAgentMemories(params?: {
+  agentId?: number
+  page?: number
+  pageSize?: number
+}): Promise<ClientApiResult<AgentMemoryListResponse>> {
+  return get('/client/agent-memories', params, requestConfig)
+}
+
+/** 删除单条角色长期记忆 */
+export function deleteAgentMemory(id: string): Promise<ClientApiResult<null>> {
+  return del(`/client/agent-memories/${id}`, requestConfig)
+}
+
+/** 清空角色长期记忆（传 agentId 时只清该角色） */
+export function clearAgentMemories(agentId?: number): Promise<ClientApiResult<null>> {
+  return del('/client/agent-memories', {
+    ...requestConfig,
+    params: agentId ? { agentId } : undefined,
+  })
 }
 
 /** 导出设置与记忆数据 */

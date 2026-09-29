@@ -1,4 +1,5 @@
 import {
+  Brain,
   CircleHelp,
   Database,
   Info,
@@ -12,6 +13,7 @@ import {
 export type SettingsKey =
   | 'system'
   | 'account'
+  | 'memory'
   | 'data'
   | 'security'
   | 'privacy'
@@ -22,6 +24,7 @@ export type SettingsKey =
 export const SETTINGS_MENU: { key: SettingsKey; label: string; icon: React.ElementType }[] = [
   { key: 'system', label: '系统设置', icon: Settings },
   { key: 'account', label: '账户管理', icon: UserRound },
+  { key: 'memory', label: '记忆', icon: Brain },
   { key: 'data', label: '数据管理', icon: Database },
   { key: 'security', label: '安全中心', icon: ShieldCheck },
   { key: 'privacy', label: '隐私设置', icon: Lock },
