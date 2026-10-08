@@ -71,7 +71,7 @@ export default defineConfig(({ command }) => {
         },
         '/attach': {
           changeOrigin: true,
-          target: 'https://0i0.com.cn:8099',
+          target: 'https://0i0.com.cn',
         },
       },
     },

@@ -298,7 +298,7 @@ export function PersonalInfo({
               )}
             </span>
             {!collapsed && (
-              <span className="min-w-0 flex-1 [&>strong]:block [&>strong]:truncate [&>strong]:text-[11px] [&>strong]:font-semibold [&>strong]:text-(--color-sidebar-text) [&>span]:mt-0.5 [&>span]:block [&>span]:truncate [&>span]:text-[9px] [&>span]:text-(--color-sidebar-muted)">
+              <span className="min-w-0 flex-1 [&>strong]:font-semibold [&>span]:mt-0.5 [&>span]:block [&>span]:truncate [&>span]:text-[9px] [&>span]:text-(--color-sidebar-muted)">
                 <strong>{displayName}</strong>
                 <span>{displayAccount}</span>
               </span>
