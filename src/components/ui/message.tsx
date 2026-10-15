@@ -56,20 +56,15 @@ let container: HTMLDivElement | null = null
 let position: MessagePosition = 'top'
 
 function ensureContainer(pos: MessagePosition) {
-  if (container && position !== pos) {
-    position = pos
-    // 重新挂载以切换位置
-  }
   if (!container) {
     container = document.createElement('div')
     container.id = 'global-message'
     document.body.appendChild(container)
     root = createRoot(container)
-    position = pos
   }
-  if (position !== pos) {
-    position = pos
-  }
+  // 位置在每次 render 时通过 POSITION_CLASS 应用到容器上，
+  // 因此切换位置无需重建容器，只需更新当前位置。
+  position = pos
 }
 
 function render() {

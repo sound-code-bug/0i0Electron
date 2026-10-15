@@ -107,6 +107,7 @@ export default function Message({
   const [copied, setCopied] = useState(false);
   const [reasoningExpanded, setReasoningExpanded] = useState(true);
   const [narrationExpanded, setNarrationExpanded] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const copiedTimerRef = useRef<number | null>(null);
   const markdownComponents = useMemo<Components>(
     () => ({
@@ -236,12 +237,23 @@ export default function Message({
   return (
     <div className="animate-fade-up">
       <div className="mb-3 flex items-center gap-3">
-        {character.avatarUrl && (
+        {character.avatarUrl && !avatarFailed ? (
           <img
             src={attachUrl(character.avatarUrl)}
             alt={character.name}
+            onError={() => setAvatarFailed(true)}
             className="size-8 shrink-0 rounded-full border border-(--dlg-border) object-cover"
           />
+        ) : (
+          character.avatarUrl && (
+            <span
+              className="flex size-8 shrink-0 items-center justify-center rounded-full border border-(--dlg-border) text-[13px] font-medium text-white"
+              style={{ background: character.color }}
+              aria-hidden="true"
+            >
+              {(character.avatar || character.name).slice(0, 1)}
+            </span>
+          )
         )}
         <span
           className="h-px w-6"

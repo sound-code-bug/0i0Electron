@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  Component,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ErrorInfo,
+  type ReactNode,
+} from "react";
 import { ArrowDown, LoaderCircle } from "lucide-react";
 import {
   characters,
@@ -13,6 +21,32 @@ import Message from "./Message";
 import Thinking from "./Thinking";
 import type { ToolRecord } from "../types";
 import { useDialogueCharactersContext } from "../contexts/DialogueCharactersContext";
+
+class MessageErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: unknown, info: ErrorInfo) {
+    console.error("[dialogue] 消息渲染失败，已跳过该条消息", error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="rounded-xl border border-dashed border-(--dlg-border) bg-(--dlg-surface)/60 px-4 py-3 text-center text-[13px] text-(--dlg-text-muted)">
+          这条消息渲染失败，已跳过显示
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 interface MessageTimelineProps {
   messages: DialogueMessage[];
@@ -156,8 +190,7 @@ export default function MessageTimeline({
           setIsNearBottom(scrollHeight - scrollTop - clientHeight < 150);
           if (scrollingUp && scrollTop <= 200) void loadOlderMessages();
         }}
-        className="scrollbar-hide h-full overflow-y-auto"
-        style={{ paddingTop: "20vh", paddingBottom: "34vh" }}
+        className="dialogue-timeline scrollbar-hide h-full overflow-y-auto"
       >
         <div
           className="mx-auto max-w-[780px] space-y-10 px-6"
@@ -165,14 +198,15 @@ export default function MessageTimeline({
           aria-label="对话消息"
         >
           {messages.map((item, index) => (
-            <Message
-              key={item.id}
-              item={item}
-              isLatest={index === messages.length - 1}
-              streamMode={streamMode}
-              characterOverride={roleplayCharacter}
-              onOpenLink={onOpenLink}
-            />
+            <MessageErrorBoundary key={item.id}>
+              <Message
+                item={item}
+                isLatest={index === messages.length - 1}
+                streamMode={streamMode}
+                characterOverride={roleplayCharacter}
+                onOpenLink={onOpenLink}
+              />
+            </MessageErrorBoundary>
           ))}
           {historyLoading && messages.length === 0 && (
             <div className="flex justify-center">
@@ -216,7 +250,7 @@ export default function MessageTimeline({
             scrollToBottom();
           }}
           size="lg"
-          className="absolute bottom-[28vh] right-8 z-40 border border-(--dlg-border) bg-(--dlg-surface) backdrop-blur-md"
+          className="dialogue-scroll-bottom-btn absolute right-8 z-40 border border-(--dlg-border) bg-(--dlg-surface) backdrop-blur-md"
         />
       )}
     </>

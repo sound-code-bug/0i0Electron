@@ -91,3 +91,24 @@
     animation: none;
   }
 }
+
+/* 时间线上下留白：随视口高度自适应，避免小屏可用空间不足 */
+.dialogue-timeline {
+  padding-top: clamp(2rem, 12vh, 20vh);
+  padding-bottom: clamp(7rem, 30vh, 34vh);
+}
+
+.dialogue-scroll-bottom-btn {
+  bottom: clamp(5.5rem, 26vh, 28vh);
+}
+
+@media (max-height: 620px) {
+  .dialogue-timeline {
+    padding-top: 1.5rem;
+    padding-bottom: 6.5rem;
+  }
+
+  .dialogue-scroll-bottom-btn {
+    bottom: 6rem;
+  }
+}

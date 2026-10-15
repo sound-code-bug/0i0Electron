@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Download, Loader2, X } from "lucide-react";
+import { Download, ImageOff, Loader2, X } from "lucide-react";
 import DialogueIconButton from "./DialogueIconButton";
 import { attachUrl } from "@/utils/attach";
 
@@ -17,6 +17,7 @@ function imageFilename(url: string): string {
 export default function ImageMessage({ imageUrl }: ImageMessageProps) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [failed, setFailed] = useState(false);
   const downloadTimerRef = useRef<number | null>(null);
   const source = attachUrl(imageUrl);
 
@@ -80,16 +81,25 @@ export default function ImageMessage({ imageUrl }: ImageMessageProps) {
       <button
         type="button"
         onClick={() => setPreviewOpen(true)}
+        disabled={failed}
         aria-label="放大预览图片"
-        title="点击放大预览"
-        className="block max-w-[86%] cursor-zoom-in overflow-hidden rounded-2xl border border-(--dlg-border) bg-(--dlg-surface-strong) p-0 outline-none transition focus-visible:ring-2 focus-visible:ring-(--color-accent)/35"
+        title={failed ? "图片加载失败" : "点击放大预览"}
+        className="block max-w-[86%] cursor-zoom-in overflow-hidden rounded-2xl border border-(--dlg-border) bg-(--dlg-surface-strong) p-0 outline-none transition focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 disabled:cursor-default"
       >
-        <img
-          src={source}
-          alt="生成图片"
-          loading="lazy"
-          className="max-h-[520px] w-full object-contain"
-        />
+        {failed ? (
+          <div className="flex h-40 w-64 max-w-full flex-col items-center justify-center gap-2 text-(--dlg-text-muted)">
+            <ImageOff className="size-6" />
+            <span className="text-xs">图片加载失败</span>
+          </div>
+        ) : (
+          <img
+            src={source}
+            alt="生成图片"
+            loading="lazy"
+            onError={() => setFailed(true)}
+            className="max-h-[520px] w-full object-contain"
+          />
+        )}
       </button>
 
       {previewOpen &&
@@ -108,6 +118,10 @@ export default function ImageMessage({ imageUrl }: ImageMessageProps) {
               <img
                 src={source}
                 alt="生成图片预览"
+                onError={() => {
+                  setFailed(true);
+                  setPreviewOpen(false);
+                }}
                 className="max-h-[calc(100vh-2rem)] max-w-[calc(100vw-2rem)] rounded-xl object-contain shadow-2xl sm:max-h-[calc(100vh-5rem)] sm:max-w-[calc(100vw-5rem)]"
               />
               <div className="absolute right-3 top-3 flex items-center gap-2 rounded-xl border border-white/15 bg-black/55 p-1 backdrop-blur-md">

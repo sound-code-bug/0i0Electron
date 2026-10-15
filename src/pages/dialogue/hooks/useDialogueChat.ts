@@ -1,4 +1,10 @@
-import { useRef, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { message } from "@/components/ui/message";
 import { getClientToken } from "@/services/api";
 import {
@@ -65,6 +71,9 @@ export function useDialogueChat({
   thinkingMode,
 }: UseDialogueChatOptions) {
   const [thinking, setThinking] = useState<DialogueCharacterId | null>(null);
+  const [thinkingConversationId, setThinkingConversationId] = useState<
+    string | null
+  >(null);
   const [thinkingReasoning, setThinkingReasoning] = useState("");
   const [thinkingNotes, setThinkingNotes] = useState("");
   const [thinkingDraft, setThinkingDraft] = useState("");
@@ -73,6 +82,13 @@ export function useDialogueChat({
     useState<string | null>(null);
   const [followSignal, setFollowSignal] = useState(0);
   const optimisticMessageIdRef = useRef(-1);
+  // 防重入：AI 回复生成期间拦截重复发送，避免并发 SSE 连接
+  const isSendingRef = useRef(false);
+  const activeIdRef = useRef(activeId);
+
+  useEffect(() => {
+    activeIdRef.current = activeId;
+  }, [activeId]);
 
   const send = async (
     textArg?: string,
@@ -93,7 +109,14 @@ export function useDialogueChat({
       return;
     }
 
+    if (isSendingRef.current) {
+      message.warning("正在生成回复，请稍候");
+      return;
+    }
+    isSendingRef.current = true;
+
     let conversationId = activeId;
+    const startActiveId = activeId;
     const storyMode = active?.type === "story";
     const requestedImagePrompt = storyMode
       ? null
@@ -102,11 +125,13 @@ export function useDialogueChat({
       try {
         conversationId = (await ensurePendingConversation()) || "";
       } catch (error) {
+        isSendingRef.current = false;
         message.error(error instanceof Error ? error.message : "创建会话失败");
         return;
       }
     }
     if (!conversationId) {
+      isSendingRef.current = false;
       message.warning("请先选择会话或从角色广场进入对话");
       return;
     }
@@ -132,6 +157,7 @@ export function useDialogueChat({
     );
     setFollowSignal((value) => value + 1);
     setThinking(speaking);
+    setThinkingConversationId(conversationId);
     setThinkingReasoning("");
     setThinkingNotes("");
     setThinkingDraft("");
@@ -277,6 +303,7 @@ export function useDialogueChat({
           );
           setFollowSignal((value) => value + 1);
           setThinking(null);
+          setThinkingConversationId(null);
         };
 
         for (let round = 0; round <= MAX_TOOL_ROUNDS + 1; round += 1) {
@@ -406,6 +433,7 @@ export function useDialogueChat({
               (event, payload) => {
                 if (event.startsWith("story_") || event === "story") {
                   setThinking(null);
+                  setThinkingConversationId(null);
                 }
                 if (
                   event === "story_narration" ||
@@ -701,6 +729,7 @@ export function useDialogueChat({
             commitAssistantText(false);
             setThinkingDraft("");
             setThinking(null);
+            setThinkingConversationId(null);
             break;
           }
           if (forceFinal) break;
@@ -802,6 +831,7 @@ export function useDialogueChat({
         }
 
         setThinking(null);
+        setThinkingConversationId(null);
         setThinkingReasoning("");
         setThinkingNotes("");
         setThinkingDraft("");
@@ -809,22 +839,29 @@ export function useDialogueChat({
         setImageGeneratingConversationId(null);
         const response = await getConversations(1, 200);
         mergeServerConversations(response.data?.data ?? []);
-        setActiveId(conversationId);
+        // 仅当用户仍停留在本次发送的会话时才切回，避免把已切换会话的用户拉回旧会话
+        if (activeIdRef.current === startActiveId) {
+          setActiveId(conversationId);
+        }
       } catch (error) {
         setThinking(null);
+        setThinkingConversationId(null);
         setThinkingReasoning("");
         setThinkingNotes("");
         setThinkingDraft("");
         setThinkingTools([]);
         setImageGeneratingConversationId(null);
         message.error(error instanceof Error ? error.message : "消息发送失败");
+      } finally {
+        isSendingRef.current = false;
       }
     })();
   };
 
   return {
     send,
-    thinking,
+    // 思考态绑定到发起它的会话，切换会话时自动隐藏，避免旧会话思考动画残留
+    thinking: thinkingConversationId === activeId ? thinking : null,
     thinkingReasoning,
     thinkingNotes,
     thinkingDraft,
