@@ -1,1 +1,0 @@
-import{Mt as e}from"./index-CuL_oV83.js";var t=e();function n({time:e}){return(0,t.jsx)(`div`,{className:`flex justify-center py-1.5`,children:(0,t.jsx)(`span`,{className:`text-[11px] text-(--color-text-secondary)`,children:e})})}export{n as default};
