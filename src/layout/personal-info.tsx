@@ -18,6 +18,7 @@ import type { SettingsKey } from "@/components/settings/data";
 import { checkUpdateNow } from "@/components/update";
 import { useTheme } from "@/contexts/ThemeContext";
 import { selectIsLoggedIn, useAuthStore } from "@/stores/authStore";
+import { attachUrl } from "@/utils/attach";
 import { cn } from "@/lib/utils";
 
 interface PersonalInfoProps {
@@ -183,7 +184,11 @@ export function PersonalInfo({
           <div className="flex min-w-0 items-center gap-2.5 px-2 pb-2.25 pt-1.75">
             <span className="grid size-7.5 flex-none place-items-center rounded-lg bg-[rgba(34,198,125,0.16)] text-[11px] font-bold text-[#a8f3cd] [&>img]:object-cover overflow-hidden">
               {userInfo?.avatar ? (
-                <img src={userInfo.avatar} alt="" />
+                <img
+                  src={attachUrl(userInfo.avatar)}
+                  alt=""
+                  className="size-full object-cover"
+                />
               ) : (
                 <UserRound />
               )}
@@ -292,7 +297,11 @@ export function PersonalInfo({
           >
             <span className="grid size-7.5 flex-none place-items-center rounded-lg bg-[rgba(34,198,125,0.16)] text-[11px] font-bold text-[#a8f3cd] [&>img]:object-cover  overflow-hidden">
               {userInfo?.avatar ? (
-                <img src={userInfo.avatar} alt="" />
+                <img
+                  src={attachUrl(userInfo.avatar)}
+                  alt=""
+                  className="size-full object-cover"
+                />
               ) : (
                 <UserRound />
               )}

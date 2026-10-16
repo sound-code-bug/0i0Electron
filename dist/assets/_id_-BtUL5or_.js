@@ -1,1 +1,0 @@
-import{Mt as e,Vn as t,zn as n}from"./index-tJehSxUV.js";var r=e();function i(){let{id:e}=t(),i=e&&/^\d+$/.test(e)?e:``;return(0,r.jsx)(n,{to:i?`/dialogue?agent=${encodeURIComponent(i)}`:`/dialogue`,replace:!0})}export{i as default};
