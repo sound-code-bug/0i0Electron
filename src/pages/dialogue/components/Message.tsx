@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Brain, ChevronDown, ChevronUp, Copy } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
@@ -144,6 +144,26 @@ export default function Message({
 
   if (item.role === "narration") {
     const canCollapse = item.text.length > 220;
+    // 旁白同样支持 Markdown（加粗 / 斜体 / 引用），样式在原有旁白基础上收敛为紧凑版
+    const narrationComponents = {
+      p: ({ children }: { children?: ReactNode }) => (
+        <p className="mb-1 last:mb-0">{children}</p>
+      ),
+      ul: ({ children }: { children?: ReactNode }) => (
+        <ul className="mb-1 list-disc space-y-0.5 text-left">{children}</ul>
+      ),
+      ol: ({ children }: { children?: ReactNode }) => (
+        <ol className="mb-1 list-decimal space-y-0.5 text-left">{children}</ol>
+      ),
+      blockquote: ({ children }: { children?: ReactNode }) => (
+        <blockquote className="mb-1 border-l-2 border-(--dlg-border) pl-2 opacity-80">
+          {children}
+        </blockquote>
+      ),
+      code: ({ children }: { children?: ReactNode }) => (
+        <code className="rounded bg-black/5 px-1 py-0.5 text-[12px]">{children}</code>
+      ),
+    } as Components;
     return (
       <div className="flex justify-center animate-fade-up">
         <div className="w-fit max-w-[80%]">
@@ -153,7 +173,18 @@ export default function Message({
               : ""
               }`}
           >
-            {item.text}
+            {item.streaming ? (
+              // 流式期间用纯文本，避免每个 chunk 都重新解析 Markdown
+              <span className="whitespace-pre-wrap">{item.text}</span>
+            ) : (
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                rehypePlugins={SAFE_REHYPE_PLUGINS}
+                components={narrationComponents}
+              >
+                {normalizeMarkdownSource(item.text)}
+              </ReactMarkdown>
+            )}
           </div>
           {item.memoryUsed ? (
             <div className="mt-1 flex justify-center">

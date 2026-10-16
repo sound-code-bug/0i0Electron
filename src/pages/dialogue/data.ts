@@ -76,6 +76,8 @@ export interface NarrationMessage {
   text: string;
   /** 本轮实际使用的长期记忆条数 */
   memoryUsed?: number;
+  /** 正在接收流式数据；此时旁白按纯文本渲染，结束后再按 Markdown 渲染 */
+  streaming?: boolean;
 }
 
 export interface UserMessage {

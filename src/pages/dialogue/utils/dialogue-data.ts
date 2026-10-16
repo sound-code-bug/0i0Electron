@@ -13,6 +13,7 @@ import type {
   DialogueConversation,
   DialogueIdentity,
   DialogueMessage,
+  NarrationMessage,
 } from "../data";
 
 export const DEFAULT_IDENTITY: DialogueIdentity = {
@@ -295,11 +296,14 @@ export function buildStoryMessages(
   const storyMessages: DialogueMessage[] = [];
   const narrationText = narration.trim();
   if (narrationText) {
-    storyMessages.push({
+    const narrationMessage: NarrationMessage = {
       id: idBase,
       role: "narration",
       text: narrationText,
-    });
+    };
+    // 流式期间旁白按纯文本渲染，结束后再切到 Markdown，避免每个 chunk 都重新解析
+    if (streaming) narrationMessage.streaming = true;
+    storyMessages.push(narrationMessage);
   }
 
   const dialogueItems = Array.isArray(dialogue) ? dialogue : [];

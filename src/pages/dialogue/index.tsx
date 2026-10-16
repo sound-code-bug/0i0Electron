@@ -43,7 +43,8 @@ export default function Dialogue() {
   const [activeId, setActiveId] = useState("");
   const [speaking, setSpeaking] = useState<DialogueCharacterId>("su");
   const [showHints, setShowHints] = useState(true);
-  const [streamMode, setStreamMode] = useState(false);
+  // 默认开启流式：非流式要等整轮生成结束（含后端收尾）才出现内容，感知延迟明显更高。
+  const [streamMode, setStreamMode] = useState(true);
   const [thinkingMode, setThinkingMode] = useState(false);
   const [browserOpen, setBrowserOpen] = useState(false);
   const [browserUrl, setBrowserUrl] = useState("");
