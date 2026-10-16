@@ -1,10 +1,4 @@
-import {
-  Brain,
-  Menu,
-  PanelRightClose,
-  PanelRightOpen,
-  Waves,
-} from "lucide-react";
+import { Menu, PanelRightClose, PanelRightOpen, Waves } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import DialogueIconButton from "./DialogueIconButton";
 import type { DialogueCharacter } from "../data";
@@ -13,7 +7,6 @@ import { attachUrl } from "@/utils/attach";
 interface DialogueHeaderProps {
   leftOpen: boolean;
   streamMode: boolean;
-  thinkingMode: boolean;
   browserOpen: boolean;
   leftOffset: number;
   roleplayCharacter?: DialogueCharacter;
@@ -21,7 +14,6 @@ interface DialogueHeaderProps {
   fallbackAvatar?: string;
   onToggleLeft: () => void;
   onToggleStreamMode: () => void;
-  onToggleThinkingMode: () => void;
   onToggleBrowser: () => void;
   onToggleRight: () => void;
 }
@@ -55,14 +47,12 @@ function ModeButton({ icon: Icon, label, active, onClick }: ModeButtonProps) {
 export default function DialogueHeader({
   leftOpen,
   streamMode,
-  thinkingMode,
   browserOpen,
   leftOffset,
   roleplayCharacter,
   fallbackAvatar,
   onToggleLeft,
   onToggleStreamMode,
-  onToggleThinkingMode,
   onToggleBrowser,
   onToggleRight,
 }: DialogueHeaderProps) {
@@ -85,12 +75,6 @@ export default function DialogueHeader({
           label="流式对话"
           active={streamMode}
           onClick={onToggleStreamMode}
-        />
-        <ModeButton
-          icon={Brain}
-          label="思考模式"
-          active={thinkingMode}
-          onClick={onToggleThinkingMode}
         />
       </div>
 

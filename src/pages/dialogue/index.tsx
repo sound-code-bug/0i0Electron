@@ -45,7 +45,6 @@ export default function Dialogue() {
   const [showHints, setShowHints] = useState(true);
   // 默认开启流式：非流式要等整轮生成结束（含后端收尾）才出现内容，感知延迟明显更高。
   const [streamMode, setStreamMode] = useState(true);
-  const [thinkingMode, setThinkingMode] = useState(false);
   const [browserOpen, setBrowserOpen] = useState(false);
   const [browserUrl, setBrowserUrl] = useState("");
   const browserControlRef = useRef<BrowserControlApi | null>(null);
@@ -305,7 +304,6 @@ export default function Dialogue() {
   const {
     send,
     thinking,
-    thinkingReasoning,
     thinkingNotes,
     thinkingDraft,
     thinkingTools,
@@ -321,7 +319,6 @@ export default function Dialogue() {
     isWechatConversation,
     speaking,
     streamMode,
-    thinkingMode,
   });
 
   const createConversation = () => {
@@ -408,14 +405,12 @@ export default function Dialogue() {
             <DialogueHeader
               leftOpen={leftOpen}
               streamMode={streamMode}
-              thinkingMode={thinkingMode}
               browserOpen={browserOpen}
               leftOffset={leftOpen ? 296 : 16}
               roleplayCharacter={roleplayCharacter}
               fallbackAvatar={characters[speaking]?.avatar}
               onToggleLeft={() => setLeftOpen((value) => !value)}
               onToggleStreamMode={() => setStreamMode((value) => !value)}
-              onToggleThinkingMode={() => setThinkingMode((value) => !value)}
               onToggleBrowser={() => {
                 setBrowserOpen((value) => !value);
               }}
@@ -426,7 +421,6 @@ export default function Dialogue() {
               messages={active?.messages ?? []}
               conversationId={activeId}
               thinking={thinking}
-              thinkingReasoning={thinkingReasoning}
               thinkingNotes={thinkingNotes}
               thinkingDraft={thinkingDraft}
               thinkingTools={thinkingTools}
