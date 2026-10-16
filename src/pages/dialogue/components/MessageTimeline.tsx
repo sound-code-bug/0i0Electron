@@ -53,8 +53,6 @@ interface MessageTimelineProps {
   conversationId?: string;
   thinking: DialogueCharacterId | null;
   thinkingReasoning?: string;
-  thinkingNotes?: string;
-  thinkingDraft?: string;
   thinkingTools?: ToolRecord[];
   streamMode: boolean;
   followSignal: number;
@@ -72,8 +70,6 @@ export default function MessageTimeline({
   conversationId = "",
   thinking,
   thinkingReasoning = "",
-  thinkingNotes = "",
-  thinkingDraft = "",
   thinkingTools = [],
   streamMode,
   followSignal,
@@ -95,10 +91,18 @@ export default function MessageTimeline({
     scrollTop: number;
   } | null>(null);
   const [isNearBottom, setIsNearBottom] = useState(true);
-  const hasStreamingReasoning = messages.some(
-    (item) =>
-      item.role === "ai" && item.streaming && Boolean(item.reasoning?.trim()),
-  );
+  /**
+   * 是否已有正在流式输出的正文。
+   * 正文一旦开始就由消息气泡承载，实时面板只负责「等待首字 / 思考中」，
+   * 否则同一段内容会在气泡和面板里各渲染一遍。
+   */
+  const hasStreamingContent = messages.some((item) => {
+    if (item.role === "user") return false;
+    if (!item.streaming) return false;
+    // 旁白先出现也算已有内容，此时不需要再挂一个等待指示
+    if (item.role === "narration") return item.text.trim().length > 0;
+    return item.lines.join("").trim().length > 0;
+  });
 
   const scrollToBottom = (behavior: ScrollBehavior = "smooth") => {
     const container = scrollRef.current;
@@ -217,7 +221,7 @@ export default function MessageTimeline({
             </div>
           )}
           {imageGenerating && <ImageGenerating character={roleplayCharacter} />}
-          {thinking && !imageGenerating && (
+          {thinking && !imageGenerating && !hasStreamingContent && (
             <Thinking
               character={
                 roleplayCharacter ??
@@ -232,9 +236,7 @@ export default function MessageTimeline({
                   emotion: "",
                 }
               }
-              reasoning={hasStreamingReasoning ? "" : thinkingReasoning}
-              notes={hasStreamingReasoning ? "" : thinkingNotes}
-              draft={hasStreamingReasoning ? "" : thinkingDraft}
+              reasoning={thinkingReasoning}
               tools={thinkingTools}
             />
           )}

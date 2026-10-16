@@ -45,6 +45,8 @@ export default function Dialogue() {
   const [showHints, setShowHints] = useState(true);
   // 默认开启流式：非流式要等整轮生成结束（含后端收尾）才出现内容，感知延迟明显更高。
   const [streamMode, setStreamMode] = useState(true);
+  // 思考模式默认关闭：只开流式对话时不做思考，也不显示思考过程
+  const [thinkingMode, setThinkingMode] = useState(false);
   const [browserOpen, setBrowserOpen] = useState(false);
   const [browserUrl, setBrowserUrl] = useState("");
   const browserControlRef = useRef<BrowserControlApi | null>(null);
@@ -304,8 +306,7 @@ export default function Dialogue() {
   const {
     send,
     thinking,
-    thinkingNotes,
-    thinkingDraft,
+    thinkingReasoning,
     thinkingTools,
     imageGeneratingConversationId,
     followSignal,
@@ -319,7 +320,20 @@ export default function Dialogue() {
     isWechatConversation,
     speaking,
     streamMode,
+    thinkingMode,
   });
+
+  /**
+   * 未开启思考模式时，一律不把推理内容交给渲染层：
+   * 既覆盖本轮实时推理，也覆盖历史消息里遗留的 reasoning。
+   */
+  const visibleMessages = useMemo(() => {
+    const messages = active?.messages ?? [];
+    if (thinkingMode) return messages;
+    return messages.map((item) =>
+      item.reasoning ? { ...item, reasoning: undefined } : item,
+    );
+  }, [active?.messages, thinkingMode]);
 
   const createConversation = () => {
     message.info("请先从角色或剧情广场选择要对话的对象");
@@ -405,12 +419,14 @@ export default function Dialogue() {
             <DialogueHeader
               leftOpen={leftOpen}
               streamMode={streamMode}
+              thinkingMode={thinkingMode}
               browserOpen={browserOpen}
               leftOffset={leftOpen ? 296 : 16}
               roleplayCharacter={roleplayCharacter}
               fallbackAvatar={characters[speaking]?.avatar}
               onToggleLeft={() => setLeftOpen((value) => !value)}
               onToggleStreamMode={() => setStreamMode((value) => !value)}
+              onToggleThinkingMode={() => setThinkingMode((value) => !value)}
               onToggleBrowser={() => {
                 setBrowserOpen((value) => !value);
               }}
@@ -418,11 +434,11 @@ export default function Dialogue() {
             />
 
             <MessageTimeline
-              messages={active?.messages ?? []}
+              // 未开启思考模式时不展示任何推理内容（包括历史里遗留的 reasoning）
+              messages={visibleMessages}
               conversationId={activeId}
               thinking={thinking}
-              thinkingNotes={thinkingNotes}
-              thinkingDraft={thinkingDraft}
+              thinkingReasoning={thinkingReasoning}
               thinkingTools={thinkingTools}
               streamMode={streamMode}
               followSignal={followSignal}

@@ -105,7 +105,8 @@ export default function Message({
 }: MessageProps) {
   const dialogueCharacters = useDialogueCharactersContext();
   const [copied, setCopied] = useState(false);
-  const [reasoningExpanded, setReasoningExpanded] = useState(true);
+  // 思考过程默认折叠：需要时用户点开「思考过程」即可，避免回复被推理文本撑长
+  const [reasoningExpanded, setReasoningExpanded] = useState(false);
   const [narrationExpanded, setNarrationExpanded] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const copiedTimerRef = useRef<number | null>(null);
@@ -314,7 +315,7 @@ export default function Message({
           item.lines.map((line, index) => (
             <div
               key={`${item.id}-${index}`}
-              className="markdown-body max-w-[85%] rounded-2xl rounded-tl-sm border border-(--dlg-border) bg-(--dlg-surface-strong) px-4 py-3 text-[16px] font-light leading-[1.9] text-(--dlg-text) ml-10"
+              className="markdown-body max-w-[85%] rounded-2xl rounded-tl-sm border border-(--dlg-border) bg-(--dlg-surface-strong) px-4 py-3 text-sm font-light leading-[1.9] text-(--dlg-text) ml-10"
             >
               {item.streaming ? (
                 <span className="whitespace-pre-wrap">{line}</span>

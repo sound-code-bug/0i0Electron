@@ -55,6 +55,8 @@ interface UseDialogueChatOptions {
   isWechatConversation: boolean;
   speaking: DialogueCharacterId;
   streamMode: boolean;
+  /** 思考模式：默认关闭，只有用户主动打开才会请求推理并展示思考过程 */
+  thinkingMode: boolean;
 }
 
 export function useDialogueChat({
@@ -67,12 +69,13 @@ export function useDialogueChat({
   isWechatConversation,
   speaking,
   streamMode,
+  thinkingMode,
 }: UseDialogueChatOptions) {
   const [thinking, setThinking] = useState<DialogueCharacterId | null>(null);
   const [thinkingConversationId, setThinkingConversationId] = useState<
     string | null
   >(null);
-  const [thinkingDraft, setThinkingDraft] = useState("");
+  const [thinkingReasoning, setThinkingReasoning] = useState("");
   const [thinkingTools, setThinkingTools] = useState<ToolRecord[]>([]);
   const [imageGeneratingConversationId, setImageGeneratingConversationId] =
     useState<string | null>(null);
@@ -154,7 +157,7 @@ export function useDialogueChat({
     setFollowSignal((value) => value + 1);
     setThinking(speaking);
     setThinkingConversationId(conversationId);
-    setThinkingDraft("");
+    setThinkingReasoning("");
     setThinkingTools([]);
     if (requestedImagePrompt) {
       setImageGeneratingConversationId(conversationId);
@@ -244,8 +247,10 @@ export function useDialogueChat({
         let lastToolSignature = "";
         let generatedImageId = Date.now() + 1000;
         const generatedImageUrls: string[] = [];
-        // 工具轮次里已经说出口的文字，需要保留展示；模型推理过程不再收集
+        // 工具轮次里已经说出口的文字（会并入正文气泡）
         let accumulatedNotes = "";
+        // 思考模式下收集的推理文本，仅用于展示思考过程
+        let accumulatedReasoning = "";
         const accumulatedTools: ToolRecord[] = [];
 
         const appendGeneratedImages = (
@@ -330,6 +335,13 @@ export function useDialogueChat({
             if (!text && !accumulatedNotes) {
               return;
             }
+            // 思考过程：只有用户打开思考模式才有内容，
+            // 流式期间交给实时面板展示，收尾时才挂到气泡上，
+            // 避免同一段推理在面板和气泡里各出现一次。
+            const messageReasoning =
+              !streaming && thinkingMode && accumulatedReasoning
+                ? accumulatedReasoning
+                : undefined;
             setConversations((current) =>
               current.map((conversation) => {
                 if (conversation.id !== conversationId) return conversation;
@@ -340,6 +352,7 @@ export function useDialogueChat({
                   charId: speaking,
                   // 工具轮次里已经产出的正文并入气泡，不再塞进「思考过程」折叠块
                   lines: [accumulatedNotes, text].filter(Boolean),
+                  reasoning: messageReasoning,
                   tools: accumulatedTools.length
                     ? accumulatedTools.map((tool) => ({ ...tool }))
                     : undefined,
@@ -406,8 +419,8 @@ export function useDialogueChat({
             message: text,
             stream: streamMode,
             splitReply: true,
-            // 对话页始终不启用思考模式：省掉推理开销，也不再展示推理过程
-            thinkingMode: "disabled",
+            // 只有用户打开「思考模式」才请求推理；只开流式对话时不做思考
+            thinkingMode: thinkingMode ? "enabled" : "disabled",
             skillIds,
             skillAutoMatch: skillIds.length === 0,
             contextBindings:
@@ -598,15 +611,19 @@ export function useDialogueChat({
                 }
                 if (event === "chunk" && typeof payload.content === "string") {
                   assistantText += payload.content;
-                  setThinkingDraft((current) => current + payload.content);
                   queueAssistantText(payload.content);
                 }
                 if (
                   event === "reasoning" &&
                   typeof payload.content === "string"
                 ) {
-                  // 只保留原始推理文本用于工具续传（DeepSeek 等要求回传），不展示
+                  // 始终保留原始推理文本用于工具续传（DeepSeek 等要求回传）；
+                  // 只有打开思考模式时才把它累计用于展示。
                   assistantReasoning += payload.content;
+                  if (thinkingMode) {
+                    accumulatedReasoning += payload.content;
+                    setThinkingReasoning(accumulatedReasoning);
+                  }
                 }
                 if (event === "tool_call") {
                   const toolCall = {
@@ -659,6 +676,10 @@ export function useDialogueChat({
             const data = payload.data ?? {};
             assistantText = String(data.content ?? "");
             assistantReasoning = String(data.reasoning_content ?? "");
+            if (thinkingMode && assistantReasoning) {
+              accumulatedReasoning = assistantReasoning;
+              setThinkingReasoning(accumulatedReasoning);
+            }
             visibleAssistantText = assistantText;
             memoryUsed = Number(data.memory_used ?? 0);
             if (data.story_state) {
@@ -719,7 +740,6 @@ export function useDialogueChat({
 
           if (!awaitingTools || pendingToolCalls.length === 0) {
             commitAssistantText(false);
-            setThinkingDraft("");
             setThinking(null);
             setThinkingConversationId(null);
             break;
@@ -731,7 +751,6 @@ export function useDialogueChat({
               .filter(Boolean)
               .join("\n\n");
           }
-          setThinkingDraft("");
 
           if (round >= MAX_TOOL_ROUNDS) {
             toolRoundReasoning = assistantReasoning;
@@ -823,8 +842,7 @@ export function useDialogueChat({
 
         setThinking(null);
         setThinkingConversationId(null);
-        setThinkingNotes("");
-        setThinkingDraft("");
+        setThinkingReasoning("");
         setThinkingTools([]);
         setImageGeneratingConversationId(null);
         const response = await getConversations(1, 200);
@@ -836,8 +854,7 @@ export function useDialogueChat({
       } catch (error) {
         setThinking(null);
         setThinkingConversationId(null);
-        setThinkingNotes("");
-        setThinkingDraft("");
+        setThinkingReasoning("");
         setThinkingTools([]);
         setImageGeneratingConversationId(null);
         message.error(error instanceof Error ? error.message : "消息发送失败");
@@ -850,10 +867,8 @@ export function useDialogueChat({
   return {
     send,
     // 生成态绑定到发起它的会话，切换会话时自动隐藏，避免旧会话动画残留。
-    // 对话页不展示思考过程，thinkingNotes 只承载工具轮次里已经产出的正文。
     thinking: thinkingConversationId === activeId ? thinking : null,
-    thinkingNotes,
-    thinkingDraft,
+    thinkingReasoning,
     thinkingTools,
     imageGeneratingConversationId,
     followSignal,

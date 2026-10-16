@@ -8,22 +8,18 @@ import type { ToolRecord } from "../types";
 
 interface ThinkingProps {
   character: DialogueCharacter;
+  /** 思考模式下的实时推理文本；为空时只展示生成中的等待态 */
   reasoning?: string;
-  notes?: string;
-  draft?: string;
   tools?: ToolRecord[];
 }
 
 export default function Thinking({
   character,
   reasoning = "",
-  notes = "",
-  draft = "",
   tools = [],
 }: ThinkingProps) {
   const dotsRef = useRef<HTMLDivElement>(null);
   const [reasoningExpanded, setReasoningExpanded] = useState(true);
-  const thinkingText = [reasoning, notes, draft].filter(Boolean).join("\n\n");
 
   useEffect(() => {
     if (!dotsRef.current || shouldReduceMotion()) return;
@@ -65,7 +61,7 @@ export default function Thinking({
           />
         ))}
         <span className="ml-2 text-xs tracking-wider text-(--dlg-text-muted)">
-          正在思考…
+          {reasoning ? "正在思考…" : "正在生成…"}
         </span>
       </div>
       {tools.length > 0 && (
@@ -73,11 +69,12 @@ export default function Thinking({
           <ToolChips tools={tools} />
         </div>
       )}
-      {thinkingText && (
+      {/* 只有开启思考模式拿到推理文本时才展示 */}
+      {reasoning && (
         <div className="ml-9 mt-3">
           <ReasoningBlock
             messageId="dialogue-thinking"
-            reasoning={thinkingText}
+            reasoning={reasoning}
             streaming
             expanded={reasoningExpanded}
             onToggle={() => setReasoningExpanded((value) => !value)}
