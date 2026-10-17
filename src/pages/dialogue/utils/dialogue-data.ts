@@ -189,7 +189,7 @@ export function toDialogueConversation(
         mood: "calm",
         progress: 0,
         members,
-        choices: [],
+        choices: toChoicesFromStoryState(item.story_state),
       },
       messages: [],
     };
@@ -345,6 +345,27 @@ export function toStoryChoices(messages: ChatMessage[]): DialogueChoice[] {
       .filter((choice) => choice.id && choice.text);
   }
   return [];
+}
+
+/**
+ * 会话列表接口不带 choices，只带 story_state.last_choices。
+ * 每次发送后前端会用列表数据重建会话对象，不从这里还原的话，
+ * SSE 刚下发的行动选项会被清空（表现为"刷新后选项才出现"）。
+ */
+function toChoicesFromStoryState(
+  storyState?: null | Record<string, unknown>,
+): DialogueChoice[] {
+  const raw = storyState?.last_choices;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) =>
+      item && typeof item === "object" ? (item as Record<string, unknown>) : {},
+    )
+    .map((row) => ({
+      id: String(row.id ?? "").trim(),
+      text: String(row.text ?? "").trim(),
+    }))
+    .filter((choice) => choice.id && choice.text);
 }
 
 export function dialogueMessageText(message?: DialogueMessage): string {

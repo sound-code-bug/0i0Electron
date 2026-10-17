@@ -263,6 +263,17 @@ export default function Dialogue() {
   const isWechatConversation = Boolean(activeId && wechatUuids.has(activeId));
   const isGroup = active?.type === "group";
   const isStory = active?.type === "story";
+
+  // 新的行动选项到达时自动展开提示区：否则用户手动收过一次提示后，
+  // 后续每轮生成的选项都会被 showHints 挡住，看起来像"选项没生成"。
+  const storyChoicesKeyRef = useRef("");
+  useEffect(() => {
+    if (active?.type !== "story") return;
+    const key = active.scene.choices.map((choice) => `${choice.id}:${choice.text}`).join("|");
+    if (!key || key === storyChoicesKeyRef.current) return;
+    storyChoicesKeyRef.current = key;
+    setShowHints(true);
+  }, [active]);
   const roleplayCharacter = useMemo<DialogueCharacter | undefined>(() => {
     if (active?.type !== "roleplay") return undefined;
     const fallback = characters[active.charId];
@@ -454,7 +465,7 @@ export default function Dialogue() {
             />
 
             <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30">
-              <div className="pointer-events-auto mx-auto w-full max-w-[760px] px-6 pb-5">
+              <div className="pointer-events-auto mx-auto w-full max-w-[820px] px-6 pb-6">
                 {active?.type === "story" &&
                   !isWechatConversation &&
                   showHints &&

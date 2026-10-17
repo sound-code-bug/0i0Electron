@@ -23,6 +23,9 @@ import {
 import type { ChatOptions, MessageView, MessageVersion } from '../types'
 import type { RealtimeEvent } from '@/services/realtime'
 
+/** 单条消息最大长度，与后端 config('services.ai.max_message_length') 对齐 */
+const MAX_MESSAGE_LENGTH = 4000
+
 /**
  * 流式对话 Hook：负责发送消息、消费 SSE 与中止控制。
  *
@@ -579,6 +582,11 @@ export function useChatStream({
     (text: string, opts: { uuid?: string } = {}) => {
       const content = text.trim()
       if (!content || isReplying) return
+      // 与后端 services.ai.max_message_length 保持一致：超长直接提示，不发请求。
+      if (content.length > MAX_MESSAGE_LENGTH) {
+        setError(`消息过长，最多 ${MAX_MESSAGE_LENGTH} 字（当前 ${content.length} 字）`)
+        return
+      }
 
       lastSentTextRef.current = content
       const uid = `u-${Date.now()}`

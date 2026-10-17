@@ -330,6 +330,10 @@ export function createStreamReducer(opts: StreamReducerOptions = {}): StreamRedu
         if (!current?.content && typeof payload.reply === 'string' && payload.reply !== '') {
           patch.content = payload.reply
         }
+        // 输出侧审查把越界内容改写了：整体替换已经流出的正文。
+        if (payload.replace_content === true && typeof payload.reply === 'string' && payload.reply !== '') {
+          patch.content = payload.reply
+        }
         if (!current) return finishAll(messages)
         return finishAll(messages).map((m) =>
           m.id === current.id ? { ...m, ...patch } : m

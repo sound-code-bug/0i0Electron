@@ -241,12 +241,7 @@ export function AgentsView({
           {/* 全部角色 */}
           <section>
             <div
-              className="
-                mb-4
-                rounded-2xl border border-(--color-border)
-                bg-(--color-bg-secondary)/85 px-3 pt-3
-                shadow-[var(--shadow-panel)] backdrop-blur-xl
-              "
+              className=" mb-4 rounded-2xl border border-(--color-border) bg-(--color-bg-secondary)/85 px-3 pt-3 shadow-[var(--shadow-panel)] backdrop-blur-xl overflow-hidden"
             >
               <SectionTitle
                 title="全部角色"
@@ -294,7 +289,7 @@ export function AgentsView({
         </main>
 
         {/* 排行榜 + 分类占比 */}
-        <aside className="grid h-fit gap-6 sm:grid-cols-2 lg:sticky lg:top-[4.5rem] lg:grid-cols-1">
+        <aside className="hidden h-fit gap-6 lg:sticky lg:top-[4.5rem] lg:grid lg:grid-cols-1">
           <RankSidebar ranked={ranked} />
           <CategoryStats
             stats={categoryStatsList}
@@ -349,7 +344,7 @@ function CategoryTabs({
   const safeTotal = total || 1;
 
   return (
-    <div className="flex items-stretch gap-2.5 px-3 pb-3 scrollbar-none">
+    <div className="scrollbar-none flex snap-x snap-proximity items-stretch gap-2 overflow-x-auto overscroll-x-contain px-2 pb-3 pt-1 sm:gap-2.5 sm:px-3">
       {items.map((item, index) => {
         const selected = active === item;
         const count = item === "全部" ? total : (counts[item] ?? 0);
@@ -364,7 +359,7 @@ function CategoryTabs({
               onClick={() => onChange(item)}
               aria-pressed={selected}
               className={`
-                group/tab relative shrink-0 px-3 py-2 text-left
+                group/tab relative shrink-0 snap-start touch-manipulation px-3 py-2 text-left
                 transition-transform duration-200
                 disabled:cursor-wait
                 ${selected ? "-translate-y-0.5" : "hover:-translate-y-0.5"}

@@ -45,7 +45,9 @@ export default function StoriesPage() {
       agentId: story.id,
       agentName: story.name,
     });
-    navigate(`/characters/agent?id=${story.id}`);
+    // 剧情没有独立详情页：/characters/agent 只加载 category=1 的角色，
+    // 传剧情 id 进去会查到空记录而渲染空白页。直接进对话页并用 agent 参数开局。
+    navigate(`/dialogue?agent=${story.id}`);
   };
 
   return (
