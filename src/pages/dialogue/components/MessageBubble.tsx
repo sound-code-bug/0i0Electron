@@ -22,6 +22,7 @@ import ReactMarkdown from 'react-markdown'
 import type { Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { normalizeMarkdownSource, SAFE_REHYPE_PLUGINS } from '@/utils/markdown'
+import { useStreamingText } from '@/hooks/use-streaming-text'
 import { formatTimeSeconds } from '../utils/format'
 import "../style/index.scss"
 
@@ -342,6 +343,8 @@ export default memo(function MessageBubble({
   const isRevealing =
     !m.streaming && !!m.typewriter && !sawStreamingContentRef.current && visibleChars < m.content.length
   const displayContent = isRevealing ? m.content.slice(0, visibleChars) : m.content
+  // 流式 / 打字机过程中同样走 Markdown，收尾时不会从纯文本跳成富文本样式
+  const renderedContent = useStreamingText(displayContent, !!m.streaming || isRevealing)
 
   useEffect(() => {
     if (!isRevealing && m.typewriter && !m.streaming && !sawStreamingContentRef.current) {
@@ -460,7 +463,9 @@ export default memo(function MessageBubble({
             <div
               className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${isUser
                 ? 'rounded-tr-md bg-(--color-accent) text-white whitespace-pre-wrap'
-                : 'rounded-tl-md border border-(--color-border) bg-(--color-bg-primary) text-(--color-text-primary) markdown-body'
+                : `rounded-tl-md border border-(--color-border) bg-(--color-bg-primary) text-(--color-text-primary) markdown-body ${
+                  m.streaming || isRevealing ? 'is-streaming' : ''
+                }`
                 }`}
             >
               {isUser ? (
@@ -472,21 +477,13 @@ export default memo(function MessageBubble({
                 </>
               ) : (
                 <>
-                  {m.streaming || isRevealing ? (
-                    // 流式输出时用纯文本，避免每次 chunk 都重新解析 Markdown 导致卡顿
-                    <span className="whitespace-pre-wrap">{displayContent || ''}</span>
-                  ) : (
-                    <ReactMarkdown
-                      remarkPlugins={[remarkGfm]}
-                      rehypePlugins={SAFE_REHYPE_PLUGINS}
-                      components={MARKDOWN_COMPONENTS}
-                    >
-                      {normalizeMarkdownSource(displayContent || '')}
-                    </ReactMarkdown>
-                  )}
-                  {(m.streaming || isRevealing) && (
-                    <span className="ml-0.5 inline-block h-3.5 w-0.5 translate-y-0.5 animate-pulse bg-current" />
-                  )}
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    rehypePlugins={SAFE_REHYPE_PLUGINS}
+                    components={MARKDOWN_COMPONENTS}
+                  >
+                    {normalizeMarkdownSource(renderedContent || '')}
+                  </ReactMarkdown>
                 </>
               )}
             </div>

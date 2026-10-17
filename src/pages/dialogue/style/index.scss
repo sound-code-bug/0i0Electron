@@ -14,6 +14,23 @@
 
 .operatingSpace {}
 
+/* 流式光标：挂在 Markdown 最后一个块元素的行尾，避免占一整行 */
+@keyframes stream-caret-blink {
+  0%,
+  100% {
+    opacity: 0.7;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+.markdown-body.is-streaming > :last-child::after {
+  content: "▍";
+  margin-left: 2px;
+  animation: stream-caret-blink 0.9s steps(1) infinite;
+}
+
 /* 助手消息 Markdown 渲染：代码块/行内代码统一在这里控制样式，避免 pre 与 code 双重背景。
    其余元素（p/ul/表格等）由 MessageBubble 的 components 覆写保持间距一致性。 */
 .markdown-body pre {

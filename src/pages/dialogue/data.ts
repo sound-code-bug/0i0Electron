@@ -76,7 +76,7 @@ export interface NarrationMessage {
   text: string;
   /** 本轮实际使用的长期记忆条数 */
   memoryUsed?: number;
-  /** 正在接收流式数据；此时旁白按纯文本渲染，结束后再按 Markdown 渲染 */
+  /** 正在接收流式数据；流式与最终结果共用 Markdown 渲染，仅对解析频率节流 */
   streaming?: boolean;
 }
 
@@ -97,7 +97,7 @@ export interface AiMessage {
   tools?: ToolRecord[];
   /** 工具或接口生成的图片地址 */
   imageUrl?: string;
-  /** 正在接收流式数据；此时正文按纯文本渲染，结束后再按 Markdown 渲染 */
+  /** 正在接收流式数据；流式与最终结果共用 Markdown 渲染，仅对解析频率节流 */
   streaming?: boolean;
   /** 本轮实际使用的长期记忆条数 */
   memoryUsed?: number;

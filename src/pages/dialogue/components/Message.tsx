@@ -14,6 +14,7 @@ import { ToolChips } from "./MessageBubble";
 import ReasoningBlock from "./ReasoningBlock";
 import { normalizeMarkdownSource, SAFE_REHYPE_PLUGINS } from "@/utils/markdown";
 import { attachUrl } from "@/utils/attach";
+import { useStreamingText } from "@/hooks/use-streaming-text";
 import { useDialogueCharactersContext } from "../contexts/DialogueCharactersContext";
 import "../style/index.scss";
 
@@ -76,6 +77,31 @@ const MARKDOWN_COMPONENTS: Components = {
     </a>
   ),
 };
+
+/**
+ * 流式期间与结束后共用同一套 Markdown 渲染。
+ * 仅对解析频率做节流，避免长回复每个 chunk 都重排导致卡顿。
+ */
+function StreamingMarkdown({
+  text,
+  streaming,
+  components,
+}: {
+  text: string;
+  streaming?: boolean;
+  components: Components;
+}) {
+  const rendered = useStreamingText(text, Boolean(streaming));
+  return (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      rehypePlugins={SAFE_REHYPE_PLUGINS}
+      components={components}
+    >
+      {normalizeMarkdownSource(rendered)}
+    </ReactMarkdown>
+  );
+}
 
 interface MessageProps {
   item: DialogueMessage;
@@ -174,18 +200,11 @@ export default function Message({
               : ""
               }`}
           >
-            {item.streaming ? (
-              // 流式期间用纯文本，避免每个 chunk 都重新解析 Markdown
-              <span className="whitespace-pre-wrap">{item.text}</span>
-            ) : (
-              <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
-                rehypePlugins={SAFE_REHYPE_PLUGINS}
-                components={narrationComponents}
-              >
-                {normalizeMarkdownSource(item.text)}
-              </ReactMarkdown>
-            )}
+            <StreamingMarkdown
+              text={item.text}
+              streaming={item.streaming}
+              components={narrationComponents}
+            />
           </div>
           {item.memoryUsed ? (
             <div className="mt-1 flex justify-center">
@@ -317,17 +336,11 @@ export default function Message({
               key={`${item.id}-${index}`}
               className="markdown-body w-fit max-w-[85%] rounded-2xl rounded-tl-sm border border-(--dlg-border) bg-(--dlg-surface-strong) px-4 py-3 text-sm font-light leading-[1.9] text-(--dlg-text) ml-10"
             >
-              {item.streaming ? (
-                <span className="whitespace-pre-wrap">{line}</span>
-              ) : (
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
-                  rehypePlugins={SAFE_REHYPE_PLUGINS}
-                  components={markdownComponents}
-                >
-                  {normalizeMarkdownSource(line)}
-                </ReactMarkdown>
-              )}
+              <StreamingMarkdown
+                text={line}
+                streaming={item.streaming}
+                components={markdownComponents}
+              />
             </div>
           ))}
         {item.imageUrl && <ImageMessage imageUrl={item.imageUrl} />}
