@@ -48,8 +48,8 @@ export default function PromptPanel({ generation }: Props) {
   }
 
   return (
-    <aside className="flex w-[360px] shrink-0 flex-col border-r border-(--color-border) bg-(--color-bg-secondary)/30">
-      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-(--color-border) px-5">
+    <aside className="flex w-full shrink-0 flex-col border-b border-(--color-border) bg-(--color-bg-secondary)/30 md:h-full md:w-[360px] md:border-b-0 md:border-r">
+      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-(--color-border) px-4 sm:px-5">
         <div className="flex size-7 items-center justify-center rounded-lg bg-(--color-accent)/15">
           <Wand2 className="size-3.5 text-(--color-accent)" />
         </div>
@@ -58,7 +58,7 @@ export default function PromptPanel({ generation }: Props) {
         </h1>
       </div>
 
-      <div className="flex-1 space-y-5 overflow-y-auto p-5">
+      <div className="flex-1 space-y-5 p-4 sm:p-5 md:overflow-y-auto">
         <div>
           <div className="mb-2 flex items-baseline justify-between">
             <label className="text-[12.5px] font-medium">
@@ -316,7 +316,7 @@ export default function PromptPanel({ generation }: Props) {
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-(--color-border) p-4">
+      <div className="sticky bottom-0 z-10 shrink-0 border-t border-(--color-border) bg-(--color-bg-secondary) p-4 md:static md:bg-transparent">
         <Button
           className="h-11 w-full gap-2 bg-(--color-accent-strong) text-(--color-accent-fg) transition-all hover:opacity-90 active:scale-[0.98]"
           onClick={() => void generate()}

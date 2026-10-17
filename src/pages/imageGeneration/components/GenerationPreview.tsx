@@ -91,7 +91,7 @@ export default function GenerationPreview({ generation }: Props) {
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
-      <div className="flex h-14 shrink-0 items-center justify-between border-b border-(--color-border) px-6">
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-(--color-border) px-4 sm:px-6">
         <div className="text-[12.5px] text-(--color-text-secondary)">
           {history.length > 0 ? `${history.length} 张历史记录` : "暂无生成记录"}
         </div>
@@ -107,7 +107,7 @@ export default function GenerationPreview({ generation }: Props) {
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="flex-1 p-4 sm:p-6 md:overflow-y-auto">
         {generating ? (
           <GeneratingState ratio={ratio} count={count} />
         ) : current ? (

@@ -315,7 +315,7 @@ export default function Message({
           item.lines.map((line, index) => (
             <div
               key={`${item.id}-${index}`}
-              className="markdown-body max-w-[85%] rounded-2xl rounded-tl-sm border border-(--dlg-border) bg-(--dlg-surface-strong) px-4 py-3 text-sm font-light leading-[1.9] text-(--dlg-text) ml-10"
+              className="markdown-body w-fit max-w-[85%] rounded-2xl rounded-tl-sm border border-(--dlg-border) bg-(--dlg-surface-strong) px-4 py-3 text-sm font-light leading-[1.9] text-(--dlg-text) ml-10"
             >
               {item.streaming ? (
                 <span className="whitespace-pre-wrap">{line}</span>

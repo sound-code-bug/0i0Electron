@@ -214,6 +214,16 @@ function sectionForPath(path: string): NavItem["section"] {
   return "workspace";
 }
 
+/** 二级页面在移动端顶栏显示的板块标题 */
+function mobileSectionTitle(path: string): string {
+  if (path.startsWith("/characters")) return "角色广场";
+  if (path.startsWith("/groups")) return "群聊空间";
+  if (path.startsWith("/notifications")) return "消息通知";
+  if (path.startsWith("/chat")) return "对话";
+  if (path.startsWith("/scenes")) return "我的创作";
+  return "0i0";
+}
+
 function toNavItems(items: ClientMenuItem[]): NavItem[] {
   const leaves: ClientMenuItem[] = [];
   const visit = (list: ClientMenuItem[]) => {
@@ -1426,6 +1436,9 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
       : location.pathname.startsWith(item.path),
   );
 
+  /** 移动端顶栏标题：没有对应一级菜单的子页面回落到板块名称 */
+  const mobileTitle = currentNav?.label ?? mobileSectionTitle(location.pathname);
+
   const showMenuBar = Boolean(window.windowActions);
 
   return (
@@ -1492,7 +1505,7 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
                 <PanelLeft className="size-4" />
               </button>
               <strong className="overflow-hidden text-[11px] text-ellipsis whitespace-nowrap">
-                {currentNav?.label ?? "0i0"}
+                {mobileTitle}
               </strong>
               <span
                 className={cn(

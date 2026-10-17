@@ -227,9 +227,9 @@ export default function Scenes() {
 
   return (
     <div className="min-h-full bg-(--color-bg-primary) text-(--color-text-primary)">
-      <div className="mx-auto max-w-6xl px-8 py-10">
+      <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8 lg:py-10">
         {/* ───── 顶部 ───── */}
-        <header className="mb-8 flex items-end justify-between gap-6">
+        <header className="mb-6 flex items-end justify-between gap-6 sm:mb-8">
           <div>
             <h1 className="text-[22px] font-semibold tracking-tight text-(--color-text-primary)">
               我的创作
@@ -250,9 +250,9 @@ export default function Scenes() {
         </header>
 
         {/* ───── 工具栏 ───── */}
-        <div className="mb-6 flex items-center justify-between gap-4 border-b border-(--color-border) pb-3">
+        <div className="mb-6 flex flex-col items-stretch gap-3 border-b border-(--color-border) pb-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           {/* 分类 */}
-          <nav className="flex items-center gap-1">
+          <nav className="scrollbar-none -mx-1 flex items-center gap-1 overflow-x-auto px-1 sm:mx-0 sm:px-0">
             {TABS.map(({ key, label, icon }) => {
               const active = category === key;
               return (
@@ -261,7 +261,7 @@ export default function Scenes() {
                   type="button"
                   onClick={() => setCategory(key)}
                   className={
-                    "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] transition-colors " +
+                    "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[12.5px] transition-colors " +
                     (active
                       ? "text-(--color-text-primary)"
                       : "text-(--color-text-secondary) hover:text-(--color-text-primary)")
@@ -285,7 +285,7 @@ export default function Scenes() {
           </nav>
 
           {/* 搜索 */}
-          <div className="relative w-48">
+          <div className="relative w-full sm:w-48">
             <Search className="pointer-events-none absolute left-0 top-1/2 size-3.5 -translate-y-1/2 text-(--color-text-secondary)" />
             <input
               type="text"

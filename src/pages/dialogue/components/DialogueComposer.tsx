@@ -1,6 +1,5 @@
 import {
   ArrowUp,
-  AtSign,
   Lightbulb,
   Mic,
   Paperclip,
@@ -153,6 +152,7 @@ export default function DialogueComposer({
 
   return (
     <div className="flex justify-center">
+
       <div
         onFocusCapture={() => setFocused(true)}
         onBlurCapture={(event) => {
@@ -164,11 +164,9 @@ export default function DialogueComposer({
           }
           setFocused(false);
         }}
-        className="relative transition-[width] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+        className="relative"
         style={{
-          width: focused
-            ? "min(92vw, 100%, 720px)"
-            : "min(92vw, 100%, 480px)",
+          width: "min(92vw, 100%, 720px)",
         }}
       >
         <div
@@ -188,11 +186,10 @@ export default function DialogueComposer({
         />
 
         <div
-          className={`relative rounded-2xl border bg-(--dlg-panel) backdrop-blur-2xl transition-colors duration-300 ${
-            focused
-              ? "border-(--color-accent) shadow-[0_0_50px_-15px_color-mix(in_srgb,var(--color-accent)_45%,transparent)]"
-              : "border-(--dlg-border)"
-          }`}
+          className={`relative rounded-2xl border bg-(--dlg-panel) backdrop-blur-2xl transition-colors duration-300 ${focused
+            ? "border-(--color-accent) shadow-[0_0_50px_-15px_color-mix(in_srgb,var(--color-accent)_45%,transparent)]"
+            : "border-(--dlg-border)"
+            }`}
         >
           <textarea
             ref={textareaRef}
@@ -205,11 +202,11 @@ export default function DialogueComposer({
               disabled
                 ? "该会话来自微信 ClawBot，请直接在微信中发送消息"
                 : getComposerPlaceholder({
-                    isGroup,
-                    isStory,
-                    identityName: identity.effectiveIdentity.name,
-                    responderName,
-                  })
+                  isGroup,
+                  isStory,
+                  identityName: identity.effectiveIdentity.name,
+                  responderName,
+                })
             }
             className="w-full resize-none bg-transparent px-5 pb-1 pt-4 text-sm text-(--dlg-text) outline-none placeholder:text-(--dlg-text-faint) disabled:cursor-not-allowed disabled:opacity-60"
             style={{ minHeight: 48, maxHeight: 160 }}
@@ -298,12 +295,6 @@ export default function DialogueComposer({
                 )}
               </div>
               <DialogueIconButton
-                icon={AtSign}
-                label="提及成员"
-                onClick={() => insertIntoInput("@")}
-                size="sm"
-              />
-              <DialogueIconButton
                 icon={Mic}
                 label={listening ? "停止语音输入" : "语音输入"}
                 active={listening}
@@ -366,13 +357,12 @@ export default function DialogueComposer({
                 aria-label={listening ? "停止语音输入" : "发送消息"}
                 aria-pressed={listening}
                 title={listening ? "停止语音输入" : "发送消息"}
-                className={`relative flex size-8 cursor-pointer items-center justify-center rounded-full transition-all duration-300 outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${
-                  listening
-                    ? "scale-105 bg-(--color-accent) text-(--dlg-send-fg) shadow-[0_0_0_4px_color-mix(in_srgb,var(--color-accent)_22%,transparent),var(--dlg-send-shadow)]"
-                    : canSubmit
-                      ? "bg-(--dlg-send-bg) text-(--dlg-send-fg) shadow-[var(--dlg-send-shadow)] hover:scale-110 active:scale-95"
-                      : "cursor-not-allowed bg-(--dlg-surface-strong) text-(--dlg-text-faint)"
-                }`}
+                className={`relative flex size-8 cursor-pointer items-center justify-center rounded-full transition-all duration-300 outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${listening
+                  ? "scale-105 bg-(--color-accent) text-(--dlg-send-fg) shadow-[0_0_0_4px_color-mix(in_srgb,var(--color-accent)_22%,transparent),var(--dlg-send-shadow)]"
+                  : canSubmit
+                    ? "bg-(--dlg-send-bg) text-(--dlg-send-fg) shadow-[var(--dlg-send-shadow)] hover:scale-110 active:scale-95"
+                    : "cursor-not-allowed bg-(--dlg-surface-strong) text-(--dlg-text-faint)"
+                  }`}
               >
                 {listening ? (
                   <>

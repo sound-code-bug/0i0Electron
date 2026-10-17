@@ -102,6 +102,24 @@
   bottom: clamp(5.5rem, 26vh, 28vh);
 }
 
+/* 移动端：消息滑到悬浮工具栏下方时渐隐，避免文字与按钮叠在一起 */
+@media (max-width: 899px) {
+  .dialogue-timeline {
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      transparent 0,
+      transparent 44px,
+      #000 92px
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      transparent 0,
+      transparent 44px,
+      #000 92px
+    );
+  }
+}
+
 @media (max-height: 620px) {
   .dialogue-timeline {
     padding-top: 1.5rem;

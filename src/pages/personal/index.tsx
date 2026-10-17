@@ -557,7 +557,7 @@ export default function Personal() {
           <div
             role="tablist"
             aria-label="个人中心"
-            className="flex items-center gap-1 rounded-xl border border-(--color-border) bg-(--color-bg-secondary) p-1 py-1"
+            className="scrollbar-none flex items-center gap-1 overflow-x-auto rounded-xl border border-(--color-border) bg-(--color-bg-secondary) p-1 py-1"
           >
             {MAIN_TABS.map(({ key, label, icon: Icon }) => {
               const active = mainTab === key;
@@ -569,7 +569,7 @@ export default function Personal() {
                   aria-selected={active}
                   onClick={() => setMainTab(key)}
                   className={`
-                    flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-2 text-[12.5px] transition-all sm:px-3 
+                    flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-[12.5px] transition-all sm:flex-1 sm:px-3
                     ${
                       active
                         ? "bg-(--color-accent)/12 font-medium text-(--color-accent-text)"

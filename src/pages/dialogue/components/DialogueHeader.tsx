@@ -15,7 +15,6 @@ interface DialogueHeaderProps {
   streamMode: boolean;
   thinkingMode: boolean;
   browserOpen: boolean;
-  leftOffset: number;
   roleplayCharacter?: DialogueCharacter;
   /** 角色头像缺失时的兜底文字 */
   fallbackAvatar?: string;
@@ -39,15 +38,16 @@ function ModeButton({ icon: Icon, label, active, onClick }: ModeButtonProps) {
       type="button"
       onClick={onClick}
       aria-pressed={active}
+      aria-label={label}
       title={label}
-      className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-[11px] backdrop-blur-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${
+      className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2 text-[11px] backdrop-blur-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 sm:px-3 ${
         active
           ? "border-(--color-accent)/45 bg-(--color-accent)/12 text-(--color-accent)"
           : "border-(--dlg-border) bg-(--dlg-panel) text-(--dlg-text-muted) hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
       }`}
     >
       <Icon className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
-      {label}
+      <span className="hidden sm:inline">{label}</span>
     </button>
   );
 }
@@ -57,7 +57,6 @@ export default function DialogueHeader({
   streamMode,
   thinkingMode,
   browserOpen,
-  leftOffset,
   roleplayCharacter,
   fallbackAvatar,
   onToggleLeft,
@@ -68,10 +67,11 @@ export default function DialogueHeader({
 }: DialogueHeaderProps) {
   return (
     <header
-      className="absolute right-4 top-4 z-30 flex items-center justify-between gap-3 transition-[left] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
-      style={{ left: leftOffset }}
+      className={`absolute left-4 right-3 top-4 z-30 flex items-center justify-between gap-2 transition-[left] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] sm:right-4 sm:gap-3 ${
+        leftOpen ? "min-[900px]:left-[296px]" : ""
+      }`}
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
         <DialogueIconButton
           icon={Menu}
           label={leftOpen ? "收起常显会话列表" : "常显会话列表"}
@@ -94,13 +94,13 @@ export default function DialogueHeader({
         />
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
         <button
           type="button"
           onClick={onToggleBrowser}
           aria-pressed={browserOpen}
           title={browserOpen ? "收起侧边浏览器" : "展开侧边浏览器"}
-          className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-[11px] backdrop-blur-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${
+          className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2 text-[11px] backdrop-blur-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 sm:px-3 ${
             browserOpen
               ? "border-(--color-accent)/45 bg-(--color-accent)/12 text-(--color-accent)"
               : "border-(--dlg-border) bg-(--dlg-panel) text-(--dlg-text-muted) hover:bg-(--dlg-hover) hover:text-(--dlg-text)"

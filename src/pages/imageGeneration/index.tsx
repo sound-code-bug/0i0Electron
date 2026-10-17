@@ -5,7 +5,7 @@ export default function ImageGeneration() {
   const generation = useImageGeneration()
 
   return (
-    <div className="flex h-full bg-(--color-bg-primary) text-(--color-text-primary)">
+    <div className="flex h-full flex-col overflow-y-auto bg-(--color-bg-primary) text-(--color-text-primary) md:flex-row md:overflow-hidden">
       <PromptPanel generation={generation} />
       <GenerationPreview generation={generation} />
 
