@@ -24,6 +24,7 @@ import {
 import { getDesktopToolDefs } from "@/services/desktop-tools";
 import { IMAGE_TOOLS, IMAGE_TOOL_NAMES } from "@/services/image-tools";
 import { INTERACTION_TOOLS } from "@/services/interaction-tools";
+import { syncClientReplyToWechat } from "@/services/wechat-sync";
 import type {
   DialogueCharacterId,
   DialogueConversation,
@@ -98,11 +99,6 @@ export function useDialogueChat({
   ) => {
     const text = buildOutgoingMessage(textArg ?? "", attachmentName);
     if (!text) return;
-
-    if (isWechatConversation) {
-      message.warning("该会话来自微信 ClawBot，请直接在微信中发送消息");
-      return;
-    }
 
     if (!getClientToken()) {
       message.warning("请先登录后再发送消息");
@@ -307,6 +303,7 @@ export function useDialogueChat({
           setThinkingConversationId(null);
         };
 
+        let finalReplyText = "";
         for (let round = 0; round <= MAX_TOOL_ROUNDS + 1; round += 1) {
           // 每次请求使用独立气泡，保留工具轮次里的文字、思考和工具状态，
           // 不能复用并清空上一条消息，否则中间内容会全部消失。
@@ -741,12 +738,20 @@ export function useDialogueChat({
           }
 
           if (!awaitingTools || pendingToolCalls.length === 0) {
+            finalReplyText = [accumulatedNotes, assistantText.trim()]
+              .filter(Boolean)
+              .join("\n\n");
             commitAssistantText(false);
             setThinking(null);
             setThinkingConversationId(null);
             break;
           }
-          if (forceFinal) break;
+          if (forceFinal) {
+            finalReplyText = [accumulatedNotes, assistantText.trim()]
+              .filter(Boolean)
+              .join("\n\n");
+            break;
+          }
 
           if (assistantText.trim()) {
             accumulatedNotes = [accumulatedNotes, assistantText.trim()]
@@ -843,6 +848,10 @@ export function useDialogueChat({
 
         if (generatedImageUrls.length > 0) {
           appendGeneratedImages(generatedImageUrls, [streamingMessageId]);
+        }
+
+        if (!storyMode && finalReplyText.trim()) {
+          void syncClientReplyToWechat(conversationId, finalReplyText.trim());
         }
 
         setThinking(null);

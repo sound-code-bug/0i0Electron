@@ -10,16 +10,19 @@ import { useEffect, useRef } from 'react'
 import { loadSelection } from '@/services/ai-selection'
 import {
   streamChat,
+  startConversation,
   parseSSEStream,
   type SSEPayload,
   type ToolResultPayload,
 } from '@/services/api/client-chat'
+import { getHomeAssistant } from '@/services/api/client-characters'
 import { getClientToken } from '@/services/api'
 import { executeAgentTool, hasAgentTools } from '@/services/agent-tools'
 import { loadWechatSelection } from '@/services/wechat-selection'
 import { sendMessageNotification } from '@/services/notification'
 import { getActiveConversationUuid } from '@/components/ProactivePollPump'
 import {
+  getWechatPreferredConversationUuid,
   rememberWechatContext,
   WECHAT_STREAM_EVENT,
   WECHAT_STREAM_END,
@@ -66,7 +69,43 @@ function isConversationError(message: string): boolean {
 function isAgentError(message: string): boolean {
   // 注意：后端找不到指定 agent_id 时返回"暂未配置默认 Agent"，此时去掉 agentId 改用默认角色即可恢复，
   // 因此这里不排除该文案。仅当 agentId 本身就为空时，fallback 的 Boolean(agentId) 守卫才会跳过重试。
-  return /Agent|智能体|尚未发布|未配置/.test(message)
+  return /Agent|智能体|尚未发布|未配置|模型不存在/.test(message)
+}
+
+/**
+ * 微信首条消息没有会话 UUID。必须先用 /client/conversations/start 创建会话，
+ * 否则 /client/chat 的 uuid 校验会失败并返回 302 HTML。
+ */
+async function createWechatConversation(
+  preferredAgentId?: number,
+): Promise<{ agentId: number; uuid: string }> {
+  const tryStart = async (agentId?: number) => {
+    if (!agentId || agentId <= 0) return null
+    try {
+      const started = await startConversation(agentId)
+      const uuid = String(started?.data?.uuid ?? '').trim()
+      if (started?.status === 200 && uuid) {
+        return { agentId, uuid }
+      }
+    } catch {
+      // 微信选择里保存的角色可能已被删除/下架，继续尝试默认助手。
+    }
+    return null
+  }
+
+  const preferred = await tryStart(preferredAgentId)
+  if (preferred) return preferred
+
+  try {
+    const home = await getHomeAssistant()
+    const homeId = Number(home?.data?.id ?? 0)
+    const fallback = await tryStart(homeId)
+    if (fallback) return fallback
+  } catch {
+    // 继续抛出统一错误。
+  }
+
+  throw new Error('没有可用的默认角色，请先在客户端选择角色')
 }
 
 /**
@@ -82,7 +121,12 @@ async function streamChatWithFallback(
   allowAgentSwitch = false,
   useAgentTools = false,
   toolResults?: ToolResultPayload[],
-): Promise<{ stream: ReadableStream<Uint8Array>; usedUuid?: string; usedAgentId?: number }> {
+): Promise<{
+  response: Response
+  stream: ReadableStream<Uint8Array>
+  usedUuid?: string
+  usedAgentId?: number
+}> {
   const attempt = async (uuid: string | undefined, ag: number | undefined) => {
     const res = await streamChat(
       {
@@ -97,7 +141,12 @@ async function streamChatWithFallback(
       },
       signal,
     )
-    return { stream: res.stream, usedUuid: uuid, usedAgentId: ag }
+    return {
+      stream: res.stream,
+      response: res.response,
+      usedUuid: uuid,
+      usedAgentId: ag,
+    }
   }
 
   try {
@@ -155,7 +204,8 @@ export default function WechatMessageRouter() {
 
       // 会话映射（登录前也要读取，便于确认客户端已收到并展示）
       const convMap = loadConvMap()
-      let conversationUuid: string | undefined = convMap[msg.from]
+      let conversationUuid: string | undefined =
+        convMap[msg.from] || getWechatPreferredConversationUuid() || undefined
 
       // 客户端已收到微信消息：记录最近消息 + 广播 + 系统通知/应用内弹窗
       const recordReceived = (loggedOut: boolean) => {
@@ -227,11 +277,30 @@ export default function WechatMessageRouter() {
           }),
         )
       }
+      let timedOut = false
+      let sawStart = false
+      let connectTimer: ReturnType<typeof setTimeout> | null = null
+      let startTimer: ReturnType<typeof setTimeout> | null = null
+      let totalTimer: ReturnType<typeof setTimeout> | null = null
 
       try {
         // 获取智能体 ID：优先微信专属角色，未设置时回退到 App 内全局角色选择
         const wechatSelection = loadWechatSelection()
-        const agentId = wechatSelection.agentId ?? loadSelection().agentId
+        let agentId = wechatSelection.agentId ?? loadSelection().agentId
+
+        // 微信首次对话没有 uuid：先创建会话，避免 /client/chat 校验失败返回 302。
+        if (!conversationUuid) {
+          const started = await createWechatConversation(agentId)
+          conversationUuid = started.uuid
+          agentId = started.agentId
+          backendUuid = conversationUuid
+          convMap[msg.from] = conversationUuid
+          saveConvMap(convMap)
+          console.log('[wechat-routing] 已创建微信会话:', {
+            uuid: conversationUuid,
+            agentId,
+          })
+        }
 
         console.log('[wechat-routing] 发起对话请求:', {
           from: msg.from,
@@ -276,7 +345,11 @@ export default function WechatMessageRouter() {
         for (;;) {
           // 流式对话（带降级重试：失效 uuid / Agent 自动清除后重试）
           // 微信路由始终允许在已有对话中切换角色，避免微信角色选择对已有会话失效
-          const { stream, usedUuid } = await streamChatWithFallback(
+          connectTimer = setTimeout(() => {
+            timedOut = true
+            abortController.abort()
+          }, 30_000)
+          const { response, stream, usedUuid } = await streamChatWithFallback(
             pendingMessage,
             currentUuid,
             agentId,
@@ -285,6 +358,20 @@ export default function WechatMessageRouter() {
             agentToolsEnabled,
             toolResults,
           )
+          if (connectTimer) {
+            clearTimeout(connectTimer)
+            connectTimer = null
+          }
+
+          const contentType = response.headers.get('content-type') ?? ''
+          if (!contentType.includes('text/event-stream')) {
+            const raw = await response.text().catch(() => '')
+            throw new Error(
+              `后端未返回流式响应（HTTP ${response.status}）${
+                raw ? `：${raw.replace(/\s+/g, ' ').slice(0, 120)}` : ''
+              }`,
+            )
+          }
 
           // 降级后可能清除了失效 uuid：用返回的 uuid 保持会话映射一致
           if (usedUuid !== currentUuid) {
@@ -305,6 +392,17 @@ export default function WechatMessageRouter() {
           }> = []
           let awaitingTools = false
 
+          startTimer = setTimeout(() => {
+            if (!sawStart) {
+              timedOut = true
+              abortController.abort()
+            }
+          }, 15_000)
+          totalTimer = setTimeout(() => {
+            timedOut = true
+            abortController.abort()
+          }, 120_000)
+
           await parseSSEStream(
             stream,
             (event: string, payload: SSEPayload) => {
@@ -316,6 +414,11 @@ export default function WechatMessageRouter() {
               }
               // 捕获会话 conversation_id（新会话由后端 start 事件返回；降级后此处为权威 uuid）
               if (event === 'start' && payload.conversation_id) {
+                sawStart = true
+                if (startTimer) {
+                  clearTimeout(startTimer)
+                  startTimer = null
+                }
                 const startedUuid = String(payload.conversation_id)
                 backendUuid = startedUuid
                 if (convMap[msg.from] !== backendUuid) {
@@ -352,6 +455,14 @@ export default function WechatMessageRouter() {
             },
             abortController.signal,
           )
+          if (startTimer) {
+            clearTimeout(startTimer)
+            startTimer = null
+          }
+          if (totalTimer) {
+            clearTimeout(totalTimer)
+            totalTimer = null
+          }
 
           firstRound = false
 
@@ -411,10 +522,24 @@ export default function WechatMessageRouter() {
         }
 
         // 模型流式返回了 error（或完成但无正文）：把原因回发微信，避免"无声失败"
-        if (!fullReply.trim() && sseErrorMsg) {
-          console.warn('[wechat-routing] 微信对话流内错误:', sseErrorMsg)
-          const sseNotice = `抱歉，AI 回复生成失败。原因：${sseErrorMsg}`
-          await gw.sendMessage(msg.from, sseNotice, msg.context_token)
+        if (!fullReply.trim()) {
+          const sseNotice = sseErrorMsg
+            ? `抱歉，AI 回复生成失败。原因：${sseErrorMsg}`
+            : '抱歉，AI 没有返回有效内容，请稍后再试。'
+          if (sseErrorMsg) {
+            console.warn('[wechat-routing] 微信对话流内错误:', sseErrorMsg)
+          }
+          const sendRes = await gw.sendMessage(
+            msg.from,
+            sseNotice,
+            msg.context_token,
+          )
+          if (!sendRes?.success) {
+            console.warn('[wechat-routing] 兜底提示发送微信失败:', {
+              from: msg.from,
+              error: sendRes?.error,
+            })
+          }
         }
 
         // 发送 AI 回复
@@ -459,7 +584,18 @@ export default function WechatMessageRouter() {
       } catch (err: unknown) {
         const name = (err as Error).name
         if (name === 'AbortError') {
-          // 被新消息覆盖，正常退出
+          // 被新消息覆盖时正常退出；超时则给微信回一条明确提示。
+          if (timedOut) {
+            try {
+              await gw.sendMessage(
+                msg.from,
+                '抱歉，AI 回复超时，请稍后再试。',
+                msg.context_token,
+              )
+            } catch {
+              // 静默
+            }
+          }
         } else {
           const errMsg = (err as Error).message || String(err)
           console.error('[wechat-routing] 微信消息处理失败:', msg.id, errMsg, {
@@ -485,6 +621,9 @@ export default function WechatMessageRouter() {
           }
         }
       } finally {
+        if (connectTimer) clearTimeout(connectTimer)
+        if (startTimer) clearTimeout(startTimer)
+        if (totalTimer) clearTimeout(totalTimer)
         activeStreams.current.delete(msg.from)
         // 兜底广播流式结束：正常路径已在整轮后广播过（此处重复幂等无害），
         // 主要覆盖 abort（新消息覆盖）/ 异常分支，保证消费端不会残留 streaming 气泡。

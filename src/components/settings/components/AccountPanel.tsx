@@ -20,6 +20,7 @@ import SettingRow from "./SettingRow";
 import BindModal from "./BindModal";
 import EditProfileModal, { GENDER_OPTIONS } from "./EditProfileModal";
 import WechatAgentPicker from "./WechatAgentPicker";
+import WechatConversationPicker from "./WechatConversationPicker";
 import {
   MEMBER_LEVEL_LABELS,
   updateProfile,
@@ -380,6 +381,7 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
             update={update}
             notify={notify}
           />
+          <WechatConversationPicker notify={notify} />
         </SettingGroup>
       </div>
 

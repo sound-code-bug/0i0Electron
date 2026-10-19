@@ -12,6 +12,7 @@
 
 const CONV_MAP_KEY = 'wechat-conversation-map'
 const CONTEXT_MAP_KEY = 'wechat-context-map'
+const PREFERRED_CONVERSATION_KEY = 'wechat-preferred-conversation-uuid'
 
 /**
  * 微信流式对话实时同步事件名：
@@ -115,6 +116,52 @@ export function rememberWechatContext(wechatUserId: string, token: string): void
 export function getWechatConversationUuids(): Set<string> {
   const map = readJson<Record<string, string>>(CONV_MAP_KEY, {})
   return new Set(Object.values(map).filter((v): v is string => Boolean(v)))
+}
+
+/** 微信没有联系人专属映射时，默认使用哪个已有会话。 */
+export function getWechatPreferredConversationUuid(): string {
+  try {
+    return String(localStorage.getItem(PREFERRED_CONVERSATION_KEY) ?? '').trim()
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * 设置微信使用的会话 UUID。
+ * - 传 uuid：已有微信联系人全部切到该会话，同时作为以后新联系人的默认会话。
+ * - 传 null：清除默认会话和联系人映射，下一条微信消息自动创建新会话。
+ */
+export function setWechatConversationTarget(uuid: string | null): void {
+  const target = (uuid ?? '').trim()
+  try {
+    if (target) localStorage.setItem(PREFERRED_CONVERSATION_KEY, target)
+    else localStorage.removeItem(PREFERRED_CONVERSATION_KEY)
+  } catch {
+    // 存储失败静默
+  }
+
+  const convMap = readJson<Record<string, string>>(CONV_MAP_KEY, {})
+  const ctxMap = readJson<Record<string, { ts: number; token: string }>>(
+    CONTEXT_MAP_KEY,
+    {},
+  )
+  const contacts = new Set([
+    ...Object.keys(convMap),
+    ...Object.keys(ctxMap),
+  ])
+  for (const contact of contacts) {
+    if (target) convMap[contact] = target
+    else delete convMap[contact]
+  }
+  writeJson(CONV_MAP_KEY, convMap)
+
+  try {
+    window.dispatchEvent(new Event('wechat-message'))
+    window.dispatchEvent(new Event('storage'))
+  } catch {
+    // 非浏览器环境静默
+  }
 }
 
 /** 根据会话 uuid 反查绑定的微信用户 id（未绑定返回 null） */

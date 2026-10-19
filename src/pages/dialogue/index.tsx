@@ -486,7 +486,6 @@ export default function Dialogue() {
                   responderName={responderName}
                   showHints={showHints}
                   onShowHintsChange={setShowHints}
-                  disabled={isWechatConversation}
                   onSend={send}
                 />
               </div>
