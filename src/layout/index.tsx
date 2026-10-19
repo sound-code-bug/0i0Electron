@@ -166,13 +166,13 @@ const DEFAULT_NAV_ITEMS: NavItem[] = [
     icon: ImagePlus,
     section: "create",
   },
-  // {
-  //   key: "notifications",
-  //   label: "消息通知",
-  //   path: "/notifications",
-  //   icon: Bell,
-  //   section: "account",
-  // },
+  {
+    key: "notifications",
+    label: "消息通知",
+    path: "/notifications",
+    icon: Bell,
+    section: "account",
+  },
   {
     key: "recharge",
     label: "积分充值",
@@ -604,9 +604,26 @@ function NotificationsPopover({
   const fetchNotifications = useNotificationStore(
     (state) => state.fetchNotifications,
   );
+  const fetchUnreadCount = useNotificationStore(
+    (state) => state.fetchUnreadCount,
+  );
   const markRead = useNotificationStore((state) => state.markRead);
   const markAllRead = useNotificationStore((state) => state.markAllRead);
   const ref = useRef<HTMLDivElement>(null);
+
+  // 角标不能只在打开弹窗时刷新：实时通知到达后同步未读数与列表。
+  useEffect(() => {
+    void fetchUnreadCount();
+    const onRealtime = (event: Event) => {
+      const detail = (event as CustomEvent<{ event?: string }>).detail;
+      if (detail?.event?.startsWith('notification.')) {
+        void fetchUnreadCount();
+        void fetchNotifications();
+      }
+    };
+    window.addEventListener("app-realtime-event", onRealtime);
+    return () => window.removeEventListener("app-realtime-event", onRealtime);
+  }, [fetchNotifications, fetchUnreadCount]);
 
   // 侧边栏折叠时收起弹窗
   useEffect(() => {

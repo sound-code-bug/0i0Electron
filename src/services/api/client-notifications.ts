@@ -45,6 +45,15 @@ export interface NotificationUnreadData {
   unread_count: number
 }
 
+export interface CreateNotificationPayload {
+  type: NotificationType
+  title: string
+  desc: string
+  route?: string
+  agent_id?: number
+  conversation_uuid?: string
+}
+
 /** 后端统一响应结构（status/info/data，非 code/message） */
 export interface NotificationResponse<T> {
   status: number
@@ -55,6 +64,13 @@ export interface NotificationResponse<T> {
 /** 获取通知列表（新 → 旧） */
 export function getNotifications(limit = 50): Promise<NotificationResponse<NotificationListData>> {
   return get('/client/notifications', { limit })
+}
+
+/** 写入一条客户端通知（微信消息、对话完成等本地事件持久化） */
+export function createClientNotification(
+  payload: CreateNotificationPayload,
+): Promise<NotificationResponse<ServerNotification>> {
+  return post('/client/notifications', payload)
 }
 
 /** 获取未读通知数 */

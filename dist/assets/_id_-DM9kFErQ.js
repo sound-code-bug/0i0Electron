@@ -1,1 +1,0 @@
-import{Jn as e,Xn as t,zt as n}from"./index-tpuvzOMn.js";var r=n();function i(){let{id:n}=t(),i=n&&/^\d+$/.test(n)?n:``;return(0,r.jsx)(e,{to:i?`/dialogue?agent=${encodeURIComponent(i)}`:`/dialogue`,replace:!0})}export{i as default};

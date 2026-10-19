@@ -1,5 +1,6 @@
 import type { IncomingMessage, NotifyPayload, NotifyResult } from '@/types/notification'
 import { useNotificationStore, type NotificationType } from '@/stores/notificationStore'
+import { createClientNotification } from '@/services/api/client-notifications'
 
 /** 与 useSettings 中 AppSettings 保持一致的通知相关字段 */
 interface NotificationSettings {
@@ -79,6 +80,20 @@ export async function sendMessageNotification(raw: unknown): Promise<NotifyResul
   if (isStoryMessage && !settings.storyPush) {
     return { ok: false, code: 'skipped', message: '剧情更新推送已关闭' }
   }
+
+  // 同时写入服务端通知中心，避免只在当前窗口的 localStorage 里存在。
+  void createClientNotification({
+    type: resolveNotificationType(message),
+    title: message.title,
+    desc: settings.messagePreview
+      ? message.body || message.source
+      : '你有一条新消息',
+    ...(message.route ? { route: message.route } : {}),
+    ...(message.agentId ? { agent_id: message.agentId } : {}),
+    ...(message.conversationId
+      ? { conversation_uuid: message.conversationId }
+      : {}),
+  }).catch(() => {})
 
   // 同步写入通知中心（仅总开关开启时记录，随系统弹窗/应用内弹窗一起出现）
   useNotificationStore.getState().addNotification({

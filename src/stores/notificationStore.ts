@@ -35,6 +35,16 @@ const MAX_NOTIFICATIONS = 50
 /** localStorage 存储键 */
 const NOTIFICATION_KEY = 'app:notifications'
 
+/** 服务端通知与本地通知去重键（同一次事件两边各有一条记录）。 */
+function notificationKey(item: NotificationItem): string {
+  return [
+    item.title,
+    item.desc,
+    item.route ?? '',
+    item.conversationId ?? '',
+  ].join('|')
+}
+
 interface NotificationState {
   /** 通知列表（新 → 旧） */
   notifications: NotificationItem[]
@@ -103,8 +113,7 @@ export const useNotificationStore = create<NotificationState>()(
         try {
           const res = await getNotifications(50)
           if (res.status === 200 && res.data?.list) {
-            set({
-              notifications: res.data.list.map((n) => ({
+            const serverItems: NotificationItem[] = res.data.list.map((n) => ({
                 id: String(n.id),
                 type: n.type,
                 title: n.title,
@@ -115,9 +124,21 @@ export const useNotificationStore = create<NotificationState>()(
                 conversationId: n.conversation_uuid ?? undefined,
                 agentId: n.agent_id ?? undefined,
                 icon: n.agent_icon ? attachUrl(n.agent_icon) : undefined,
-              })),
-              unreadCount: res.data.unread_count,
-              loaded: true,
+              }))
+            set((state) => {
+              const serverKeys = new Set(serverItems.map(notificationKey))
+              const localOnly = state.notifications.filter(
+                (item) => !serverKeys.has(notificationKey(item)),
+              )
+              return {
+                notifications: [...serverItems, ...localOnly]
+                  .sort((a, b) => b.time - a.time)
+                  .slice(0, MAX_NOTIFICATIONS),
+                unreadCount:
+                  res.data.unread_count +
+                  localOnly.filter((item) => !item.read).length,
+                loaded: true,
+              }
             })
           }
         } catch {
