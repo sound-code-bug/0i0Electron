@@ -245,7 +245,7 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
             label="手机号"
             desc="用于登录与安全验证"
             value={maskPhone(phone)}
-            onClick={() => notify("已向当前手机号发送换绑验证短信")}
+            onClick={() => setBindModal("mobile")}
           />
         ) : (
           <SettingRow
@@ -271,7 +271,7 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
             label="绑定邮箱"
             desc="用于找回密码与接收通知"
             value={maskEmail(email)}
-            onClick={() => notify("邮箱验证邮件已发送，请查收")}
+            onClick={() => setBindModal("email")}
           />
         ) : (
           <SettingRow
@@ -387,6 +387,9 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
       {bindModal && (
         <BindModal
           type={bindModal}
+          mode={
+            bindModal === "mobile" ? (hasPhone ? "change" : "bind") : hasEmail ? "change" : "bind"
+          }
           onClose={() => setBindModal(null)}
           onSuccess={fetchUser}
           notify={notify}

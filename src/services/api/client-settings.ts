@@ -69,6 +69,11 @@ export interface SettingsExportData {
   version: string
 }
 
+export interface FeedbackResult {
+  id: string
+  createdAt: string | null
+}
+
 const requestConfig = { unwrapResponse: false } as const
 
 /** 获取用户设置 */
@@ -140,6 +145,14 @@ export function clearAgentMemories(agentId?: number): Promise<ClientApiResult<nu
 /** 导出设置与记忆数据 */
 export function exportSettingsAndMemory(): Promise<ClientApiResult<SettingsExportData>> {
   return post('/client/settings/export', {}, requestConfig)
+}
+
+/** 提交意见反馈 */
+export function submitFeedback(params: {
+  category: string
+  content: string
+}): Promise<ClientApiResult<FeedbackResult>> {
+  return post('/client/feedback', params, requestConfig)
 }
 
 /** 删除全部对话历史 */

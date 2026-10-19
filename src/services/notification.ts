@@ -6,6 +6,7 @@ interface NotificationSettings {
   notifications: boolean
   sound: boolean
   storyPush: boolean
+  messagePreview: boolean
 }
 
 const SETTINGS_KEY = 'app-settings'
@@ -28,9 +29,15 @@ export function readNotificationSettings(): NotificationSettings {
       notifications: parsed.notifications ?? true,
       sound: parsed.sound ?? false,
       storyPush: parsed.storyPush ?? true,
+      messagePreview: parsed.messagePreview ?? true,
     }
   } catch {
-    return { notifications: true, sound: false, storyPush: true }
+    return {
+      notifications: true,
+      sound: false,
+      storyPush: true,
+      messagePreview: true,
+    }
   }
 }
 
@@ -65,12 +72,19 @@ export async function sendMessageNotification(raw: unknown): Promise<NotifyResul
   if (!settings.notifications) {
     return { ok: false, code: 'skipped', message: '消息通知已关闭，可在「系统设置 → 通知」中开启' }
   }
+  const isStoryMessage =
+    message.route?.startsWith('/scenes') ||
+    message.source.includes('剧情') ||
+    message.source.includes('角色')
+  if (isStoryMessage && !settings.storyPush) {
+    return { ok: false, code: 'skipped', message: '剧情更新推送已关闭' }
+  }
 
   // 同步写入通知中心（仅总开关开启时记录，随系统弹窗/应用内弹窗一起出现）
   useNotificationStore.getState().addNotification({
     type: resolveNotificationType(message),
     title: message.title,
-    desc: message.body || message.source,
+    desc: settings.messagePreview ? message.body || message.source : '你有一条新消息',
     route: message.route,
     conversationId: message.conversationId,
     agentId: message.agentId,
@@ -79,7 +93,7 @@ export async function sendMessageNotification(raw: unknown): Promise<NotifyResul
 
   const payload: NotifyPayload = {
     title: message.title,
-    body: message.body,
+    body: settings.messagePreview ? message.body : '你有一条新消息',
     source: message.source,
     route: message.route,
     icon: message.icon,

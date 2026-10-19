@@ -40,7 +40,7 @@ export default function SettingsDialog({
   /** 打开时定位到的面板（顶部菜单栏按分类直达） */
   initialKey?: SettingsKey
 }) {
-  const { settings, update, reset } = useSettings()
+  const { settings, update, reset, syncError } = useSettings()
   const [activeKey, setActiveKey] = useState<SettingsKey>(initialKey)
 
   // 每次打开时同步到调用方指定的面板
@@ -149,7 +149,14 @@ export default function SettingsDialog({
             )}
 
             {/* 右侧内容区：自适应剩余宽度 */}
-            <div className="min-w-0 flex-1 overflow-y-auto p-6">{buildPanels({ settings, update, notify, reset })[activeKey]}</div>
+            <div className="min-w-0 flex-1 overflow-y-auto p-6">
+              {syncError && (
+                <div className="mb-4 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-[11px] leading-relaxed text-amber-700">
+                  {syncError}，当前设置已保存在本机。
+                </div>
+              )}
+              {buildPanels({ settings, update, notify, reset, syncError })[activeKey]}
+            </div>
 
 
           </div>

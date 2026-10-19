@@ -6,11 +6,13 @@ import { getCaptcha } from '@/services/api/client-auth'
 /** 绑定弹窗：手机 / 邮箱共用 */
 export default function BindModal({
   type,
+  mode = 'bind',
   onClose,
   onSuccess,
   notify,
 }: {
   type: 'mobile' | 'email'
+  mode?: 'bind' | 'change'
   onClose: () => void
   onSuccess: () => void
   notify: (msg: string, type?: 'success' | 'error') => void
@@ -88,7 +90,7 @@ export default function BindModal({
       >
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-base font-semibold text-(--color-text-primary)">
-            绑定{type === 'mobile' ? '手机号' : '邮箱'}
+            {mode === 'change' ? '换绑' : '绑定'}{type === 'mobile' ? '手机号' : '邮箱'}
           </h3>
           <button
             type="button"
@@ -165,7 +167,7 @@ export default function BindModal({
             className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-(--color-accent) px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-(--color-accent-hover) disabled:opacity-50"
           >
             {submitting && <Loader2 className="size-3 animate-spin" />}
-            确认绑定
+            {mode === 'change' ? '确认换绑' : '确认绑定'}
           </button>
         </div>
       </div>

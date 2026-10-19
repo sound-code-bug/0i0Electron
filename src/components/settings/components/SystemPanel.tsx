@@ -51,7 +51,7 @@ export default function SystemPanel({ settings, update }: SettingsPanelProps) {
 
         {/* 通用 */}
         <SettingGroup title="通用">
-          <SettingRow icon={<Languages className="size-4" />} label="界面语言" desc="切换应用显示语言">
+          <SettingRow icon={<Languages className="size-4" />} label="界面语言" desc="当前版本界面文案暂未全量切换，仅保存偏好">
             <SegmentedOptions
               value={settings.language}
               options={LANGUAGE_OPTIONS}
@@ -68,8 +68,8 @@ export default function SystemPanel({ settings, update }: SettingsPanelProps) {
           <SettingRow icon={<Wand2 className="size-4" />} label="减弱动效" desc="关闭页面切换与弹窗动画">
             <Switch checked={settings.reduceMotion} onCheckedChange={(reduceMotion) => update({ reduceMotion })} />
           </SettingRow>
-          <SettingRow icon={<Save className="size-4" />} label="自动保存" desc="对话内容实时自动保存，防止丢失">
-            <Switch checked={settings.autoSave} onCheckedChange={(autoSave) => update({ autoSave })} />
+          <SettingRow icon={<Save className="size-4" />} label="自动保存" desc="对话始终自动保存，当前版本暂不支持关闭">
+            <Switch disabled checked={settings.autoSave} />
           </SettingRow>
         </SettingGroup>
 

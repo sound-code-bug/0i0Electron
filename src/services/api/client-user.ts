@@ -161,8 +161,14 @@ export function uploadAvatar(file: File): Promise<{ status: number; info: string
 }
 
 /** 修改密码 */
-export function changePassword(params: ChangePasswordRequest) {
-  return post('/client/users/change-password', params)
+export interface ChangePasswordResult {
+  status: number
+  info: string
+  data: unknown
+}
+
+export function changePassword(params: ChangePasswordRequest): Promise<ChangePasswordResult> {
+  return post<ChangePasswordResult>('/client/users/change-password', params)
 }
 
 // ==================== 绑定手机号 / 邮箱 ====================

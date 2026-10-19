@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { getClientToken } from '@/services/api'
 import { getSettings, updateSettings } from '@/services/api/client-settings'
 import {
@@ -90,6 +90,8 @@ export interface SettingsPanelProps {
   settings: AppSettings
   /** 局部更新设置，实时生效并持久化（本地系统文件优先，异步同步数据库） */
   update: (patch: Partial<AppSettings>) => void
+  /** 云端同步失败提示；本地保存仍然成功 */
+  syncError?: string
   /** 轻提示：操作成功 / 校验错误 */
   notify: (message: string, type?: 'success' | 'error') => void
   /** 恢复全部默认设置 */
@@ -136,6 +138,16 @@ function saveFallbackSettings(settings: AppSettings): void {
 export function useSettings() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
   const [loaded, setLoaded] = useState(false)
+  const [syncError, setSyncError] = useState('')
+  const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS)
+
+  /** 本机持久化：系统文件优先；同时镜像到 localStorage 供通知服务等同步读取。 */
+  const persistLocal = useCallback((next: AppSettings) => {
+    saveFallbackSettings(next)
+    if (hasElectronStorage()) {
+      void window.settingsStorage!.saveSettings(next).catch(() => {})
+    }
+  }, [])
 
   // 启动时加载：优先读取系统文件，失败/不存在时使用 localStorage 兜底或默认值
   useEffect(() => {
@@ -171,31 +183,58 @@ export function useSettings() {
         }
       }
       if (mounted) {
+        settingsRef.current = next
         setSettings(next)
         setLoaded(true)
+        // 把远端/系统文件合并后的最终值写回两处，避免两条存储链分叉。
+        persistLocal(next)
       }
     }
     hydrate()
     return () => {
       mounted = false
     }
-  }, [])
-
-
+  }, [persistLocal])
 
   const update = useCallback((patch: Partial<AppSettings>) => {
-    setSettings((prev) => ({ ...prev, ...patch }))
+    const next = { ...settingsRef.current, ...patch }
+    settingsRef.current = next
+    setSettings(next)
+    persistLocal(next)
     if (getClientToken()) {
-      void updateSettings(patch).catch(() => {})
+      void updateSettings(patch)
+        .then((result) => {
+          if (result.status !== 200) {
+            setSyncError(result.info || '设置已保存在本机，但云端同步失败')
+          } else {
+            setSyncError('')
+          }
+        })
+        .catch(() => {
+          setSyncError('设置已保存在本机，但云端同步失败')
+        })
     }
-  }, [])
+  }, [persistLocal])
 
   const reset = useCallback(() => {
-    setSettings(DEFAULT_SETTINGS)
+    const next = { ...DEFAULT_SETTINGS }
+    settingsRef.current = next
+    setSettings(next)
+    persistLocal(next)
     if (getClientToken()) {
-      void updateSettings(DEFAULT_SETTINGS).catch(() => {})
+      void updateSettings(next)
+        .then((result) => {
+          if (result.status !== 200) {
+            setSyncError(result.info || '设置已保存在本机，但云端同步失败')
+          } else {
+            setSyncError('')
+          }
+        })
+        .catch(() => {
+          setSyncError('设置已保存在本机，但云端同步失败')
+        })
     }
-  }, [])
+  }, [persistLocal])
 
   // 微信消息路由读取 localStorage，设置加载或变更后保持两者同步。
   useEffect(() => {
@@ -206,5 +245,5 @@ export function useSettings() {
     })
   }, [loaded, settings.wechatAgentId, settings.wechatAgentName])
 
-  return { settings, update, reset }
+  return { settings, update, reset, syncError }
 }

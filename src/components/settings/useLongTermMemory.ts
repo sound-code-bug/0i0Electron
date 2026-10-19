@@ -41,10 +41,10 @@ export function useLongTermMemory() {
     async (id: string) => {
       try {
         await deleteAgentMemory(id)
-      } catch {
+      } finally {
         // 删除失败也刷新一次，避免界面与后端不一致
+        await reload()
       }
-      await reload()
     },
     [reload],
   )
@@ -53,12 +53,11 @@ export function useLongTermMemory() {
     setClearing(true)
     try {
       await clearAgentMemories()
-    } catch {
-      // 静默：失败时下方 reload 会还原真实状态
     } finally {
+      // 失败时也要用真实后端状态还原界面
+      await reload()
       setClearing(false)
     }
-    await reload()
   }, [reload])
 
   return { items, total, loading, clearing, reload, remove, clearAll }

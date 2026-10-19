@@ -6,7 +6,6 @@ import SettingGroup from './SettingGroup'
 import SettingRow from './SettingRow'
 import { useMemory } from '../useMemory'
 import { useLongTermMemory } from '../useLongTermMemory'
-import HermesMemoryPanel from './HermesMemoryPanel'
 import { useConfirm } from '@/components/ui/use-confirm'
 import type { AgentMemoryItem } from '@/services/api/client-settings'
 import type { SettingsPanelProps } from '../useSettings'
@@ -108,8 +107,12 @@ export default function MemoryPanel({ settings, update, notify }: SettingsPanelP
     ) {
       return
     }
-    await longTerm.remove(item.id)
-    notify('记忆已删除')
+    try {
+      await longTerm.remove(item.id)
+      notify('记忆已删除')
+    } catch {
+      notify('删除失败，请稍后重试', 'error')
+    }
   }
 
   /** 清空全部角色长期记忆（带二次确认） */
@@ -124,8 +127,12 @@ export default function MemoryPanel({ settings, update, notify }: SettingsPanelP
     ) {
       return
     }
-    await longTerm.clearAll()
-    notify('长期记忆已清空')
+    try {
+      await longTerm.clearAll()
+      notify('长期记忆已清空')
+    } catch {
+      notify('清空失败，请稍后重试', 'error')
+    }
   }
 
   return (
@@ -148,6 +155,102 @@ export default function MemoryPanel({ settings, update, notify }: SettingsPanelP
               清空
             </button>
           </SettingRow>
+
+          <SettingRow icon={<Plus className="size-4" />} label="新增记忆片段" desc="手动添加一条长期有效的记忆">
+            <button
+              type="button"
+              onClick={() => setShowAdd((value) => !value)}
+              className="cursor-pointer rounded-lg border border-(--color-border) px-3 py-1 text-xs text-(--color-text-secondary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-text-primary)"
+            >
+              {showAdd ? '取消' : '新增'}
+            </button>
+          </SettingRow>
+
+          {showAdd && (
+            <div className="border-t border-(--color-border) p-4">
+              <div className="mb-2 flex items-center gap-2 text-xs font-medium text-(--color-text-primary)">
+                <FileText className="size-3.5 text-(--color-accent)" />
+                新增记忆片段
+              </div>
+              <input
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                maxLength={100}
+                placeholder="标题（可选）"
+                className="mb-2 w-full rounded-lg border border-(--color-border) bg-(--color-bg-secondary) px-3 py-2 text-xs text-(--color-text-primary) placeholder:text-(--color-text-secondary) focus:border-(--color-accent)/50 focus:outline-none"
+              />
+              <textarea
+                value={content}
+                onChange={(event) => setContent(event.target.value)}
+                maxLength={2000}
+                rows={3}
+                placeholder="记忆内容，例如：用户偏好简洁的界面"
+                className="w-full resize-none rounded-lg border border-(--color-border) bg-(--color-bg-secondary) px-3 py-2 text-xs text-(--color-text-primary) placeholder:text-(--color-text-secondary) focus:border-(--color-accent)/50 focus:outline-none"
+              />
+              <div className="mt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAdd(false)
+                    setTitle('')
+                    setContent('')
+                  }}
+                  className="cursor-pointer rounded-lg border border-(--color-border) px-3 py-1.5 text-xs text-(--color-text-secondary)"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleAdd()}
+                  disabled={submitting || !content.trim()}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-(--color-accent) px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                >
+                  {submitting && <Loader2 className="size-3 animate-spin" />}
+                  保存
+                </button>
+              </div>
+            </div>
+          )}
+
+          {memories.length > 0 && (
+            <div className="border-t border-(--color-border) p-4">
+              <div className="flex flex-col gap-2">
+                {memories.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-start justify-between gap-3 rounded-lg border border-(--color-border) bg-(--color-bg-secondary) px-3 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-medium text-(--color-text-primary)">
+                          {item.title || CATEGORY_LABELS[item.category] || '记忆'}
+                        </span>
+                        <span className="rounded-full bg-(--color-accent)/10 px-1.5 py-0.5 text-[9px] text-(--color-accent)">
+                          {CATEGORY_LABELS[item.category] ?? item.category}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 break-words text-[11px] leading-relaxed text-(--color-text-secondary)">
+                        {item.content}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleRemove(
+                          item.id,
+                          item.title || item.content.slice(0, 20),
+                        )
+                      }
+                      className="shrink-0 cursor-pointer rounded-md p-1 text-(--color-text-secondary) transition-colors hover:bg-red-500/10 hover:text-red-500"
+                      title="删除此记忆片段"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </SettingGroup>
       </div>
 
@@ -218,6 +321,7 @@ export default function MemoryPanel({ settings, update, notify }: SettingsPanelP
         )}
       </div>
 
+      {confirmDialog.dialog}
     </SettingsPanel>
   )
 }

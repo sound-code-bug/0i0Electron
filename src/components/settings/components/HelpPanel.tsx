@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { ChevronDown, CircleHelp, Headphones, MessageSquarePlus, Send } from 'lucide-react'
+import { ChevronDown, CircleHelp, Headphones, Loader2, MessageSquarePlus, Send } from 'lucide-react'
 import SettingsPanel from './SettingsPanel'
 import SettingGroup from './SettingGroup'
 import ClickableRow from './ClickableRow'
+import { submitFeedback } from '@/services/api/client-settings'
 import type { SettingsPanelProps } from '../useSettings'
 
 /** 常见问题（本地静态数据） */
@@ -21,9 +22,10 @@ export default function HelpPanel({ notify }: SettingsPanelProps) {
   const [content, setContent] = useState('')
   /** 反馈分类 */
   const [category, setCategory] = useState('功能建议')
+  const [submitting, setSubmitting] = useState(false)
 
   /** 提交反馈（空内容校验 + 成功提示） */
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     const trimmed = content.trim()
     if (!trimmed) {
       notify('请先填写反馈内容', 'error')
@@ -33,8 +35,20 @@ export default function HelpPanel({ notify }: SettingsPanelProps) {
       notify('反馈内容至少需要 5 个字', 'error')
       return
     }
-    setContent('')
-    notify('感谢你的反馈，我们会尽快处理')
+    setSubmitting(true)
+    try {
+      const result = await submitFeedback({ category, content: trimmed })
+      if (result.status === 200) {
+        setContent('')
+        notify('感谢你的反馈，我们会尽快处理')
+      } else {
+        notify(result.info || '反馈提交失败，请稍后重试', 'error')
+      }
+    } catch {
+      notify('反馈提交失败，请稍后重试', 'error')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
@@ -101,11 +115,16 @@ export default function HelpPanel({ notify }: SettingsPanelProps) {
               </span>
               <button
                 type="button"
-                onClick={handleSubmit}
-                className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-(--color-accent) px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-(--color-accent-hover)"
+                onClick={() => void handleSubmit()}
+                disabled={submitting}
+                className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-(--color-accent) px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-(--color-accent-hover) disabled:opacity-50"
               >
-                <Send className="size-3" />
-                提交反馈
+                {submitting ? (
+                  <Loader2 className="size-3 animate-spin" />
+                ) : (
+                  <Send className="size-3" />
+                )}
+                {submitting ? '提交中…' : '提交反馈'}
               </button>
             </div>
           </div>

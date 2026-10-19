@@ -4,7 +4,13 @@ import SettingsPanel from './SettingsPanel'
 import SettingGroup from './SettingGroup'
 import SettingRow from './SettingRow'
 import ClickableRow from './ClickableRow'
-import { deleteAllConversations } from '@/services/api/client-settings'
+import {
+  deleteAllConversations,
+  exportSettingsAndMemory,
+  getAgentMemories,
+  type AgentMemoryItem,
+} from '@/services/api/client-settings'
+import { getClientToken } from '@/services/api'
 import ConfirmDialog from '@/components/ui/confirm-dialog'
 import { useConfirm } from '@/components/ui/use-confirm'
 import type { SettingsPanelProps } from '../useSettings'
@@ -16,16 +22,48 @@ export default function DataPanel({ settings, notify, reset }: SettingsPanelProp
   const [clearing, setClearing] = useState(false)
 
   /** 导出设置数据为 JSON 文件（真实下载） */
-  const handleExportSettings = () => {
+  const handleExportSettings = async () => {
     try {
-      const blob = new Blob([JSON.stringify(settings, null, 2)], { type: 'application/json' })
+      let payload: Record<string, unknown> = {
+        settings,
+        memory: [],
+        longTermMemory: [] as AgentMemoryItem[],
+        exportedAt: new Date().toISOString(),
+        version: '1.0',
+      }
+
+      if (getClientToken()) {
+        try {
+          const exported = await exportSettingsAndMemory()
+          if (exported.status === 200 && exported.data) {
+            payload = {
+              ...exported.data,
+              settings: { ...settings, ...exported.data.settings },
+              longTermMemory: [] as AgentMemoryItem[],
+            }
+            const longTerm = await getAgentMemories({ pageSize: 500 })
+            if (longTerm.status === 200 && longTerm.data) {
+              payload.longTermMemory = longTerm.data.items ?? []
+            }
+            notify('设置、记忆片段和长期记忆已导出')
+          } else {
+            notify(exported.info || '远端导出失败，已改为导出本地设置')
+          }
+        } catch {
+          notify('远端导出失败，已改为导出本地设置', 'error')
+        }
+      } else {
+        notify('未登录，已导出本地设置')
+      }
+
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
       link.download = `app-settings-${new Date().toISOString().slice(0, 10)}.json`
       link.click()
       URL.revokeObjectURL(url)
-      notify('设置数据已导出，请查收下载文件')
+      if (!getClientToken()) notify('设置数据已导出，请查收下载文件')
     } catch {
       notify('导出失败，请稍后重试', 'error')
     }
