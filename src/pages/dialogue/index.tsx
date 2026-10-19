@@ -462,6 +462,7 @@ export default function Dialogue() {
               imageGenerating={imageGeneratingConversationId === activeId}
               onLoadOlder={loadOlderMessages}
               onOpenLink={openLinkInSidebar}
+              onSelectChoice={(text) => void send(text)}
             />
 
             <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30">

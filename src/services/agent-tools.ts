@@ -11,10 +11,24 @@ import {
   describeImageTool,
   executeImageTool,
 } from '@/services/image-tools'
+import {
+  INTERACTION_TOOL_NAMES,
+  ensureToolApproval,
+  executeInteractionTool,
+} from '@/services/interaction-tools'
 
 /** 统一 Agent 工具层：执行器分发入口。工具 schema 已由后端 iot_agent_tools 数据库维护。 */
 const WEB_TOOL_NAMES = new Set(['web_search', 'web_fetch'])
 const TERMINAL_TOOL_NAMES = new Set(['terminal_exec'])
+
+export interface AgentToolContext {
+  /** 当前对话 uuid，用于「本对话允许」审批与审计 */
+  conversationId?: string
+  /** 中止信号：对话停止时让挂起的审批/选择立即结束 */
+  signal?: AbortSignal
+  /** 当前界面是否能渲染审批/选择卡片；无 UI 的入口必须拒绝敏感工具 */
+  supportsInteraction?: boolean
+}
 
 /** 当前运行环境是否具备本地工具执行能力（后端据此从数据库启用工具集） */
 export function hasAgentTools(): boolean {
@@ -91,7 +105,22 @@ export async function executeAgentTool(call: {
   tool_call_id: string
   name: string
   arguments: string
-}): Promise<ToolResultPayload> {
+}, context?: AgentToolContext): Promise<ToolResultPayload> {
+  const supportsInteraction = context?.supportsInteraction === true
+  if (INTERACTION_TOOL_NAMES.has(call.name)) {
+    return executeInteractionTool(call, {
+      ...context,
+      supportsInteraction,
+    })
+  }
+
+  // 敏感工具不依赖模型“记得先审批”，执行器在这里强制拦截一次。
+  const denied = await ensureToolApproval(call, {
+    ...context,
+    supportsInteraction,
+  })
+  if (denied) return denied
+
   if (IMAGE_TOOL_NAMES.has(call.name)) return executeImageTool(call)
   if (BROWSER_TOOL_NAMES.has(call.name)) return executeBrowserTool(call)
   if (TERMINAL_TOOL_NAMES.has(call.name)) return executeTerminalTool(call)
@@ -132,6 +161,10 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '解析文件：' + String(args.path ?? '')
     case 'desktop_now_playing':
       return '查看当前播放媒体'
+    case 'ask_user_choice':
+      return '等待选择：' + String(args.title ?? args.question ?? '')
+    case 'request_user_approval':
+      return '等待确认：' + String(args.title ?? '')
     default:
       return name
   }

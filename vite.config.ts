@@ -40,8 +40,8 @@ export default defineConfig(({ command }) => {
         '/Api': {
           changeOrigin: true,
           rewrite: (path) => path.replace(/^\/Api/, ''),
-          // target: 'https://0i0.com.cn:8099/Api',
-          target: 'http://127.0.0.1:8002/api/v1',
+          target: 'https://0i0.com.cn:8099/Api',
+          // target: 'http://127.0.0.1:8002/api/v1',
           ws: true,
           configure: (proxy) => {
             proxy.on('proxyReq', (proxyReq, req) => {

@@ -24,6 +24,11 @@ import remarkGfm from 'remark-gfm'
 import { normalizeMarkdownSource, SAFE_REHYPE_PLUGINS } from '@/utils/markdown'
 import { useStreamingText } from '@/hooks/use-streaming-text'
 import { formatTimeSeconds } from '../utils/format'
+import InteractionCard from './InteractionCard'
+import {
+  isInteractionTool,
+  useInteractionSnapshot,
+} from '@/services/interaction-tools'
 import "../style/index.scss"
 
 /** 格式化耗时：毫秒起步，超过 1 秒转秒 */
@@ -166,11 +171,12 @@ export const ToolChips = memo(function ToolChips({
   onOpenToolLink?: (tool: ToolRecord) => void
 }) {
   const [expanded, setExpanded] = useState(false)
-  if (!tools?.length) return null
+  const items = (tools ?? []).filter((tool) => !isInteractionTool(tool.name))
+  if (!items.length) return null
 
-  const hasRunning = tools.some((tool) => tool.status === 'running')
-  const hasError = tools.some((tool) => tool.status === 'error')
-  const collapsible = tools.length > 2
+  const hasRunning = items.some((tool) => tool.status === 'running')
+  const hasError = items.some((tool) => tool.status === 'error')
+  const collapsible = items.length > 2
   const showDetails = expanded || !collapsible
   const summaryIcon = hasRunning ? (
     <Loader2 className="size-3 shrink-0 animate-spin text-(--color-accent)" />
@@ -238,9 +244,9 @@ export const ToolChips = memo(function ToolChips({
         >
           {summaryIcon}
           <span className="shrink-0 font-medium text-(--color-text-primary)">
-            工具调用 {tools.length} 项
+            工具调用 {items.length} 项
           </span>
-          <span className="truncate opacity-80">{summarizeTools(tools)}</span>
+          <span className="truncate opacity-80">{summarizeTools(items)}</span>
           <ChevronDown
             className={`size-3 shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
           />
@@ -248,7 +254,7 @@ export const ToolChips = memo(function ToolChips({
       )}
       {showDetails && (
         <div className="flex w-full flex-col gap-0.5">
-          {tools.map(renderTool)}
+          {items.map(renderTool)}
         </div>
       )}
     </div>
@@ -313,8 +319,22 @@ export default memo(function MessageBubble({
   onOpenToolLink,
 }: MessageBubbleProps) {
   const isUser = m.role === 'user'
+  const interactionSnapshot = useInteractionSnapshot()
   const speakerLabel = m.speakerName?.trim() || ''
   const resolvedAvatarUrl = speakerLabel ? undefined : avatarUrl
+  const toolList = m.tools ?? []
+  const chipTools = toolList.filter(
+    (tool) =>
+      !isInteractionTool(tool.name) &&
+      !interactionSnapshot.pending[tool.id] &&
+      !interactionSnapshot.resolved[tool.id],
+  )
+  const interactionTools = toolList.filter(
+    (tool) =>
+      isInteractionTool(tool.name) ||
+      Boolean(interactionSnapshot.pending[tool.id]) ||
+      Boolean(interactionSnapshot.resolved[tool.id]),
+  )
   // 前端打字机补帧：后端整段返回时逐字显示；真正流式输出时不重复延迟。
   const [visibleChars, setVisibleChars] = useState(m.typewriter ? 0 : m.content.length)
   const sawStreamingContentRef = useRef(false)
@@ -413,7 +433,8 @@ export default memo(function MessageBubble({
     !m.streaming &&
     !m.reasoning &&
     !m.imageUrl &&
-    (m.tools?.length ?? 0) > 0
+    toolList.length > 0 &&
+    interactionTools.length === 0
   if (isEmptyToolMsg) return null
 
   return (
@@ -455,8 +476,16 @@ export default memo(function MessageBubble({
             />
           )}
           {/* 工具调用状态条（联网搜索 / 读网页 / 桌面文件） */}
-          {!isUser && (m.tools?.length ?? 0) > 0 && (
-            <ToolChips tools={m.tools} onOpenToolLink={onOpenToolLink} />
+          {!isUser && chipTools.length > 0 && (
+            <ToolChips tools={chipTools} onOpenToolLink={onOpenToolLink} />
+          )}
+          {/* 审批 / 选择卡片：先展示执行结果，再展示最终正文 */}
+          {!isUser && interactionTools.length > 0 && (
+            <div className="flex w-full flex-col gap-2">
+              {interactionTools.map((tool) => (
+                <InteractionCard key={tool.id} tool={tool} />
+              ))}
+            </div>
           )}
           {/* 内容气泡：AI 消息用 Markdown 渲染，用户消息用纯文本 */}
           {(m.content || m.streaming) && (

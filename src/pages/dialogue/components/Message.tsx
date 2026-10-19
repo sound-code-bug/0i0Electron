@@ -11,11 +11,18 @@ import {
 import DialogueIconButton from "./DialogueIconButton";
 import ImageMessage from "./ImageMessage";
 import { ToolChips } from "./MessageBubble";
+import InteractionCard from "./InteractionCard";
+import FallbackChoiceCard from "./FallbackChoiceCard";
 import ReasoningBlock from "./ReasoningBlock";
 import { normalizeMarkdownSource, SAFE_REHYPE_PLUGINS } from "@/utils/markdown";
 import { attachUrl } from "@/utils/attach";
 import { useStreamingText } from "@/hooks/use-streaming-text";
 import { useDialogueCharactersContext } from "../contexts/DialogueCharactersContext";
+import {
+  isInteractionTool,
+  useInteractionSnapshot,
+} from "@/services/interaction-tools";
+import { extractFallbackChoices } from "../utils/fallback-choice";
 import "../style/index.scss";
 
 const MARKDOWN_COMPONENTS: Components = {
@@ -109,6 +116,7 @@ interface MessageProps {
   streamMode?: boolean;
   characterOverride?: DialogueCharacter;
   onOpenLink?: (url: string) => void;
+  onSelectChoice?: (text: string) => void;
 }
 
 function MemoryBadge({ count }: { count?: number }) {
@@ -126,10 +134,44 @@ function MemoryBadge({ count }: { count?: number }) {
 
 export default function Message({
   item,
+  isLatest,
   characterOverride,
   onOpenLink,
+  onSelectChoice,
 }: MessageProps) {
   const dialogueCharacters = useDialogueCharactersContext();
+  const interactionSnapshot = useInteractionSnapshot();
+  const messageText = item.role === "ai" ? item.lines.join("\n") : "";
+  const itemStreaming = item.role === "ai" && Boolean(item.streaming);
+  const hasInteraction =
+    item.role === "ai" &&
+    Boolean(
+      item.tools?.some(
+        (tool) =>
+          isInteractionTool(tool.name) ||
+          interactionSnapshot.pending[tool.id] ||
+          interactionSnapshot.resolved[tool.id],
+      ),
+    );
+  const fallbackChoice = useMemo(() => {
+    if (
+      !isLatest ||
+      item.role !== "ai" ||
+      itemStreaming ||
+      hasInteraction ||
+      !onSelectChoice
+    ) {
+      return null;
+    }
+    return extractFallbackChoices(messageText);
+  }, [
+    hasInteraction,
+    isLatest,
+    item.role,
+    itemStreaming,
+    messageText,
+    onSelectChoice,
+  ]);
   const [copied, setCopied] = useState(false);
   // 思考过程默认折叠：需要时用户点开「思考过程」即可，避免回复被推理文本撑长
   const [reasoningExpanded, setReasoningExpanded] = useState(false);
@@ -284,6 +326,13 @@ export default function Message({
     emotion: "",
     avatarUrl: item.speakerAvatarUrl,
   };
+  const toolList = item.tools ?? [];
+  const chipTools = toolList.filter(
+    (tool) =>
+      !isInteractionTool(tool.name) &&
+      !interactionSnapshot.pending[tool.id] &&
+      !interactionSnapshot.resolved[tool.id],
+  );
 
   return (
     <div className="animate-fade-up">
@@ -327,9 +376,13 @@ export default function Message({
             onToggle={() => setReasoningExpanded((value) => !value)}
           />
         )}
-        {!item.imageUrl && (item.tools?.length ?? 0) > 0 && (
-          <ToolChips tools={item.tools} />
+        {!item.imageUrl && chipTools.length > 0 && (
+          <ToolChips tools={chipTools} />
         )}
+        {!item.imageUrl &&
+          toolList.map((tool) => (
+            <InteractionCard key={tool.id} tool={tool} />
+          ))}
         {!item.imageUrl &&
           item.lines.map((line, index) => (
             <div
@@ -343,6 +396,12 @@ export default function Message({
               />
             </div>
           ))}
+        {fallbackChoice && onSelectChoice && (
+          <FallbackChoiceCard
+            choice={fallbackChoice}
+            onSelect={onSelectChoice}
+          />
+        )}
         {item.imageUrl && <ImageMessage imageUrl={item.imageUrl} />}
       </div>
     </div>

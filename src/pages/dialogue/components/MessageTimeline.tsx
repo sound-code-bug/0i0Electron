@@ -63,6 +63,7 @@ interface MessageTimelineProps {
   imageGenerating?: boolean;
   onLoadOlder?: () => Promise<boolean>;
   onOpenLink?: (url: string) => void;
+  onSelectChoice?: (text: string) => void;
 }
 
 export default function MessageTimeline({
@@ -80,6 +81,7 @@ export default function MessageTimeline({
   imageGenerating = false,
   onLoadOlder,
   onOpenLink,
+  onSelectChoice,
 }: MessageTimelineProps) {
   const dialogueCharacters = useDialogueCharactersContext();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -209,6 +211,7 @@ export default function MessageTimeline({
                 streamMode={streamMode}
                 characterOverride={roleplayCharacter}
                 onOpenLink={onOpenLink}
+                onSelectChoice={onSelectChoice}
               />
             </MessageErrorBoundary>
           ))}

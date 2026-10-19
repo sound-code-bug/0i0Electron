@@ -201,7 +201,7 @@ export const BROWSER_TOOLS = [
     function: {
       name: 'browser_search',
       description:
-        '打开搜索结果页。用户没有指定站点时执行全网搜索；用户指定小红书、知乎、百度、哔哩哔哩等具体站点时，必须把站点地址或域名传入 site_url 执行站内搜索，不要调用 open_webpage 后再手工点搜索框。执行后继续用 browser_snapshot / browser_read 阅读真实结果，不能只回复搜索结果。',
+        '打开搜索结果页。只要问题涉及最新信息、实时数据、新闻、价格、政策、产品文档、教程、事实核验，或你无法确定且可以通过外部资料查证，即使用户没有明确说“搜索”，也应主动调用本工具。用户没有指定站点时执行全网搜索；用户指定小红书、知乎、百度、哔哩哔哩等具体站点时，必须把站点地址或域名传入 site_url 执行站内搜索，不要调用 open_webpage 后再手工点搜索框。执行后必须继续用 browser_snapshot / browser_read 阅读真实结果，再基于结果回答；不能只回复搜索结果或编造网页内容。',
       parameters: {
         type: 'object',
         properties: {

@@ -8,6 +8,7 @@ import {
   type ToolResultPayload,
 } from '@/services/api/client-chat'
 import { executeAgentTool, hasAgentTools } from '@/services/agent-tools'
+import { INTERACTION_TOOLS } from '@/services/interaction-tools'
 import { sendMessageNotification } from '@/services/notification'
 import { attachUrl } from '@/utils/attach'
 import { urlToDataUrl } from '@/utils/image-reference'
@@ -282,6 +283,9 @@ export function useChatStream({
               // 技能实时查询值：把用户消息原文传给后端，由后端技能解析器提取卡号/单号等参数
               queryValue: pendingMessage,
               agentId: agentId && agentId > 0 ? agentId : undefined,
+              tools: forceFinal
+                ? undefined
+                : (INTERACTION_TOOLS as unknown as unknown[]),
               useAgentTools: shouldSendTools ? true : undefined,
               toolResults: pendingToolResults,
               assistantReasoningContent: assistantReasoningContent || undefined,
@@ -480,7 +484,11 @@ export function useChatStream({
                 continue
               }
 
-              const result = await executeAgentTool(call)
+              const result = await executeAgentTool(call, {
+                conversationId: conversationIdRef.current,
+                signal: controller.signal,
+                supportsInteraction: true,
+              })
               results.push(result)
               // 以 tool_result 事件更新消息里的工具状态为「已完成」
               queueStreamEvent('tool_result', {

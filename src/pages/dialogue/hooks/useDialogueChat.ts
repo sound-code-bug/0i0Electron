@@ -23,6 +23,7 @@ import {
 } from "@/services/browser-tools";
 import { getDesktopToolDefs } from "@/services/desktop-tools";
 import { IMAGE_TOOLS, IMAGE_TOOL_NAMES } from "@/services/image-tools";
+import { INTERACTION_TOOLS } from "@/services/interaction-tools";
 import type {
   DialogueCharacterId,
   DialogueConversation,
@@ -239,6 +240,7 @@ export function useDialogueChat({
                 ? (BROWSER_TOOLS as unknown as unknown[])
                 : []),
               ...(getDesktopToolDefs() as unknown as unknown[]),
+              ...(INTERACTION_TOOLS as unknown as unknown[]),
             ];
         let toolResults: ToolResultPayload[] = [];
         let toolRoundReasoning = "";
@@ -812,7 +814,10 @@ export function useDialogueChat({
             if (isImageCall) {
               setImageGeneratingConversationId(conversationId);
             }
-            const result = await executeAgentTool(call);
+            const result = await executeAgentTool(call, {
+              conversationId,
+              supportsInteraction: true,
+            });
             if (isImageCall) setImageGeneratingConversationId(null);
             results.push(result);
             const index = accumulatedTools.findIndex(
