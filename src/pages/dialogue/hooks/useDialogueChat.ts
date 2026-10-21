@@ -36,7 +36,6 @@ import {
   buildStoryMessages,
   dialogueMessageText,
   getGeneratedImageUrls,
-  getImageGenerationPrompt,
 } from "../utils/dialogue-data";
 import { toRunningRecord } from "../utils/sse-reducer";
 import type { ToolRecord } from "../types";
@@ -114,9 +113,6 @@ export function useDialogueChat({
     let conversationId = activeId;
     const startActiveId = activeId;
     const storyMode = active?.type === "story";
-    const requestedImagePrompt = storyMode
-      ? null
-      : getImageGenerationPrompt(text);
     if (!conversationId) {
       try {
         conversationId = (await ensurePendingConversation()) || "";
@@ -156,9 +152,6 @@ export function useDialogueChat({
     setThinkingConversationId(conversationId);
     setThinkingReasoning("");
     setThinkingTools([]);
-    if (requestedImagePrompt) {
-      setImageGeneratingConversationId(conversationId);
-    }
 
     const conversationMessageBaseId = Date.now() + 1;
     let streamingMessageId = conversationMessageBaseId;
@@ -562,6 +555,10 @@ export function useDialogueChat({
                   if (used > 0) {
                     memoryUsed = used;
                     applyMemoryUsage(used);
+                  }
+                  // 后端确认直接生成图片时才显示生成态，避免关键词误判导致澄清问题时仍显示"生成中"
+                  if (payload.direct_image) {
+                    setImageGeneratingConversationId(conversationId);
                   }
                 }
                 if (event === "choices" && Array.isArray(payload.choices)) {
