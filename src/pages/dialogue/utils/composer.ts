@@ -12,7 +12,8 @@ export function appendInputText(value: string, addition: string) {
 export function buildOutgoingMessage(text: string, attachmentName: string) {
   const normalized = text.trim();
   if (!attachmentName) return normalized;
-  return `${normalized}\n\n[附件] ${attachmentName}`;
+  // 只发附件时避免消息以空行开头。
+  return normalized ? `${normalized}\n\n[附件] ${attachmentName}` : `[附件] ${attachmentName}`;
 }
 
 export function getComposerPlaceholder({

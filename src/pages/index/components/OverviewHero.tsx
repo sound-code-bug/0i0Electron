@@ -1,5 +1,9 @@
-import type { ReactNode, RefObject } from "react";
+import { useRef, useState, type DragEvent, type ReactNode, type RefObject } from "react";
 import Editor from "@/components/editor/Editor";
+import ComposerAttachments, {
+  ComposerDropOverlay,
+} from "@/components/composer/ComposerAttachments";
+import type { ComposerAttachment } from "@/components/composer/attachments";
 import HomeIntro from "./HomeIntro";
 
 interface OverviewHeroProps {
@@ -10,6 +14,9 @@ interface OverviewHeroProps {
   clearSignal: number;
   focusSignal: number;
   insertSignal: { n: number; text: string };
+  attachments: ComposerAttachment[];
+  onRemoveAttachment: (id: string) => void;
+  onFilesDropped: (files: File[]) => void;
   onTextChange: (text: string) => void;
   onSend: () => void;
   onFocus: () => void;
@@ -24,11 +31,43 @@ export default function OverviewHero({
   clearSignal,
   focusSignal,
   insertSignal,
+  attachments,
+  onRemoveAttachment,
+  onFilesDropped,
   onTextChange,
   onSend,
   onFocus,
   onBlur,
 }: OverviewHeroProps) {
+  const [dragging, setDragging] = useState(false);
+  const dragDepthRef = useRef(0);
+
+  const handleDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDragging(true);
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragging(false);
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setDragging(false);
+    onFilesDropped(Array.from(event.dataTransfer.files));
+  };
+
   return (
     <section
       ref={homeRef}
@@ -48,9 +87,24 @@ export default function OverviewHero({
         <HomeIntro />
 
         <div
-          className="w-full overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) shadow-[0_1px_2px_rgba(0,0,0,0.03),0_8px_24px_-12px_rgba(0,0,0,0.08)] transition-[border-color,box-shadow] duration-[250ms] focus-within:border-(--color-accent) focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_12%,transparent),0_16px_40px_-16px_color-mix(in_srgb,var(--color-accent)_35%,transparent)]"
+          className={`relative w-full overflow-hidden rounded-2xl border bg-(--color-bg-secondary) shadow-[0_1px_2px_rgba(0,0,0,0.03),0_8px_24px_-12px_rgba(0,0,0,0.08)] transition-[border-color,box-shadow] duration-[250ms] ${
+            dragging
+              ? "border-(--color-accent) shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_12%,transparent),0_16px_40px_-16px_color-mix(in_srgb,var(--color-accent)_35%,transparent)]"
+              : "border-(--color-border) focus-within:border-(--color-accent) focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_12%,transparent),0_16px_40px_-16px_color-mix(in_srgb,var(--color-accent)_35%,transparent)]"
+          }`}
           data-home-composer
+          onDragEnter={handleDragEnter}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
         >
+          {attachments.length > 0 && (
+            <ComposerAttachments
+              items={attachments}
+              onRemove={onRemoveAttachment}
+              className="px-3 pt-3"
+            />
+          )}
           <Editor
             placeholder="说点什么，或者开始一段故事…"
             onChange={onTextChange}
@@ -63,6 +117,7 @@ export default function OverviewHero({
             insertSignal={insertSignal}
             height="120px"
           />
+          <ComposerDropOverlay visible={dragging} />
         </div>
       </div>
     </section>

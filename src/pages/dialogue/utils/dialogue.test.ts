@@ -163,6 +163,26 @@ describe("dialogue story messages", () => {
       },
     ]);
   });
+
+  it("restores a legacy attachment marker as a file card after refresh", () => {
+    expect(
+      toDialogueMessages([
+        {
+          id: 12,
+          role: "user",
+          content: "能不能看到这个文件内容 [附件] flow_wkcard.csv",
+          created_at: "",
+        },
+      ]),
+    ).toEqual([
+      {
+        id: 12,
+        role: "user",
+        text: "能不能看到这个文件内容",
+        attachments: [{ name: "flow_wkcard.csv", isImage: false }],
+      },
+    ]);
+  });
 });
 
 describe("dialogue conversation mapping", () => {

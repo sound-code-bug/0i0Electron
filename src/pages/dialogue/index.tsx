@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import BrowserSidebar, {
   type BrowserControlApi,
 } from "@/components/browser-sidebar";
+import type { ComposerAttachment } from "@/components/composer/attachments";
 import { message } from "@/components/ui/message";
 import { getClientToken } from "@/services/api";
 import {
@@ -370,7 +371,19 @@ export default function Dialogue() {
     navigate(`/dialogue?uuid=${encodeURIComponent(activeId)}`, {
       replace: true,
     });
-    void send(entry.message, "", [], entry.bindings);
+    const attachments: ComposerAttachment[] = (entry.attachments ?? []).map(
+      (item, index) => ({
+        id: `home-entry-${index}`,
+        name: item.name,
+        size: 0,
+        isImage: item.isImage,
+        previewUrl: item.dataUrl,
+        dataUrl: item.dataUrl,
+        serverId: item.serverId,
+        uploadStatus: item.isImage || item.serverId ? "ready" : "error",
+      }),
+    );
+    void send(entry.message, attachments, [], entry.bindings);
   }, [active, activeId, autoSendRequested, navigate, send]);
 
   const leftVisible = leftOpen || leftHover;

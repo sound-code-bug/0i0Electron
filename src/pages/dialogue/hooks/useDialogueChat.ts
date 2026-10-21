@@ -25,6 +25,10 @@ import { getDesktopToolDefs } from "@/services/desktop-tools";
 import { IMAGE_TOOLS, IMAGE_TOOL_NAMES } from "@/services/image-tools";
 import { INTERACTION_TOOLS } from "@/services/interaction-tools";
 import { syncClientReplyToWechat } from "@/services/wechat-sync";
+import {
+  resolveAttachmentImages,
+  type ComposerAttachment,
+} from "@/components/composer/attachments";
 import type {
   DialogueCharacterId,
   DialogueConversation,
@@ -92,12 +96,18 @@ export function useDialogueChat({
 
   const send = async (
     textArg?: string,
-    attachmentName = "",
+    attachments: ComposerAttachment[] = [],
     skillIds: number[] = [],
     contextBindings: HomeContextBinding[] = [],
   ) => {
-    const text = buildOutgoingMessage(textArg ?? "", attachmentName);
-    if (!text) return;
+    // 非图片附件无法进入多模态输入，退化为文本说明；图片走 images 字段。
+    const attachmentNames = attachments
+      .filter((item) => !item.isImage)
+      .map((item) => item.name)
+      .join("、");
+    const text = buildOutgoingMessage(textArg ?? "", attachmentNames);
+    const displayText = (textArg ?? "").trim();
+    if (!text && attachments.length === 0) return;
 
     if (!getClientToken()) {
       message.warning("请先登录后再发送消息");
@@ -109,6 +119,22 @@ export function useDialogueChat({
       return;
     }
     isSendingRef.current = true;
+
+    let images: string[] = [];
+    if (attachments.some((item) => item.isImage)) {
+      images = await resolveAttachmentImages(attachments);
+    }
+    const nonImageAttachments = attachments.filter(
+      (attachment) => !attachment.isImage,
+    );
+    const fileIds = nonImageAttachments
+      .map((attachment) => attachment.serverId)
+      .filter((id): id is number => Number.isInteger(id) && Number(id) > 0);
+    if (fileIds.length !== nonImageAttachments.length) {
+      isSendingRef.current = false;
+      message.warning("附件仍在上传或上传失败，请稍候或重新选择");
+      return;
+    }
 
     let conversationId = activeId;
     const startActiveId = activeId;
@@ -138,10 +164,22 @@ export function useDialogueChat({
                 {
                   id: optimisticMessageIdRef.current--,
                   role: "user",
-                  text,
+                  text: displayText,
+                  attachments: attachments.length
+                    ? attachments.map((item) => ({
+                        name: item.name,
+                        url: item.previewUrl,
+                        isImage: item.isImage,
+                            fileId: item.serverId,
+                      }))
+                    : undefined,
                 },
               ],
-              last: text,
+              last:
+                text ||
+                (attachments.some((item) => item.isImage)
+                  ? "[图片]"
+                  : "[附件]"),
               time: "刚刚",
             }
           : conversation,
@@ -411,6 +449,8 @@ export function useDialogueChat({
             message: text,
             stream: streamMode,
             splitReply: true,
+            images: round === 0 && images.length ? images : undefined,
+            fileIds: round === 0 && fileIds.length ? fileIds : undefined,
             // 只有用户打开「思考模式」才请求推理；只开流式对话时不做思考
             thinkingMode: thinkingMode ? "enabled" : "disabled",
             skillIds,

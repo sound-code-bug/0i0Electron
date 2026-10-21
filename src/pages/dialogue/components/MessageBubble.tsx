@@ -479,13 +479,15 @@ export default memo(function MessageBubble({
           {!isUser && chipTools.length > 0 && (
             <ToolChips tools={chipTools} onOpenToolLink={onOpenToolLink} />
           )}
-          {/* 审批 / 选择卡片：先展示执行结果，再展示最终正文 */}
-          {!isUser && interactionTools.length > 0 && (
-            <div className="flex w-full flex-col gap-2">
-              {interactionTools.map((tool) => (
-                <InteractionCard key={tool.id} tool={tool} />
-              ))}
-            </div>
+          {/* 接口返回的图片排在正文之前，与“先看图、再读说明”的回复格式一致 */}
+          {m.imageUrl && (
+            <img
+              src={previewUrl}
+              alt="AI 生成图片"
+              className="w-full max-h-96 cursor-zoom-in rounded-xl object-contain"
+              onClick={() => setPreviewOpen(true)}
+              onLoad={onMediaLoad}
+            />
           )}
           {/* 内容气泡：AI 消息用 Markdown 渲染，用户消息用纯文本 */}
           {(m.content || m.streaming) && (
@@ -517,6 +519,14 @@ export default memo(function MessageBubble({
               )}
             </div>
           )}
+          {/* 交互卡片排在正文之后：先读完说明，再让用户确认或选择 */}
+          {!isUser && interactionTools.length > 0 && (
+            <div className="flex w-full flex-col gap-2">
+              {interactionTools.map((tool) => (
+                <InteractionCard key={tool.id} tool={tool} />
+              ))}
+            </div>
+          )}
 
           {/* 实时耗时：独立组件承载 100ms 高频更新，避免整条气泡重渲染 */}
           {!isUser && (
@@ -525,17 +535,6 @@ export default memo(function MessageBubble({
               timestamp={m.timestamp}
               pointsConsumed={m.pointsConsumed}
               remainingPoints={m.remainingPoints}
-            />
-          )}
-
-          {/* 接口返回的图片：独立渲染，不套文字气泡样式，无内边距/外边距 */}
-          {m.imageUrl && (
-            <img
-              src={previewUrl}
-              alt="AI 生成图片"
-              className="w-full max-h-96 cursor-zoom-in rounded-xl object-contain"
-              onClick={() => setPreviewOpen(true)}
-              onLoad={onMediaLoad}
             />
           )}
 

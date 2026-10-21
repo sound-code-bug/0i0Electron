@@ -7,6 +7,14 @@ import {
 } from "react";
 import { useNavigate } from "react-router-dom";
 import { animate, createTimeline } from "animejs";
+import {
+  createComposerAttachments,
+  isComposerAttachmentReady,
+  releaseComposerAttachment,
+  resolveAttachmentImages,
+  uploadComposerAttachment,
+  type ComposerAttachment,
+} from "@/components/composer/attachments";
 import { message } from "@/components/ui/message";
 import { AppPageShell } from "@/layout";
 import { useSpeechInput } from "@/hooks/useSpeechInput";
@@ -22,6 +30,9 @@ import EmojiPanel, {
 } from "./EmojiPanel";
 import OverviewHero from "./OverviewHero";
 import PlusMenu, { PLUS_MENU_WIDTH } from "./PlusMenu";
+
+/** 输入框内最多可添加的附件数量 */
+const MAX_ATTACHMENTS = 4;
 
 function computePanelPosition(
   trigger: HTMLElement,
@@ -52,7 +63,7 @@ export default function HomeWorkspace() {
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [panelPos, setPanelPos] = useState<PanelPosition | null>(null);
   const [panelPlacement, setPanelPlacement] = useState<"up" | "down">("down");
-  const [attachmentName, setAttachmentName] = useState("");
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [focused, setFocused] = useState(false);
   const [clearSignal, setClearSignal] = useState(0);
   const [focusSignal, setFocusSignal] = useState(0);
@@ -65,10 +76,22 @@ export default function HomeWorkspace() {
   const emojiTriggerRef = useRef<HTMLButtonElement>(null);
   const emojiPanelRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const attachmentsRef = useRef<ComposerAttachment[]>([]);
   const homeRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const glowRef = useRef<HTMLDivElement>(null);
   const sceneItems = useScenesStore((state) => state.items);
+
+  useEffect(() => {
+    attachmentsRef.current = attachments;
+  }, [attachments]);
+
+  useEffect(
+    () => () => {
+      attachmentsRef.current.forEach(releaseComposerAttachment);
+    },
+    [],
+  );
 
   const { listening, toggle: toggleVoiceInput } = useSpeechInput(
     (transcript) => {
@@ -360,23 +383,86 @@ export default function HomeWorkspace() {
     setEmojiOpen(false);
   };
 
+  const addFiles = useCallback((files: File[]) => {
+    if (files.length === 0) return;
+    const current = attachmentsRef.current;
+    const available = MAX_ATTACHMENTS - current.length;
+    if (available <= 0) {
+      message.warning(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
+      return;
+    }
+    const created = createComposerAttachments(files.slice(0, available));
+    const next = [...current, ...created];
+    attachmentsRef.current = next;
+    setAttachments(next);
+    created
+      .filter((item) => !item.isImage)
+      .forEach((item) => {
+        void uploadComposerAttachment(item)
+          .then((uploaded) => {
+            setAttachments((items) => {
+              const updated = items.map((currentItem) =>
+                currentItem.id === uploaded.id ? uploaded : currentItem,
+              );
+              attachmentsRef.current = updated;
+              return updated;
+            });
+          })
+          .catch((error: unknown) => {
+            const reason =
+              error instanceof Error ? error.message : "附件上传失败";
+            setAttachments((items) => {
+              const updated = items.map((currentItem) =>
+                currentItem.id === item.id
+                  ? {
+                      ...currentItem,
+                      uploadStatus: "error" as const,
+                      uploadError: reason,
+                    }
+                  : currentItem,
+              );
+              attachmentsRef.current = updated;
+              return updated;
+            });
+            message.error(`${item.name}：${reason}`);
+          });
+      });
+  }, []);
+
+  const removeAttachment = useCallback((id: string) => {
+    setAttachments((current) => {
+      const target = current.find((item) => item.id === id);
+      if (target) releaseComposerAttachment(target);
+      const next = current.filter((item) => item.id !== id);
+      attachmentsRef.current = next;
+      return next;
+    });
+  }, []);
+
   const clearInput = () => {
     setText("");
-    setAttachmentName("");
+    setAttachments((current) => {
+      current.forEach(releaseComposerAttachment);
+      attachmentsRef.current = [];
+      return [];
+    });
     setClearSignal((current) => current + 1);
     setFocusSignal((current) => current + 1);
   };
 
   const handleAttachment = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+    const files = Array.from(event.target.files ?? []);
     event.target.value = "";
-    if (!file) return;
-    setAttachmentName(file.name);
+    addFiles(files);
   };
 
   const handleSend = async () => {
     const content = text.trim();
-    if (!content || sending) return;
+    if ((!content && attachments.length === 0) || sending) return;
+    if (!attachments.every(isComposerAttachmentReady)) {
+      message.warning("附件仍在上传或上传失败，请稍候或重新选择");
+      return;
+    }
 
     setSending(true);
     try {
@@ -406,9 +492,19 @@ export default function HomeWorkspace() {
         name: item.name,
         description: item.description,
       }));
+      // 图片压缩成 data URL 后随会话入口一起带走；非图片附件只保留文件名。
+      if (attachments.some((item) => item.isImage)) {
+        await resolveAttachmentImages(attachments);
+      }
       stashHomeEntry(started.data.uuid, {
         message: content,
         bindings,
+        attachments: attachments.map((item) => ({
+          name: item.name,
+          isImage: item.isImage,
+          dataUrl: item.dataUrl,
+          serverId: item.serverId,
+        })),
       });
       navigate(
         `/dialogue?uuid=${encodeURIComponent(started.data.uuid)}&autosend=1`,
@@ -438,6 +534,9 @@ export default function HomeWorkspace() {
           clearSignal={clearSignal}
           focusSignal={focusSignal}
           insertSignal={insertSignal}
+          attachments={attachments}
+          onRemoveAttachment={removeAttachment}
+          onFilesDropped={addFiles}
           onTextChange={setText}
           onSend={handleSend}
           onFocus={() => setFocused(true)}
@@ -451,16 +550,18 @@ export default function HomeWorkspace() {
               emojiOpen={emojiOpen}
               listening={listening}
               textLength={text.length}
-              canClear={Boolean(text.trim())}
-              canSend={Boolean(text.trim())}
-              attachmentName={attachmentName}
+              canClear={Boolean(text.trim()) || attachments.length > 0}
+              canSend={
+                attachments.every(isComposerAttachmentReady) &&
+                (Boolean(text.trim()) || attachments.length > 0)
+              }
+              attachments={attachments}
               picked={picked}
               onTogglePlus={handleTogglePlus}
               onToggleEmoji={handleToggleEmoji}
               onToggleVoice={toggleVoiceInput}
               onClear={clearInput}
               onAttachment={handleAttachment}
-              onRemoveAttachment={() => setAttachmentName("")}
               onRemovePicked={removePicked}
               onPrimaryAction={handleToolbarPrimaryAction}
             />

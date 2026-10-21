@@ -13,6 +13,10 @@ import {
   X,
 } from "lucide-react";
 import { LABEL, type SceneItem } from "@/stores/scenesStore";
+import {
+  CHAT_FILE_ACCEPT,
+  type ComposerAttachment,
+} from "@/components/composer/attachments";
 
 /** 创作类型对应的图标 */
 const KIND_ICON: Record<number, typeof User> = {
@@ -31,7 +35,7 @@ interface ComposerToolbarProps {
   textLength: number;
   canClear: boolean;
   canSend: boolean;
-  attachmentName: string;
+  attachments: ComposerAttachment[];
   /** 已选中的创作，显示在输入框内 */
   picked: SceneItem[];
   onTogglePlus: () => void;
@@ -39,7 +43,6 @@ interface ComposerToolbarProps {
   onToggleVoice: () => void;
   onClear: () => void;
   onAttachment: (event: ChangeEvent<HTMLInputElement>) => void;
-  onRemoveAttachment: () => void;
   onRemovePicked: (id: number) => void;
   onPrimaryAction: () => void;
 }
@@ -54,14 +57,13 @@ export default function ComposerToolbar({
   textLength,
   canClear,
   canSend,
-  attachmentName,
+  attachments,
   picked,
   onTogglePlus,
   onToggleEmoji,
   onToggleVoice,
   onClear,
   onAttachment,
-  onRemoveAttachment,
   onRemovePicked,
   onPrimaryAction,
 }: ComposerToolbarProps) {
@@ -92,26 +94,12 @@ export default function ComposerToolbar({
           );
         })}
 
-        {attachmentName && (
-          <span className="inline-flex min-w-0 shrink items-center gap-1 rounded-md bg-(--color-surface-muted) px-1.5 py-0.5 text-[10px] text-(--color-text-secondary)">
-            <Paperclip className="size-2.5 shrink-0" />
-            <span className="max-w-[140px] truncate">{attachmentName}</span>
-            <button
-              type="button"
-              onClick={onRemoveAttachment}
-              aria-label="移除附件"
-              title="移除附件"
-              className="flex shrink-0 cursor-pointer items-center opacity-50 transition-opacity hover:opacity-100"
-            >
-              <X className="size-2.5" />
-            </button>
-          </span>
-        )}
-
         <div className="flex shrink-0 items-center gap-0.5">
           <input
             ref={fileInputRef}
             type="file"
+            multiple
+            accept={CHAT_FILE_ACCEPT}
             className="hidden"
             onChange={onAttachment}
           />
@@ -142,7 +130,7 @@ export default function ComposerToolbar({
             aria-label="添加附件"
             title="添加附件"
             className={`flex size-7 cursor-pointer items-center justify-center rounded-lg transition-colors ${
-              attachmentName
+              attachments.length > 0
                 ? "bg-(--color-accent)/12 text-(--color-accent)"
                 : "text-(--color-text-secondary) hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
             }`}

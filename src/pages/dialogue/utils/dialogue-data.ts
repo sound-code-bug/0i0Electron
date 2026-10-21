@@ -6,6 +6,7 @@ import type {
 import type { UserInfo } from "@/services/api/client-user";
 import { describeToolCall } from "@/services/agent-tools";
 import { IMAGE_TOOL_NAMES } from "@/services/image-tools";
+import { attachUrl } from "@/utils/attach";
 import type {
   DialogueChoice,
   DialogueCharacter,
@@ -262,11 +263,61 @@ export function toDialogueMessages(messages: ChatMessage[]): DialogueMessage[] {
       if (storyItems.length > 0) return storyItems;
     }
     if (message.role === "user") {
+      const legacyAttachmentMatch = message.content.match(
+        /\s*\[附件\]\s*([^\n]+)\s*$/u,
+      );
+      const displayText = legacyAttachmentMatch
+        ? message.content.slice(0, legacyAttachmentMatch.index).trim()
+        : message.content;
+      const images = Array.isArray(message.metadata?.images)
+        ? message.metadata.images.filter(
+            (path): path is string => typeof path === "string" && Boolean(path),
+          )
+        : [];
+      const fileAttachments = Array.isArray(message.metadata?.files)
+        ? message.metadata.files
+            .filter(
+              (file) =>
+                file &&
+                typeof file.name === "string" &&
+                Boolean(file.name.trim()),
+            )
+            .map((file) => ({
+              name: String(file.name),
+              isImage: false,
+              fileId:
+                typeof file.id === "number" && file.id > 0
+                  ? file.id
+                  : undefined,
+            }))
+        : [];
+      const attachments = [
+        ...images.map((path) => ({
+          name: path.split("/").pop() || "图片",
+          url: attachUrl(path),
+          isImage: true,
+        })),
+        ...fileAttachments,
+      ];
+      if (legacyAttachmentMatch?.[1]) {
+        const knownNames = new Set(attachments.map((item) => item.name));
+        legacyAttachmentMatch[1]
+          .split("、")
+          .map((name) => name.trim())
+          .filter(Boolean)
+          .forEach((name) => {
+            if (!knownNames.has(name)) {
+              attachments.push({ name, isImage: false });
+              knownNames.add(name);
+            }
+          });
+      }
       return [
         {
           id: message.id,
           role: "user" as const,
-          text: message.content,
+          text: displayText,
+          attachments: attachments.length ? attachments : undefined,
         },
       ];
     }

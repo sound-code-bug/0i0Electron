@@ -80,10 +80,21 @@ export interface NarrationMessage {
   streaming?: boolean;
 }
 
+export interface UserMessageAttachment {
+  name: string;
+  /** 图片预览地址 */
+  url?: string;
+  isImage?: boolean;
+  /** 后端文件 ID，用于打开文本附件预览 */
+  fileId?: number;
+}
+
 export interface UserMessage {
   id: number;
   role: "user";
   text: string;
+  /** 用户发送的附件（图片或文件） */
+  attachments?: UserMessageAttachment[];
 }
 
 export interface AiMessage {

@@ -16,14 +16,28 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type DragEvent,
   type KeyboardEvent,
 } from "react";
 import { message } from "@/components/ui/message";
+import ComposerAttachments, {
+  ComposerDropOverlay,
+} from "@/components/composer/ComposerAttachments";
+import {
+  CHAT_FILE_ACCEPT,
+  createComposerAttachments,
+  isComposerAttachmentReady,
+  releaseComposerAttachment,
+  uploadComposerAttachment,
+  type ComposerAttachment,
+} from "@/components/composer/attachments";
 import { useSpeechInput } from "@/hooks/useSpeechInput";
 import { getMySkills, type InstalledSkill } from "@/services/api/client-characters";
 import { appendInputText, getComposerPlaceholder } from "../utils/composer";
 import { useDialogueIdentity } from "../contexts/DialogueIdentityContext";
 import DialogueIconButton from "./DialogueIconButton";
+
+const MAX_ATTACHMENTS = 4;
 
 interface DialogueComposerProps {
   isGroup: boolean;
@@ -32,7 +46,11 @@ interface DialogueComposerProps {
   showHints: boolean;
   disabled?: boolean;
   onShowHintsChange: (visible: boolean) => void;
-  onSend: (text: string, attachmentName: string, skillIds: number[]) => void;
+  onSend: (
+    text: string,
+    attachments: ComposerAttachment[],
+    skillIds: number[],
+  ) => void;
 }
 
 export default function DialogueComposer({
@@ -46,14 +64,31 @@ export default function DialogueComposer({
 }: DialogueComposerProps) {
   const [input, setInput] = useState("");
   const [focused, setFocused] = useState(false);
-  const [attachmentName, setAttachmentName] = useState("");
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [dragging, setDragging] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
   const [installedSkills, setInstalledSkills] = useState<InstalledSkill[]>([]);
   const [selectedSkillIds, setSelectedSkillIds] = useState<number[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const skillMenuRef = useRef<HTMLDivElement>(null);
+  const dragDepthRef = useRef(0);
+  const attachmentsRef = useRef<ComposerAttachment[]>([]);
+  /** 已发送的附件仍被气泡引用，保留到页面卸载时统一回收 */
+  const sentAttachmentsRef = useRef<ComposerAttachment[]>([]);
   const identity = useDialogueIdentity();
+
+  useEffect(() => {
+    attachmentsRef.current = attachments;
+  }, [attachments]);
+
+  useEffect(
+    () => () => {
+      attachmentsRef.current.forEach(releaseComposerAttachment);
+      sentAttachmentsRef.current.forEach(releaseComposerAttachment);
+    },
+    [],
+  );
 
   const insertIntoInput = useCallback((value: string) => {
     setInput((current) => appendInputText(current, value));
@@ -102,26 +137,117 @@ export default function DialogueComposer({
     };
   }, [skillMenuOpen]);
 
+  const addFiles = useCallback((files: File[]) => {
+    if (files.length === 0) return;
+    const current = attachmentsRef.current;
+    const available = MAX_ATTACHMENTS - current.length;
+    if (available <= 0) {
+      message.warning(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
+      return;
+    }
+    const created = createComposerAttachments(files.slice(0, available));
+    const next = [...current, ...created];
+    attachmentsRef.current = next;
+    setAttachments(next);
+    created
+      .filter((item) => !item.isImage)
+      .forEach((item) => {
+        void uploadComposerAttachment(item)
+          .then((uploaded) => {
+            setAttachments((items) => {
+              const updated = items.map((currentItem) =>
+                currentItem.id === uploaded.id ? uploaded : currentItem,
+              );
+              attachmentsRef.current = updated;
+              return updated;
+            });
+          })
+          .catch((error: unknown) => {
+            const reason =
+              error instanceof Error ? error.message : "附件上传失败";
+            setAttachments((items) => {
+              const updated = items.map((currentItem) =>
+                currentItem.id === item.id
+                  ? {
+                      ...currentItem,
+                      uploadStatus: "error" as const,
+                      uploadError: reason,
+                    }
+                  : currentItem,
+              );
+              attachmentsRef.current = updated;
+              return updated;
+            });
+            message.error(`${item.name}：${reason}`);
+          });
+      });
+  }, []);
+
+  const removeAttachment = useCallback((id: string) => {
+    setAttachments((current) => {
+      const target = current.find((item) => item.id === id);
+      if (target) releaseComposerAttachment(target);
+      const next = current.filter((item) => item.id !== id);
+      attachmentsRef.current = next;
+      return next;
+    });
+  }, []);
+
   const clearInput = useCallback(() => {
     setInput("");
-    setAttachmentName("");
+    setAttachments((current) => {
+      current.forEach(releaseComposerAttachment);
+      attachmentsRef.current = [];
+      return [];
+    });
     requestAnimationFrame(() => textareaRef.current?.focus());
   }, []);
 
   const handleAttachment = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+    const files = Array.from(event.target.files ?? []);
     event.target.value = "";
-    if (!file) return;
-    setAttachmentName(file.name);
-    message.success(`已添加附件：${file.name}`);
+    addFiles(files);
+  };
+
+  const handleDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    if (disabled || !event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDragging(true);
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (disabled || !event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragging(false);
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setDragging(false);
+    if (disabled) return;
+    addFiles(Array.from(event.dataTransfer.files));
   };
 
   const submit = () => {
     const text = input.trim();
-    if (disabled || !text) return;
-    onSend(text, attachmentName, selectedSkillIds);
+    if (disabled || (!text && attachments.length === 0)) return;
+    if (!attachments.every(isComposerAttachmentReady)) {
+      message.warning("附件仍在上传或上传失败，请稍候或重新选择");
+      return;
+    }
+    onSend(text, attachments, selectedSkillIds);
+    sentAttachmentsRef.current.push(...attachments);
     setInput("");
-    setAttachmentName("");
+    // 已发送的附件仍被乐观消息引用，这里只清空列表，预览地址随页面卸载回收。
+    setAttachments([]);
     requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
@@ -133,7 +259,11 @@ export default function DialogueComposer({
     if (event.key === "Escape") clearInput();
   };
 
-  const canSubmit = !disabled && Boolean(input.trim());
+  const attachmentsReady = attachments.every(isComposerAttachmentReady);
+  const canSubmit =
+    !disabled &&
+    attachmentsReady &&
+    (Boolean(input.trim()) || attachments.length > 0);
   const handlePrimaryAction = () => {
     if (listening) {
       toggleVoiceInput();
@@ -186,11 +316,25 @@ export default function DialogueComposer({
         />
 
         <div
-          className={`relative rounded-2xl border bg-(--dlg-panel) backdrop-blur-2xl transition-colors duration-300 ${focused
+          onDragEnter={handleDragEnter}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          className={`relative rounded-2xl border bg-(--dlg-panel) backdrop-blur-2xl transition-colors duration-300 ${focused || dragging
             ? "border-(--color-accent) shadow-[0_0_50px_-15px_color-mix(in_srgb,var(--color-accent)_45%,transparent)]"
             : "border-(--dlg-border)"
             }`}
         >
+          <ComposerDropOverlay visible={dragging} />
+
+          {attachments.length > 0 && (
+            <ComposerAttachments
+              items={attachments}
+              onRemove={removeAttachment}
+              className="px-3 pt-3"
+            />
+          )}
+
           <textarea
             ref={textareaRef}
             value={input}
@@ -212,28 +356,11 @@ export default function DialogueComposer({
             style={{ minHeight: 48, maxHeight: 160 }}
           />
 
-          {attachmentName && (
-            <div className="flex items-center gap-1.5 border-t border-(--dlg-border-soft) px-3 py-2 text-[10.5px] text-(--dlg-text-muted)">
-              <Paperclip
-                className="size-3"
-                strokeWidth={1.8}
-                aria-hidden="true"
-              />
-              <span className="max-w-[240px] truncate">{attachmentName}</span>
-              <DialogueIconButton
-                icon={X}
-                label="移除附件"
-                tone="danger"
-                size="sm"
-                onClick={() => setAttachmentName("")}
-                className="ml-auto"
-              />
-            </div>
-          )}
-
           <input
             ref={fileInputRef}
             type="file"
+            multiple
+            accept={CHAT_FILE_ACCEPT}
             className="hidden"
             onChange={handleAttachment}
           />
@@ -337,7 +464,7 @@ export default function DialogueComposer({
             </div>
 
             <div className="flex items-center gap-2">
-              {(input || attachmentName) && (
+              {(input || attachments.length > 0) && (
                 <DialogueIconButton
                   icon={X}
                   label="清空输入"

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Check,
-  ChevronRight,
   Loader2,
   ShieldCheck,
   Sparkles,
@@ -88,7 +87,13 @@ function ResultCard({
   )
 }
 
-export default function InteractionCard({ tool }: { tool: ToolRecord }) {
+export default function InteractionCard({
+  tool,
+  className = '',
+}: {
+  tool: ToolRecord
+  className?: string
+}) {
   const live = useInteractionState(tool.id)
   const [customText, setCustomText] = useState('')
   const [customOpen, setCustomOpen] = useState(false)
@@ -105,7 +110,10 @@ export default function InteractionCard({ tool }: { tool: ToolRecord }) {
     [tool.args, tool.id, tool.name],
   )
   const fallbackResult = useMemo(
-    () => (tool.status === 'done' ? parseInteractionResult(tool.result) : null),
+    () =>
+      tool.status !== 'running' && tool.result
+        ? parseInteractionResult(tool.result)
+        : null,
     [tool.result, tool.status],
   )
 
@@ -226,50 +234,57 @@ export default function InteractionCard({ tool }: { tool: ToolRecord }) {
   const optionCount = request.options.length
 
   return (
-    <div className="w-full max-w-[560px]" data-interaction-card>
-      <div className="mb-1.5 flex items-center gap-2 px-1 text-[10px] uppercase tracking-[0.18em] text-(--dlg-text-faint)">
-        <span className="h-px w-5 bg-(--dlg-accent-text)/50" />
-        <Icon className="size-3.5 text-(--dlg-accent-text)" />
-        <span>{request.kind === 'approval' ? '需要你确认' : '需要你决定'}</span>
-        {risk && (
-          <span
-            className={`ml-auto inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] tracking-normal ${risk.className}`}
-          >
-            {request.risk === 'high' && <AlertTriangle className="size-2.5" />}
-            {risk.label}
-          </span>
-        )}
-      </div>
-
-      <div className="px-1">
-        <div className="text-[13px] font-medium text-(--dlg-text)">
-          {request.title}
+    <div
+      className={`w-full rounded-xl border border-(--dlg-border) bg-(--dlg-surface) p-4 shadow-sm ${className}`}
+      data-interaction-card
+    >
+      <div className="flex items-start gap-3">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-(--dlg-accent-text)/10 text-(--dlg-accent-text)">
+          <Icon className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-medium text-(--dlg-text-muted)">
+              {request.kind === 'approval' ? '请确认' : '请选择'}
+            </span>
+            {risk && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] ${risk.className}`}
+              >
+                {request.risk === 'high' && <AlertTriangle className="size-2.5" />}
+                {risk.label}
+              </span>
+            )}
+          </div>
+          <div className="mt-1 text-[14px] font-medium leading-5 text-(--dlg-text)">
+            {request.title}
+          </div>
+          {request.summary && request.summary !== request.question && (
+            <p className="mt-1.5 text-[12px] leading-5 text-(--dlg-text-muted)">
+              {request.summary}
+            </p>
+          )}
+          {request.question && request.question !== request.summary && (
+            <p className="mt-1.5 whitespace-pre-wrap text-[12px] leading-5 text-(--dlg-text-muted)">
+              {request.question}
+            </p>
+          )}
         </div>
-        {(request.summary || request.question) && (
-          <p className="mt-1 text-[12px] leading-relaxed text-(--dlg-text-muted)">
-            {request.summary || request.question}
-            {request.summary &&
-            request.question &&
-            request.question !== request.summary
-              ? ` ${request.question}`
-              : ''}
-          </p>
-        )}
       </div>
 
       {request.fields.length > 0 && (
-        <div className="mt-2 space-y-2 rounded-lg bg-(--dlg-surface)/40 px-3 py-2">
+        <div className="mt-3 divide-y divide-(--dlg-border-soft) rounded-lg border border-(--dlg-border-soft) bg-(--dlg-bg)/40 px-3">
           {request.fields.map((field) => (
-            <div key={`${field.label}-${field.value.slice(0, 24)}`}>
-              <div className="text-[10px] font-medium uppercase tracking-wide text-(--dlg-text-faint)">
+            <div key={`${field.label}-${field.value.slice(0, 24)}`} className="py-2">
+              <div className="text-[10px] font-medium text-(--dlg-text-faint)">
                 {field.label}
               </div>
               {field.long ? (
-                <pre className="mt-0.5 max-h-40 overflow-auto whitespace-pre-wrap break-words font-sans text-[12px] leading-relaxed text-(--dlg-text)">
+                <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-sans text-[12px] leading-5 text-(--dlg-text)">
                   {field.value}
                 </pre>
               ) : (
-                <div className="mt-0.5 break-words text-[12px] leading-relaxed text-(--dlg-text)">
+                <div className="mt-1 break-words text-[12px] leading-5 text-(--dlg-text)">
                   {field.value}
                 </div>
               )}
@@ -278,8 +293,7 @@ export default function InteractionCard({ tool }: { tool: ToolRecord }) {
         </div>
       )}
 
-      <div className="mt-2 overflow-hidden rounded-xl bg-(--dlg-surface)/40">
-        <div className="divide-y divide-(--dlg-border-soft)">
+      <div className="mt-3 space-y-2">
           {request.options.map((option, index) => {
             const active = activeIndex === index
             const danger = option.tone === 'danger'
@@ -290,23 +304,27 @@ export default function InteractionCard({ tool }: { tool: ToolRecord }) {
                 type="button"
                 onMouseEnter={() => setActiveIndex(index)}
                 onClick={() => choose(option)}
-                className={`group flex w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors focus-visible:outline-none ${
-                  active ? 'bg-(--dlg-hover)' : 'hover:bg-(--dlg-hover)/70'
+                className={`flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--dlg-accent-text)/30 ${
+                  active
+                    ? 'border-(--dlg-accent-text)/50 bg-(--dlg-accent-text)/5'
+                    : 'border-(--dlg-border) bg-(--dlg-bg)/30 hover:border-(--dlg-accent-text)/30 hover:bg-(--dlg-hover)'
                 }`}
               >
                 <span
-                  className={`flex size-5 shrink-0 items-center justify-center rounded-md border text-[10px] tabular-nums ${
+                  className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border ${
                     active
-                      ? 'border-(--dlg-accent-text)/40 bg-(--dlg-accent-text)/10 text-(--dlg-accent-text)'
-                      : 'border-(--dlg-border) text-(--dlg-text-faint)'
+                      ? 'border-(--dlg-accent-text) text-(--dlg-accent-text)'
+                      : 'border-(--dlg-text-faint)'
                   }`}
                 >
-                  {index + 1}
+                  {active && (
+                    <span className="size-2 rounded-full bg-(--dlg-accent-text)" />
+                  )}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5">
+                  <span className="flex flex-wrap items-center gap-2">
                     <span
-                      className={`text-[12px] font-medium ${
+                      className={`text-[13px] font-medium ${
                         danger
                           ? 'text-red-500'
                           : primary
@@ -317,28 +335,26 @@ export default function InteractionCard({ tool }: { tool: ToolRecord }) {
                       {option.label}
                     </span>
                     {option.recommended && (
-                      <span className="rounded-full bg-(--dlg-accent-text)/10 px-1.5 py-0.5 text-[9px] font-medium text-(--dlg-accent-text)">
+                      <span className="rounded-full bg-(--dlg-accent-text)/10 px-2 py-0.5 text-[10px] font-medium text-(--dlg-accent-text)">
                         推荐
                       </span>
                     )}
                   </span>
                   {option.description && (
-                    <span className="mt-0.5 block text-[11px] leading-relaxed text-(--dlg-text-muted)">
+                    <span className="mt-1 block text-[11px] leading-5 text-(--dlg-text-muted)">
                       {option.description}
                     </span>
                   )}
                 </span>
-                {danger ? (
-                  <X className="size-3.5 shrink-0 text-red-500/60" />
-                ) : (
-                  <ChevronRight className="size-3.5 shrink-0 text-(--dlg-text-faint) transition-transform group-hover:translate-x-0.5" />
-                )}
+                <span className="mt-0.5 text-[10px] text-(--dlg-text-faint)">
+                  {index + 1}
+                </span>
               </button>
             )
           })}
 
           {request.allowCustom && (
-            <div>
+            <div className="rounded-lg border border-(--dlg-border) bg-(--dlg-bg)/30">
               <button
                 type="button"
                 onMouseEnter={() => setActiveIndex(optionCount)}
@@ -346,33 +362,33 @@ export default function InteractionCard({ tool }: { tool: ToolRecord }) {
                   setActiveIndex(optionCount)
                   setCustomOpen((open) => !open)
                 }}
-                className={`group flex w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors ${
+                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${
                   activeIndex === optionCount
-                    ? 'bg-(--dlg-hover)'
-                    : 'hover:bg-(--dlg-hover)/70'
+                    ? 'bg-(--dlg-accent-text)/5'
+                    : 'hover:bg-(--dlg-hover)'
                 }`}
               >
                 <span
-                  className={`flex size-5 shrink-0 items-center justify-center rounded-md border text-[10px] tabular-nums ${
+                  className={`flex size-4 shrink-0 items-center justify-center rounded-full border ${
                     activeIndex === optionCount
-                      ? 'border-(--dlg-accent-text)/40 bg-(--dlg-accent-text)/10 text-(--dlg-accent-text)'
-                      : 'border-(--dlg-border) text-(--dlg-text-faint)'
+                      ? 'border-(--dlg-accent-text)'
+                      : 'border-(--dlg-text-faint)'
                   }`}
                 >
-                  {optionCount + 1}
+                  {activeIndex === optionCount && (
+                    <span className="size-2 rounded-full bg-(--dlg-accent-text)" />
+                  )}
                 </span>
-                <span className="min-w-0 flex-1 text-[12px] text-(--dlg-text)">
+                <span className="min-w-0 flex-1 text-[13px] text-(--dlg-text)">
                   其他（自己输入）
                 </span>
-                <ChevronRight
-                  className={`size-3.5 shrink-0 text-(--dlg-text-faint) transition-transform ${
-                    customOpen ? 'rotate-90' : ''
-                  }`}
-                />
+                <span className="text-[10px] text-(--dlg-text-faint)">
+                  {optionCount + 1}
+                </span>
               </button>
               {customOpen && (
                 <form
-                  className="px-3 pb-2.5 pl-[42px]"
+                  className="border-t border-(--dlg-border-soft) px-3 py-2.5"
                   onSubmit={(event) => {
                     event.preventDefault()
                     submitCustom()
@@ -384,12 +400,12 @@ export default function InteractionCard({ tool }: { tool: ToolRecord }) {
                       value={customText}
                       onChange={(event) => setCustomText(event.target.value)}
                       placeholder={request.customPlaceholder}
-                      className="h-8 min-w-0 flex-1 rounded-lg border border-(--dlg-border) bg-(--dlg-bg) px-2.5 text-[12px] text-(--dlg-text) outline-none placeholder:text-(--dlg-text-faint) focus:border-(--dlg-accent-text)"
+                      className="h-9 min-w-0 flex-1 rounded-md border border-(--dlg-border) bg-(--dlg-bg) px-3 text-[12px] text-(--dlg-text) outline-none placeholder:text-(--dlg-text-faint) focus:border-(--dlg-accent-text)"
                     />
                     <button
                       type="submit"
                       disabled={!customText.trim()}
-                      className="h-8 shrink-0 rounded-lg border border-(--dlg-border) px-2.5 text-[12px] text-(--dlg-text) transition-colors hover:border-(--dlg-accent-text)/50 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="h-9 shrink-0 rounded-md bg-(--dlg-accent-text) px-3 text-[12px] font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       继续
                     </button>
@@ -398,16 +414,15 @@ export default function InteractionCard({ tool }: { tool: ToolRecord }) {
               )}
             </div>
           )}
-        </div>
       </div>
 
-      <div className="mt-1.5 flex items-center justify-between gap-2 px-1 text-[10px] text-(--dlg-text-faint)">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-(--dlg-border-soft) pt-2.5 text-[10px] text-(--dlg-text-faint)">
         <span className="inline-flex items-center gap-1">
           <Loader2 className="size-3 animate-spin" />
           等待你的选择
         </span>
-        <span className="truncate">
-          ↑↓ 选择 · Enter 确认
+        <span>
+          数字键或 ↑↓ 选择 · Enter 确认
           {request.kind === 'approval' ? ' · Esc 取消' : ''}
         </span>
       </div>

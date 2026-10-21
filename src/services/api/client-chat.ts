@@ -2,6 +2,7 @@
  * 客户端对话 API（SSE 流式 + 会话管理）。
  *
  * 对应后端路由（需要 customerAuth token）：
+ * - POST   /client/files/upload                           上传可读取文本的附件
  * - POST   /client/chat                                   流式对话（SSE）
  * - GET    /client/conversations                          对话列表
  * - GET    /client/conversations/{uuid}/messages           对话消息历史
@@ -15,6 +16,7 @@ import {
   put,
   post,
   del,
+  upload,
   isRequestError,
   RequestError,
   ErrorKind,
@@ -62,6 +64,16 @@ export interface ChatMessage {
     choices?: Array<{ id?: string; text?: string }>;
     /** 本轮生成前实际注入的长期记忆条数 */
     agent_memory_used?: number;
+    /** 用户上传的图片相对路径 */
+    images?: string[];
+    /** 本轮上传的可读取文件 */
+    files?: Array<{
+      id?: number;
+      name?: string;
+      extension?: string;
+      size?: number;
+      truncated?: boolean;
+    }>;
   };
 }
 
@@ -159,6 +171,10 @@ export interface ChatRequest {
   skillAutoMatch?: boolean;
   /** 首页选择的角色、剧情或技能，仅作为当前轮附加资源 */
   contextBindings?: HomeContextBinding[];
+  /** 用户上传的图片：http(s) URL 或 data:image base64（可选，最多 4 张） */
+  images?: string[];
+  /** 已通过 /client/files/upload 上传的文件 ID（可选，最多 4 个） */
+  fileIds?: number[];
   /** 思考模式：auto / enabled / disabled（默认 auto） */
   thinkingMode?: "auto" | "enabled" | "disabled";
   /** 会话 uuid（新对话不传，与 conversationUuid 互为别名，后者优先） */
@@ -246,6 +262,68 @@ export interface ImageGenerateResponse {
     revised_prompt?: string | null;
     text_model?: string;
   };
+}
+
+export interface UploadedChatFile {
+  id: number;
+  name: string;
+  mime_type: string;
+  extension: string;
+  size: number;
+  content_available: boolean;
+  content_chars: number;
+  truncated: boolean;
+}
+
+export interface ChatFilePreview extends UploadedChatFile {
+  content: string;
+  created_at?: string | null;
+}
+
+interface UploadChatFileResponse {
+  status: number;
+  info: string;
+  data: UploadedChatFile;
+}
+
+export async function uploadChatFile(
+  file: File,
+  onProgress?: (percent: number) => void,
+): Promise<UploadedChatFile> {
+  const result = await upload<UploadChatFileResponse>(
+    // axios 全局 baseURL 已包含 /Api，这里必须使用相对路径，避免 /Api/Api。
+    "/client/files/upload",
+    file,
+    {
+      onProgress,
+      config: {
+        timeout: 60000,
+        repeatable: true,
+      },
+    },
+  );
+  if (result.status !== 200 || !result.data?.id) {
+    throw new Error(result.info || "附件上传失败");
+  }
+
+  return result.data;
+}
+
+export async function getChatFilePreview(
+  fileId: number,
+): Promise<ChatFilePreview> {
+  const result = await get<{
+    status: number;
+    info: string;
+    data: ChatFilePreview;
+  }>(`/client/files/${fileId}/preview`, undefined, {
+    repeatable: true,
+  });
+  if (result.status !== 200 || !result.data) {
+    throw new Error(result.info || "附件预览加载失败");
+  }
+
+  return result.data;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -913,6 +991,10 @@ export async function streamChat(
       ...(params.skillAutoMatch === false ? { skill_auto_match: 0 } : {}),
       ...(params.contextBindings && params.contextBindings.length
         ? { context_bindings: params.contextBindings }
+        : {}),
+      ...(params.images && params.images.length ? { images: params.images } : {}),
+      ...(params.fileIds && params.fileIds.length
+        ? { file_ids: params.fileIds }
         : {}),
       ...(params.thinkingMode ? { thinking_mode: params.thinkingMode } : {}),
       ...(params.allowAgentSwitch ? { allow_agent_switch: 1 } : {}),
