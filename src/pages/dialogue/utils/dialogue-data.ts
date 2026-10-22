@@ -426,3 +426,43 @@ export function getImageGenerationPrompt(text: string): string | null {
     .trim();
   return prompt || normalized;
 }
+
+/** 收集当前对话中最近使用过的图片，供“修一下这张图”这类后续指令复用。 */
+export function getRecentDialogueImages(
+  messages: DialogueMessage[],
+  limit = 4,
+): string[] {
+  const images: string[] = [];
+
+  for (
+    let index = messages.length - 1;
+    index >= 0 && images.length < limit;
+    index -= 1
+  ) {
+    const message = messages[index];
+    if (message.role === "user") {
+      const attachments = message.attachments ?? [];
+      for (
+        let attachmentIndex = attachments.length - 1;
+        attachmentIndex >= 0;
+        attachmentIndex -= 1
+      ) {
+        const attachment = attachments[attachmentIndex];
+        if (attachment.isImage && attachment.url) images.push(attachment.url);
+      }
+      continue;
+    }
+
+    if (message.role === "ai" && message.imageUrl) {
+      images.push(message.imageUrl);
+    }
+  }
+
+  return Array.from(
+    new Set(
+      images
+        .map((image) => image.trim())
+        .filter((image) => image && !image.startsWith("blob:")),
+    ),
+  ).slice(0, limit);
+}

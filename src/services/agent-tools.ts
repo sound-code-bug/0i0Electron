@@ -24,6 +24,8 @@ const TERMINAL_TOOL_NAMES = new Set(['terminal_exec'])
 export interface AgentToolContext {
   /** 当前对话 uuid，用于「本对话允许」审批与审计 */
   conversationId?: string
+  /** 当前消息或最近对话中的图片，供原图编辑工具使用 */
+  sourceImages?: string[]
   /** 中止信号：对话停止时让挂起的审批/选择立即结束 */
   signal?: AbortSignal
   /** 当前界面是否能渲染审批/选择卡片；无 UI 的入口必须拒绝敏感工具 */
@@ -121,7 +123,9 @@ export async function executeAgentTool(call: {
   })
   if (denied) return denied
 
-  if (IMAGE_TOOL_NAMES.has(call.name)) return executeImageTool(call)
+  if (IMAGE_TOOL_NAMES.has(call.name)) {
+    return executeImageTool(call, context?.sourceImages)
+  }
   if (BROWSER_TOOL_NAMES.has(call.name)) return executeBrowserTool(call)
   if (TERMINAL_TOOL_NAMES.has(call.name)) return executeTerminalTool(call)
   if (WEB_TOOL_NAMES.has(call.name)) return executeWebTool(call)

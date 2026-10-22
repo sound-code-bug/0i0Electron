@@ -40,6 +40,7 @@ import {
   buildStoryMessages,
   dialogueMessageText,
   getGeneratedImageUrls,
+  getRecentDialogueImages,
 } from "../utils/dialogue-data";
 import { toRunningRecord } from "../utils/sse-reducer";
 import type { ToolRecord } from "../types";
@@ -123,6 +124,12 @@ export function useDialogueChat({
     if (attachments.some((item) => item.isImage)) {
       images = await resolveAttachmentImages(attachments);
     }
+    const sourceImages = Array.from(
+      new Set([
+        ...images,
+        ...getRecentDialogueImages(active?.messages ?? []),
+      ]),
+    ).slice(0, 4);
 
     let conversationId = activeId;
     const startActiveId = activeId;
@@ -844,6 +851,7 @@ export function useDialogueChat({
             }
             const result = await executeAgentTool(call, {
               conversationId,
+              sourceImages,
               supportsInteraction: true,
             });
             if (isImageCall) setImageGeneratingConversationId(null);
