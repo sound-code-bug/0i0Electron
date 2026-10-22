@@ -106,7 +106,6 @@ export function useDialogueChat({
       .map((item) => item.name)
       .join("、");
     const text = buildOutgoingMessage(textArg ?? "", attachmentNames);
-    const displayText = (textArg ?? "").trim();
     if (!text && attachments.length === 0) return;
 
     if (!getClientToken()) {
@@ -123,17 +122,6 @@ export function useDialogueChat({
     let images: string[] = [];
     if (attachments.some((item) => item.isImage)) {
       images = await resolveAttachmentImages(attachments);
-    }
-    const nonImageAttachments = attachments.filter(
-      (attachment) => !attachment.isImage,
-    );
-    const fileIds = nonImageAttachments
-      .map((attachment) => attachment.serverId)
-      .filter((id): id is number => Number.isInteger(id) && Number(id) > 0);
-    if (fileIds.length !== nonImageAttachments.length) {
-      isSendingRef.current = false;
-      message.warning("附件仍在上传或上传失败，请稍候或重新选择");
-      return;
     }
 
     let conversationId = activeId;
@@ -164,13 +152,12 @@ export function useDialogueChat({
                 {
                   id: optimisticMessageIdRef.current--,
                   role: "user",
-                  text: displayText,
+                  text,
                   attachments: attachments.length
                     ? attachments.map((item) => ({
                         name: item.name,
                         url: item.previewUrl,
                         isImage: item.isImage,
-                            fileId: item.serverId,
                       }))
                     : undefined,
                 },
@@ -450,7 +437,6 @@ export function useDialogueChat({
             stream: streamMode,
             splitReply: true,
             images: round === 0 && images.length ? images : undefined,
-            fileIds: round === 0 && fileIds.length ? fileIds : undefined,
             // 只有用户打开「思考模式」才请求推理；只开流式对话时不做思考
             thinkingMode: thinkingMode ? "enabled" : "disabled",
             skillIds,

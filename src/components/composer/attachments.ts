@@ -1,5 +1,4 @@
 import { fileToDataUrl } from "@/pages/imageGeneration/components/utils";
-import { uploadChatFile } from "@/services/api/client-chat";
 
 /** 输入框内待发送的附件 */
 export interface ComposerAttachment {
@@ -13,55 +12,9 @@ export interface ComposerAttachment {
   dataUrl?: string;
   /** 拖拽/选择得到的原始文件 */
   file?: File;
-  /** 后端文件上传成功后返回的 ID；图片附件不使用 */
-  serverId?: number;
-  /** 非图片附件在选择后立即进入上传流程 */
-  uploadStatus?: "uploading" | "ready" | "error";
-  uploadError?: string;
 }
 
 let sequence = 0;
-
-/** 与后端 ChatFileService 的可提取文本类型保持一致。 */
-export const CHAT_FILE_ACCEPT = [
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".gif",
-  ".webp",
-  ".bmp",
-  ".svg",
-  ".heic",
-  ".csv",
-  ".tsv",
-  ".txt",
-  ".md",
-  ".markdown",
-  ".json",
-  ".jsonl",
-  ".xml",
-  ".yaml",
-  ".yml",
-  ".log",
-  ".ini",
-  ".conf",
-  ".html",
-  ".htm",
-  ".css",
-  ".js",
-  ".ts",
-  ".tsx",
-  ".jsx",
-  ".php",
-  ".py",
-  ".java",
-  ".go",
-  ".rs",
-  ".sql",
-  ".sh",
-  ".bat",
-  ".ps1",
-].join(",");
 
 function createId(): string {
   sequence += 1;
@@ -82,32 +35,8 @@ export function createComposerAttachments(files: File[]): ComposerAttachment[] {
       isImage: image,
       previewUrl: image ? URL.createObjectURL(file) : undefined,
       file,
-      uploadStatus: image ? "ready" : "uploading",
     };
   });
-}
-
-export async function uploadComposerAttachment(
-  item: ComposerAttachment,
-): Promise<ComposerAttachment> {
-  if (item.isImage || item.serverId) {
-    return { ...item, uploadStatus: "ready", uploadError: undefined };
-  }
-  if (!item.file) {
-    throw new Error("附件已失效，请重新选择");
-  }
-
-  const uploaded = await uploadChatFile(item.file);
-  return {
-    ...item,
-    serverId: uploaded.id,
-    uploadStatus: "ready",
-    uploadError: undefined,
-  };
-}
-
-export function isComposerAttachmentReady(item: ComposerAttachment): boolean {
-  return item.isImage || Boolean(item.serverId && item.uploadStatus !== "error");
 }
 
 /** 释放本地预览地址；data URL 无需释放 */

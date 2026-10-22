@@ -13,10 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { LABEL, type SceneItem } from "@/stores/scenesStore";
-import {
-  CHAT_FILE_ACCEPT,
-  type ComposerAttachment,
-} from "@/components/composer/attachments";
+import type { ComposerAttachment } from "@/components/composer/attachments";
 
 /** 创作类型对应的图标 */
 const KIND_ICON: Record<number, typeof User> = {
@@ -99,7 +96,6 @@ export default function ComposerToolbar({
             ref={fileInputRef}
             type="file"
             multiple
-            accept={CHAT_FILE_ACCEPT}
             className="hidden"
             onChange={onAttachment}
           />

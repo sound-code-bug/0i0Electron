@@ -85,8 +85,6 @@ export interface UserMessageAttachment {
   /** 图片预览地址 */
   url?: string;
   isImage?: boolean;
-  /** 后端文件 ID，用于打开文本附件预览 */
-  fileId?: number;
 }
 
 export interface UserMessage {

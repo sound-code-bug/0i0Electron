@@ -9,17 +9,18 @@ import { useNavigate } from "react-router-dom";
 import { animate, createTimeline } from "animejs";
 import {
   createComposerAttachments,
-  isComposerAttachmentReady,
   releaseComposerAttachment,
   resolveAttachmentImages,
-  uploadComposerAttachment,
   type ComposerAttachment,
 } from "@/components/composer/attachments";
 import { message } from "@/components/ui/message";
 import { AppPageShell } from "@/layout";
 import { useSpeechInput } from "@/hooks/useSpeechInput";
 import { getHomeAssistant } from "@/services/api/client-characters";
-import { startConversation } from "@/services/api/client-chat";
+import {
+  startConversation,
+  uploadChatFile,
+} from "@/services/api/client-chat";
 import { stashHomeEntry } from "@/services/home-entry";
 import { useScenesStore, type SceneItem } from "@/stores/scenesStore";
 import { shouldReduceMotion } from "@/utils/motion";
@@ -385,57 +386,21 @@ export default function HomeWorkspace() {
 
   const addFiles = useCallback((files: File[]) => {
     if (files.length === 0) return;
-    const current = attachmentsRef.current;
-    const available = MAX_ATTACHMENTS - current.length;
-    if (available <= 0) {
-      message.warning(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
-      return;
-    }
-    const created = createComposerAttachments(files.slice(0, available));
-    const next = [...current, ...created];
-    attachmentsRef.current = next;
-    setAttachments(next);
-    created
-      .filter((item) => !item.isImage)
-      .forEach((item) => {
-        void uploadComposerAttachment(item)
-          .then((uploaded) => {
-            setAttachments((items) => {
-              const updated = items.map((currentItem) =>
-                currentItem.id === uploaded.id ? uploaded : currentItem,
-              );
-              attachmentsRef.current = updated;
-              return updated;
-            });
-          })
-          .catch((error: unknown) => {
-            const reason =
-              error instanceof Error ? error.message : "附件上传失败";
-            setAttachments((items) => {
-              const updated = items.map((currentItem) =>
-                currentItem.id === item.id
-                  ? {
-                      ...currentItem,
-                      uploadStatus: "error" as const,
-                      uploadError: reason,
-                    }
-                  : currentItem,
-              );
-              attachmentsRef.current = updated;
-              return updated;
-            });
-            message.error(`${item.name}：${reason}`);
-          });
-      });
+    setAttachments((current) => {
+      const available = MAX_ATTACHMENTS - current.length;
+      if (available <= 0) {
+        message.warning(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
+        return current;
+      }
+      return [...current, ...createComposerAttachments(files.slice(0, available))];
+    });
   }, []);
 
   const removeAttachment = useCallback((id: string) => {
     setAttachments((current) => {
       const target = current.find((item) => item.id === id);
       if (target) releaseComposerAttachment(target);
-      const next = current.filter((item) => item.id !== id);
-      attachmentsRef.current = next;
-      return next;
+      return current.filter((item) => item.id !== id);
     });
   }, []);
 
@@ -443,7 +408,6 @@ export default function HomeWorkspace() {
     setText("");
     setAttachments((current) => {
       current.forEach(releaseComposerAttachment);
-      attachmentsRef.current = [];
       return [];
     });
     setClearSignal((current) => current + 1);
@@ -459,13 +423,17 @@ export default function HomeWorkspace() {
   const handleSend = async () => {
     const content = text.trim();
     if ((!content && attachments.length === 0) || sending) return;
-    if (!attachments.every(isComposerAttachmentReady)) {
-      message.warning("附件仍在上传或上传失败，请稍候或重新选择");
-      return;
-    }
 
     setSending(true);
     try {
+      // 非图片附件必须先上传并取得后端文件 ID，聊天接口只传 ID，不再传本地路径。
+      for (const item of attachments.filter((attachment) => !attachment.isImage)) {
+        if (item.serverId) continue;
+        if (!item.file) throw new Error(`附件「${item.name}」已失效，请重新选择`);
+        const uploaded = await uploadChatFile(item.file);
+        item.serverId = uploaded.id;
+      }
+
       let assistantId = homeAssistantId;
       if (!assistantId) {
         const assistantResponse = await getHomeAssistant();
@@ -551,10 +519,7 @@ export default function HomeWorkspace() {
               listening={listening}
               textLength={text.length}
               canClear={Boolean(text.trim()) || attachments.length > 0}
-              canSend={
-                attachments.every(isComposerAttachmentReady) &&
-                (Boolean(text.trim()) || attachments.length > 0)
-              }
+              canSend={Boolean(text.trim()) || attachments.length > 0}
               attachments={attachments}
               picked={picked}
               onTogglePlus={handleTogglePlus}

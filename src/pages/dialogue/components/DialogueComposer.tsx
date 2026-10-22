@@ -24,11 +24,8 @@ import ComposerAttachments, {
   ComposerDropOverlay,
 } from "@/components/composer/ComposerAttachments";
 import {
-  CHAT_FILE_ACCEPT,
   createComposerAttachments,
-  isComposerAttachmentReady,
   releaseComposerAttachment,
-  uploadComposerAttachment,
   type ComposerAttachment,
 } from "@/components/composer/attachments";
 import { useSpeechInput } from "@/hooks/useSpeechInput";
@@ -139,57 +136,24 @@ export default function DialogueComposer({
 
   const addFiles = useCallback((files: File[]) => {
     if (files.length === 0) return;
-    const current = attachmentsRef.current;
-    const available = MAX_ATTACHMENTS - current.length;
-    if (available <= 0) {
-      message.warning(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
-      return;
-    }
-    const created = createComposerAttachments(files.slice(0, available));
-    const next = [...current, ...created];
-    attachmentsRef.current = next;
-    setAttachments(next);
-    created
-      .filter((item) => !item.isImage)
-      .forEach((item) => {
-        void uploadComposerAttachment(item)
-          .then((uploaded) => {
-            setAttachments((items) => {
-              const updated = items.map((currentItem) =>
-                currentItem.id === uploaded.id ? uploaded : currentItem,
-              );
-              attachmentsRef.current = updated;
-              return updated;
-            });
-          })
-          .catch((error: unknown) => {
-            const reason =
-              error instanceof Error ? error.message : "附件上传失败";
-            setAttachments((items) => {
-              const updated = items.map((currentItem) =>
-                currentItem.id === item.id
-                  ? {
-                      ...currentItem,
-                      uploadStatus: "error" as const,
-                      uploadError: reason,
-                    }
-                  : currentItem,
-              );
-              attachmentsRef.current = updated;
-              return updated;
-            });
-            message.error(`${item.name}：${reason}`);
-          });
-      });
+    setAttachments((current) => {
+      const available = MAX_ATTACHMENTS - current.length;
+      if (available <= 0) {
+        message.warning(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
+        return current;
+      }
+      return [
+        ...current,
+        ...createComposerAttachments(files.slice(0, available)),
+      ];
+    });
   }, []);
 
   const removeAttachment = useCallback((id: string) => {
     setAttachments((current) => {
       const target = current.find((item) => item.id === id);
       if (target) releaseComposerAttachment(target);
-      const next = current.filter((item) => item.id !== id);
-      attachmentsRef.current = next;
-      return next;
+      return current.filter((item) => item.id !== id);
     });
   }, []);
 
@@ -197,7 +161,6 @@ export default function DialogueComposer({
     setInput("");
     setAttachments((current) => {
       current.forEach(releaseComposerAttachment);
-      attachmentsRef.current = [];
       return [];
     });
     requestAnimationFrame(() => textareaRef.current?.focus());
@@ -239,10 +202,6 @@ export default function DialogueComposer({
   const submit = () => {
     const text = input.trim();
     if (disabled || (!text && attachments.length === 0)) return;
-    if (!attachments.every(isComposerAttachmentReady)) {
-      message.warning("附件仍在上传或上传失败，请稍候或重新选择");
-      return;
-    }
     onSend(text, attachments, selectedSkillIds);
     sentAttachmentsRef.current.push(...attachments);
     setInput("");
@@ -259,11 +218,8 @@ export default function DialogueComposer({
     if (event.key === "Escape") clearInput();
   };
 
-  const attachmentsReady = attachments.every(isComposerAttachmentReady);
   const canSubmit =
-    !disabled &&
-    attachmentsReady &&
-    (Boolean(input.trim()) || attachments.length > 0);
+    !disabled && (Boolean(input.trim()) || attachments.length > 0);
   const handlePrimaryAction = () => {
     if (listening) {
       toggleVoiceInput();
@@ -360,7 +316,6 @@ export default function DialogueComposer({
             ref={fileInputRef}
             type="file"
             multiple
-            accept={CHAT_FILE_ACCEPT}
             className="hidden"
             onChange={handleAttachment}
           />

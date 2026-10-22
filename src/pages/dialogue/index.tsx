@@ -379,8 +379,6 @@ export default function Dialogue() {
         isImage: item.isImage,
         previewUrl: item.dataUrl,
         dataUrl: item.dataUrl,
-        serverId: item.serverId,
-        uploadStatus: item.isImage || item.serverId ? "ready" : "error",
       }),
     );
     void send(entry.message, attachments, [], entry.bindings);

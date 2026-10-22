@@ -14,8 +14,6 @@ import { ToolChips } from "./MessageBubble";
 import InteractionCard from "./InteractionCard";
 import FallbackChoiceCard from "./FallbackChoiceCard";
 import ReasoningBlock from "./ReasoningBlock";
-import FilePreviewDialog from "@/components/composer/FilePreviewDialog";
-import ImagePreviewDialog from "@/components/composer/ImagePreviewDialog";
 import { normalizeMarkdownSource, SAFE_REHYPE_PLUGINS } from "@/utils/markdown";
 import { attachUrl } from "@/utils/attach";
 import { useStreamingText } from "@/hooks/use-streaming-text";
@@ -179,14 +177,6 @@ export default function Message({
   const [reasoningExpanded, setReasoningExpanded] = useState(false);
   const [narrationExpanded, setNarrationExpanded] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
-  const [previewFile, setPreviewFile] = useState<{
-    id: number;
-    name: string;
-  } | null>(null);
-  const [previewImage, setPreviewImage] = useState<{
-    src: string;
-    name: string;
-  } | null>(null);
   const copiedTimerRef = useRef<number | null>(null);
   const markdownComponents = useMemo<Components>(
     () => ({
@@ -298,8 +288,7 @@ export default function Message({
     };
 
     return (
-      <>
-        <div className="group flex justify-end animate-fade-up">
+      <div className="group flex justify-end animate-fade-up">
         <div className="relative max-w-[95%] text-right">
           <div className="mb-2 text-[10px] uppercase tracking-[0.25em] text-(--dlg-text-faint)">
             你
@@ -308,42 +297,16 @@ export default function Message({
             <div className="mb-2 flex flex-wrap justify-end gap-2">
               {item.attachments.map((attachment, index) =>
                 attachment.isImage && attachment.url ? (
-                  <button
+                  <img
                     key={`${attachment.name}-${index}`}
-                    type="button"
-                    onClick={() =>
-                      setPreviewImage({
-                        src: attachUrl(attachment.url || ""),
-                        name: attachment.name,
-                      })
-                    }
-                    aria-label={`预览图片 ${attachment.name}`}
-                    className="cursor-zoom-in overflow-hidden rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-(--dlg-accent-text)/35"
-                  >
-                    <img
-                      src={attachUrl(attachment.url)}
-                      alt={attachment.name}
-                      className="size-24 object-cover transition-transform hover:scale-105"
-                    />
-                  </button>
+                    src={attachUrl(attachment.url)}
+                    alt={attachment.name}
+                    className="size-24 rounded-xl object-cover"
+                  />
                 ) : (
-                  <button
+                  <span
                     key={`${attachment.name}-${index}`}
-                    type="button"
-                    disabled={!attachment.fileId}
-                    onClick={() => {
-                      if (attachment.fileId) {
-                        setPreviewFile({
-                          id: attachment.fileId,
-                          name: attachment.name,
-                        });
-                      }
-                    }}
-                    className={`inline-flex max-w-[200px] items-center gap-1 rounded-lg border border-(--dlg-border) bg-(--dlg-surface) px-2 py-1 text-[11px] text-(--dlg-text-muted) ${
-                      attachment.fileId
-                        ? "cursor-zoom-in transition-colors hover:border-(--dlg-accent-text)/40 hover:text-(--dlg-text)"
-                        : "cursor-default"
-                    }`}
+                    className="inline-flex max-w-[200px] items-center gap-1 rounded-lg border border-(--dlg-border) bg-(--dlg-surface) px-2 py-1 text-[11px] text-(--dlg-text-muted)"
                   >
                     <FileText
                       className="size-3 shrink-0 text-emerald-600"
@@ -351,7 +314,7 @@ export default function Message({
                       aria-hidden="true"
                     />
                     <span className="truncate">{attachment.name}</span>
-                  </button>
+                  </span>
                 ),
               )}
             </div>
@@ -370,23 +333,7 @@ export default function Message({
             className="absolute -left-10 top-1/2 -translate-y-1/2 border border-(--dlg-border) bg-(--dlg-surface) opacity-0 backdrop-blur-md group-hover:opacity-100 group-focus-within:opacity-100"
           />
         </div>
-        </div>
-        {previewFile && (
-          <FilePreviewDialog
-            fileId={previewFile.id}
-            fallbackName={previewFile.name}
-            onClose={() => setPreviewFile(null)}
-          />
-        )}
-        {previewImage && (
-          <ImagePreviewDialog
-            src={previewImage.src}
-            alt={previewImage.name}
-            fileName={previewImage.name}
-            onClose={() => setPreviewImage(null)}
-          />
-        )}
-      </>
+      </div>
     );
   }
 
@@ -461,6 +408,10 @@ export default function Message({
           <ToolChips tools={chipTools} />
         )}
         {!item.imageUrl &&
+          toolList.map((tool) => (
+            <InteractionCard key={tool.id} tool={tool} />
+          ))}
+        {!item.imageUrl &&
           item.lines.map((line, index) => (
             <div
               key={`${item.id}-${index}`}
@@ -472,14 +423,6 @@ export default function Message({
                 components={markdownComponents}
               />
             </div>
-          ))}
-        {!item.imageUrl &&
-          toolList.map((tool) => (
-            <InteractionCard
-              key={tool.id}
-              tool={tool}
-              className="ml-10 max-w-[85%]"
-            />
           ))}
         {fallbackChoice && onSelectChoice && (
           <FallbackChoiceCard

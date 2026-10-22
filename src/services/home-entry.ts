@@ -5,8 +5,6 @@ export interface HomeEntryAttachment {
   isImage: boolean
   /** 图片附件的 data URL（sessionStorage 只能存字符串） */
   dataUrl?: string
-  /** 非图片附件上传成功后由后端返回的文件 ID */
-  serverId?: number
 }
 
 export interface HomeEntryPayload {
