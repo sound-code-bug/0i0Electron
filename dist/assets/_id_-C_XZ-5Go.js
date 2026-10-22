@@ -1,0 +1,1 @@
+import{Kn as e,Nt as t,Wn as n}from"./index-CHjA1Ob5.js";var r=t();function i(){let{id:t}=e(),i=t&&/^\d+$/.test(t)?t:``;return(0,r.jsx)(n,{to:i?`/dialogue?agent=${encodeURIComponent(i)}`:`/dialogue`,replace:!0})}export{i as default};
