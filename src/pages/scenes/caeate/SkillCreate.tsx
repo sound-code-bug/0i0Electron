@@ -10,7 +10,6 @@ import {
   X,
 } from "lucide-react";
 
-import { SKILL_TYPE_COLOR } from "@/services/skill-catalog";
 import {
   BasicInfo,
   CreateTip,
@@ -323,7 +322,7 @@ export function SkillCreate({
                           aria-pressed={active}
                           className={`rounded-full border px-3.5 py-1.5 text-[12.5px] transition-all duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/40 ${
                             active
-                              ? SKILL_TYPE_COLOR[t]
+                              ? "border-(--color-accent)/30 bg-(--color-accent)/10 text-(--color-accent-text)"
                               : "border-(--color-border) text-(--color-text-secondary) hover:border-(--color-accent)/30 hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
                           }`}
                         >
@@ -455,7 +454,7 @@ export function SkillCreate({
                         aria-pressed={active}
                         className={`rounded-full border px-3.5 py-1.5 text-[12.5px] transition-all duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/40 ${
                           active
-                            ? SKILL_TYPE_COLOR[t]
+                            ? "border-(--color-accent)/30 bg-(--color-accent)/10 text-(--color-accent-text)"
                             : "border-(--color-border) text-(--color-text-secondary) hover:border-(--color-accent)/30 hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
                         }`}
                       >
@@ -614,10 +613,7 @@ function SkillPreview({
 
         <p className="mt-2 flex flex-wrap items-center gap-1.5">
           <span
-            className={`rounded-full border px-2 py-0.5 text-[10.5px] ${
-              SKILL_TYPE_COLOR[skillType] ??
-              "border-(--color-border) text-(--color-text-secondary)"
-            }`}
+            className="rounded-full border border-(--color-accent)/30 bg-(--color-accent)/10 px-2 py-0.5 text-[10.5px] text-(--color-accent-text)"
           >
             {skillType}
           </span>

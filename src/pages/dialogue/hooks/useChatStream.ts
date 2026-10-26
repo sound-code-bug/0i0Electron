@@ -351,7 +351,6 @@ export function useChatStream({
                 messages?: Array<{ content?: string }>
                 points_consumed?: number
                 remaining_points?: number
-                image_url?: string
               }
             } | null
             if (!json || json.status !== 200) {
@@ -390,9 +389,6 @@ export function useChatStream({
                           ...(typeof json.data?.remaining_points === 'number'
                             ? { remainingPoints: json.data.remaining_points }
                             : {}),
-                          ...(typeof json.data?.image_url === 'string' && json.data.image_url !== ''
-                            ? { imageUrl: json.data.image_url }
-                            : {}),
                         }
                       : m,
                   ),
@@ -409,9 +405,6 @@ export function useChatStream({
                     : {}),
                   ...(typeof json.data?.remaining_points === 'number'
                     ? { remaining_points: json.data.remaining_points }
-                    : {}),
-                  ...(typeof json.data?.image_url === 'string' && json.data.image_url !== ''
-                    ? { image_url: json.data.image_url }
                     : {}),
                 }),
               )

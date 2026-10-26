@@ -16,7 +16,6 @@ import {
 } from "../data";
 import { shouldReduceMotion } from "@/utils/motion";
 import DialogueIconButton from "./DialogueIconButton";
-import ImageGenerating from "./ImageGenerating";
 import Message from "./Message";
 import Thinking from "./Thinking";
 import type { ToolRecord } from "../types";
@@ -60,7 +59,6 @@ interface MessageTimelineProps {
   historyLoading?: boolean;
   historyHasMore?: boolean;
   historyLoadingOlder?: boolean;
-  imageGenerating?: boolean;
   onLoadOlder?: () => Promise<boolean>;
   onOpenLink?: (url: string) => void;
   onSelectChoice?: (text: string) => void;
@@ -78,7 +76,6 @@ export default function MessageTimeline({
   historyLoading = false,
   historyHasMore = false,
   historyLoadingOlder = false,
-  imageGenerating = false,
   onLoadOlder,
   onOpenLink,
   onSelectChoice,
@@ -131,7 +128,7 @@ export default function MessageTimeline({
   useEffect(() => {
     if (!isNearBottom) return;
     scrollToBottom(shouldReduceMotion() ? "auto" : "smooth");
-  }, [messages, thinking, imageGenerating, isNearBottom]);
+  }, [messages, thinking, isNearBottom]);
 
   useLayoutEffect(() => {
     const pending = pendingPrependRef.current;
@@ -223,8 +220,7 @@ export default function MessageTimeline({
               />
             </div>
           )}
-          {imageGenerating && <ImageGenerating character={roleplayCharacter} />}
-          {thinking && !imageGenerating && !hasStreamingContent && (
+          {thinking && !hasStreamingContent && (
             <Thinking
               character={
                 roleplayCharacter ??

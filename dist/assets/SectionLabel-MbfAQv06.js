@@ -1,1 +1,0 @@
-import{Nt as e}from"./index-CHjA1Ob5.js";var t=e();function n({children:e}){return(0,t.jsx)(`h2`,{className:`text-[11.5px] font-semibold uppercase tracking-[0.14em] text-(--color-text-secondary)`,children:e})}export{n as SectionLabel};

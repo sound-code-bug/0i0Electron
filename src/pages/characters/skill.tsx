@@ -11,7 +11,7 @@ import {
   UserRound,
   Users,
 } from "lucide-react";
-import { formatCount, getSkillMeta, type Skill } from "@/services/skill-catalog";
+import { formatCount, type Skill } from "@/services/skill-catalog";
 import {
   getMySkills,
   installSkill,
@@ -19,13 +19,7 @@ import {
 } from "@/services/api/client-characters";
 import { message } from "@/components/ui/message";
 
-export function SkillsView({
-  skills,
-  skillTypeColor,
-}: {
-  skills: Skill[];
-  skillTypeColor: Record<string, string>;
-}) {
+export function SkillsView({ skills }: { skills: Skill[] }) {
   const navigate = useNavigate();
   const [installedIds, setInstalledIds] = useState<Set<number>>(new Set());
 
@@ -114,7 +108,6 @@ export function SkillsView({
             <div key={skill.id} data-anim>
               <SkillCard
                 skill={skill}
-                skillTypeColor={skillTypeColor}
                 installed={installed}
                 onToggleInstall={() => void toggleInstall(skill.id)}
               />
@@ -128,19 +121,15 @@ export function SkillsView({
 
 export function SkillCard({
   skill,
-  skillTypeColor,
   installed,
   onToggleInstall,
 }: {
   skill: Skill;
-  skillTypeColor: Record<string, string>;
   installed: boolean;
   onToggleInstall: () => void;
 }) {
-  const meta = getSkillMeta(skill);
-  const Icon = meta.Icon;
-  const installCount =
-    meta.installations + (installed && !meta.installed ? 1 : 0);
+  const installCount = skill.installed_count ?? 0;
+  const official = skill.source === "builtin";
 
   return (
     <article
@@ -152,12 +141,12 @@ export function SkillCard({
       <div className="flex flex-1 flex-col p-4">
         <div className="flex items-start gap-3">
           <div
-            className={`
+            className="
               grid size-12 shrink-0 place-items-center rounded-xl
-              ${meta.tone}
-            `}
+              bg-(--color-accent)/10 text-(--color-accent-text)
+            "
           >
-            <Icon className="size-5" strokeWidth={1.9} />
+            <Sparkles className="size-5" strokeWidth={1.9} />
           </div>
 
           <div className="min-w-0 flex-1">
@@ -165,7 +154,7 @@ export function SkillCard({
               <h3 className="truncate text-[15.5px] font-bold tracking-tight text-(--color-text-primary)">
                 {skill.name}
               </h3>
-              {meta.official && (
+              {official && (
                 <BadgeCheck
                   className="size-3.5 shrink-0 text-(--color-accent)"
                   aria-label="已验证创作者"
@@ -175,9 +164,11 @@ export function SkillCard({
 
             <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[10px] text-(--color-text-secondary)">
               <UserRound className="size-3 shrink-0" />
-              <span className="truncate">由 {meta.creator} 创建</span>
+              <span className="truncate">由 {skill.owner || "-"} 创建</span>
               <span className="size-0.5 shrink-0 rounded-full bg-(--color-text-secondary)/45" />
-              <span className="shrink-0 tabular-nums">{meta.version}</span>
+              <span className="shrink-0 tabular-nums">
+                {skill.version ? `v${skill.version.replace(/^v/i, "")}` : "-"}
+              </span>
             </div>
           </div>
         </div>
@@ -189,21 +180,8 @@ export function SkillCard({
         <div className="mt-3 flex flex-wrap items-center gap-1.5">
           <span className="inline-flex items-center gap-1 rounded-md border border-(--color-border) bg-(--color-surface-muted) px-2 py-1 text-[9.5px] font-medium text-(--color-text-secondary)">
             <FolderTree className="size-3" />
-            {meta.category}
+            {skill.category ?? "未分类"}
           </span>
-          <span
-            className={`rounded-md border px-2 py-1 text-[9.5px] font-semibold ${
-              skillTypeColor[skill.type] ||
-              "border-(--color-border) bg-(--color-surface-muted) text-(--color-text-secondary)"
-            }`}
-          >
-            {skill.source || skill.type}
-          </span>
-          {skill.level > 0 && (
-            <span className="rounded-md border border-(--color-border) bg-(--color-surface-muted) px-2 py-1 text-[9.5px] font-semibold tabular-nums text-(--color-text-secondary)">
-              Lv.{skill.level}
-            </span>
-          )}
         </div>
       </div>
 
@@ -222,7 +200,7 @@ export function SkillCard({
               aria-hidden="true"
             />
             <span className="font-semibold tabular-nums text-(--color-text-primary)">
-              {meta.rating}
+              {skill.rating ?? 0}
             </span>
           </span>
         </div>

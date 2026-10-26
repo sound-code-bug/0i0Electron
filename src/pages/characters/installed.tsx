@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, PackageCheck } from "lucide-react";
-import { SKILL_TYPE_COLOR } from "@/services/skill-catalog";
 import {
   getMySkills,
   toggleSkill,
@@ -92,11 +91,7 @@ export default function InstalledSkills() {
                   installed_count: skill.installed_count,
                   rating: skill.rating,
                   tags: skill.tags,
-                  type: "主动",
-                  desc: skill.description ?? skill.remark ?? "暂无技能说明",
-                  level: 0,
                 }}
-                skillTypeColor={SKILL_TYPE_COLOR}
                 installed
                 onToggleInstall={() => void toggleInstall(skill.skill_id)}
               />

@@ -320,7 +320,6 @@ export default function Dialogue() {
     thinking,
     thinkingReasoning,
     thinkingTools,
-    imageGeneratingConversationId,
     followSignal,
   } = useDialogueChat({
     activeId,
@@ -470,7 +469,6 @@ export default function Dialogue() {
               historyLoadingOlder={
                 historyStates[activeId]?.loadingOlder ?? false
               }
-              imageGenerating={imageGeneratingConversationId === activeId}
               onLoadOlder={loadOlderMessages}
               onOpenLink={openLinkInSidebar}
               onSelectChoice={(text) => void send(text)}

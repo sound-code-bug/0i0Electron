@@ -1,11 +1,9 @@
 import type {
   ChatMessage,
   Conversation,
-  ToolResultPayload,
 } from "@/services/api/client-chat";
 import type { UserInfo } from "@/services/api/client-user";
 import { describeToolCall } from "@/services/agent-tools";
-import { IMAGE_TOOL_NAMES } from "@/services/image-tools";
 import { attachUrl } from "@/utils/attach";
 import type {
   DialogueChoice,
@@ -388,81 +386,3 @@ export function dialogueMessageText(message?: DialogueMessage): string {
     : message.text;
 }
 
-export function getGeneratedImageUrls(result: ToolResultPayload): string[] {
-  if (!IMAGE_TOOL_NAMES.has(result.name)) return [];
-
-  try {
-    const payload = JSON.parse(result.content || "{}") as {
-      ok?: boolean;
-      image_url?: unknown;
-    };
-    const imageUrl =
-      payload.ok && typeof payload.image_url === "string"
-        ? payload.image_url.trim()
-        : "";
-    return imageUrl ? [imageUrl] : [];
-  } catch {
-    return [];
-  }
-}
-
-export function getImageGenerationPrompt(text: string): string | null {
-  const normalized = text.trim();
-  const asksToCreate =
-    /^(?:请|麻烦)?(?:帮我|给我)?(?:生成|绘制|制作|创建|画|生图)/i.test(
-      normalized,
-    );
-  const hasImageTarget = /(图片|图像|照片|海报|插画|生图)/i.test(normalized);
-  const isDrawCommand = /^(?:请|麻烦)?(?:帮我|给我)?画/i.test(normalized);
-  if (!asksToCreate || (!hasImageTarget && !isDrawCommand)) {
-    return null;
-  }
-
-  const prompt = normalized
-    .replace(
-      /^(?:请|麻烦)?(?:帮我|给我)?(?:生成|绘制|制作|创建|画)(?:一张|一幅|一个)?(?:图片|图像|照片|海报|插画)?[:：]?\s*/i,
-      "",
-    )
-    .trim();
-  return prompt || normalized;
-}
-
-/** 收集当前对话中最近使用过的图片，供“修一下这张图”这类后续指令复用。 */
-export function getRecentDialogueImages(
-  messages: DialogueMessage[],
-  limit = 4,
-): string[] {
-  const images: string[] = [];
-
-  for (
-    let index = messages.length - 1;
-    index >= 0 && images.length < limit;
-    index -= 1
-  ) {
-    const message = messages[index];
-    if (message.role === "user") {
-      const attachments = message.attachments ?? [];
-      for (
-        let attachmentIndex = attachments.length - 1;
-        attachmentIndex >= 0;
-        attachmentIndex -= 1
-      ) {
-        const attachment = attachments[attachmentIndex];
-        if (attachment.isImage && attachment.url) images.push(attachment.url);
-      }
-      continue;
-    }
-
-    if (message.role === "ai" && message.imageUrl) {
-      images.push(message.imageUrl);
-    }
-  }
-
-  return Array.from(
-    new Set(
-      images
-        .map((image) => image.trim())
-        .filter((image) => image && !image.startsWith("blob:")),
-    ),
-  ).slice(0, limit);
-}

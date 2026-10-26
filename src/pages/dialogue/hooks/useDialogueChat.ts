@@ -22,7 +22,6 @@ import {
   isBrowserToolRequest,
 } from "@/services/browser-tools";
 import { getDesktopToolDefs } from "@/services/desktop-tools";
-import { IMAGE_TOOLS, IMAGE_TOOL_NAMES } from "@/services/image-tools";
 import { INTERACTION_TOOLS } from "@/services/interaction-tools";
 import { syncClientReplyToWechat } from "@/services/wechat-sync";
 import {
@@ -32,15 +31,12 @@ import {
 import type {
   DialogueCharacterId,
   DialogueConversation,
-  DialogueMessage,
 } from "../data";
 import { buildOutgoingMessage } from "../utils/composer";
 import {
   applyStoryState,
   buildStoryMessages,
   dialogueMessageText,
-  getGeneratedImageUrls,
-  getRecentDialogueImages,
 } from "../utils/dialogue-data";
 import { toRunningRecord } from "../utils/sse-reducer";
 import type { ToolRecord } from "../types";
@@ -83,8 +79,6 @@ export function useDialogueChat({
   >(null);
   const [thinkingReasoning, setThinkingReasoning] = useState("");
   const [thinkingTools, setThinkingTools] = useState<ToolRecord[]>([]);
-  const [imageGeneratingConversationId, setImageGeneratingConversationId] =
-    useState<string | null>(null);
   const [followSignal, setFollowSignal] = useState(0);
   const optimisticMessageIdRef = useRef(-1);
   // 防重入：AI 回复生成期间拦截重复发送，避免并发 SSE 连接
@@ -124,12 +118,6 @@ export function useDialogueChat({
     if (attachments.some((item) => item.isImage)) {
       images = await resolveAttachmentImages(attachments);
     }
-    const sourceImages = Array.from(
-      new Set([
-        ...images,
-        ...getRecentDialogueImages(active?.messages ?? []),
-      ]),
-    ).slice(0, 4);
 
     let conversationId = activeId;
     const startActiveId = activeId;
@@ -256,7 +244,6 @@ export function useDialogueChat({
         const requestTools = storyMode
           ? []
           : [
-              ...(IMAGE_TOOLS as unknown as unknown[]),
               ...(isBrowserAvailable() || isBrowserToolRequest(text)
                 ? (BROWSER_TOOLS as unknown as unknown[])
                 : []),
@@ -268,65 +255,11 @@ export function useDialogueChat({
         let forceFinal = false;
         const toolAttempts = new Map<string, number>();
         let lastToolSignature = "";
-        let generatedImageId = Date.now() + 1000;
-        const generatedImageUrls: string[] = [];
         // 工具轮次里已经说出口的文字（会并入正文气泡）
         let accumulatedNotes = "";
         // 思考模式下收集的推理文本，仅用于展示思考过程
         let accumulatedReasoning = "";
         const accumulatedTools: ToolRecord[] = [];
-
-        const appendGeneratedImages = (
-          imageUrls: string[],
-          removeMessageIds: number[] = [],
-        ) => {
-          setConversations((current) =>
-            current.map((conversation) => {
-              if (conversation.id !== conversationId) return conversation;
-
-              const existingImageUrls = new Set(
-                conversation.messages.flatMap((item) =>
-                  item.role === "ai" && item.imageUrl ? [item.imageUrl] : [],
-                ),
-              );
-              const newImageUrls = imageUrls.filter(
-                (url) => !existingImageUrls.has(url),
-              );
-              if (newImageUrls.length === 0) return conversation;
-
-              const explicitRemoveIds = new Set(removeMessageIds);
-              const messages = conversation.messages.filter(
-                (item) =>
-                  !(
-                    explicitRemoveIds.has(item.id) ||
-                    (item.id === streamingMessageId &&
-                      item.role === "ai" &&
-                      !item.lines.join("").trim() &&
-                      !item.reasoning)
-                  ),
-              );
-              const imageMessages: DialogueMessage[] = newImageUrls.map(
-                (imageUrl) => ({
-                  id: generatedImageId++,
-                  role: "ai",
-                  charId: speaking,
-                  lines: [],
-                  imageUrl,
-                }),
-              );
-
-              return {
-                ...conversation,
-                messages: [...messages, ...imageMessages],
-                last: "[图片]",
-                time: "刚刚",
-              };
-            }),
-          );
-          setFollowSignal((value) => value + 1);
-          setThinking(null);
-          setThinkingConversationId(null);
-        };
 
         let finalReplyText = "";
         for (let round = 0; round <= MAX_TOOL_ROUNDS + 1; round += 1) {
@@ -353,7 +286,6 @@ export function useDialogueChat({
 
           const commitAssistantText = (streaming: boolean) => {
             if (storyMode) return;
-            if (generatedImageUrls.length > 0) return;
             const text = visibleAssistantText || assistantText;
             // 不再因为「只有推理文本」就创建气泡（推理过程不展示）
             if (!text && !accumulatedNotes) {
@@ -588,10 +520,6 @@ export function useDialogueChat({
                   if (used > 0) {
                     memoryUsed = used;
                     applyMemoryUsage(used);
-                  }
-                  // 后端确认直接生成图片时才显示生成态，避免关键词误判导致澄清问题时仍显示"生成中"
-                  if (payload.direct_image) {
-                    setImageGeneratingConversationId(conversationId);
                   }
                 }
                 if (event === "choices" && Array.isArray(payload.choices)) {
@@ -845,16 +773,10 @@ export function useDialogueChat({
               continue;
             }
 
-            const isImageCall = IMAGE_TOOL_NAMES.has(call.name);
-            if (isImageCall) {
-              setImageGeneratingConversationId(conversationId);
-            }
             const result = await executeAgentTool(call, {
               conversationId,
-              sourceImages,
               supportsInteraction: true,
             });
-            if (isImageCall) setImageGeneratingConversationId(null);
             results.push(result);
             const index = accumulatedTools.findIndex(
               (tool) => tool.id === result.tool_call_id,
@@ -867,18 +789,9 @@ export function useDialogueChat({
               };
             }
             setThinkingTools([...accumulatedTools]);
-
-            const resultImageUrls = getGeneratedImageUrls(result);
-            if (resultImageUrls.length > 0) {
-              generatedImageUrls.push(...resultImageUrls);
-            }
           }
           toolRoundReasoning = assistantReasoning;
           toolResults = [...toolResults, ...results];
-        }
-
-        if (generatedImageUrls.length > 0) {
-          appendGeneratedImages(generatedImageUrls, [streamingMessageId]);
         }
 
         if (!storyMode && finalReplyText.trim()) {
@@ -889,7 +802,6 @@ export function useDialogueChat({
         setThinkingConversationId(null);
         setThinkingReasoning("");
         setThinkingTools([]);
-        setImageGeneratingConversationId(null);
         const response = await getConversations(1, 200);
         mergeServerConversations(response.data?.data ?? []);
         // 仅当用户仍停留在本次发送的会话时才切回，避免把已切换会话的用户拉回旧会话
@@ -901,7 +813,6 @@ export function useDialogueChat({
         setThinkingConversationId(null);
         setThinkingReasoning("");
         setThinkingTools([]);
-        setImageGeneratingConversationId(null);
         message.error(error instanceof Error ? error.message : "消息发送失败");
       } finally {
         isSendingRef.current = false;
@@ -915,7 +826,6 @@ export function useDialogueChat({
     thinking: thinkingConversationId === activeId ? thinking : null,
     thinkingReasoning,
     thinkingTools,
-    imageGeneratingConversationId,
     followSignal,
   };
 }

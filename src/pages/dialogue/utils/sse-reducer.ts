@@ -322,10 +322,7 @@ export function createStreamReducer(opts: StreamReducerOptions = {}): StreamRedu
         if (typeof payload.remaining_points === 'number') {
           patch.remainingPoints = payload.remaining_points
         }
-        if (typeof payload.image_url === 'string' && payload.image_url !== '') {
-          patch.imageUrl = payload.image_url
-        }
-        // 图片生成等无 chunk 内容的回复：用 done.reply 填充空气泡
+        // 无 chunk 内容的回复：用 done.reply 填充空气泡
         const current = findStreaming(messages)
         if (!current?.content && typeof payload.reply === 'string' && payload.reply !== '') {
           patch.content = payload.reply

@@ -13,7 +13,6 @@ import {
   TrendingUp,
 } from "lucide-react";
 import CharacterDetailModal from "@/components/CharacterDetailModal/CharacterDetailModal";
-import { SKILL_TYPE_COLOR } from "@/services/skill-catalog";
 import { attachUrl } from "@/utils/attach";
 import { message } from "@/components/ui/message";
 import {
@@ -944,9 +943,6 @@ export default function Agents() {
     installed_count: skill.installed_count,
     rating: skill.rating,
     version: skill.version,
-    type: "主动" as const,
-    desc: skill.description ?? skill.remark ?? "暂无技能说明",
-    level: 0,
   }));
 
   const tabs = [
@@ -967,7 +963,6 @@ export default function Agents() {
     },
   ];
 
-  const skillTypeColor = SKILL_TYPE_COLOR;
   const openAgent = async (id: number) => {
     await getAgentDetail(id);
     navigate(`/dialogue?agent=${id}`);
@@ -1111,7 +1106,7 @@ export default function Agents() {
             />
           )}
           {activeTab === "skills" && (
-            <SkillsView skills={skillCards} skillTypeColor={skillTypeColor} />
+            <SkillsView skills={skillCards} />
           )}
         </div>
       </div>
