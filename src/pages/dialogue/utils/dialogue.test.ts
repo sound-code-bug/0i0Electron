@@ -11,10 +11,61 @@ import { createStreamReducer } from "./sse-reducer";
 import {
   applyStoryState,
   buildStoryMessages,
+  splitDialogueReplySegments,
   toDialogueCharacter,
   toDialogueConversation,
   toDialogueMessages,
 } from "./dialogue-data";
+
+describe("dialogue reply bubbles", () => {
+  it("turns each quoted paragraph into one bubble", () => {
+    expect(
+      splitDialogueReplySegments(
+        "“本鲸是大肥鱼。”\n\n“你问这个干嘛，饭都凉了。”",
+      ),
+    ).toEqual(["本鲸是大肥鱼。", "你问这个干嘛，饭都凉了。"]);
+  });
+
+  it("supports Chinese corner quotes and keeps overflow as separate bubbles", () => {
+    expect(
+      splitDialogueReplySegments(
+        "「先吃饭。」「不吃。」\n\n没得商量。",
+      ),
+    ).toEqual(["先吃饭。", "不吃。", "没得商量。"]);
+  });
+
+  it("falls back to paragraph breaks when no quotes are present", () => {
+    expect(splitDialogueReplySegments("第一段\n\n第二段")).toEqual([
+      "第一段",
+      "第二段",
+    ]);
+  });
+
+  it("maps stored quoted replies to separate bubble lines", () => {
+    expect(
+      toDialogueMessages([
+        {
+          id: 20,
+          role: "assistant",
+          content: "“第一句。”\n\n“第二句。”",
+          created_at: "",
+          msg_type: "text",
+        },
+      ]),
+    ).toEqual([
+      {
+        id: 20,
+        role: "ai",
+        charId: "su",
+        lines: ["第一句。", "第二句。"],
+        imageUrl: undefined,
+        reasoning: undefined,
+        tools: [],
+        memoryUsed: undefined,
+      },
+    ]);
+  });
+});
 
 describe("dialogue search", () => {
   it("keeps the original list for an empty query", () => {

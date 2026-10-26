@@ -37,6 +37,7 @@ import {
   applyStoryState,
   buildStoryMessages,
   dialogueMessageText,
+  splitDialogueReplySegments,
 } from "../utils/dialogue-data";
 import { toRunningRecord } from "../utils/sse-reducer";
 import type { ToolRecord } from "../types";
@@ -307,7 +308,9 @@ export function useDialogueChat({
                   role: "ai" as const,
                   charId: speaking,
                   // 工具轮次里已经产出的正文并入气泡，不再塞进「思考过程」折叠块
-                  lines: [accumulatedNotes, text].filter(Boolean),
+                  lines: splitDialogueReplySegments(
+                    [accumulatedNotes, text].filter(Boolean).join("\n\n"),
+                  ),
                   reasoning: messageReasoning,
                   tools: accumulatedTools.length
                     ? accumulatedTools.map((tool) => ({ ...tool }))

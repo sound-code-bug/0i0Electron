@@ -361,67 +361,98 @@ export default function Message({
       !interactionSnapshot.pending[tool.id] &&
       !interactionSnapshot.resolved[tool.id],
   );
+  const avatarNode =
+    character.avatarUrl && !avatarFailed ? (
+      <img
+        src={attachUrl(character.avatarUrl)}
+        alt={character.name}
+        onError={() => setAvatarFailed(true)}
+        className="size-8 shrink-0 rounded-full border border-(--dlg-border) object-cover"
+      />
+    ) : (
+      <span
+        className="flex size-8 shrink-0 items-center justify-center rounded-full border border-(--dlg-border) text-[13px] font-medium text-white"
+        style={{ background: character.color }}
+        aria-hidden="true"
+      >
+        {(character.avatar || character.name).slice(0, 1)}
+      </span>
+    );
+  const visibleLines = item.lines.length > 0
+    ? item.lines
+    : item.streaming
+      ? [""]
+      : [];
 
   return (
     <div className="animate-fade-up">
-      <div className="mb-3 flex items-center gap-3">
-        {character.avatarUrl && !avatarFailed ? (
-          <img
-            src={attachUrl(character.avatarUrl)}
-            alt={character.name}
-            onError={() => setAvatarFailed(true)}
-            className="size-8 shrink-0 rounded-full border border-(--dlg-border) object-cover"
-          />
-        ) : (
-          character.avatarUrl && (
-            <span
-              className="flex size-8 shrink-0 items-center justify-center rounded-full border border-(--dlg-border) text-[13px] font-medium text-white"
-              style={{ background: character.color }}
-              aria-hidden="true"
+      <div className="space-y-4">
+        {!item.imageUrl && visibleLines.map((line, index) => {
+          const isFirstBubble = index === 0;
+          return (
+            <div
+              key={`${item.id}-${index}`}
+              className="flex items-start gap-3"
             >
-              {(character.avatar || character.name).slice(0, 1)}
-            </span>
-          )
-        )}
-        <span
-          className="h-px w-6"
-          style={{ background: character.color, opacity: 0.5 }}
-        />
-        <span
-          className="text-[11px] uppercase tracking-[0.3em]"
-          style={{ color: character.color }}
-        >
-          {character.name}
-        </span>
-        <MemoryBadge count={item.memoryUsed} />
-      </div>
-      <div className="space-y-3">
-        {!item.imageUrl && item.reasoning && (
-          <ReasoningBlock
-            messageId={String(item.id)}
-            reasoning={item.reasoning}
-            expanded={reasoningExpanded}
-            onToggle={() => setReasoningExpanded((value) => !value)}
-          />
-        )}
-        {!item.imageUrl && chipTools.length > 0 && (
-          <ToolChips tools={chipTools} />
+              {avatarNode}
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="flex min-h-8 items-center gap-3">
+                  <span
+                    className="text-[11px] uppercase tracking-[0.3em]"
+                    style={{ color: character.color }}
+                  >
+                    {character.name}
+                  </span>
+                  {isFirstBubble && <MemoryBadge count={item.memoryUsed} />}
+                </div>
+                {isFirstBubble && item.reasoning && (
+                  <ReasoningBlock
+                    messageId={String(item.id)}
+                    reasoning={item.reasoning}
+                    expanded={reasoningExpanded}
+                    onToggle={() => setReasoningExpanded((value) => !value)}
+                  />
+                )}
+                {isFirstBubble && chipTools.length > 0 && (
+                  <ToolChips tools={chipTools} />
+                )}
+                <div
+                  className="markdown-body w-fit max-w-[85%] rounded-2xl rounded-tl-sm border border-(--dlg-border) bg-(--dlg-surface-strong) px-4 py-3 text-sm font-light leading-[1.9] text-(--dlg-text)"
+                >
+                  <StreamingMarkdown
+                    text={line}
+                    streaming={item.streaming}
+                    components={markdownComponents}
+                  />
+                  {!line && item.streaming && (
+                    <span className="inline-block h-4 w-0.5 animate-pulse bg-current" />
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+        {item.imageUrl && (
+          <div className="flex items-start gap-3">
+            {avatarNode}
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="flex min-h-8 items-center gap-3">
+                <span
+                  className="text-[11px] uppercase tracking-[0.3em]"
+                  style={{ color: character.color }}
+                >
+                  {character.name}
+                </span>
+                <MemoryBadge count={item.memoryUsed} />
+              </div>
+              <ImageMessage imageUrl={item.imageUrl} />
+            </div>
+          </div>
         )}
         {!item.imageUrl &&
           toolList.map((tool) => (
-            <InteractionCard key={tool.id} tool={tool} />
-          ))}
-        {!item.imageUrl &&
-          item.lines.map((line, index) => (
-            <div
-              key={`${item.id}-${index}`}
-              className="markdown-body w-fit max-w-[85%] rounded-2xl rounded-tl-sm border border-(--dlg-border) bg-(--dlg-surface-strong) px-4 py-3 text-sm font-light leading-[1.9] text-(--dlg-text) ml-10"
-            >
-              <StreamingMarkdown
-                text={line}
-                streaming={item.streaming}
-                components={markdownComponents}
-              />
+            <div key={tool.id} className="ml-11">
+              <InteractionCard tool={tool} />
             </div>
           ))}
         {fallbackChoice && onSelectChoice && (
@@ -430,7 +461,6 @@ export default function Message({
             onSelect={onSelectChoice}
           />
         )}
-        {item.imageUrl && <ImageMessage imageUrl={item.imageUrl} />}
       </div>
     </div>
   );

@@ -21,6 +21,44 @@ export const DEFAULT_IDENTITY: DialogueIdentity = {
   desc: "",
 };
 
+const QUOTED_REPLY_PATTERN =
+  /“([\s\S]*?)”|「([\s\S]*?)」|『([\s\S]*?)』|"([^"\n]*?)"/g;
+const MEANINGFUL_TEXT_PATTERN = /[\p{L}\p{N}]/u;
+
+/**
+ * 把一条角色回复拆成聊天气泡段落。
+ *
+ * 角色回复优先使用引号表达每一段话：每个完整引号内文字对应一个气泡；
+ * 引号外内容只作为兼容兜底保留。没有引号时按空行分段。
+ */
+export function splitDialogueReplySegments(text: string): string[] {
+  const source = String(text ?? "").trim();
+  if (!source) return [];
+
+  const segments: string[] = [];
+  const appendPlainText = (value: string) => {
+    value
+      .split(/\n\s*\n/)
+      .map((part) => part.trim())
+      .filter((part) => part && MEANINGFUL_TEXT_PATTERN.test(part))
+      .forEach((part) => segments.push(part));
+  };
+
+  let cursor = 0;
+  for (const match of source.matchAll(QUOTED_REPLY_PATTERN)) {
+    const index = match.index ?? cursor;
+    appendPlainText(source.slice(cursor, index));
+    const quoted = (match[1] ?? match[2] ?? match[3] ?? match[4] ?? "").trim();
+    if (quoted && MEANINGFUL_TEXT_PATTERN.test(quoted)) {
+      segments.push(quoted);
+    }
+    cursor = index + match[0].length;
+  }
+  appendPlainText(source.slice(cursor));
+
+  return segments.length > 0 ? segments : [source];
+}
+
 export function toDialogueIdentity(user: UserInfo): DialogueIdentity {
   const name = user.user_nickname || user.username || DEFAULT_IDENTITY.name;
   return {
@@ -287,7 +325,7 @@ export function toDialogueMessages(messages: ChatMessage[]): DialogueMessage[] {
         id: message.id,
         role: "ai" as const,
         charId: "su" as const,
-        lines: message.content ? [message.content] : [],
+        lines: splitDialogueReplySegments(message.content),
         imageUrl: imageUrl || undefined,
         reasoning: message.reasoning_content || undefined,
         tools: toToolRecords(message.tools),

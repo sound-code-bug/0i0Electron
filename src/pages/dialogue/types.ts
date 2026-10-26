@@ -45,7 +45,7 @@ export interface MessageView {
   streaming?: boolean
   /** 实时生成消息标记：后端一次性返回时由前端按字符补帧显示（历史消息不触发） */
   typewriter?: boolean
-  /** 分段回复序号（split_reply 时后端按句递增，用于判断第几句话） */
+  /** 模型回复序号；角色引号气泡由前端按段落拆分 */
   messageIndex?: number
   /** 重新生成的历史版本（versions[0] 为最早版本） */
   versions?: MessageVersion[]

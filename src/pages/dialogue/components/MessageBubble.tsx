@@ -24,6 +24,7 @@ import remarkGfm from 'remark-gfm'
 import { normalizeMarkdownSource, SAFE_REHYPE_PLUGINS } from '@/utils/markdown'
 import { useStreamingText } from '@/hooks/use-streaming-text'
 import { formatTimeSeconds } from '../utils/format'
+import { splitDialogueReplySegments } from '../utils/dialogue-data'
 import InteractionCard from './InteractionCard'
 import {
   isInteractionTool,
@@ -365,6 +366,9 @@ export default memo(function MessageBubble({
   const displayContent = isRevealing ? m.content.slice(0, visibleChars) : m.content
   // 流式 / 打字机过程中同样走 Markdown，收尾时不会从纯文本跳成富文本样式
   const renderedContent = useStreamingText(displayContent, !!m.streaming || isRevealing)
+  const contentSegments = isUser
+    ? [displayContent]
+    : splitDialogueReplySegments(displayContent || '')
 
   useEffect(() => {
     if (!isRevealing && m.typewriter && !m.streaming && !sawStreamingContentRef.current) {
@@ -491,32 +495,37 @@ export default memo(function MessageBubble({
           )}
           {/* 内容气泡：AI 消息用 Markdown 渲染，用户消息用纯文本 */}
           {(m.content || m.streaming) && (
-            <div
-              className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${isUser
-                ? 'rounded-tr-md bg-(--color-accent) text-white whitespace-pre-wrap'
-                : `rounded-tl-md border border-(--color-border) bg-(--color-bg-primary) text-(--color-text-primary) markdown-body ${
-                  m.streaming || isRevealing ? 'is-streaming' : ''
-                }`
-                }`}
-            >
-              {isUser ? (
-                <>
-                  {m.content || ''}
-                  {m.streaming && (
-                    <span className="ml-0.5 inline-block h-3.5 w-0.5 translate-y-0.5 animate-pulse bg-current" />
+            <div className="flex w-full flex-col gap-1.5">
+              {contentSegments.map((segment, index) => (
+                <div
+                  key={`${m.id}-content-${index}`}
+                  className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${isUser
+                    ? 'rounded-tr-md bg-(--color-accent) text-white whitespace-pre-wrap'
+                    : `rounded-tl-md border border-(--color-border) bg-(--color-bg-primary) text-(--color-text-primary) markdown-body ${
+                      m.streaming || isRevealing ? 'is-streaming' : ''
+                    }`
+                    }`}
+                >
+                  {isUser ? (
+                    <>
+                      {segment || ''}
+                      {m.streaming && (
+                        <span className="ml-0.5 inline-block h-3.5 w-0.5 translate-y-0.5 animate-pulse bg-current" />
+                      )}
+                    </>
+                  ) : (
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      rehypePlugins={SAFE_REHYPE_PLUGINS}
+                      components={MARKDOWN_COMPONENTS}
+                    >
+                      {normalizeMarkdownSource(
+                        contentSegments.length > 1 ? segment : (renderedContent || ''),
+                      )}
+                    </ReactMarkdown>
                   )}
-                </>
-              ) : (
-                <>
-                  <ReactMarkdown
-                    remarkPlugins={[remarkGfm]}
-                    rehypePlugins={SAFE_REHYPE_PLUGINS}
-                    components={MARKDOWN_COMPONENTS}
-                  >
-                    {normalizeMarkdownSource(renderedContent || '')}
-                  </ReactMarkdown>
-                </>
-              )}
+                </div>
+              ))}
             </div>
           )}
           {/* 交互卡片排在正文之后：先读完说明，再让用户确认或选择 */}
