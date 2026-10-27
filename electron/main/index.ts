@@ -8,6 +8,12 @@ import os from 'node:os'
 import { installPendingUpdateOnBoot, update } from './update'
 import { registerWechatGatewayHandlers } from './wechat-gateway'
 import { readCurrentMedia } from './current-media'
+import {
+  assertResolvedDesktopPathAllowed,
+  availableDesktopDrives,
+  desktopWorkspaceRoot,
+  resolveDesktopPath,
+} from './desktop-path-policy'
 
 const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -289,11 +295,40 @@ ipcMain.handle(
 
 ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any> = {}) => {
   try {
-    const desktopRoot = app.getPath('desktop')
-    const resolvePath = (input: unknown) => {
-      const value = String(input ?? '').trim()
-      if (!value) return desktopRoot
-      return path.isAbsolute(value) ? value : path.join(desktopRoot, value)
+    const allowedCDriveRoots = [
+      app.getPath('desktop'),
+      app.getPath('pictures'),
+      app.getPath('documents'),
+      app.getPath('downloads'),
+      app.getPath('videos'),
+      app.getPath('music'),
+    ]
+    const resolveAllowedPath = (input: unknown) =>
+      resolveDesktopPath(input, process.env, {
+        allowedCDriveRoots,
+        defaultRoot: app.getPath('desktop'),
+      })
+
+    if (name === 'desktop_list_roots') {
+      return {
+        ok: true,
+        data: { drives: await availableDesktopDrives(allowedCDriveRoots) },
+      }
+    }
+
+    if (name === 'desktop_system_info') {
+      return {
+        ok: true,
+        data: {
+          platform: os.platform(),
+          release: os.release(),
+          arch: os.arch(),
+          cpu: os.cpus()[0]?.model ?? '',
+          totalMemoryBytes: os.totalmem(),
+          freeMemoryBytes: os.freemem(),
+          uptimeSeconds: os.uptime(),
+        },
+      }
     }
 
     if (name === 'desktop_now_playing') {
@@ -305,26 +340,28 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
       const skillName = String(args.skill_name ?? 'skill')
         .replace(/[^a-zA-Z0-9_-]/g, '-')
         .replace(/-+/g, '-')
-      const workspace = path.join(app.getPath('documents'), '0i0-skills', skillName)
+      const root = await desktopWorkspaceRoot(process.env, allowedCDriveRoots)
+      const workspace = path.join(root, '0i0-skills', skillName)
+      await assertResolvedDesktopPathAllowed(workspace, allowedCDriveRoots)
       await fs.mkdir(path.join(workspace, 'exes'), { recursive: true })
       return { ok: true, data: { path: workspace } }
     }
 
     if (name === 'desktop_read_file') {
-      const target = resolvePath(args.path)
+      const target = await resolveAllowedPath(args.path)
       const content = await fs.readFile(target, 'utf8')
       return { ok: true, data: { path: target, content } }
     }
 
     if (name === 'desktop_write_file') {
-      const target = resolvePath(args.path)
+      const target = await resolveAllowedPath(args.path)
       await fs.mkdir(path.dirname(target), { recursive: true })
       await fs.writeFile(target, String(args.content ?? ''), 'utf8')
       return { ok: true, data: { path: target } }
     }
 
     if (name === 'desktop_list_dir') {
-      const target = resolvePath(args.path)
+      const target = await resolveAllowedPath(args.path)
       const entries = await fs.readdir(target, { withFileTypes: true })
       return {
         ok: true,
@@ -336,7 +373,7 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
     }
 
     if (name === 'desktop_parse_document') {
-      const target = resolvePath(args.path)
+      const target = await resolveAllowedPath(args.path)
       const extension = path.extname(target).toLowerCase()
       if (['.csv', '.json', '.md', '.txt'].includes(extension)) {
         const content = await fs.readFile(target, 'utf8')

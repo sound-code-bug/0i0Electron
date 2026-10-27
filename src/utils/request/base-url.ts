@@ -1,5 +1,7 @@
 const WEB_API_BASE_URL = '/Api'
-const DESKTOP_API_BASE_URL = 'https://0i0.com.cn/Api'
+const DESKTOP_API_BASE_URL =
+  import.meta.env.VITE_DESKTOP_API_BASE_URL?.trim().replace(/\/+$/, '') ||
+  'https://0i0.com.cn:8088/Api'
 
 /**
  * Web 构建使用同源 /Api，由 Nginx 代理到后端。

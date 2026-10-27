@@ -10,6 +10,44 @@ export const DESKTOP_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'desktop_list_roots',
+      description:
+        '列出本机可用的盘符，并返回 C 盘允许访问的用户目录。C 盘只开放当前用户的桌面、图片、文档、下载、视频和音乐；D 盘及其他本地盘可用。用户没有给出具体路径、需要先确认数据位置时使用。',
+      parameters: {
+        type: 'object',
+        properties: {},
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'desktop_system_info',
+      description:
+        '读取本机基础系统信息：操作系统、版本、架构、CPU 型号、内存和运行时长。不会读取 C 盘文件。',
+      parameters: {
+        type: 'object',
+        properties: {},
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'desktop_now_playing',
+      description: '读取本机当前正在播放的媒体信息。用户询问正在听什么、看什么或播放状态时使用。',
+      parameters: {
+        type: 'object',
+        properties: {},
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'desktop_write_file',
       description:
         '在用户电脑上写入或新建一个文本文件（可覆盖），仅用于用户明确要求保存/生成文件（HTML 页面、文档、md、txt 等）。不要用本工具创建临时脚本或代码文件来执行——运行代码请用 terminal_exec 内联（python -c "代码" / node -e "代码"）。支持绝对路径（如 H:\\项目\\file.txt）和相对路径（相对桌面目录）。content 必须传完整、合法、可直接打开的文件内容；生成 HTML 时必须包含 <!DOCTYPE html>、<html lang=\"zh-CN\">、<head><meta charset=\"UTF-8\"></head>、<body>，所有标签成对闭合、属性冒号齐全（如 <h1 style=\"color: red;\">标题</h1>），不要遗漏尖括号 < >。path 带扩展名，例如 index.html 或 note.md；若传成目录名或留空会自动生成文件名。',
@@ -18,7 +56,7 @@ export const DESKTOP_TOOLS = [
         properties: {
           path: {
             type: 'string',
-            description: '文件路径（带扩展名）。支持绝对路径如 H:\\项目\\index.html，也支持相对路径（基于桌面），如 index.html 或 博客/demo.md；传目录名时系统自动生成默认文件名',
+            description: '文件路径（带扩展名）。可以是桌面、图片、文档、下载、视频、音乐，或其他非 C 盘路径；禁止 Windows、Program Files、AppData、ProgramData 等系统目录。相对路径以桌面为基准。',
           },
           content: {
             type: 'string',
@@ -39,7 +77,7 @@ export const DESKTOP_TOOLS = [
         properties: {
           path: {
             type: 'string',
-            description: '文件路径，支持绝对路径如 H:\\项目\\src\\main.py，也支持相对路径（基于桌面）',
+            description: '文件路径。可以读取桌面、图片、文档、下载、视频、音乐，或其他非 C 盘文件；系统目录永久禁止。相对路径以桌面为基准。',
           },
         },
         required: ['path'],
@@ -51,13 +89,13 @@ export const DESKTOP_TOOLS = [
     function: {
       name: 'desktop_parse_document',
       description:
-        '解析用户本地的 PDF、Word(.docx)、Excel(.xlsx) 或文本文件并返回文件内容。用户明确给出文件路径、拖入文件后要求总结/提问/整理内容时使用。支持绝对路径，也支持相对桌面的路径。旧版 .doc/.xls 需先另存为 .docx/.xlsx。',
+        '解析用户本地的 CSV、JSON、Markdown 或文本文件。用户明确给出文件路径、拖入文件后要求总结/提问/整理内容时使用。可以访问桌面、图片、文档、下载、视频、音乐和其他非 C 盘目录；系统目录永久禁止。',
       parameters: {
         type: 'object',
         properties: {
           path: {
             type: 'string',
-            description: '文件完整绝对路径，或相对于桌面的路径，例如 C:\\Users\\xxx\\Desktop\\报告.pdf',
+            description: '可访问文件路径，例如 C:\\Users\\用户名\\Documents\\报告.md 或 H:\\资料\\报告.md',
           },
         },
         required: ['path'],
@@ -68,13 +106,13 @@ export const DESKTOP_TOOLS = [
     type: 'function',
     function: {
       name: 'desktop_list_dir',
-      description: '列出用户电脑上某个目录下的文件与子目录。支持绝对路径和相对路径（相对桌面）。用户想知道某目录有什么文件、整理文件、查找文件时使用。',
+      description: '列出用户电脑上允许目录中的文件与子目录。C 盘只允许桌面、图片、文档、下载、视频和音乐；系统目录永久禁止。',
       parameters: {
         type: 'object',
         properties: {
           path: {
             type: 'string',
-            description: '目录路径，支持绝对路径如 H:\\AI剧情对话 或相对路径；留空表示桌面根目录',
+            description: '目录路径，例如 C:\\Users\\用户名\\Desktop、C:\\Users\\用户名\\Pictures 或 H:\\AI剧情对话；留空表示桌面',
           },
         },
         required: [],

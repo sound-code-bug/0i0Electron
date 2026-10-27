@@ -153,6 +153,10 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '解析文件：' + String(args.path ?? '')
     case 'desktop_now_playing':
       return '查看当前播放媒体'
+    case 'desktop_list_roots':
+      return '查看可用磁盘'
+    case 'desktop_system_info':
+      return '读取系统信息'
     case 'ask_user_choice':
       return '等待选择：' + String(args.title ?? args.question ?? '')
     case 'request_user_approval':
