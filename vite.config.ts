@@ -82,7 +82,7 @@ export default defineConfig(({ command, mode }) => {
       react(),
       tailwindcss(),
       pages({
-        pagesDir: 'src/pages',
+        dirs: ['src/pages'],
         extensions: ['tsx', 'ts'],
         exclude: ['**/*.test.{ts,tsx}', '**/*.spec.{ts,tsx}'],
       }),

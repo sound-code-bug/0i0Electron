@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer, webUtils } = require('electron')
+const { contextBridge, ipcRenderer, webUtils } = require('electron') as typeof import('electron')
 import type { WechatGatewayApi } from '../../src/types/wechat-gateway'
 
 // --------- Expose some API to the Renderer process ---------

@@ -137,6 +137,14 @@ const DEFAULT_NAV_ITEMS: NavItem[] = [
     section: "workspace",
     shortcut: "Ctrl+2",
   },
+  {
+    key: "digital-life",
+    label: "数字生命（测试）",
+    path: "/digital-life",
+    icon: Bot,
+    section: "workspace",
+    shortcut: "Ctrl+4",
+  },
   // {
   //   key: "groups",
   //   label: "群聊空间",
@@ -216,6 +224,7 @@ function sectionForPath(path: string): NavItem["section"] {
 
 /** 二级页面在移动端顶栏显示的板块标题 */
 function mobileSectionTitle(path: string): string {
+  if (path.startsWith("/digital-life")) return "数字生命";
   if (path.startsWith("/characters")) return "角色广场";
   if (path.startsWith("/groups")) return "群聊空间";
   if (path.startsWith("/notifications")) return "消息通知";
@@ -284,6 +293,13 @@ export function buildMenuTree(ctx: MenuContext): TopMenu[] {
           icon: FilePlus2,
           shortcut: "Ctrl+N",
           onSelect: () => ctx.navigate("/"),
+        },
+        {
+          id: "file.digital-life",
+          label: "数字生命（测试）",
+          icon: Bot,
+          shortcut: "Ctrl+4",
+          onSelect: () => ctx.navigate("/digital-life"),
         },
         {
           id: "file.settings",

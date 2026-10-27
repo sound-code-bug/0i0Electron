@@ -11,6 +11,7 @@ import { createStreamReducer } from "./sse-reducer";
 import {
   applyStoryState,
   buildStoryMessages,
+  endDialogueStreaming,
   splitDialogueReplySegments,
   toDialogueCharacter,
   toDialogueConversation,
@@ -64,6 +65,34 @@ describe("dialogue reply bubbles", () => {
         memoryUsed: undefined,
       },
     ]);
+  });
+
+  it("clears every streaming bubble when a request ends abnormally", () => {
+    const messages = [
+      { id: 1, role: "user" as const, text: "继续" },
+      {
+        id: 2,
+        role: "ai" as const,
+        charId: "su",
+        lines: ["说到一半"],
+        streaming: true,
+      },
+      {
+        id: 3,
+        role: "narration" as const,
+        text: "雨还没停。",
+        streaming: true,
+      },
+    ];
+
+    const ended = endDialogueStreaming(messages);
+
+    expect(ended).toEqual([
+      messages[0],
+      { ...messages[1], streaming: false },
+      { ...messages[2], streaming: false },
+    ]);
+    expect(messages[1].streaming).toBe(true);
   });
 });
 
@@ -387,5 +416,90 @@ describe("dialogue SSE stream", () => {
       },
       { event: "done", payload: { conversation_id: "conversation-1" } },
     ]);
+  });
+
+  it("finishes on an event-only done frame without waiting for stream close", async () => {
+    const encoder = new TextEncoder();
+    let controller:
+      | ReadableStreamDefaultController<Uint8Array>
+      | undefined;
+    const stream = new ReadableStream<Uint8Array>({
+      start(nextController) {
+        controller = nextController;
+        nextController.enqueue(
+          encoder.encode(
+            'event: start\ndata: {"conversation_id":"conversation-1"}\n\n' +
+              'event: chunk\ndata: {"content":"收到","message_index":0}\n\n' +
+              "event: done\n\n",
+          ),
+        );
+        // 故意不关闭流，模拟后端发送 done 后仍保持 SSE 连接。
+      },
+    });
+    const events: string[] = [];
+    let doneCalls = 0;
+
+    const outcome = await Promise.race([
+      parseSSEStream(
+        stream,
+        (event) => events.push(event),
+        () => {
+          doneCalls += 1;
+        },
+      ).then(() => "finished"),
+      new Promise<string>((resolve) => {
+        setTimeout(() => resolve("timeout"), 200);
+      }),
+    ]);
+
+    controller?.close();
+    expect(outcome).toBe("finished");
+    expect(doneCalls).toBe(1);
+    expect(events).toEqual(["start", "chunk"]);
+  });
+
+  it("parses a final SSE frame that has no trailing blank line", async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            'event: done\ndata: {"conversation_id":"conversation-2"}',
+          ),
+        );
+        controller.close();
+      },
+    });
+    const events: Array<{ event: string; payload: SSEPayload }> = [];
+
+    await parseSSEStream(
+      stream,
+      (event, payload) => events.push({ event, payload }),
+      () => undefined,
+    );
+
+    expect(events).toEqual([
+      {
+        event: "done",
+        payload: { conversation_id: "conversation-2" },
+      },
+    ]);
+  });
+
+  it("rejects an idle stream instead of leaving callers pending forever", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      // 不发送数据也不关闭，模拟代理一直保持 SSE 连接。
+      start() {},
+    });
+
+    await expect(
+      parseSSEStream(
+        stream,
+        () => undefined,
+        () => undefined,
+        undefined,
+        { idleTimeoutMs: 30 },
+      ),
+    ).rejects.toThrow("对话响应超时");
   });
 });

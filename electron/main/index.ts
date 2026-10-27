@@ -282,8 +282,12 @@ ipcMain.handle(
     if (action === 'reload') contents.reload()
     else if (action === 'forceReload') contents.reloadIgnoringCache()
     else if (action === 'toggleDevTools') contents.toggleDevTools()
-    else if (action === 'zoomIn') contents.zoomIn()
-    else if (action === 'zoomOut') contents.zoomOut()
+    else if (action === 'zoomIn') {
+      contents.setZoomLevel(contents.getZoomLevel() + 0.5)
+    }
+    else if (action === 'zoomOut') {
+      contents.setZoomLevel(contents.getZoomLevel() - 0.5)
+    }
     else if (action === 'zoomReset') contents.setZoomLevel(0)
     else if (action === 'toggleFullScreen') {
       const target = BrowserWindow.fromWebContents(contents)

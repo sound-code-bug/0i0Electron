@@ -37,6 +37,7 @@ import {
   applyStoryState,
   buildStoryMessages,
   dialogueMessageText,
+  endDialogueStreaming,
   splitDialogueReplySegments,
 } from "../utils/dialogue-data";
 import { toRunningRecord } from "../utils/sse-reducer";
@@ -116,8 +117,16 @@ export function useDialogueChat({
     isSendingRef.current = true;
 
     let images: string[] = [];
-    if (attachments.some((item) => item.isImage)) {
-      images = await resolveAttachmentImages(attachments);
+    try {
+      if (attachments.some((item) => item.isImage)) {
+        images = await resolveAttachmentImages(attachments);
+      }
+    } catch (error) {
+      isSendingRef.current = false;
+      message.error(
+        error instanceof Error ? error.message : "图片附件处理失败",
+      );
+      return;
     }
 
     let conversationId = activeId;
@@ -176,6 +185,18 @@ export function useDialogueChat({
 
     const conversationMessageBaseId = Date.now() + 1;
     let streamingMessageId = conversationMessageBaseId;
+    const stopConversationStreaming = () => {
+      setConversations((current) =>
+        current.map((conversation) =>
+          conversation.id === conversationId
+            ? {
+                ...conversation,
+                messages: endDialogueStreaming(conversation.messages),
+              }
+            : conversation,
+        ),
+      );
+    };
     const replaceStoryMessages = (
       idBase: number,
       narration: string,
@@ -812,12 +833,14 @@ export function useDialogueChat({
           setActiveId(conversationId);
         }
       } catch (error) {
+        message.error(error instanceof Error ? error.message : "消息发送失败");
+      } finally {
+        // 不依赖成功/失败分支各自清理，保证任何退出路径都不会遗留生成态。
+        stopConversationStreaming();
         setThinking(null);
         setThinkingConversationId(null);
         setThinkingReasoning("");
         setThinkingTools([]);
-        message.error(error instanceof Error ? error.message : "消息发送失败");
-      } finally {
         isSendingRef.current = false;
       }
     })();

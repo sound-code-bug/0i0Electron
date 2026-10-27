@@ -1,0 +1,406 @@
+import { app, BrowserWindow, dialog, net, session, shell, ipcMain } from 'electron';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import os from 'node:os';
+import { installPendingUpdateOnBoot, update } from './update';
+import { registerWechatGatewayHandlers } from './wechat-gateway';
+import { readCurrentMedia } from './current-media';
+import { assertResolvedDesktopPathAllowed, availableDesktopDrives, desktopWorkspaceRoot, resolveDesktopPath, } from './desktop-path-policy';
+const require = createRequire(import.meta.url);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// The built directory structure
+//
+// ├─┬ dist-electron
+// │ ├─┬ main
+// │ │ └── index.js    > Electron-Main
+// │ └─┬ preload
+// │   └── index.mjs   > Preload-Scripts
+// ├─┬ dist
+// │ └── index.html    > Electron-Renderer
+//
+process.env.APP_ROOT = path.join(__dirname, '../..');
+export const MAIN_DIST = path.join(process.env.APP_ROOT, 'dist-electron');
+export const RENDERER_DIST = path.join(process.env.APP_ROOT, 'dist');
+export const VITE_DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
+process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL
+    ? path.join(process.env.APP_ROOT, 'public')
+    : RENDERER_DIST;
+// Disable GPU Acceleration for Windows 7
+if (process.platform === 'win32' && os.release().startsWith('6.1'))
+    app.disableHardwareAcceleration();
+// Set application name for Windows 10+ notifications
+if (process.platform === 'win32')
+    app.setAppUserModelId(app.getName());
+if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    process.exit(0);
+}
+let win = null;
+const preload = path.join(__dirname, '../preload/index.mjs');
+const indexHtml = path.join(RENDERER_DIST, 'index.html');
+async function createWindow() {
+    win = new BrowserWindow({
+        title: '0i0',
+        icon: VITE_DEV_SERVER_URL
+            ? path.join(process.env.APP_ROOT, 'build', 'icon.ico')
+            : path.join(process.resourcesPath, 'icon.png'),
+        // 去除 Windows 系统原生标题栏（默认显示「Electron - Vite - React」），
+        // 改为由 React 渲染层 MenuBar 作为窗口顶栏（已含 logo、菜单与自绘窗口控制按钮）。
+        frame: false,
+        // 默认窗口大小（打开时居中显示）
+        width: 1280,
+        height: 800,
+        center: true,
+        // 最小窗口尺寸：防止窗口缩得太小导致页面布局错乱
+        minWidth: 1024,
+        minHeight: 700,
+        webPreferences: {
+            preload,
+            // 侧边栏浏览器：渲染层 <webview> 标签需要 webviewTag 权限
+            webviewTag: true,
+            // Warning: Enable nodeIntegration and disable contextIsolation is not secure in production
+            // nodeIntegration: true,
+            // Consider using contextBridge.exposeInMainWorld
+            // Read more on https://www.electronjs.org/docs/latest/tutorial/context-isolation
+            // contextIsolation: false,
+        },
+    });
+    if (VITE_DEV_SERVER_URL) { // #298
+        win.loadURL(VITE_DEV_SERVER_URL);
+        // 不自动打开 DevTools：禁用硬件加速后走 WARP 软渲染，
+        // DevTools 会创建第二窗口，触发软件合成线程满核自旋 → 未响应。
+        // 需要调试时按 Ctrl+Shift+I 手动打开。
+    }
+    else {
+        win.loadFile(indexHtml);
+    }
+    // Test actively push message to the Electron-Renderer
+    win.webContents.on('did-finish-load', () => {
+        win?.webContents.send('main-process-message', new Date().toLocaleString());
+    });
+    // 渲染进程崩溃日志：用于确认“页面自动重载”是否由渲染进程崩溃引起
+    win.webContents.on('render-process-gone', (_event, details) => {
+        console.error('[main] 渲染进程崩溃: reason=' + details.reason + ' exitCode=' + details.exitCode);
+    });
+    // 阻止 Ctrl+R / F5 刷新整个应用（避免误触导致对话状态丢失）
+    win.webContents.on('before-input-event', (event, input) => {
+        const isReloadShortcut = ((input.control || input.meta) && input.key.toLowerCase() === 'r') || input.key === 'F5';
+        if (isReloadShortcut) {
+            event.preventDefault();
+        }
+    });
+    // Make all links open with the browser, not with the application
+    win.webContents.setWindowOpenHandler(({ url }) => {
+        // Google 登录必须保留独立窗口，才能把授权结果回传给当前应用。
+        if (url.startsWith('https://accounts.google.com/')) {
+            return {
+                action: 'allow',
+                overrideBrowserWindowOptions: {
+                    parent: win ?? undefined,
+                    width: 500,
+                    height: 650,
+                    autoHideMenuBar: true,
+                },
+            };
+        }
+        if (url.startsWith('https:'))
+            shell.openExternal(url);
+        return { action: 'deny' };
+    });
+    // Auto update
+    update(win);
+}
+app.whenReady().then(() => {
+    // 先注册 IPC，再创建窗口，确保首屏加载时 window.wechatGateway 已可用。
+    registerWechatGatewayHandlers();
+    return installPendingUpdateOnBoot().then((installing) => {
+        if (installing)
+            return;
+        return createWindow();
+    });
+});
+app.on('window-all-closed', () => {
+    win = null;
+    if (process.platform !== 'darwin')
+        app.quit();
+});
+app.on('second-instance', () => {
+    if (win) {
+        // Focus on the main window if the user tried to open another
+        if (win.isMinimized())
+            win.restore();
+        win.focus();
+    }
+});
+app.on('activate', () => {
+    const allWindows = BrowserWindow.getAllWindows();
+    if (allWindows.length) {
+        allWindows[0].focus();
+    }
+    else {
+        createWindow();
+    }
+});
+// New window example arg: new windows url
+ipcMain.handle('open-win', (_, arg) => {
+    const childWindow = new BrowserWindow({
+        webPreferences: {
+            preload,
+            nodeIntegration: true,
+            contextIsolation: false,
+        },
+    });
+    if (VITE_DEV_SERVER_URL) {
+        childWindow.loadURL(`${VITE_DEV_SERVER_URL}#${arg}`);
+    }
+    else {
+        childWindow.loadFile(indexHtml, { hash: arg });
+    }
+});
+ipcMain.handle('window:control', (event, action) => {
+    const target = BrowserWindow.fromWebContents(event.sender);
+    if (!target)
+        return false;
+    if (action === 'minimize') {
+        target.minimize();
+        return true;
+    }
+    if (action === 'maximize') {
+        if (target.isMaximized())
+            target.unmaximize();
+        else
+            target.maximize();
+        return true;
+    }
+    if (action === 'close') {
+        target.close();
+        return true;
+    }
+    return false;
+});
+ipcMain.handle('cache:clear', async () => {
+    try {
+        await session.defaultSession.clearCache();
+        await session.defaultSession.clearStorageData({
+            storages: ['cachestorage', 'shadercache', 'serviceworkers'],
+        });
+        return { cleared: true };
+    }
+    catch (error) {
+        return {
+            cleared: false,
+            error: error instanceof Error ? error.message : String(error),
+        };
+    }
+});
+ipcMain.handle('image:download', async (event, payload = {}) => {
+    const url = String(payload.url ?? '').trim();
+    if (!/^https?:\/\//i.test(url)) {
+        return { ok: false, error: '图片地址无效' };
+    }
+    try {
+        const parsed = new URL(url);
+        const extension = path.extname(parsed.pathname).slice(1).toLowerCase();
+        const allowedExtensions = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'];
+        const suffix = allowedExtensions.includes(extension) ? extension : 'jpg';
+        const remoteName = path.basename(parsed.pathname);
+        const filename = (remoteName || `generated-image-${Date.now()}.${suffix}`).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_');
+        const options = {
+            defaultPath: path.join(app.getPath('downloads'), filename),
+            filters: [
+                {
+                    name: '图片',
+                    extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'],
+                },
+            ],
+        };
+        const owner = BrowserWindow.fromWebContents(event.sender);
+        const result = owner
+            ? await dialog.showSaveDialog(owner, options)
+            : await dialog.showSaveDialog(options);
+        if (result.canceled || !result.filePath) {
+            return { ok: false, canceled: true };
+        }
+        const response = await net.fetch(url);
+        if (!response.ok) {
+            return { ok: false, error: `下载失败（HTTP ${response.status}）` };
+        }
+        await fs.writeFile(result.filePath, Buffer.from(await response.arrayBuffer()));
+        return { ok: true, path: result.filePath };
+    }
+    catch (error) {
+        return {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+        };
+    }
+});
+ipcMain.handle('window:view', (event, action) => {
+    const contents = event.sender;
+    if (action === 'reload')
+        contents.reload();
+    else if (action === 'forceReload')
+        contents.reloadIgnoringCache();
+    else if (action === 'toggleDevTools')
+        contents.toggleDevTools();
+    else if (action === 'zoomIn')
+        contents.zoomIn();
+    else if (action === 'zoomOut')
+        contents.zoomOut();
+    else if (action === 'zoomReset')
+        contents.setZoomLevel(0);
+    else if (action === 'toggleFullScreen') {
+        const target = BrowserWindow.fromWebContents(contents);
+        target?.setFullScreen(!target.isFullScreen());
+    }
+    else
+        return false;
+    return true;
+});
+ipcMain.handle('desktop:tool', async (_, name, args = {}) => {
+    try {
+        const allowedCDriveRoots = [
+            app.getPath('desktop'),
+            app.getPath('pictures'),
+            app.getPath('documents'),
+            app.getPath('downloads'),
+            app.getPath('videos'),
+            app.getPath('music'),
+        ];
+        const resolveAllowedPath = (input) => resolveDesktopPath(input, process.env, {
+            allowedCDriveRoots,
+            defaultRoot: app.getPath('desktop'),
+        });
+        if (name === 'desktop_list_roots') {
+            return {
+                ok: true,
+                data: { drives: await availableDesktopDrives(allowedCDriveRoots) },
+            };
+        }
+        if (name === 'desktop_system_info') {
+            return {
+                ok: true,
+                data: {
+                    platform: os.platform(),
+                    release: os.release(),
+                    arch: os.arch(),
+                    cpu: os.cpus()[0]?.model ?? '',
+                    totalMemoryBytes: os.totalmem(),
+                    freeMemoryBytes: os.freemem(),
+                    uptimeSeconds: os.uptime(),
+                },
+            };
+        }
+        if (name === 'desktop_now_playing') {
+            const media = await readCurrentMedia();
+            return { ok: true, data: media };
+        }
+        if (name === 'desktop_get_skill_workspace') {
+            const skillName = String(args.skill_name ?? 'skill')
+                .replace(/[^a-zA-Z0-9_-]/g, '-')
+                .replace(/-+/g, '-');
+            const root = await desktopWorkspaceRoot(process.env, allowedCDriveRoots);
+            const workspace = path.join(root, '0i0-skills', skillName);
+            await assertResolvedDesktopPathAllowed(workspace, allowedCDriveRoots);
+            await fs.mkdir(path.join(workspace, 'exes'), { recursive: true });
+            return { ok: true, data: { path: workspace } };
+        }
+        if (name === 'desktop_read_file') {
+            const target = await resolveAllowedPath(args.path);
+            const content = await fs.readFile(target, 'utf8');
+            return { ok: true, data: { path: target, content } };
+        }
+        if (name === 'desktop_write_file') {
+            const target = await resolveAllowedPath(args.path);
+            await fs.mkdir(path.dirname(target), { recursive: true });
+            await fs.writeFile(target, String(args.content ?? ''), 'utf8');
+            return { ok: true, data: { path: target } };
+        }
+        if (name === 'desktop_list_dir') {
+            const target = await resolveAllowedPath(args.path);
+            const entries = await fs.readdir(target, { withFileTypes: true });
+            return {
+                ok: true,
+                data: entries.map((entry) => ({
+                    name: entry.name,
+                    type: entry.isDirectory() ? 'directory' : 'file',
+                })),
+            };
+        }
+        if (name === 'desktop_parse_document') {
+            const target = await resolveAllowedPath(args.path);
+            const extension = path.extname(target).toLowerCase();
+            if (['.csv', '.json', '.md', '.txt'].includes(extension)) {
+                const content = await fs.readFile(target, 'utf8');
+                return { ok: true, data: { path: target, content } };
+            }
+            return { ok: false, error: `暂不支持解析 ${extension || '该'} 格式` };
+        }
+        return { ok: false, error: `不支持的桌面工具：${name}` };
+    }
+    catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+});
+ipcMain.handle('terminal:tool', async (_, name, args = {}) => {
+    if (name !== 'terminal_exec') {
+        return { ok: false, error: `不支持的终端工具：${name}` };
+    }
+    const command = String(args.command ?? '').trim();
+    if (!command)
+        return { ok: false, error: '命令不能为空' };
+    const cwd = args.cwd
+        ? String(args.cwd)
+        : process.env.APP_ROOT;
+    return new Promise((resolve) => {
+        const child = execFile(process.platform === 'win32' ? 'cmd.exe' : '/bin/sh', process.platform === 'win32' ? ['/d', '/s', '/c', command] : ['-lc', command], {
+            cwd,
+            timeout: 120_000,
+            maxBuffer: 10 * 1024 * 1024,
+            windowsHide: true,
+        }, (error, stdout, stderr) => {
+            if (error) {
+                resolve({
+                    ok: false,
+                    error: error.message,
+                    data: {
+                        stdout: String(stdout ?? ''),
+                        stderr: String(stderr ?? ''),
+                        exitCode: error.code ?? 1,
+                    },
+                });
+                return;
+            }
+            resolve({
+                ok: true,
+                data: {
+                    stdout: String(stdout ?? ''),
+                    stderr: String(stderr ?? ''),
+                    exitCode: 0,
+                },
+            });
+        });
+        child.stdin?.end();
+    });
+});
+ipcMain.handle('window:edit', (event, action) => {
+    const contents = event.sender;
+    if (action === 'undo')
+        contents.undo();
+    else if (action === 'redo')
+        contents.redo();
+    else if (action === 'cut')
+        contents.cut();
+    else if (action === 'copy')
+        contents.copy();
+    else if (action === 'paste')
+        contents.paste();
+    else if (action === 'selectAll')
+        contents.selectAll();
+    else
+        return false;
+    return true;
+});

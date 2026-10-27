@@ -199,6 +199,14 @@ export interface SSEPayload {
 /** SSE 事件回调 */
 export type SSEHandler = (event: string, payload: SSEPayload) => void;
 
+export interface ParseSSEStreamOptions {
+  /**
+   * 连接空闲超时。服务端发送数据会重置计时；设为 0 可关闭。
+   * 部分代理会保持 SSE 连接不关闭，空闲超时用于避免调用方永久停在生成态。
+   */
+  idleTimeoutMs?: number;
+}
+
 /** 编辑消息请求 */
 export interface EditMessageRequest {
   content: string;
@@ -1025,53 +1033,136 @@ export async function parseSSEStream(
   onEvent: SSEHandler,
   onDone: () => void,
   signal?: AbortSignal,
+  options: ParseSSEStreamOptions = {},
 ): Promise<void> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let currentEvent = "";
-  /** 已收到 done 事件：后端可能发送 done 后不立即关闭 SSE 连接，
-   *  继续等待会导致调用方一直挂起（如群聊 sending 不结束）。收到 done 即视为本轮结束。 */
+  let dataLines: string[] = [];
+  /**
+   * 已收到 done 帧：后端可能发送 done 后不立即关闭 SSE 连接。
+   * done 不一定携带 data，因此必须在 SSE 帧边界判断，不能等 JSON payload。
+   */
   let sawDone = false;
+  let readPending = false;
+
+  const idleTimeoutMs =
+    options.idleTimeoutMs === undefined ? 60000 : options.idleTimeoutMs;
+
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let rejectIdle: ((reason: Error) => void) | undefined;
+  const idlePromise =
+    idleTimeoutMs > 0
+      ? new Promise<never>((_resolve, reject) => {
+          rejectIdle = reject;
+        })
+      : undefined;
+
+  const resetIdleTimer = () => {
+    if (!idleTimeoutMs) return;
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      rejectIdle?.(new Error("对话响应超时，请重试"));
+      void reader.cancel().catch(() => {});
+    }, idleTimeoutMs);
+  };
+
+  let rejectAbort: ((reason: DOMException) => void) | undefined;
+  const abortPromise = signal
+    ? new Promise<never>((_resolve, reject) => {
+        rejectAbort = reject;
+      })
+    : undefined;
 
   const abortHandler = () => {
-    reader.cancel().catch(() => {});
+    rejectAbort?.(new DOMException("请求已取消", "AbortError"));
+    void reader.cancel().catch(() => {});
   };
   signal?.addEventListener("abort", abortHandler, { once: true });
 
+  /** 按 SSE 空行边界分发一帧，兼容无 data 的 done 事件。 */
+  const dispatchFrame = () => {
+    const event = currentEvent || "message";
+    const data = dataLines.join("\n").trim();
+    currentEvent = "";
+    dataLines = [];
+
+    // 即使 done 没有 data（或 data 不是合法 JSON），也必须结束本轮。
+    if (event === "done") sawDone = true;
+    if (!data) return;
+
+    let parsed: SSEPayload;
+    try {
+      parsed = JSON.parse(data) as SSEPayload;
+    } catch {
+      // 注释或其他非 JSON 数据跳过，但不会影响已经识别的 done 帧。
+      return;
+    }
+    onEvent(event, parsed);
+  };
+
+  const processLines = (flushTail = false) => {
+    const lines = buffer.split("\n");
+    buffer = flushTail ? "" : lines.pop() ?? "";
+
+    for (const raw of lines) {
+      const line = raw.replace(/\r$/, "");
+      if (!line) {
+        dispatchFrame();
+        if (sawDone) return;
+        continue;
+      }
+      if (line.startsWith(":")) continue;
+
+      const colon = line.indexOf(":");
+      const field = colon < 0 ? line : line.slice(0, colon);
+      let value = colon < 0 ? "" : line.slice(colon + 1);
+      if (value.startsWith(" ")) value = value.slice(1);
+
+      if (field === "event") {
+        currentEvent = value.trim();
+      } else if (field === "data") {
+        dataLines.push(value);
+      }
+    }
+  };
+
+  resetIdleTimer();
+
   try {
+    if (signal?.aborted) {
+      abortHandler();
+    }
+
     while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+      readPending = true;
+      const readPromise = reader.read();
+      const waits: Array<Promise<ReadableStreamReadResult<Uint8Array>>> = [
+        readPromise,
+      ];
+      if (abortPromise) waits.push(abortPromise);
+      if (idlePromise) waits.push(idlePromise);
+
+      const { done, value } = await Promise.race(waits);
+      readPending = false;
+      if (done) {
+        buffer += decoder.decode();
+        processLines(true);
+        dispatchFrame();
+        break;
+      }
 
       buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-
-      for (const raw of lines) {
-        const line = raw.replace(/\r$/, "");
-        if (line.startsWith("event:")) {
-          currentEvent = line.slice(6).trim();
-        } else if (line.startsWith("data:")) {
-          const jsonStr = line.slice(5).trim();
-          if (!jsonStr) continue;
-          try {
-            const parsed = JSON.parse(jsonStr) as SSEPayload;
-            onEvent(currentEvent || "message", parsed);
-            if (currentEvent === "done") {
-              sawDone = true;
-            }
-          } catch {
-            // 非 JSON 行（如注释）跳过
-          }
-        }
-      }
+      resetIdleTimer();
+      processLines();
       // 本轮已到 done：主动结束，不再等待连接关闭
       if (sawDone) break;
     }
     onDone();
   } finally {
+    if (idleTimer) clearTimeout(idleTimer);
     signal?.removeEventListener("abort", abortHandler);
-    reader.releaseLock();
+    if (!readPending) reader.releaseLock();
   }
 }

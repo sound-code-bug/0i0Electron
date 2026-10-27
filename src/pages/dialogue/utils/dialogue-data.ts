@@ -424,3 +424,16 @@ export function dialogueMessageText(message?: DialogueMessage): string {
     : message.text;
 }
 
+/** 结束会话中所有未完成的气泡，避免请求异常后光标或生成态一直停留。 */
+export function endDialogueStreaming(
+  messages: DialogueMessage[],
+): DialogueMessage[] {
+  let changed = false;
+  const next = messages.map((message) => {
+    if (message.role === "user" || !message.streaming) return message;
+    changed = true;
+    return { ...message, streaming: false };
+  });
+  return changed ? next : messages;
+}
+
