@@ -64,6 +64,16 @@ interface MessageTimelineProps {
   onSelectChoice?: (text: string) => void;
 }
 
+export function shouldShowThinkingPanel(
+  thinking: DialogueCharacterId | null,
+  hasStreamingContent: boolean,
+  thinkingTools: readonly ToolRecord[],
+): boolean {
+  return Boolean(
+    thinking && (!hasStreamingContent || thinkingTools.length > 0),
+  );
+}
+
 export default function MessageTimeline({
   messages,
   conversationId = "",
@@ -102,6 +112,12 @@ export default function MessageTimeline({
     if (item.role === "narration") return item.text.trim().length > 0;
     return item.lines.join("").trim().length > 0;
   });
+  // 工具活动（尤其是审批）必须始终可见；正文已经流出时也不能把状态面板整块隐藏。
+  const showThinking = shouldShowThinkingPanel(
+    thinking,
+    hasStreamingContent,
+    thinkingTools,
+  );
 
   const scrollToBottom = (behavior: ScrollBehavior = "smooth") => {
     const container = scrollRef.current;
@@ -128,7 +144,7 @@ export default function MessageTimeline({
   useEffect(() => {
     if (!isNearBottom) return;
     scrollToBottom(shouldReduceMotion() ? "auto" : "smooth");
-  }, [messages, thinking, isNearBottom]);
+  }, [messages, thinking, thinkingTools, isNearBottom]);
 
   useLayoutEffect(() => {
     const pending = pendingPrependRef.current;
@@ -220,7 +236,7 @@ export default function MessageTimeline({
               />
             </div>
           )}
-          {thinking && !hasStreamingContent && (
+          {showThinking && thinking && (
             <Thinking
               character={
                 roleplayCharacter ??

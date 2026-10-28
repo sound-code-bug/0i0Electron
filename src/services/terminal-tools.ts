@@ -1,0 +1,77 @@
+import type { ToolResultPayload } from '@/services/api/client-chat'
+
+/**
+ * 终端工具定义：仅在 Electron 桌面端下发给模型。
+ * 命令必须经过客户端的审批卡确认后才会真正执行。
+ */
+export const TERMINAL_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'terminal_exec',
+      description:
+        '在用户本机执行命令或内联脚本，并返回标准输出、标准错误和退出码。仅在用户明确要求运行命令、测试、构建或脚本时使用。Windows 命令由 cmd.exe 执行；需要执行 Python、Node.js、PowerShell 等脚本时，优先使用 python -c、node -e、powershell -NoProfile -Command 等内联形式。涉及创建临时脚本、安装依赖、修改项目或可能删除数据时，先说明目的和影响。命令需要用户逐次确认。',
+      parameters: {
+        type: 'object',
+        properties: {
+          command: {
+            type: 'string',
+            description:
+              '要执行的完整命令。Windows 环境下由 cmd.exe 执行；多步命令需使用客户端当前平台支持的命令连接方式。',
+          },
+          cwd: {
+            type: 'string',
+            description:
+              '可选工作目录。应使用用户指定的项目或输出目录；省略时使用客户端应用目录。',
+          },
+        },
+        required: ['command'],
+      },
+    },
+  },
+] as const
+
+/** 仅在终端执行桥接可用时返回工具定义。 */
+export function getTerminalToolDefs(): unknown[] {
+  if (typeof window === 'undefined' || !window.terminalTools) return []
+  return TERMINAL_TOOLS as unknown as unknown[]
+}
+
+function parseArgs(raw: string): Record<string, unknown> {
+  if (!raw) return {}
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, unknown>)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+/** 执行一次终端工具调用，并把失败也转换为模型可处理的结构化结果。 */
+export async function executeTerminalTool(call: {
+  tool_call_id: string
+  name: string
+  arguments: string
+}): Promise<ToolResultPayload> {
+  let result: unknown
+  try {
+    const api = window.terminalTools
+    result = api
+      ? await api.tool(call.name, parseArgs(call.arguments))
+      : { ok: false, error: '终端工具仅在桌面客户端可用' }
+  } catch (error) {
+    result = {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+
+  return {
+    tool_call_id: call.tool_call_id,
+    name: call.name,
+    arguments: call.arguments || '{}',
+    content: typeof result === 'string' ? result : JSON.stringify(result),
+  }
+}

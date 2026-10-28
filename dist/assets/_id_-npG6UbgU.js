@@ -1,1 +1,0 @@
-import{o as e,r as t}from"./chunk-OB3PAWPO-AreuDuUX.js";import{t as n}from"./jsx-runtime-LKYXHABd.js";var r=n();function i(){let{id:n}=e(),i=n&&/^\d+$/.test(n)?n:``,a=i?`/dialogue?agent=${encodeURIComponent(i)}`:`/dialogue`;return(0,r.jsx)(t,{to:a,replace:!0})}export{i as default};

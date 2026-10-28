@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, net, session, shell, ipcMain } from 'electron'
-import { execFile } from 'node:child_process'
+import { execFile, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
@@ -14,6 +14,11 @@ import {
   desktopWorkspaceRoot,
   resolveDesktopPath,
 } from './desktop-path-policy'
+import { buildTerminalInvocation } from './terminal-invocation'
+import {
+  writeLocalSkill,
+  type LocalSkillPayload,
+} from './skill-storage'
 
 const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -392,6 +397,40 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
   }
 })
 
+const activeTerminalProcesses = new Set<ChildProcess>()
+
+function localSkillRoot(): string {
+  return VITE_DEV_SERVER_URL
+    ? path.join(process.env.APP_ROOT!, 'skill')
+    : path.join(path.dirname(app.getPath('exe')), 'skill')
+}
+
+ipcMain.handle('skill:get-root', async () => {
+  return { ok: true, data: { path: localSkillRoot() } }
+})
+
+ipcMain.handle(
+  'skill:save-local',
+  async (_, payload: LocalSkillPayload) => {
+    try {
+      const saved = await writeLocalSkill(localSkillRoot(), payload)
+      return { ok: true, data: saved }
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  },
+)
+
+ipcMain.handle('terminal:cancel', async () => {
+  const processes = [...activeTerminalProcesses]
+  activeTerminalProcesses.clear()
+  processes.forEach((child) => child.kill())
+  return { ok: true, data: { cancelled: processes.length } }
+})
+
 ipcMain.handle('terminal:tool', async (_, name: string, args: Record<string, any> = {}) => {
   if (name !== 'terminal_exec') {
     return { ok: false, error: `不支持的终端工具：${name}` }
@@ -405,16 +444,19 @@ ipcMain.handle('terminal:tool', async (_, name: string, args: Record<string, any
     : process.env.APP_ROOT
 
   return new Promise((resolve) => {
+    const invocation = buildTerminalInvocation(command)
     const child = execFile(
-      process.platform === 'win32' ? 'cmd.exe' : '/bin/sh',
-      process.platform === 'win32' ? ['/d', '/s', '/c', command] : ['-lc', command],
+      invocation.executable,
+      invocation.args,
       {
         cwd,
         timeout: 120_000,
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
       },
       (error: any, stdout, stderr) => {
+        activeTerminalProcesses.delete(child)
         if (error) {
           resolve({
             ok: false,
@@ -438,6 +480,7 @@ ipcMain.handle('terminal:tool', async (_, name: string, args: Record<string, any
         })
       },
     )
+    activeTerminalProcesses.add(child)
     child.stdin?.end()
   })
 })

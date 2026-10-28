@@ -5,6 +5,7 @@ import InteractionCard from './InteractionCard'
 import {
   buildInteractionRequest,
   createInteraction,
+  ensureToolApproval,
   resetInteractionStore,
 } from '@/services/interaction-tools'
 
@@ -44,5 +45,32 @@ describe('InteractionCard', () => {
     expect(html).toContain('保存位置')
     expect(html).toContain('个人提示词库')
     expect(html).toContain('团队可见')
+  })
+
+  it('collapses a long terminal command by default', () => {
+    const command =
+      `node -e "const fs = require('fs'); ` +
+      `fs.writeFileSync('camera-status.txt', 'camera check complete'); ` +
+      `console.log('camera status written')"`
+    const call = {
+      tool_call_id: 'call-long-command',
+      name: 'terminal_exec',
+      arguments: JSON.stringify({ command }),
+    }
+    void ensureToolApproval(call, { conversationId: 'conversation-long' })
+
+    const html = renderToStaticMarkup(
+      <InteractionCard
+        tool={{
+          id: call.tool_call_id,
+          name: call.name,
+          args: call.arguments,
+          status: 'running',
+        }}
+      />,
+    )
+
+    expect(html).toContain('展开完整内容')
+    expect(html).toContain('执行终端命令')
   })
 })

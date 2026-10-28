@@ -1,5 +1,6 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron') as typeof import('electron')
 import type { WechatGatewayApi } from '../../src/types/wechat-gateway'
+import type { LocalSkillPayload } from '../../src/types/skill-tools'
 
 // --------- Expose some API to the Renderer process ---------
 contextBridge.exposeInMainWorld('ipcRenderer', {
@@ -36,6 +37,12 @@ contextBridge.exposeInMainWorld('desktopTools', {
 
 contextBridge.exposeInMainWorld('terminalTools', {
   tool: (name: string, args: unknown) => ipcRenderer.invoke('terminal:tool', name, args),
+  cancel: () => ipcRenderer.invoke('terminal:cancel'),
+})
+
+contextBridge.exposeInMainWorld('skillTools', {
+  saveLocal: (payload: LocalSkillPayload) => ipcRenderer.invoke('skill:save-local', payload),
+  getRoot: () => ipcRenderer.invoke('skill:get-root'),
 })
 
 contextBridge.exposeInMainWorld('fileTools', {

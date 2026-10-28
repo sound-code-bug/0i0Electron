@@ -1,0 +1,188 @@
+import type { ToolResultPayload } from '@/services/api/client-chat'
+import { createSkill } from '@/services/api/client-characters'
+import { sendProactiveMessage } from '@/services/api/client-proactive'
+import { sendMessageNotification } from '@/services/notification'
+import type { AgentToolContext } from '@/services/agent-tools'
+
+export const CLIENT_ACTION_TOOL_NAMES = new Set([
+  'send_proactive_message',
+  'create_client_skill',
+])
+
+export const CLIENT_ACTION_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'send_proactive_message',
+      description:
+        '在当前客户端对话里主动发送一条助手消息。只在用户明确要求主动联系、提醒或发送消息时使用；消息会立即保存到当前对话并显示给用户。',
+      parameters: {
+        type: 'object',
+        properties: {
+          content: {
+            type: 'string',
+            description: '要主动发送给用户的完整消息内容',
+          },
+        },
+        required: ['content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_client_skill',
+      description:
+        '创建并提交一个新的客户端 Skill。创建成功后会同时写入远端 Skill 库，并在客户端安装目录的 skill 文件夹保存 SKILL.md 和 skill.json 本地副本。仅在用户明确要求创建 Skill 时使用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: {
+            type: 'string',
+            description: 'Skill 名称，需要唯一',
+          },
+          description: {
+            type: 'string',
+            description: 'Skill 的简要说明',
+          },
+          body: {
+            type: 'string',
+            description: '完整的 Skill 指令、触发条件和执行步骤',
+          },
+          category: {
+            type: 'string',
+            description: 'Skill 分类，例如 工具、写作、开发',
+          },
+          version: {
+            type: 'string',
+            description: '版本号，默认 1.0.0',
+          },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '触发词或标签',
+          },
+        },
+        required: ['name', 'description', 'body'],
+      },
+    },
+  },
+] as const
+
+function parseArgs(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw || '{}') as unknown
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, unknown>)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+function result(
+  call: { tool_call_id: string; name: string; arguments: string },
+  payload: unknown,
+): ToolResultPayload {
+  return {
+    tool_call_id: call.tool_call_id,
+    name: call.name,
+    arguments: call.arguments || '{}',
+    content: JSON.stringify(payload),
+  }
+}
+
+export async function executeClientActionTool(
+  call: { tool_call_id: string; name: string; arguments: string },
+  context?: AgentToolContext,
+): Promise<ToolResultPayload> {
+  const args = parseArgs(call.arguments)
+
+  if (call.name === 'send_proactive_message') {
+    const content = String(args.content ?? '').trim()
+    if (!content) {
+      return result(call, { ok: false, error: '主动消息不能为空' })
+    }
+    if (!context?.conversationId) {
+      return result(call, { ok: false, error: '缺少当前对话，无法主动发送' })
+    }
+
+    const response = await sendProactiveMessage(context.conversationId, content)
+    if (response.status !== 200) {
+      return result(call, {
+        ok: false,
+        error: response.info || '主动消息发送失败',
+      })
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('proactive-message', {
+          detail: {
+            id: response.data.message_id,
+            content: response.data.content,
+            conversationUuid: context.conversationId,
+            triggerType: 'client',
+          },
+        }),
+      )
+      const activeConversation = (
+        window as unknown as { __activeConversationUuid?: string }
+      ).__activeConversationUuid
+      const watching =
+        typeof document !== 'undefined' &&
+        document.hasFocus() &&
+        activeConversation === context.conversationId
+      if (!watching) {
+        void sendMessageNotification({
+          title: 'AI 主动消息',
+          body: content.slice(0, 80),
+          source: '主动对话',
+          route: '/dialogue',
+          conversationId: context.conversationId,
+        })
+      }
+    }
+    return result(call, { ok: true, ...response.data })
+  }
+
+  if (call.name === 'create_client_skill') {
+    const name = String(args.name ?? '').trim()
+    const description = String(args.description ?? '').trim()
+    const body = String(args.body ?? '').trim()
+    if (!name || !body) {
+      return result(call, {
+        ok: false,
+        error: '创建 Skill 至少需要 name 和 body',
+      })
+    }
+
+    const response = await createSkill({
+      name,
+      description,
+      body,
+      category: String(args.category ?? 'skill').trim() || 'skill',
+      version: String(args.version ?? '1.0.0').trim() || '1.0.0',
+      tags: Array.isArray(args.tags)
+        ? args.tags.map((tag) => String(tag).trim()).filter(Boolean)
+        : [],
+    })
+    if (response.status !== 200) {
+      return result(call, {
+        ok: false,
+        error: response.info || 'Skill 创建失败',
+      })
+    }
+    return result(call, {
+      ok: true,
+      skill_id: response.data.skill_id,
+      local_path: response.data.local_path,
+      local_save_error: response.data.local_save_error,
+    })
+  }
+
+  return result(call, { ok: false, error: `未知客户端操作：${call.name}` })
+}
+
+export function getClientActionToolDefs(): unknown[] {
+  return CLIENT_ACTION_TOOLS as unknown as unknown[]
+}

@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from 'react'
 
 import type { ToolResultPayload } from '@/services/api/client-chat'
+import { reviewTerminalCommand } from '@/services/terminal-command-review'
+import { getTerminalApprovalMode } from '@/services/terminal-approval-mode'
 
 /**
  * 本地人机交互工具：审批（approval）与选择（choice）。
@@ -84,6 +86,7 @@ export const INTERACTION_TOOL_NAMES = new Set([
 export const APPROVAL_REQUIRED_TOOL_NAMES = new Set([
   'desktop_write_file',
   'terminal_exec',
+  'create_client_skill',
 ])
 
 const MAX_OPTIONS = 8
@@ -245,6 +248,34 @@ export function buildApprovalRequestForTool(
       ],
       allowCustom: false,
       risk: 'high',
+      createdAt: Date.now(),
+    }
+  }
+
+  if (call.name === 'create_client_skill') {
+    const body = asString(args.body)
+    const preview =
+      body.length > 1200 ? `${body.slice(0, 1200)}\n…（仅预览）` : body
+    return {
+      id: `approval-${toolCallId}`,
+      toolCallId,
+      toolName: call.name,
+      kind: 'approval',
+      title: '创建 Skill',
+      summary: '确认后会提交 Skill，并在客户端安装目录保存一份本地副本。',
+      fields: [
+        { label: '名称', value: asString(args.name) },
+        { label: '说明', value: asString(args.description) },
+        { label: '分类', value: asString(args.category) || 'skill' },
+        { label: '版本', value: asString(args.version) || '1.0.0' },
+        { label: '内容预览', value: preview || '（空内容）', long: true },
+      ],
+      options: [
+        { id: 'allow_once', label: '创建 Skill', tone: 'primary' },
+        { id: 'deny', label: '拒绝', tone: 'danger' },
+      ],
+      allowCustom: false,
+      risk: 'medium',
       createdAt: Date.now(),
     }
   }
@@ -544,6 +575,13 @@ export async function ensureToolApproval(
 ): Promise<ToolResultPayload | null> {
   if (!isApprovalRequiredTool(call.name)) return null
   if (isConversationApproved(call.name, context?.conversationId)) return null
+  if (call.name === 'terminal_exec') {
+    const mode = getTerminalApprovalMode()
+    if (mode === 'full') return null
+    const command = asString(parseArgs(call.arguments).command)
+    const review = reviewTerminalCommand(command)
+    if (mode === 'auto' && review.safe) return null
+  }
   if (context?.supportsInteraction === false) {
     return toToolResult(call, {
       ok: false,

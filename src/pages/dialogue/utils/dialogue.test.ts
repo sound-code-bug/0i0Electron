@@ -35,11 +35,40 @@ describe("dialogue reply bubbles", () => {
     ).toEqual(["先吃饭。", "不吃。", "没得商量。"]);
   });
 
+  it("keeps quotes inside a paragraph instead of creating extra bubbles", () => {
+    expect(
+      splitDialogueReplySegments(
+        "真的？\n\n那我是不是终于有“手”了。\n\n别给我开太高权限哦，我怕乱碰。",
+      ),
+    ).toEqual([
+      "真的？",
+      "那我是不是终于有“手”了。",
+      "别给我开太高权限哦，我怕乱碰。",
+    ]);
+  });
+
+  it("removes only the outer quote while preserving inner quotes", () => {
+    expect(
+      splitDialogueReplySegments(
+        "“他说‘别乱碰’，然后又把“手”收了回去。”\n\n“真的？”",
+      ),
+    ).toEqual([
+      "他说‘别乱碰’，然后又把“手”收了回去。",
+      "真的？",
+    ]);
+  });
+
   it("falls back to paragraph breaks when no quotes are present", () => {
     expect(splitDialogueReplySegments("第一段\n\n第二段")).toEqual([
       "第一段",
       "第二段",
     ]);
+  });
+
+  it("splits streaming bubbles on single line breaks", () => {
+    expect(
+      splitDialogueReplySegments("嗯……\n忙到把我晾这儿啦。\n不过你来了就好。"),
+    ).toEqual(["嗯……", "忙到把我晾这儿啦。", "不过你来了就好。"]);
   });
 
   it("maps stored quoted replies to separate bubble lines", () => {
@@ -65,6 +94,36 @@ describe("dialogue reply bubbles", () => {
         memoryUsed: undefined,
       },
     ]);
+  });
+
+  it("does not restore historical running tools as endless loading rows", () => {
+    expect(
+      toDialogueMessages([
+        {
+          id: 21,
+          role: "assistant",
+          content: "正在尝试。",
+          created_at: "",
+          msg_type: "tool",
+          tools: [
+            {
+              id: "call-old-command",
+              name: "terminal_exec",
+              arguments: JSON.stringify({ command: "Get-Process" }),
+              status: "running",
+              result: "",
+            },
+          ],
+        },
+      ])[0],
+    ).toMatchObject({
+      tools: [
+        {
+          id: "call-old-command",
+          status: "error",
+        },
+      ],
+    });
   });
 
   it("clears every streaming bubble when a request ends abnormally", () => {

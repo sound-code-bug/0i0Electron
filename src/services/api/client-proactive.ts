@@ -61,6 +61,13 @@ export interface UnreadSummary {
   total_unread: number
 }
 
+export interface ProactiveSendResult {
+  message_id: number
+  conversation_uuid: string
+  content: string
+  created_at: string
+}
+
 /** 获取主动消息状态（可指定对话查询 current_enabled） */
 export function getProactiveStatus(
   conversationId?: string,
@@ -114,4 +121,15 @@ export function ackBatchProactive(conversationId: string): Promise<ProactiveResp
 /** 未读汇总 */
 export function getUnreadSummary(): Promise<ProactiveResponse<UnreadSummary>> {
   return get('/client/proactive/unread-summary')
+}
+
+/** 在当前对话中立即写入一条主动助手消息 */
+export function sendProactiveMessage(
+  conversationId: string,
+  content: string,
+): Promise<ProactiveResponse<ProactiveSendResult>> {
+  return post('/client/proactive/send', {
+    conversation_id: conversationId,
+    content,
+  })
 }

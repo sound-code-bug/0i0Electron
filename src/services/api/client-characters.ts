@@ -14,6 +14,7 @@
  * 注意：该格式无 code 字段，请求层按非标准响应原样透出，不进入业务错误分支。
  */
 import { del, get, post, put, upload } from '@/utils/request'
+import { saveLocalSkill } from '@/services/local-skills'
 
 /** 后端统一响应包装（status=200 成功） */
 export interface ApiResp<T> {
@@ -288,6 +289,10 @@ export interface CreatedSkill {
   audit_status?: number
   created_at?: string
   updated_at?: string
+  /** 客户端安装目录下 SKILL.md 的绝对路径 */
+  local_path?: string
+  /** 远端创建成功但本地副本写入失败时的原因 */
+  local_save_error?: string
 }
 
 /** 我喜欢的内容 */
@@ -562,8 +567,29 @@ export function createSkill(data: {
   body?: string
   points?: number
   tags?: string[]
-}): Promise<ApiResp<{ skill_id: number }>> {
-  return post('/client/skills', data)
+}): Promise<ApiResp<CreatedSkill>> {
+  return post<ApiResp<CreatedSkill>>('/client/skills', data).then(async (response) => {
+    if (response.status !== 200 || !response.data?.skill_id) return response
+
+    const local = await saveLocalSkill({
+      skillId: response.data.skill_id,
+      name: response.data.name || data.name,
+      description: response.data.description || data.description,
+      category: response.data.category || data.category,
+      version: response.data.version || data.version,
+      body: response.data.body || data.body,
+      tags: response.data.tags || data.tags,
+      source: response.data.source || 'custom',
+    })
+    return {
+      ...response,
+      data: {
+        ...response.data,
+        local_path: local.path,
+        local_save_error: local.error,
+      },
+    }
+  })
 }
 
 /** 修改我创建的技能，修改后重新进入审核 */

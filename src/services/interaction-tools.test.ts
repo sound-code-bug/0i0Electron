@@ -12,9 +12,11 @@ import {
   parseInteractionResult,
   resetInteractionStore,
 } from './interaction-tools'
+import { setTerminalApprovalMode } from './terminal-approval-mode'
 
 beforeEach(() => {
   resetInteractionStore()
+  setTerminalApprovalMode('auto')
 })
 
 describe('interaction tools', () => {
@@ -130,6 +132,36 @@ describe('interaction tools', () => {
 
     const denied = await pending
     expect(denied?.content).toContain('"denied":true')
+  })
+
+  it('supports manual, automatic and full terminal access modes', async () => {
+    const safeCall = {
+      tool_call_id: 'call-safe-mode',
+      name: 'terminal_exec',
+      arguments: JSON.stringify({ command: 'Get-Process' }),
+    }
+
+    await expect(ensureToolApproval(safeCall)).resolves.toBeNull()
+
+    setTerminalApprovalMode('manual')
+    const manual = ensureToolApproval(safeCall, { conversationId: 'manual' })
+    expect(getInteractionSnapshot().pending[safeCall.tool_call_id]).toBeTruthy()
+    answerInteraction(safeCall.tool_call_id, {
+      ok: true,
+      kind: 'approval',
+      optionId: 'deny',
+      approved: false,
+    })
+    expect((await manual)?.content).toContain('"denied":true')
+
+    setTerminalApprovalMode('full')
+    await expect(
+      ensureToolApproval({
+        tool_call_id: 'call-full-mode',
+        name: 'terminal_exec',
+        arguments: JSON.stringify({ command: 'Remove-Item test.txt' }),
+      }),
+    ).resolves.toBeNull()
   })
 
   it('blocks sensitive tools when the current surface has no approval UI', async () => {

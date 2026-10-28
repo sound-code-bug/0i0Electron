@@ -98,6 +98,9 @@ export default function InteractionCard({
   const [customText, setCustomText] = useState('')
   const [customOpen, setCustomOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
+  const [expandedFields, setExpandedFields] = useState<Record<number, boolean>>(
+    {},
+  )
   const inputRef = useRef<HTMLInputElement>(null)
 
   const fallbackRequest = useMemo(
@@ -150,6 +153,7 @@ export default function InteractionCard({
     setCustomText('')
     setCustomOpen(false)
     setActiveIndex(0)
+    setExpandedFields({})
   }, [request?.toolCallId])
 
   useEffect(() => {
@@ -274,22 +278,50 @@ export default function InteractionCard({
 
       {request.fields.length > 0 && (
         <div className="mt-3 divide-y divide-(--dlg-border-soft) rounded-lg border border-(--dlg-border-soft) bg-(--dlg-bg)/40 px-3">
-          {request.fields.map((field) => (
-            <div key={`${field.label}-${field.value.slice(0, 24)}`} className="py-2">
+          {request.fields.map((field, fieldIndex) => {
+            const collapsible =
+              field.long && (field.value.length > 120 || field.value.includes('\n'))
+            const expanded = expandedFields[fieldIndex] === true
+            return (
+            <div key={`${field.label}-${fieldIndex}`} className="py-2">
               <div className="text-[10px] font-medium text-(--dlg-text-faint)">
                 {field.label}
               </div>
               {field.long ? (
-                <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-sans text-[12px] leading-5 text-(--dlg-text)">
-                  {field.value}
-                </pre>
+                <div>
+                  <pre
+                    className={`mt-1 whitespace-pre-wrap break-words font-sans text-[12px] leading-5 text-(--dlg-text) ${
+                      collapsible && !expanded
+                        ? 'max-h-[4.5rem] overflow-hidden'
+                        : 'max-h-80 overflow-auto'
+                    }`}
+                  >
+                    {field.value}
+                  </pre>
+                  {collapsible && (
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      onClick={() =>
+                        setExpandedFields((current) => ({
+                          ...current,
+                          [fieldIndex]: !expanded,
+                        }))
+                      }
+                      className="mt-1 text-[11px] font-medium text-(--dlg-accent-text) hover:underline"
+                    >
+                      {expanded ? '收起' : '展开完整内容'}
+                    </button>
+                  )}
+                </div>
               ) : (
                 <div className="mt-1 break-words text-[12px] leading-5 text-(--dlg-text)">
                   {field.value}
                 </div>
               )}
             </div>
-          ))}
+            )
+          })}
         </div>
       )}
 

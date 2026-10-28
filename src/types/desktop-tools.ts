@@ -26,4 +26,6 @@ export interface FileToolsApi {
 export interface TerminalToolsApi {
   /** 执行单个终端工具（terminal_exec） */
   tool(name: string, args: unknown): Promise<DesktopToolResult>
+  /** 停止当前正在运行的终端命令 */
+  cancel?(): Promise<DesktopToolResult>
 }

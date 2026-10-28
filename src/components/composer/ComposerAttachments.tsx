@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   FileArchive,
   FileImage,
   FileSpreadsheet,
@@ -49,9 +50,19 @@ export default function ComposerAttachments({
     <div className={`flex flex-wrap items-start gap-3 pb-2 ${className}`}>
       {items.map((item) => {
         const { Icon, tone } = fileIcon(item.name);
+        const state = item.uploadStatus ?? "ready";
+        const title =
+          state === "error"
+            ? `${item.name}（上传失败${item.uploadError ? `：${item.uploadError}` : ""}）`
+            : state === "uploading"
+              ? `${item.name}（上传中）`
+              : item.name;
         return (
-          <div key={item.id} className="group relative size-24 shrink-0" title={item.name}>
-            <div className="size-full overflow-hidden rounded-2xl bg-(--color-surface-muted)">
+          <div key={item.id} className="group relative size-24 shrink-0" title={title}>
+            <div
+              data-attachment-state={state}
+              className="size-full overflow-hidden rounded-2xl bg-(--color-surface-muted)"
+            >
               {item.isImage && item.previewUrl ? (
                 <img
                   src={item.previewUrl}
@@ -59,23 +70,51 @@ export default function ComposerAttachments({
                   draggable={false}
                   className="size-full object-cover"
                 />
-              ) : (
+              ) : state === "uploading" ? (
                 <div className="flex size-full items-center justify-center bg-[#8d8d8d]">
                   <span
                     className="size-6 animate-spin rounded-full border-2 border-white/40 border-t-white"
                     aria-hidden="true"
                   />
                 </div>
+              ) : (
+                <div className="flex size-full items-center justify-center bg-(--color-surface-muted)">
+                  {state === "error" ? (
+                    <AlertCircle
+                      className="size-8 text-red-500"
+                      strokeWidth={1.8}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Icon
+                      className={`size-8 ${tone}`}
+                      strokeWidth={1.8}
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
               )}
             </div>
 
             {!item.isImage && (
-              <span className="absolute bottom-0 left-1/2 flex w-fit max-w-[calc(100%-4px)] -translate-x-1/2 translate-y-1/3 items-center gap-1 rounded-md bg-white px-1.5 py-1 text-[10px] leading-none text-neutral-700 shadow-[0_1px_3px_rgba(0,0,0,0.18)]">
-                <Icon
-                  className={`size-3 shrink-0 ${tone}`}
-                  strokeWidth={2}
-                  aria-hidden="true"
-                />
+              <span
+                className={`absolute bottom-0 left-1/2 flex w-fit max-w-[calc(100%-4px)] -translate-x-1/2 translate-y-1/3 items-center gap-1 rounded-md bg-white px-1.5 py-1 text-[10px] leading-none shadow-[0_1px_3px_rgba(0,0,0,0.18)] ${
+                  state === "error" ? "text-red-500" : "text-neutral-700"
+                }`}
+              >
+                {state === "error" ? (
+                  <AlertCircle
+                    className="size-3 shrink-0"
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Icon
+                    className={`size-3 shrink-0 ${tone}`}
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
+                )}
                 <span className="truncate">{item.name}</span>
               </span>
             )}

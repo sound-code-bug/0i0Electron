@@ -15,7 +15,10 @@ import {
   type HomeContextBinding,
   type ToolResultPayload,
 } from "@/services/api/client-chat";
-import { executeAgentTool } from "@/services/agent-tools";
+import {
+  executeAgentTool,
+  getTerminalToolDefs,
+} from "@/services/agent-tools";
 import {
   BROWSER_TOOLS,
   isBrowserAvailable,
@@ -23,8 +26,10 @@ import {
 } from "@/services/browser-tools";
 import { getDesktopToolDefs } from "@/services/desktop-tools";
 import { INTERACTION_TOOLS } from "@/services/interaction-tools";
+import { getClientActionToolDefs } from "@/services/client-action-tools";
 import { syncClientReplyToWechat } from "@/services/wechat-sync";
 import {
+  collectAttachmentFileIds,
   resolveAttachmentImages,
   type ComposerAttachment,
 } from "@/components/composer/attachments";
@@ -81,15 +86,61 @@ export function useDialogueChat({
   >(null);
   const [thinkingReasoning, setThinkingReasoning] = useState("");
   const [thinkingTools, setThinkingTools] = useState<ToolRecord[]>([]);
+  const [isSending, setIsSending] = useState(false);
   const [followSignal, setFollowSignal] = useState(0);
   const optimisticMessageIdRef = useRef(-1);
   // 防重入：AI 回复生成期间拦截重复发送，避免并发 SSE 连接
   const isSendingRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
   const activeIdRef = useRef(activeId);
 
   useEffect(() => {
     activeIdRef.current = activeId;
   }, [activeId]);
+
+  useEffect(() => {
+    const handleProactive = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          id?: number | string;
+          content?: string;
+          conversationUuid?: string;
+        }>
+      ).detail;
+      const id = Number(detail?.id);
+      const content = String(detail?.content ?? "").trim();
+      const conversationId = String(detail?.conversationUuid ?? "").trim();
+      if (!Number.isFinite(id) || !content || !conversationId) return;
+
+      setConversations((current) =>
+        current.map((conversation) => {
+          if (
+            conversation.id !== conversationId ||
+            conversation.messages.some((message) => message.id === id)
+          ) {
+            return conversation;
+          }
+          return {
+            ...conversation,
+            messages: [
+              ...conversation.messages,
+              {
+                id,
+                role: "ai",
+                charId: conversation.type === "roleplay" ? conversation.charId : speaking,
+                lines: splitDialogueReplySegments(content),
+              },
+            ],
+            last: content,
+            time: "刚刚",
+          };
+        }),
+      );
+    };
+
+    window.addEventListener("proactive-message", handleProactive);
+    return () => window.removeEventListener("proactive-message", handleProactive);
+  }, [setConversations, speaking]);
 
   const send = async (
     textArg?: string,
@@ -97,11 +148,12 @@ export function useDialogueChat({
     skillIds: number[] = [],
     contextBindings: HomeContextBinding[] = [],
   ) => {
-    // 非图片附件无法进入多模态输入，退化为文本说明；图片走 images 字段。
+    // 非图片附件已在输入框内上传完成，这里只传文件 ID；图片走 images 字段。
     const attachmentNames = attachments
       .filter((item) => !item.isImage)
       .map((item) => item.name)
       .join("、");
+    const fileIds = collectAttachmentFileIds(attachments);
     const text = buildOutgoingMessage(textArg ?? "", attachmentNames);
     if (!text && attachments.length === 0) return;
 
@@ -115,6 +167,9 @@ export function useDialogueChat({
       return;
     }
     isSendingRef.current = true;
+    setIsSending(true);
+    const abortController = new AbortController();
+    abortRef.current = abortController;
 
     let images: string[] = [];
     try {
@@ -123,6 +178,7 @@ export function useDialogueChat({
       }
     } catch (error) {
       isSendingRef.current = false;
+      setIsSending(false);
       message.error(
         error instanceof Error ? error.message : "图片附件处理失败",
       );
@@ -137,12 +193,14 @@ export function useDialogueChat({
         conversationId = (await ensurePendingConversation()) || "";
       } catch (error) {
         isSendingRef.current = false;
+        setIsSending(false);
         message.error(error instanceof Error ? error.message : "创建会话失败");
         return;
       }
     }
     if (!conversationId) {
       isSendingRef.current = false;
+      setIsSending(false);
       message.warning("请先选择会话或从角色广场进入对话");
       return;
     }
@@ -270,6 +328,8 @@ export function useDialogueChat({
                 ? (BROWSER_TOOLS as unknown as unknown[])
                 : []),
               ...(getDesktopToolDefs() as unknown as unknown[]),
+              ...(getTerminalToolDefs() as unknown as unknown[]),
+              ...(getClientActionToolDefs() as unknown as unknown[]),
               ...(INTERACTION_TOOLS as unknown as unknown[]),
             ];
         let toolResults: ToolResultPayload[] = [];
@@ -394,25 +454,29 @@ export function useDialogueChat({
               }
             });
 
-          const { stream, response } = await streamChat({
-            conversationUuid: conversationId,
-            message: text,
-            stream: streamMode,
-            splitReply: true,
-            images: round === 0 && images.length ? images : undefined,
-            // 只有用户打开「思考模式」才请求推理；只开流式对话时不做思考
-            thinkingMode: thinkingMode ? "enabled" : "disabled",
-            skillIds,
-            skillAutoMatch: skillIds.length === 0,
-            contextBindings:
-              round === 0 && contextBindings.length
-                ? contextBindings
-                : undefined,
-            tools:
-              requestTools.length && !forceFinal ? requestTools : undefined,
-            toolResults: toolResults.length ? toolResults : undefined,
-            assistantReasoningContent: toolRoundReasoning || undefined,
-          });
+          const { stream, response } = await streamChat(
+            {
+              conversationUuid: conversationId,
+              message: text,
+              stream: streamMode,
+              splitReply: true,
+              images: round === 0 && images.length ? images : undefined,
+              fileIds: round === 0 && fileIds.length ? fileIds : undefined,
+              // 只有用户打开「思考模式」才请求推理；只开流式对话时不做思考
+              thinkingMode: thinkingMode ? "enabled" : "disabled",
+              skillIds,
+              skillAutoMatch: skillIds.length === 0,
+              contextBindings:
+                round === 0 && contextBindings.length
+                  ? contextBindings
+                  : undefined,
+              tools:
+                requestTools.length && !forceFinal ? requestTools : undefined,
+              toolResults: toolResults.length ? toolResults : undefined,
+              assistantReasoningContent: toolRoundReasoning || undefined,
+            },
+            abortController.signal,
+          );
 
           if (streamMode) {
             await parseSSEStream(
@@ -629,6 +693,7 @@ export function useDialogueChat({
                 }
               },
               () => {},
+              abortController.signal,
             );
           } else {
             const payload = (await response.json()) as {
@@ -799,6 +864,7 @@ export function useDialogueChat({
 
             const result = await executeAgentTool(call, {
               conversationId,
+              signal: abortController.signal,
               supportsInteraction: true,
             });
             results.push(result);
@@ -833,6 +899,12 @@ export function useDialogueChat({
           setActiveId(conversationId);
         }
       } catch (error) {
+        if (
+          abortController.signal.aborted ||
+          (error instanceof DOMException && error.name === "AbortError")
+        ) {
+          return;
+        }
         message.error(error instanceof Error ? error.message : "消息发送失败");
       } finally {
         // 不依赖成功/失败分支各自清理，保证任何退出路径都不会遗留生成态。
@@ -842,12 +914,26 @@ export function useDialogueChat({
         setThinkingReasoning("");
         setThinkingTools([]);
         isSendingRef.current = false;
+        setIsSending(false);
+        if (abortRef.current === abortController) {
+          abortRef.current = null;
+        }
       }
     })();
   };
 
+  const stop = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    void window.terminalTools?.cancel?.();
+    isSendingRef.current = false;
+    setIsSending(false);
+  };
+
   return {
     send,
+    stop,
+    isSending,
     // 生成态绑定到发起它的会话，切换会话时自动隐藏，避免旧会话动画残留。
     thinking: thinkingConversationId === activeId ? thinking : null,
     thinkingReasoning,

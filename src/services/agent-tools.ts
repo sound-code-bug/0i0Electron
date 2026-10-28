@@ -11,6 +11,11 @@ import {
   ensureToolApproval,
   executeInteractionTool,
 } from '@/services/interaction-tools'
+import { executeTerminalTool } from '@/services/terminal-tools'
+import {
+  CLIENT_ACTION_TOOL_NAMES,
+  executeClientActionTool,
+} from '@/services/client-action-tools'
 
 /** 统一 Agent 工具层：执行器分发入口。工具 schema 已由后端 iot_agent_tools 数据库维护。 */
 const WEB_TOOL_NAMES = new Set(['web_search', 'web_fetch'])
@@ -44,30 +49,6 @@ function parseArgs(raw: string): Record<string, unknown> {
   }
 }
 
-
-/** 执行一个终端工具并构造回传结构（失败不抛错，交由模型判断下一步） */
-async function executeTerminalTool(call: {
-  tool_call_id: string
-  name: string
-  arguments: string
-}): Promise<ToolResultPayload> {
-  let result: unknown
-  try {
-    const api = window.terminalTools
-    result = api
-      ? await api.tool(call.name, parseArgs(call.arguments))
-      : { ok: false, error: '终端工具仅在桌面客户端可用' }
-  } catch (e) {
-    result = { ok: false, error: e instanceof Error ? e.message : String(e) }
-  }
-
-  return {
-    tool_call_id: call.tool_call_id,
-    name: call.name,
-    arguments: call.arguments || '{}',
-    content: typeof result === 'string' ? result : JSON.stringify(result),
-  }
-}
 /** 执行一个联网工具并构造回传结构（失败不抛错，交由模型判断下一步） */
 async function executeWebTool(call: {
   tool_call_id: string
@@ -117,6 +98,9 @@ export async function executeAgentTool(call: {
   if (denied) return denied
 
   if (BROWSER_TOOL_NAMES.has(call.name)) return executeBrowserTool(call)
+  if (CLIENT_ACTION_TOOL_NAMES.has(call.name)) {
+    return executeClientActionTool(call, context)
+  }
   if (TERMINAL_TOOL_NAMES.has(call.name)) return executeTerminalTool(call)
   if (WEB_TOOL_NAMES.has(call.name)) return executeWebTool(call)
   return executeDesktopTool(call)
@@ -147,6 +131,10 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '读取文件：' + String(args.path ?? '')
     case 'terminal_exec':
       return '执行命令：' + String(args.command ?? '')
+    case 'send_proactive_message':
+      return '主动发送消息：' + String(args.content ?? '').slice(0, 80)
+    case 'create_client_skill':
+      return '创建 Skill：' + String(args.name ?? '')
     case 'desktop_list_dir':
       return '查看目录：' + String(args.path ?? '桌面目录')
     case 'desktop_parse_document':
@@ -167,3 +155,4 @@ export function describeToolCall(name: string, rawArgs: string): string {
 }
 
 export { registerBrowserCallbacks } from '@/services/browser-tools'
+export { getTerminalToolDefs } from '@/services/terminal-tools'

@@ -3,17 +3,23 @@ import {
   Menu,
   PanelRightClose,
   PanelRightOpen,
+  ShieldCheck,
   Waves,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import DialogueIconButton from "./DialogueIconButton";
 import type { DialogueCharacter } from "../data";
 import { attachUrl } from "@/utils/attach";
+import {
+  TERMINAL_APPROVAL_MODE_OPTIONS,
+  type TerminalApprovalMode,
+} from "@/services/terminal-approval-mode";
 
 interface DialogueHeaderProps {
   leftOpen: boolean;
   streamMode: boolean;
   thinkingMode: boolean;
+  terminalApprovalMode: TerminalApprovalMode;
   browserOpen: boolean;
   roleplayCharacter?: DialogueCharacter;
   /** 角色头像缺失时的兜底文字 */
@@ -21,6 +27,7 @@ interface DialogueHeaderProps {
   onToggleLeft: () => void;
   onToggleStreamMode: () => void;
   onToggleThinkingMode: () => void;
+  onTerminalApprovalModeChange: (mode: TerminalApprovalMode) => void;
   onToggleBrowser: () => void;
   onToggleRight: () => void;
 }
@@ -56,12 +63,14 @@ export default function DialogueHeader({
   leftOpen,
   streamMode,
   thinkingMode,
+  terminalApprovalMode,
   browserOpen,
   roleplayCharacter,
   fallbackAvatar,
   onToggleLeft,
   onToggleStreamMode,
   onToggleThinkingMode,
+  onTerminalApprovalModeChange,
   onToggleBrowser,
   onToggleRight,
 }: DialogueHeaderProps) {
@@ -92,6 +101,36 @@ export default function DialogueHeader({
           active={thinkingMode}
           onClick={onToggleThinkingMode}
         />
+        <label
+          title={TERMINAL_APPROVAL_MODE_OPTIONS.find(
+            (option) => option.value === terminalApprovalMode,
+          )?.description}
+          className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-[11px] backdrop-blur-md transition-colors sm:px-3 ${
+            terminalApprovalMode === "full"
+              ? "border-red-500/45 bg-red-500/10 text-red-500"
+              : terminalApprovalMode === "auto"
+                ? "border-(--color-accent)/45 bg-(--color-accent)/12 text-(--color-accent)"
+                : "border-(--dlg-border) bg-(--dlg-panel) text-(--dlg-text-muted)"
+          }`}
+        >
+          <ShieldCheck className="size-3.5 shrink-0" strokeWidth={1.8} />
+          <select
+            value={terminalApprovalMode}
+            aria-label="终端命令审核模式"
+            onChange={(event) =>
+              onTerminalApprovalModeChange(
+                event.target.value as TerminalApprovalMode,
+              )
+            }
+            className="cursor-pointer bg-transparent text-[11px] text-inherit outline-none"
+          >
+            {TERMINAL_APPROVAL_MODE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">

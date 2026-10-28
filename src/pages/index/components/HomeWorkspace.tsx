@@ -11,16 +11,14 @@ import {
   createComposerAttachments,
   releaseComposerAttachment,
   resolveAttachmentImages,
+  uploadComposerAttachment,
   type ComposerAttachment,
 } from "@/components/composer/attachments";
 import { message } from "@/components/ui/message";
 import { AppPageShell } from "@/layout";
 import { useSpeechInput } from "@/hooks/useSpeechInput";
 import { getHomeAssistant } from "@/services/api/client-characters";
-import {
-  startConversation,
-  uploadChatFile,
-} from "@/services/api/client-chat";
+import { startConversation } from "@/services/api/client-chat";
 import { stashHomeEntry } from "@/services/home-entry";
 import { useScenesStore, type SceneItem } from "@/stores/scenesStore";
 import { shouldReduceMotion } from "@/utils/motion";
@@ -386,13 +384,30 @@ export default function HomeWorkspace() {
 
   const addFiles = useCallback((files: File[]) => {
     if (files.length === 0) return;
-    setAttachments((current) => {
-      const available = MAX_ATTACHMENTS - current.length;
-      if (available <= 0) {
-        message.warning(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
-        return current;
-      }
-      return [...current, ...createComposerAttachments(files.slice(0, available))];
+    const available = MAX_ATTACHMENTS - attachmentsRef.current.length;
+    if (available <= 0) {
+      message.warning(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
+      return;
+    }
+    const created = createComposerAttachments(files.slice(0, available));
+    setAttachments((current) => [...current, ...created]);
+    // 选中即上传，避免卡片一直停留在上传中。
+    created.forEach((item) => {
+      if (item.isImage || !item.file) return;
+      void uploadComposerAttachment(item).then((uploaded) => {
+        setAttachments((current) =>
+          current.map((entry) =>
+            entry.id === uploaded.id
+              ? {
+                  ...entry,
+                  uploadStatus: uploaded.uploadStatus,
+                  serverId: uploaded.serverId,
+                  uploadError: uploaded.uploadError,
+                }
+              : entry,
+          ),
+        );
+      });
     });
   }, []);
 
@@ -424,16 +439,23 @@ export default function HomeWorkspace() {
     const content = text.trim();
     if ((!content && attachments.length === 0) || sending) return;
 
+    const pending = attachments.filter(
+      (item) => !item.isImage && item.uploadStatus === "uploading",
+    );
+    if (pending.length > 0) {
+      message.warning("附件上传中，请稍候");
+      return;
+    }
+    const failed = attachments.filter(
+      (item) => !item.isImage && item.uploadStatus === "error",
+    );
+    if (failed.length > 0) {
+      message.warning("有附件上传失败，请移除后重试");
+      return;
+    }
+
     setSending(true);
     try {
-      // 非图片附件必须先上传并取得后端文件 ID，聊天接口只传 ID，不再传本地路径。
-      for (const item of attachments.filter((attachment) => !attachment.isImage)) {
-        if (item.serverId) continue;
-        if (!item.file) throw new Error(`附件「${item.name}」已失效，请重新选择`);
-        const uploaded = await uploadChatFile(item.file);
-        item.serverId = uploaded.id;
-      }
-
       let assistantId = homeAssistantId;
       if (!assistantId) {
         const assistantResponse = await getHomeAssistant();

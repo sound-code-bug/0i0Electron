@@ -7,8 +7,13 @@ import {
   type SSEPayload,
   type ToolResultPayload,
 } from '@/services/api/client-chat'
-import { executeAgentTool, hasAgentTools } from '@/services/agent-tools'
+import {
+  executeAgentTool,
+  getTerminalToolDefs,
+  hasAgentTools,
+} from '@/services/agent-tools'
 import { INTERACTION_TOOLS } from '@/services/interaction-tools'
+import { getClientActionToolDefs } from '@/services/client-action-tools'
 import { sendMessageNotification } from '@/services/notification'
 import { attachUrl } from '@/utils/attach'
 import { urlToDataUrl } from '@/utils/image-reference'
@@ -285,7 +290,11 @@ export function useChatStream({
               agentId: agentId && agentId > 0 ? agentId : undefined,
               tools: forceFinal
                 ? undefined
-                : (INTERACTION_TOOLS as unknown as unknown[]),
+                : [
+                    ...(getTerminalToolDefs() as unknown as unknown[]),
+                    ...(getClientActionToolDefs() as unknown as unknown[]),
+                    ...(INTERACTION_TOOLS as unknown as unknown[]),
+                  ],
               useAgentTools: shouldSendTools ? true : undefined,
               toolResults: pendingToolResults,
               assistantReasoningContent: assistantReasoningContent || undefined,

@@ -437,6 +437,9 @@ export default function SceneCreate() {
           } as any);
         } else {
           const result = await createSkill(skillPayload);
+          if (result.data.local_save_error) {
+            message.warning(`Skill 已创建，但本地副本保存失败：${result.data.local_save_error}`);
+          }
           addItem({
             ...payload,
             id: result.data.skill_id,

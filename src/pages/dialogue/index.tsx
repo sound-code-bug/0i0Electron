@@ -31,6 +31,10 @@ import {
   type DialogueConversation,
 } from "./data";
 import { useDialogueChat } from "./hooks/useDialogueChat";
+import {
+  setTerminalApprovalMode,
+  useTerminalApprovalMode,
+} from "@/services/terminal-approval-mode";
 import { useDialogueHistory } from "./hooks/useDialogueHistory";
 import { useWechatConversationUuids } from "./hooks/useWechatConversations";
 import { toDialogueConversation } from "./utils/dialogue-data";
@@ -48,6 +52,7 @@ export default function Dialogue() {
   const [streamMode, setStreamMode] = useState(true);
   // 思考模式默认关闭：只开流式对话时不做思考，也不显示思考过程
   const [thinkingMode, setThinkingMode] = useState(false);
+  const terminalApprovalMode = useTerminalApprovalMode();
   const [browserOpen, setBrowserOpen] = useState(false);
   const [browserUrl, setBrowserUrl] = useState("");
   const browserControlRef = useRef<BrowserControlApi | null>(null);
@@ -317,6 +322,8 @@ export default function Dialogue() {
 
   const {
     send,
+    stop,
+    isSending,
     thinking,
     thinkingReasoning,
     thinkingTools,
@@ -378,6 +385,10 @@ export default function Dialogue() {
         isImage: item.isImage,
         previewUrl: item.dataUrl,
         dataUrl: item.dataUrl,
+        // 首页已上传过非图片附件，这里直接复用服务端文件 ID。
+        uploadStatus: item.isImage || item.serverId ? "ready" : "error",
+        serverId: item.serverId,
+        uploadError: item.isImage || item.serverId ? undefined : "附件尚未上传",
       }),
     );
     void send(entry.message, attachments, [], entry.bindings);
@@ -442,12 +453,25 @@ export default function Dialogue() {
               leftOpen={leftOpen}
               streamMode={streamMode}
               thinkingMode={thinkingMode}
+              terminalApprovalMode={terminalApprovalMode}
               browserOpen={browserOpen}
               roleplayCharacter={roleplayCharacter}
               fallbackAvatar={characters[speaking]?.avatar}
               onToggleLeft={() => setLeftOpen((value) => !value)}
               onToggleStreamMode={() => setStreamMode((value) => !value)}
               onToggleThinkingMode={() => setThinkingMode((value) => !value)}
+              onTerminalApprovalModeChange={(mode) => {
+                if (
+                  mode === "full" &&
+                  terminalApprovalMode !== "full" &&
+                  !window.confirm(
+                    "完全访问会让 AI 在本机直接执行终端命令，不再逐条询问。确定开启吗？",
+                  )
+                ) {
+                  return;
+                }
+                setTerminalApprovalMode(mode);
+              }}
               onToggleBrowser={() => {
                 setBrowserOpen((value) => !value);
               }}
@@ -494,8 +518,10 @@ export default function Dialogue() {
                   isStory={isStory}
                   responderName={responderName}
                   showHints={showHints}
+                  sending={isSending}
                   onShowHintsChange={setShowHints}
                   onSend={send}
+                  onStop={stop}
                 />
               </div>
             </div>

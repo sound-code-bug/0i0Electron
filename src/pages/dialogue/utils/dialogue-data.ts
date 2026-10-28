@@ -21,9 +21,74 @@ export const DEFAULT_IDENTITY: DialogueIdentity = {
   desc: "",
 };
 
-const QUOTED_REPLY_PATTERN =
-  /“([\s\S]*?)”|「([\s\S]*?)」|『([\s\S]*?)』|"([^"\n]*?)"/g;
 const MEANINGFUL_TEXT_PATTERN = /[\p{L}\p{N}]/u;
+const QUOTE_DELIMITERS = new Map([
+  ["“", "”"],
+  ["「", "」"],
+  ["『", "』"],
+  ['"', '"'],
+]);
+
+/**
+ * 找到从 start 开始的顶层引号闭合位置。
+ * 同一组引号可以嵌套；只有最外层闭合才返回位置。
+ */
+function findQuotedBlockEnd(source: string, start: number): number {
+  const opening = source[start];
+  const closing = QUOTE_DELIMITERS.get(opening);
+  if (!closing) return -1;
+
+  if (opening === closing) {
+    let opened = false;
+    for (let index = start; index < source.length; index += 1) {
+      if (source[index] !== opening) continue;
+      if (opened) return index;
+      opened = true;
+    }
+    return -1;
+  }
+
+  let depth = 0;
+  for (let index = start; index < source.length; index += 1) {
+    const character = source[index];
+    if (character === opening) {
+      depth += 1;
+      continue;
+    }
+    if (character === closing) {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+/**
+ * 如果整段只由引号台词和空白组成，返回去掉外层引号的台词。
+ * 普通正文里的强调引号不参与分段，避免把“有‘手’了”拆成三块。
+ */
+function readQuotedParagraph(paragraph: string): string[] | null {
+  const blocks: string[] = [];
+  let cursor = 0;
+
+  while (cursor < paragraph.length) {
+    while (cursor < paragraph.length && /\s/u.test(paragraph[cursor])) {
+      cursor += 1;
+    }
+    if (cursor >= paragraph.length) break;
+    if (!QUOTE_DELIMITERS.has(paragraph[cursor])) return null;
+
+    const end = findQuotedBlockEnd(paragraph, cursor);
+    if (end < 0) return null;
+    const content = paragraph.slice(cursor + 1, end).trim();
+    if (content && MEANINGFUL_TEXT_PATTERN.test(content)) {
+      blocks.push(content);
+    }
+    cursor = end + 1;
+  }
+
+  return blocks.length > 0 ? blocks : null;
+}
 
 /**
  * 把一条角色回复拆成聊天气泡段落。
@@ -35,26 +100,12 @@ export function splitDialogueReplySegments(text: string): string[] {
   const source = String(text ?? "").trim();
   if (!source) return [];
 
-  const segments: string[] = [];
-  const appendPlainText = (value: string) => {
-    value
-      .split(/\n\s*\n/)
-      .map((part) => part.trim())
-      .filter((part) => part && MEANINGFUL_TEXT_PATTERN.test(part))
-      .forEach((part) => segments.push(part));
-  };
-
-  let cursor = 0;
-  for (const match of source.matchAll(QUOTED_REPLY_PATTERN)) {
-    const index = match.index ?? cursor;
-    appendPlainText(source.slice(cursor, index));
-    const quoted = (match[1] ?? match[2] ?? match[3] ?? match[4] ?? "").trim();
-    if (quoted && MEANINGFUL_TEXT_PATTERN.test(quoted)) {
-      segments.push(quoted);
-    }
-    cursor = index + match[0].length;
-  }
-  appendPlainText(source.slice(cursor));
+  // 先尝试提取引号段落；若没有引号，则按换行符分段（兼容后端流式发送的单 \n）。
+  const segments = source
+    .split(/\n+/)
+    .map((part) => part.trim())
+    .filter((part) => part && MEANINGFUL_TEXT_PATTERN.test(part))
+    .flatMap((part) => readQuotedParagraph(part) ?? [part]);
 
   return segments.length > 0 ? segments : [source];
 }
@@ -173,19 +224,28 @@ function toToolRecords(
     result?: string;
   }> = [],
 ) {
-  return tools.map((tool) => ({
-    id: tool.id,
-    name: tool.name,
-    args: tool.arguments,
-    label: describeToolCall(tool.name, tool.arguments),
-    status:
-      tool.status === "running"
-        ? ("running" as const)
+  return tools.map((tool) => {
+    // 历史消息没有可恢复的客户端 Promise；遗留的 running 不能继续显示成加载中。
+    const interrupted = tool.status === "running";
+    return {
+      id: tool.id,
+      name: tool.name,
+      args: tool.arguments,
+      label: describeToolCall(tool.name, tool.arguments),
+      status: interrupted
+        ? ("error" as const)
         : tool.status === "error"
           ? ("error" as const)
           : ("done" as const),
-    result: tool.result,
-  }));
+      result: interrupted
+        ? JSON.stringify({
+            ok: false,
+            interrupted: true,
+            error: "页面重新载入后，原工具执行状态已中断",
+          })
+        : tool.result,
+    };
+  });
 }
 
 export function toDialogueConversation(

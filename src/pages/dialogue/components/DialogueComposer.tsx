@@ -7,6 +7,7 @@ import {
   Check,
   Smile,
   Square,
+  Terminal,
   VenetianMask,
   X,
 } from "lucide-react";
@@ -26,6 +27,7 @@ import ComposerAttachments, {
 import {
   createComposerAttachments,
   releaseComposerAttachment,
+  uploadComposerAttachment,
   type ComposerAttachment,
 } from "@/components/composer/attachments";
 import { useSpeechInput } from "@/hooks/useSpeechInput";
@@ -33,6 +35,7 @@ import { getMySkills, type InstalledSkill } from "@/services/api/client-characte
 import { appendInputText, getComposerPlaceholder } from "../utils/composer";
 import { useDialogueIdentity } from "../contexts/DialogueIdentityContext";
 import DialogueIconButton from "./DialogueIconButton";
+import TerminalQuickPanel from "./TerminalQuickPanel";
 
 const MAX_ATTACHMENTS = 4;
 
@@ -42,12 +45,14 @@ interface DialogueComposerProps {
   responderName?: string;
   showHints: boolean;
   disabled?: boolean;
+  sending?: boolean;
   onShowHintsChange: (visible: boolean) => void;
   onSend: (
     text: string,
     attachments: ComposerAttachment[],
     skillIds: number[],
   ) => void;
+  onStop: () => void;
 }
 
 export default function DialogueComposer({
@@ -56,14 +61,17 @@ export default function DialogueComposer({
   responderName,
   showHints,
   disabled = false,
+  sending = false,
   onShowHintsChange,
   onSend,
+  onStop,
 }: DialogueComposerProps) {
   const [input, setInput] = useState("");
   const [focused, setFocused] = useState(false);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const [installedSkills, setInstalledSkills] = useState<InstalledSkill[]>([]);
   const [selectedSkillIds, setSelectedSkillIds] = useState<number[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -136,16 +144,30 @@ export default function DialogueComposer({
 
   const addFiles = useCallback((files: File[]) => {
     if (files.length === 0) return;
-    setAttachments((current) => {
-      const available = MAX_ATTACHMENTS - current.length;
-      if (available <= 0) {
-        message.warning(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
-        return current;
-      }
-      return [
-        ...current,
-        ...createComposerAttachments(files.slice(0, available)),
-      ];
+    const available = MAX_ATTACHMENTS - attachmentsRef.current.length;
+    if (available <= 0) {
+      message.warning(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
+      return;
+    }
+    const created = createComposerAttachments(files.slice(0, available));
+    setAttachments((current) => [...current, ...created]);
+    // 选中即上传，避免发送时才发现附件不可用。
+    created.forEach((item) => {
+      if (item.isImage || !item.file) return;
+      void uploadComposerAttachment(item).then((uploaded) => {
+        setAttachments((current) =>
+          current.map((entry) =>
+            entry.id === uploaded.id
+              ? {
+                  ...entry,
+                  uploadStatus: uploaded.uploadStatus,
+                  serverId: uploaded.serverId,
+                  uploadError: uploaded.uploadError,
+                }
+              : entry,
+          ),
+        );
+      });
     });
   }, []);
 
@@ -199,9 +221,21 @@ export default function DialogueComposer({
     addFiles(Array.from(event.dataTransfer.files));
   };
 
+  const uploading = attachments.some(
+    (item) => item.uploadStatus === "uploading",
+  );
+
   const submit = () => {
     const text = input.trim();
     if (disabled || (!text && attachments.length === 0)) return;
+    if (uploading) {
+      message.warning("附件上传中，请稍候");
+      return;
+    }
+    if (attachments.some((item) => item.uploadStatus === "error")) {
+      message.warning("有附件上传失败，请移除后重试");
+      return;
+    }
     onSend(text, attachments, selectedSkillIds);
     sentAttachmentsRef.current.push(...attachments);
     setInput("");
@@ -219,14 +253,22 @@ export default function DialogueComposer({
   };
 
   const canSubmit =
-    !disabled && (Boolean(input.trim()) || attachments.length > 0);
+    !disabled &&
+    !uploading &&
+    (Boolean(input.trim()) || attachments.length > 0);
   const handlePrimaryAction = () => {
     if (listening) {
       toggleVoiceInput();
       return;
     }
+    if (sending) {
+      onStop();
+      return;
+    }
     submit();
   };
+  const terminalAvailable =
+    typeof window !== "undefined" && Boolean(window.terminalTools);
 
   const toggleSkill = (skillId: number) => {
     setSelectedSkillIds((current) =>
@@ -290,6 +332,10 @@ export default function DialogueComposer({
               className="px-3 pt-3"
             />
           )}
+          <TerminalQuickPanel
+            open={terminalOpen}
+            onClose={() => setTerminalOpen(false)}
+          />
 
           <textarea
             ref={textareaRef}
@@ -389,6 +435,15 @@ export default function DialogueComposer({
                 onClick={() => fileInputRef.current?.click()}
                 size="sm"
               />
+              {terminalAvailable && (
+                <DialogueIconButton
+                  icon={Terminal}
+                  label={terminalOpen ? "关闭终端" : "打开终端"}
+                  active={terminalOpen}
+                  onClick={() => setTerminalOpen((value) => !value)}
+                  size="sm"
+                />
+              )}
               {isStory && (
                 <DialogueIconButton
                   icon={Lightbulb}
@@ -435,23 +490,39 @@ export default function DialogueComposer({
                 type="button"
                 data-slot="dialogue-send-button"
                 onClick={handlePrimaryAction}
-                disabled={!canSubmit && !listening}
-                aria-label={listening ? "停止语音输入" : "发送消息"}
-                aria-pressed={listening}
-                title={listening ? "停止语音输入" : "发送消息"}
+                disabled={!canSubmit && !listening && !sending}
+                aria-label={
+                  listening
+                    ? "停止语音输入"
+                    : sending
+                      ? "暂停生成"
+                      : "发送消息"
+                }
+                aria-pressed={listening || sending}
+                title={
+                  listening
+                    ? "停止语音输入"
+                    : sending
+                      ? "暂停生成"
+                      : "发送消息"
+                }
                 className={`relative flex size-8 cursor-pointer items-center justify-center rounded-full transition-all duration-300 outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${listening
                   ? "scale-105 bg-(--color-accent) text-(--dlg-send-fg) shadow-[0_0_0_4px_color-mix(in_srgb,var(--color-accent)_22%,transparent),var(--dlg-send-shadow)]"
+                  : sending
+                    ? "scale-105 bg-(--color-accent) text-(--dlg-send-fg) shadow-[0_0_0_4px_color-mix(in_srgb,var(--color-accent)_22%,transparent),var(--dlg-send-shadow)]"
                   : canSubmit
                     ? "bg-(--dlg-send-bg) text-(--dlg-send-fg) shadow-[var(--dlg-send-shadow)] hover:scale-110 active:scale-95"
                     : "cursor-not-allowed bg-(--dlg-surface-strong) text-(--dlg-text-faint)"
                   }`}
               >
-                {listening ? (
+                {listening || sending ? (
                   <>
-                    <span
-                      className="pointer-events-none absolute inset-0 animate-ping rounded-full border border-(--color-accent)/45"
-                      aria-hidden="true"
-                    />
+                    {listening && (
+                      <span
+                        className="pointer-events-none absolute inset-0 animate-ping rounded-full border border-(--color-accent)/45"
+                        aria-hidden="true"
+                      />
+                    )}
                     <Square
                       className="relative size-3.5 fill-current"
                       strokeWidth={1.8}

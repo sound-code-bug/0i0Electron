@@ -18,6 +18,26 @@ interface ThinkingProps {
   tools?: ToolRecord[];
 }
 
+function describeActiveTool(name: string): string {
+  if (name === "terminal_exec") return "正在执行命令…";
+  if (name.startsWith("browser_") || name === "open_webpage") {
+    return "正在操作浏览器…";
+  }
+  if (name === "web_search") return "正在联网搜索…";
+  if (name === "web_fetch") return "正在读取网页…";
+  if (name === "desktop_write_file") return "正在写入文件…";
+  if (name === "desktop_read_file" || name === "desktop_parse_document") {
+    return "正在读取文件…";
+  }
+  if (name === "desktop_list_dir" || name === "desktop_list_roots") {
+    return "正在查看目录…";
+  }
+  if (name === "desktop_system_info" || name === "desktop_now_playing") {
+    return "正在读取系统信息…";
+  }
+  return "正在使用工具…";
+}
+
 export default function Thinking({
   character,
   reasoning = "",
@@ -32,11 +52,27 @@ export default function Thinking({
   const pendingTool = tools.find((tool) =>
     Boolean(interactionSnapshot.pending[tool.id]),
   );
+  const runningTool = [...tools]
+    .reverse()
+    .find(
+      (tool) =>
+        tool.status === "running" &&
+        !isInteractionTool(tool.name),
+    );
   const waitingAction =
     pendingTool?.name === "ask_user_choice" ? "选择" : "确认";
   const waitingLabel = reasoning
     ? `思考完成，等待你的${waitingAction}…`
     : `等待你的${waitingAction}…`;
+  const statusLabel = waitingForUser
+    ? waitingLabel
+    : runningTool
+      ? describeActiveTool(runningTool.name)
+      : tools.length > 0
+        ? "工具已完成，正在继续…"
+        : reasoning
+          ? "正在思考…"
+          : "正在生成…";
   const chipTools = tools.filter(
     (tool) =>
       !isInteractionTool(tool.name) &&
@@ -84,7 +120,7 @@ export default function Thinking({
           />
         ))}
         <span className="ml-2 text-xs tracking-wider text-(--dlg-text-muted)">
-          {waitingForUser ? waitingLabel : reasoning ? "正在思考…" : "正在生成…"}
+          {statusLabel}
         </span>
       </div>
       {/* 只有开启思考模式拿到推理文本时才展示 */}
