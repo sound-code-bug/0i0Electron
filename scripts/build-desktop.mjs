@@ -1,4 +1,9 @@
 import { spawn } from 'node:child_process'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const projectRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 const env = { ...process.env }
 
@@ -28,10 +33,24 @@ child.once('error', (error) => {
   process.exit(1)
 })
 
-child.once('exit', (code, signal) => {
+child.once('exit', async (code, signal) => {
   if (signal) {
     console.error(`electron-builder stopped by signal ${signal}`)
     process.exit(1)
+  }
+  if (code === 0) {
+    // 打包产物里保留一个空的 skill 目录（本地技能写入位置，与 exe 同级）。
+    try {
+      const pkg = JSON.parse(
+        await fs.readFile(path.join(projectRoot, 'package.json'), 'utf8'),
+      )
+      await fs.mkdir(
+        path.join(projectRoot, 'release', String(pkg.version), 'win-unpacked', 'skill'),
+        { recursive: true },
+      )
+    } catch (error) {
+      console.error('failed to create skill directory in build output', error)
+    }
   }
   process.exit(code ?? 1)
 })

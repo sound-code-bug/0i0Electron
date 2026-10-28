@@ -137,13 +137,13 @@ async function createWindow() {
   update(win)
 }
 
-app.whenReady().then(() => {
-  // 先注册 IPC，再创建窗口，确保首屏加载时 window.wechatGateway 已可用。
+app.whenReady().then(async () => {
   registerWechatGatewayHandlers()
-  return installPendingUpdateOnBoot().then((installing) => {
-    if (installing) return
-    return createWindow()
-  })
+  // 本地技能目录（打包后与 exe 同级）需在首次运行时存在，否则写入技能会失败。
+  await fs.mkdir(localSkillRoot(), { recursive: true }).catch(() => { })
+  const installing = await installPendingUpdateOnBoot()
+  if (installing) return
+  return createWindow()
 })
 
 app.on('window-all-closed', () => {
