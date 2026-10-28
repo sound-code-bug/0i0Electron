@@ -1220,6 +1220,7 @@ export default function ChatPanel({
                       )}
                       <MessageBubble
                         message={m}
+                        agentId={effectiveAgentId}
                         avatarText={avatarText ?? title.charAt(0)}
                         avatarUrl={resolvedAgentAvatar || undefined}
                         userAvatar={userAvatar || undefined}

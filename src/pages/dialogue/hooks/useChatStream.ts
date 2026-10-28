@@ -26,6 +26,12 @@ import {
   repeatedToolCallResult,
   toolCallSignature,
 } from '../utils/tool-loop'
+import {
+  autoPlayAssistantReply,
+  getClientRuntimeContext,
+  isSingingRequest,
+  stopLocalVoice,
+} from '@/services/local-voice'
 import type { ChatOptions, MessageView, MessageVersion } from '../types'
 import type { RealtimeEvent } from '@/services/realtime'
 
@@ -298,6 +304,7 @@ export function useChatStream({
               useAgentTools: shouldSendTools ? true : undefined,
               toolResults: pendingToolResults,
               assistantReasoningContent: assistantReasoningContent || undefined,
+              clientContext: getClientRuntimeContext(agentId),
             },
             controller.signal,
           )
@@ -447,9 +454,7 @@ export function useChatStream({
             if (toolRound >= MAX_TOOL_ROUNDS) {
               // 轮次耗尽：关闭工具并强制模型基于已有结果收尾。
               forceFinal = true
-              pendingToolResults = [
-                ...(pendingToolResults ?? []),
-                ...pendingToolCalls.map((call) => ({
+              pendingToolResults = pendingToolCalls.map((call) => ({
                   tool_call_id: call.tool_call_id,
                   name: call.name,
                   arguments: call.arguments || '{}',
@@ -457,8 +462,7 @@ export function useChatStream({
                     ok: false,
                     error: '工具调用轮次已达上限，已停止继续调用。请立即基于已有结果给出最终答复。',
                   }),
-                })),
-              ]
+                }))
               pendingMessage = ''
               continue
             }
@@ -488,6 +492,7 @@ export function useChatStream({
 
               const result = await executeAgentTool(call, {
                 conversationId: conversationIdRef.current,
+                agentId,
                 signal: controller.signal,
                 supportsInteraction: true,
               })
@@ -502,7 +507,7 @@ export function useChatStream({
             }
             flushPendingEvents()
             if (controller.signal.aborted) break
-            pendingToolResults = [...(pendingToolResults ?? []), ...results]
+            pendingToolResults = results
             pendingMessage = ''
             continue
           }
@@ -521,6 +526,13 @@ export function useChatStream({
         onConversationsChanged?.()
         // 后端错误事件：不写记忆、不发回复通知
         if (sawErrorEvent) return
+        if (lastReply) {
+          void autoPlayAssistantReply(
+            lastReply,
+            lastSentTextRef.current ?? '',
+            agentId,
+          )
+        }
         // 智能体记忆：整轮对话完成后记录用户消息 + AI 回复
         console.log('[Hermes] runTurn 完成, 即将调用 onSendComplete, userText:', lastSentTextRef.current?.slice(0, 30), 'reply:', lastReply?.slice(0, 30))
         onSendComplete?.(lastSentTextRef.current, lastReply)
@@ -618,6 +630,7 @@ export function useChatStream({
           typewriter: true,
           tools: [],
           messageIndex: 0,
+          voiceMode: isSingingRequest(content) ? 'singing' : 'speech',
         },
       ])
       setIsReplying(true)
@@ -630,6 +643,7 @@ export function useChatStream({
   /** 中止当前生成 */
   const stop = useCallback(() => {
     abortRef.current?.abort()
+    stopLocalVoice()
   }, [])
 
   /** 重新生成指定 assistant 消息（保留旧版本到 versions，流式替换） */
@@ -676,6 +690,12 @@ export function useChatStream({
                 typewriter: true,
                 tools: [],
                 messageIndex: 0,
+                voiceMode: isSingingRequest(
+                  msgs.slice(0, idx).reverse().find((item) => item.role === 'user')?.content ??
+                    '',
+                )
+                  ? 'singing'
+                  : 'speech',
                 versions: [...oldVersions, oldVersion],
                 currentVersionIndex: oldVersions.length,
               }
@@ -767,6 +787,7 @@ export function useChatStream({
           typewriter: true,
           tools: [],
           messageIndex: 0,
+          voiceMode: isSingingRequest(content) ? 'singing' : 'speech',
         },
       ])
       reducerRef.current.setStreamingId(aid)

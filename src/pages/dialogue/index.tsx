@@ -482,6 +482,7 @@ export default function Dialogue() {
               // 未开启思考模式时不展示任何推理内容（包括历史里遗留的 reasoning）
               messages={visibleMessages}
               conversationId={activeId}
+              agentId={active?.agentId}
               thinking={thinking}
               thinkingReasoning={thinkingReasoning}
               thinkingTools={thinkingTools}

@@ -1,0 +1,1 @@
+import"./rolldown-runtime-QTnfLwEv.js";import{t as e}from"./react-Biaal4sZ.js";import"./api-CaJlmue-.js";import"./agent-tools-BTLvFjEO.js";e();function t(){return window.__activeConversationUuid??``}export{t};

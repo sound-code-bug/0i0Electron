@@ -4,6 +4,7 @@ import {
   Database,
   Info,
   Lock,
+  Mic2,
   Settings,
   ShieldCheck,
   UserRound,
@@ -14,6 +15,7 @@ export type SettingsKey =
   | 'system'
   | 'account'
   | 'memory'
+  | 'voice'
   | 'data'
   | 'security'
   | 'privacy'
@@ -25,6 +27,7 @@ export const SETTINGS_MENU: { key: SettingsKey; label: string; icon: React.Eleme
   { key: 'system', label: '系统设置', icon: Settings },
   { key: 'account', label: '账户管理', icon: UserRound },
   { key: 'memory', label: '记忆', icon: Brain },
+  { key: 'voice', label: '本地语音', icon: Mic2 },
   { key: 'data', label: '数据管理', icon: Database },
   { key: 'security', label: '安全中心', icon: ShieldCheck },
   { key: 'privacy', label: '隐私设置', icon: Lock },

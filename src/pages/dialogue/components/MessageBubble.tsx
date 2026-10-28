@@ -7,9 +7,11 @@ import {
   Copy,
   ExternalLink,
   Loader2,
+  Music2,
   Pencil,
   RotateCcw,
   Timer,
+  Volume2,
   Wrench,
   X,
 } from 'lucide-react'
@@ -31,6 +33,9 @@ import {
   useInteractionSnapshot,
 } from '@/services/interaction-tools'
 import "../style/index.scss"
+import { playLocalVoice } from '@/services/local-voice'
+import { useLocalVoiceConfig } from '@/hooks/use-local-voice'
+import VoiceResponseBubble from './VoiceResponseBubble'
 
 /** 格式化耗时：毫秒起步，超过 1 秒转秒 */
 function formatElapsed(ms: number): string {
@@ -41,6 +46,8 @@ function formatElapsed(ms: number): string {
 
 interface MessageBubbleProps {
   message: MessageView
+  /** 当前 Agent，用于读取其独立本地语音配置 */
+  agentId?: number
   /** 助手头像文字（会话标题首字符），avatarUrl 为空时兜底 */
   avatarText: string
   /** 助手头像图片地址，优先于 avatarText */
@@ -305,6 +312,7 @@ const MARKDOWN_COMPONENTS: Components = {
 
 export default memo(function MessageBubble({
   message: m,
+  agentId,
   avatarText,
   avatarUrl,
   userAvatar,
@@ -320,6 +328,7 @@ export default memo(function MessageBubble({
   onOpenToolLink,
 }: MessageBubbleProps) {
   const isUser = m.role === 'user'
+  const localVoiceConfig = useLocalVoiceConfig(agentId)
   const interactionSnapshot = useInteractionSnapshot()
   const speakerLabel = m.speakerName?.trim() || ''
   const resolvedAvatarUrl = speakerLabel ? undefined : avatarUrl
@@ -381,6 +390,7 @@ export default memo(function MessageBubble({
   const [draft, setDraft] = useState('')
   // 复制反馈
   const [copied, setCopied] = useState(false)
+  const [voiceBusy, setVoiceBusy] = useState<'speech' | 'singing' | ''>('')
   // 图片放大预览
   const [previewOpen, setPreviewOpen] = useState(false)
   const previewUrl = m.imageUrl ? attachUrl(m.imageUrl) : ''
@@ -413,6 +423,18 @@ export default memo(function MessageBubble({
     setTimeout(() => setCopied(false), 1500)
   }
 
+  const handlePlayVoice = async (mode: 'speech' | 'singing') => {
+    if (!m.content.trim() || voiceBusy) return
+    setVoiceBusy(mode)
+    try {
+      await playLocalVoice(m.content, mode, undefined, agentId)
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '本地语音播放失败')
+    } finally {
+      setVoiceBusy('')
+    }
+  }
+
   const startEdit = () => {
     setDraft(m.content)
     setEditing(true)
@@ -429,6 +451,17 @@ export default memo(function MessageBubble({
   const versions = m.versions ?? []
   const currentIndex = m.currentVersionIndex ?? (versions.length > 0 ? versions.length - 1 : 0)
   const hasVersions = versions.length > 1
+  const voiceReplyActive =
+    !isUser &&
+    !m.streaming &&
+    Boolean(m.voiceMode) &&
+    localVoiceConfig.enabled &&
+    localVoiceConfig.voiceBubble &&
+    Boolean(
+      m.voiceMode === 'singing'
+        ? localVoiceConfig.singing.endpoint.trim()
+        : localVoiceConfig.speech.endpoint.trim(),
+    )
 
   // 纯工具调用的空助手消息（无正文/无图片）：不渲染，避免出现空白头像行
   const isEmptyToolMsg =
@@ -479,10 +512,6 @@ export default memo(function MessageBubble({
               onToggle={onToggleReasoning}
             />
           )}
-          {/* 工具调用状态条（联网搜索 / 读网页 / 桌面文件） */}
-          {!isUser && chipTools.length > 0 && (
-            <ToolChips tools={chipTools} onOpenToolLink={onOpenToolLink} />
-          )}
           {/* 接口返回的图片排在正文之前，与“先看图、再读说明”的回复格式一致 */}
           {m.imageUrl && (
             <img
@@ -494,7 +523,7 @@ export default memo(function MessageBubble({
             />
           )}
           {/* 内容气泡：AI 消息用 Markdown 渲染，用户消息用纯文本 */}
-          {(m.content || m.streaming) && (
+          {(m.content || m.streaming) && !voiceReplyActive && (
             <div className="flex w-full flex-col gap-1.5">
               {contentSegments.map((segment, index) => (
                 <div
@@ -527,6 +556,26 @@ export default memo(function MessageBubble({
                 </div>
               ))}
             </div>
+          )}
+          {voiceReplyActive && (
+            <VoiceResponseBubble
+              text={m.content}
+              mode={m.voiceMode}
+              agentId={agentId}
+              transcript={
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  rehypePlugins={SAFE_REHYPE_PLUGINS}
+                  components={MARKDOWN_COMPONENTS}
+                >
+                  {normalizeMarkdownSource(m.content)}
+                </ReactMarkdown>
+              }
+            />
+          )}
+          {/* 同一轮先显示回复，再显示该回复触发的工具调用。 */}
+          {!isUser && chipTools.length > 0 && (
+            <ToolChips tools={chipTools} onOpenToolLink={onOpenToolLink} />
           )}
           {/* 交互卡片排在正文之后：先读完说明，再让用户确认或选择 */}
           {!isUser && interactionTools.length > 0 && (
@@ -592,6 +641,30 @@ export default memo(function MessageBubble({
             >
               {copied ? <Check className="size-3 text-(--color-accent)" /> : <Copy className="size-3" />}
             </button>
+
+            {!isUser && !voiceReplyActive && m.content.trim() && !m.streaming && (
+              <button
+                type="button"
+                onClick={() => void handlePlayVoice('speech')}
+                disabled={Boolean(voiceBusy)}
+                title="用本地语音朗读"
+                className="flex size-5 cursor-pointer items-center justify-center rounded hover:text-(--color-accent) disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                <Volume2 className="size-3" />
+              </button>
+            )}
+
+            {!isUser && !voiceReplyActive && m.content.trim() && !m.streaming && (
+              <button
+                type="button"
+                onClick={() => void handlePlayVoice('singing')}
+                disabled={Boolean(voiceBusy)}
+                title="交给本地歌声服务演唱"
+                className="flex size-5 cursor-pointer items-center justify-center rounded hover:text-(--color-accent) disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                <Music2 className="size-3" />
+              </button>
+            )}
 
             {/* 编辑用户消息 */}
             {isUser && onEditMessage && (
@@ -712,6 +785,7 @@ export default memo(function MessageBubble({
       prev.userAvatar === next.userAvatar &&
       prev.userName === next.userName &&
       prev.avatarText === next.avatarText &&
+      prev.agentId === next.agentId &&
       a.speakerName === b.speakerName
     )
   }
@@ -738,6 +812,7 @@ export default memo(function MessageBubble({
     prev.avatarUrl === next.avatarUrl &&
     prev.userAvatar === next.userAvatar &&
     prev.userName === next.userName &&
-    prev.avatarText === next.avatarText
+    prev.avatarText === next.avatarText &&
+    prev.agentId === next.agentId
   )
 })

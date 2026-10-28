@@ -2,6 +2,7 @@ import type {
   ChatMessage,
   Conversation,
 } from "@/services/api/client-chat";
+import { isSingingRequest } from "@/services/local-voice";
 import type { UserInfo } from "@/services/api/client-user";
 import { describeToolCall } from "@/services/agent-tools";
 import { attachUrl } from "@/utils/attach";
@@ -254,6 +255,7 @@ export function toDialogueConversation(
   if (item.conv_type === 2) {
     return {
       id: item.uuid,
+      agentId: item.agent_id,
       type: "group",
       title: item.title,
       subtitle: `${item.members?.length ?? 0} 位角色`,
@@ -273,6 +275,7 @@ export function toDialogueConversation(
     );
     const conversation: DialogueConversation = {
       id: item.uuid,
+      agentId: item.agent_id,
       type: "story",
       title: item.title,
       subtitle: item.story_name ?? "",
@@ -303,6 +306,7 @@ export function toDialogueConversation(
 
   return {
     id: item.uuid,
+    agentId: item.agent_id,
     type: "roleplay",
     charId: "su",
     agentName,
@@ -317,7 +321,11 @@ export function toDialogueConversation(
   };
 }
 
-export function toDialogueMessages(messages: ChatMessage[]): DialogueMessage[] {
+export function toDialogueMessages(
+  messages: ChatMessage[],
+  agentId?: number,
+): DialogueMessage[] {
+  let previousUserPrompt = "";
   return (messages ?? []).flatMap((message) => {
     const memoryUsed = Number(message.metadata?.agent_memory_used ?? 0);
     if (message.msg_type === "narration") {
@@ -347,6 +355,7 @@ export function toDialogueMessages(messages: ChatMessage[]): DialogueMessage[] {
         storyItems.push({
           id: message.id * 1000 + index + 1,
           role: "ai",
+          agentId,
           charId: `story-${speaker || index}`,
           speakerName: speaker || "角色",
           lines: [content],
@@ -359,6 +368,7 @@ export function toDialogueMessages(messages: ChatMessage[]): DialogueMessage[] {
       if (storyItems.length > 0) return storyItems;
     }
     if (message.role === "user") {
+      previousUserPrompt = message.content;
       const images = Array.isArray(message.metadata?.images)
         ? message.metadata.images.filter(
             (path): path is string => typeof path === "string" && Boolean(path),
@@ -384,12 +394,18 @@ export function toDialogueMessages(messages: ChatMessage[]): DialogueMessage[] {
       {
         id: message.id,
         role: "ai" as const,
+        agentId,
         charId: "su" as const,
         lines: splitDialogueReplySegments(message.content),
         imageUrl: imageUrl || undefined,
         reasoning: message.reasoning_content || undefined,
         tools: toToolRecords(message.tools),
         memoryUsed: memoryUsed > 0 ? memoryUsed : undefined,
+        voiceMode: previousUserPrompt
+          ? isSingingRequest(previousUserPrompt)
+            ? "singing"
+            : "speech"
+          : undefined,
       },
     ];
   });

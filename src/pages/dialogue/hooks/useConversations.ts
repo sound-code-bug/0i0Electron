@@ -9,6 +9,7 @@ import {
 import { formatTime, parseTime } from '../utils/format'
 import type { MessageView } from '../types'
 import { describeToolCall } from '@/services/agent-tools'
+import { isSingingRequest } from '@/services/local-voice'
 
 /**
  * 会话列表与消息历史管理 Hook。
@@ -106,7 +107,11 @@ export function useConversations(loggedIn: boolean) {
 
   /** 后端历史消息 → 本地视图 */
   const toMessageViews = useCallback((list: ChatMessage[]): MessageView[] => {
+    let previousUserPrompt = ''
     return (list ?? []).flatMap((m, index) => {
+      if (m.role === 'user') {
+        previousUserPrompt = m.content
+      }
       const base = {
         time: formatTime(m.created_at),
         timestamp: typeof m.ts === 'number' ? m.ts : parseTime(m.created_at),
@@ -159,6 +164,12 @@ export function useConversations(loggedIn: boolean) {
               ? ('user' as const)
               : ('assistant' as const),
         content: m.content,
+        voiceMode:
+          m.role !== 'user' && previousUserPrompt
+            ? isSingingRequest(previousUserPrompt)
+              ? ('singing' as const)
+              : ('speech' as const)
+            : undefined,
         ...base,
       }]
     })

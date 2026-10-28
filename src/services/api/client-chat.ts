@@ -25,6 +25,7 @@ import {
 import { clientFetch } from "./index";
 import type { ApiResult } from "./index";
 import type { ApiResp } from "./client-characters";
+import type { ClientRuntimeContext } from "@/types/local-voice";
 
 /** API 基地址：Web 走同源 /Api，Electron 自动使用正式域名。 */
 const API_BASE_URL = resolveApiBaseURL();
@@ -181,6 +182,8 @@ export interface ChatRequest {
   uuid?: string;
   /** 允许在已有对话中切换 Agent（微信路由使用，避免已有会话绑定旧角色导致微信角色选择失效） */
   allowAgentSwitch?: boolean;
+  /** 当前客户端身份与真实能力，用于避免模型反问“你用的什么客户端”。 */
+  clientContext?: ClientRuntimeContext;
 }
 
 /** 本地工具调用结果（回传给后端继续工具循环） */
@@ -1006,6 +1009,7 @@ export async function streamChat(
         : {}),
       ...(params.thinkingMode ? { thinking_mode: params.thinkingMode } : {}),
       ...(params.allowAgentSwitch ? { allow_agent_switch: 1 } : {}),
+      ...(params.clientContext ? { client_context: params.clientContext } : {}),
     }),
     signal: effectiveSignal,
   });

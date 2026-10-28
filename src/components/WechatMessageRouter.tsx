@@ -18,6 +18,7 @@ import {
 import { getHomeAssistant } from '@/services/api/client-characters'
 import { getClientToken } from '@/services/api'
 import { executeAgentTool, hasAgentTools } from '@/services/agent-tools'
+import { getClientRuntimeContext } from '@/services/local-voice'
 import { loadWechatSelection } from '@/services/wechat-selection'
 import { sendMessageNotification } from '@/services/notification'
 import { getActiveConversationUuid } from '@/components/ProactivePollPump'
@@ -138,6 +139,7 @@ async function streamChatWithFallback(
         toolResults: toolResults && toolResults.length ? toolResults : undefined,
         stream: true,
         splitReply: true,
+        clientContext: getClientRuntimeContext(ag),
       },
       signal,
     )
@@ -491,7 +493,10 @@ export default function WechatMessageRouter() {
           } else {
             for (const call of pendingToolCalls) {
               if (abortController.signal.aborted) break
-              const result = await executeAgentTool(call)
+              const result = await executeAgentTool(call, {
+                conversationId: liveUuid(),
+                agentId,
+              })
               results.push(result)
               // 广播工具结果：消费端把 running 工具条更新为已完成（含返回内容）
               emitStream('tool_result', { ...result })

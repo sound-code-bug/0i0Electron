@@ -1,0 +1,1 @@
+var e=``+new URL(`icon-CJb-cSM5.png`,import.meta.url).href;export{e as t};

@@ -14,11 +14,15 @@ import {
   desktopWorkspaceRoot,
   resolveDesktopPath,
 } from './desktop-path-policy'
-import { buildTerminalInvocation } from './terminal-invocation'
+import {
+  buildTerminalEnvironment,
+  buildTerminalInvocation,
+} from './terminal-invocation'
 import {
   writeLocalSkill,
   type LocalSkillPayload,
 } from './skill-storage'
+import { registerLocalVoiceHandlers } from './local-voice'
 
 const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -78,6 +82,8 @@ async function createWindow() {
       preload,
       // 侧边栏浏览器：渲染层 <webview> 标签需要 webviewTag 权限
       webviewTag: true,
+      // 对话回复由本地 TTS 异步生成，自动播放不能被当成无交互弹窗拦截。
+      autoplayPolicy: 'no-user-gesture-required',
       // Warning: Enable nodeIntegration and disable contextIsolation is not secure in production
       // nodeIntegration: true,
 
@@ -139,6 +145,7 @@ async function createWindow() {
 
 app.whenReady().then(async () => {
   registerWechatGatewayHandlers()
+  registerLocalVoiceHandlers()
   // 本地技能目录（打包后与 exe 同级）需在首次运行时存在，否则写入技能会失败。
   await fs.mkdir(localSkillRoot(), { recursive: true }).catch(() => { })
   const installing = await installPendingUpdateOnBoot()
@@ -453,7 +460,7 @@ ipcMain.handle('terminal:tool', async (_, name: string, args: Record<string, any
         timeout: 120_000,
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
-        env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+        env: buildTerminalEnvironment(process.env),
       },
       (error: any, stdout, stderr) => {
         activeTerminalProcesses.delete(child)

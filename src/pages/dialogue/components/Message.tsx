@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Brain, ChevronDown, ChevronUp, Copy, FileText } from "lucide-react";
+import {
+  Brain,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  FileText,
+  Music2,
+  Volume2,
+} from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -23,6 +31,10 @@ import {
   useInteractionSnapshot,
 } from "@/services/interaction-tools";
 import { extractFallbackChoices } from "../utils/fallback-choice";
+import { playLocalVoice } from "@/services/local-voice";
+import { message as toast } from "@/components/ui/message";
+import { useLocalVoiceConfig } from "@/hooks/use-local-voice";
+import VoiceResponseBubble from "./VoiceResponseBubble";
 import "../style/index.scss";
 
 const MARKDOWN_COMPONENTS: Components = {
@@ -113,6 +125,7 @@ function StreamingMarkdown({
 interface MessageProps {
   item: DialogueMessage;
   isLatest: boolean;
+  agentId?: number;
   streamMode?: boolean;
   characterOverride?: DialogueCharacter;
   onOpenLink?: (url: string) => void;
@@ -135,11 +148,14 @@ function MemoryBadge({ count }: { count?: number }) {
 export default function Message({
   item,
   isLatest,
+  agentId,
   characterOverride,
   onOpenLink,
   onSelectChoice,
 }: MessageProps) {
   const dialogueCharacters = useDialogueCharactersContext();
+  const effectiveAgentId = item.role === "ai" ? item.agentId ?? agentId : agentId;
+  const localVoiceConfig = useLocalVoiceConfig(effectiveAgentId);
   const interactionSnapshot = useInteractionSnapshot();
   const messageText = item.role === "ai" ? item.lines.join("\n") : "";
   const itemStreaming = item.role === "ai" && Boolean(item.streaming);
@@ -177,6 +193,7 @@ export default function Message({
   const [reasoningExpanded, setReasoningExpanded] = useState(false);
   const [narrationExpanded, setNarrationExpanded] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [voiceBusy, setVoiceBusy] = useState<"speech" | "singing" | "">("");
   const copiedTimerRef = useRef<number | null>(null);
   const markdownComponents = useMemo<Components>(
     () => ({
@@ -383,11 +400,75 @@ export default function Message({
     : item.streaming
       ? [""]
       : [];
+  const playVoice = async (mode: "speech" | "singing") => {
+    if (!messageText.trim() || voiceBusy) return;
+    setVoiceBusy(mode);
+    try {
+      await playLocalVoice(messageText, mode, undefined, effectiveAgentId);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "本地语音播放失败");
+    } finally {
+      setVoiceBusy("");
+    }
+  };
+  const voiceReplyActive =
+    item.role === "ai" &&
+    !item.streaming &&
+    Boolean(item.voiceMode) &&
+    localVoiceConfig.enabled &&
+    localVoiceConfig.voiceBubble &&
+    Boolean(
+      item.voiceMode === "singing"
+        ? localVoiceConfig.singing.endpoint.trim()
+        : localVoiceConfig.speech.endpoint.trim(),
+    );
 
   return (
     <div className="animate-fade-up">
       <div className="space-y-4">
-        {!item.imageUrl && visibleLines.map((line, index) => {
+        {!item.imageUrl && voiceReplyActive && (
+          <div className="flex items-start gap-3">
+            {avatarNode}
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="flex min-h-8 items-center gap-3">
+                <span
+                  className="text-[11px] uppercase tracking-[0.3em]"
+                  style={{ color: character.color }}
+                >
+                  {character.name}
+                </span>
+                <MemoryBadge count={item.memoryUsed} />
+              </div>
+              {item.reasoning && (
+                <ReasoningBlock
+                  messageId={String(item.id)}
+                  reasoning={item.reasoning}
+                  expanded={reasoningExpanded}
+                  onToggle={() => setReasoningExpanded((value) => !value)}
+                />
+              )}
+              <VoiceResponseBubble
+                text={messageText}
+                mode={item.voiceMode}
+                agentId={effectiveAgentId}
+                transcript={
+                  <div className="flex flex-col gap-1.5">
+                    {visibleLines.map((line, index) => (
+                      <div key={`${item.id}-transcript-${index}`}>
+                        <StreamingMarkdown
+                          text={line}
+                          components={markdownComponents}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                }
+              />
+              {chipTools.length > 0 && <ToolChips tools={chipTools} />}
+            </div>
+          </div>
+        )}
+        {!item.imageUrl && !voiceReplyActive && visibleLines.map((line, index) => {
           const isFirstBubble = index === 0;
           return (
             <div
@@ -413,9 +494,6 @@ export default function Message({
                     onToggle={() => setReasoningExpanded((value) => !value)}
                   />
                 )}
-                {isFirstBubble && chipTools.length > 0 && (
-                  <ToolChips tools={chipTools} />
-                )}
                 <div
                   className="markdown-body w-fit max-w-[85%] rounded-2xl rounded-tl-sm border border-(--dlg-border) bg-(--dlg-surface-strong) px-4 py-3 text-sm font-light leading-[1.9] text-(--dlg-text)"
                 >
@@ -428,6 +506,29 @@ export default function Message({
                     <span className="inline-block h-4 w-0.5 animate-pulse bg-current" />
                   )}
                 </div>
+                {isFirstBubble && chipTools.length > 0 && (
+                  <ToolChips tools={chipTools} />
+                )}
+                {isFirstBubble && !item.streaming && messageText.trim() && (
+                  <div className="flex items-center gap-1">
+                    <DialogueIconButton
+                      icon={Volume2}
+                      label="朗读这条回复"
+                      active={voiceBusy === "speech"}
+                      disabled={Boolean(voiceBusy)}
+                      onClick={() => void playVoice("speech")}
+                      size="sm"
+                    />
+                    <DialogueIconButton
+                      icon={Music2}
+                      label="把这条回复交给本地歌声服务演唱"
+                      active={voiceBusy === "singing"}
+                      disabled={Boolean(voiceBusy)}
+                      onClick={() => void playVoice("singing")}
+                      size="sm"
+                    />
+                  </div>
+                )}
               </div>
             </div>
           );

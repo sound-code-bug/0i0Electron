@@ -71,7 +71,6 @@ export function useDialogueHistory({
 
   const replaceConversationMessages = useCallback(
     (conversationId: string, sourceMessages: ChatMessage[]) => {
-      const messages = toDialogueMessages(sourceMessages);
       const choices = toStoryChoices(sourceMessages);
       setConversations((current) =>
         current.map((conversation) =>
@@ -79,7 +78,7 @@ export function useDialogueHistory({
             ? {
                 ...conversation,
                 messages: mergeLoadedDialogueMessages(
-                  messages,
+                  toDialogueMessages(sourceMessages, conversation.agentId),
                   conversation.messages,
                 ),
                 ...(conversation.type === "story"
@@ -128,10 +127,13 @@ export function useDialogueHistory({
         if (initial) {
           replaceConversationMessages(conversationId, sourceMessages);
         } else if (sourceMessages.length > 0) {
-          const olderMessages = toDialogueMessages(sourceMessages);
           setConversations((currentConversations) =>
             currentConversations.map((conversation) => {
               if (conversation.id !== conversationId) return conversation;
+              const olderMessages = toDialogueMessages(
+                sourceMessages,
+                conversation.agentId,
+              );
               const existingIds = new Set(
                 conversation.messages.map((item) => item.id),
               );

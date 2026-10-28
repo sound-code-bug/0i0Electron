@@ -2,6 +2,7 @@ import { getConversationMessages, type ChatMessage } from '@/services/api/client
 import { formatTime, parseTime } from '@/pages/dialogue/utils/format'
 import type { MessageView } from '@/pages/dialogue/types'
 import { describeToolCall } from '@/services/agent-tools'
+import { isSingingRequest } from '@/services/local-voice'
 
 /**
  * ChatPanel 历史消息加载逻辑。
@@ -47,7 +48,11 @@ export async function fetchHistory(uuid: string): Promise<ChatMessage[]> {
 
 /** 后端历史消息 → 本地视图 */
 export function toViews(list: ChatMessage[]): MessageView[] {
+  let previousUserPrompt = ''
   return (list ?? []).flatMap((m, index) => {
+    if (m.role === 'user') {
+      previousUserPrompt = m.content
+    }
     const base = {
       time: formatTime(m.created_at),
       timestamp: typeof m.ts === 'number' ? m.ts : parseTime(m.created_at),
@@ -101,6 +106,12 @@ export function toViews(list: ChatMessage[]): MessageView[] {
             ? ('user' as const)
             : ('assistant' as const),
       content: m.content,
+      voiceMode:
+        m.role !== 'user' && previousUserPrompt
+          ? isSingingRequest(previousUserPrompt)
+            ? ('singing' as const)
+            : ('speech' as const)
+          : undefined,
       ...base,
     }]
   })

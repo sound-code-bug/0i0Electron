@@ -53,6 +53,12 @@ import {
   repeatedToolCallResult,
   toolCallSignature,
 } from "../utils/tool-loop";
+import {
+  autoPlayAssistantReply,
+  getClientRuntimeContext,
+  isSingingRequest,
+  stopLocalVoice,
+} from "@/services/local-voice";
 
 interface UseDialogueChatOptions {
   activeId: string;
@@ -93,6 +99,7 @@ export function useDialogueChat({
   const isSendingRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const activeIdRef = useRef(activeId);
+  const activeAgentId = active?.agentId;
 
   useEffect(() => {
     activeIdRef.current = activeId;
@@ -127,6 +134,7 @@ export function useDialogueChat({
               {
                 id,
                 role: "ai",
+                agentId: activeAgentId,
                 charId: conversation.type === "roleplay" ? conversation.charId : speaking,
                 lines: splitDialogueReplySegments(content),
               },
@@ -140,7 +148,7 @@ export function useDialogueChat({
 
     window.addEventListener("proactive-message", handleProactive);
     return () => window.removeEventListener("proactive-message", handleProactive);
-  }, [setConversations, speaking]);
+  }, [activeAgentId, setConversations, speaking]);
 
   const send = async (
     textArg?: string,
@@ -155,6 +163,9 @@ export function useDialogueChat({
       .join("、");
     const fileIds = collectAttachmentFileIds(attachments);
     const text = buildOutgoingMessage(textArg ?? "", attachmentNames);
+    const requestedVoiceMode = isSingingRequest(textArg ?? text)
+      ? "singing"
+      : "speech";
     if (!text && attachments.length === 0) return;
 
     if (!getClientToken()) {
@@ -337,11 +348,10 @@ export function useDialogueChat({
         let forceFinal = false;
         const toolAttempts = new Map<string, number>();
         let lastToolSignature = "";
-        // 工具轮次里已经说出口的文字（会并入正文气泡）
-        let accumulatedNotes = "";
         // 思考模式下收集的推理文本，仅用于展示思考过程
         let accumulatedReasoning = "";
-        const accumulatedTools: ToolRecord[] = [];
+        // 只用于思考面板展示整个任务的活动；消息卡片必须使用每轮自己的 roundTools。
+        const allThinkingTools: ToolRecord[] = [];
 
         let finalReplyText = "";
         for (let round = 0; round <= MAX_TOOL_ROUNDS + 1; round += 1) {
@@ -363,22 +373,23 @@ export function useDialogueChat({
             name: string;
             arguments: string;
           }> = [];
+          const roundTools: ToolRecord[] = [];
           let awaitingTools = false;
           let memoryUsed = 0;
 
-          const commitAssistantText = (streaming: boolean) => {
+          const commitAssistantText = (streaming: boolean, final = false) => {
             if (storyMode) return;
             const text = visibleAssistantText || assistantText;
             // 不再因为「只有推理文本」就创建气泡（推理过程不展示）
-            if (!text && !accumulatedNotes) {
+            if (!text && roundTools.length === 0) {
               return;
             }
             // 思考过程：只有用户打开思考模式才有内容，
             // 流式期间交给实时面板展示，收尾时才挂到气泡上，
             // 避免同一段推理在面板和气泡里各出现一次。
             const messageReasoning =
-              !streaming && thinkingMode && accumulatedReasoning
-                ? accumulatedReasoning
+              !streaming && thinkingMode && assistantReasoning
+                ? assistantReasoning
                 : undefined;
             setConversations((current) =>
               current.map((conversation) => {
@@ -387,17 +398,18 @@ export function useDialogueChat({
                 const aiMessage = {
                   id: streamingMessageId,
                   role: "ai" as const,
+                  agentId: activeAgentId,
                   charId: speaking,
-                  // 工具轮次里已经产出的正文并入气泡，不再塞进「思考过程」折叠块
-                  lines: splitDialogueReplySegments(
-                    [accumulatedNotes, text].filter(Boolean).join("\n\n"),
-                  ),
+                  // 每一轮只显示本轮文字，避免工具续传时把旧回复再次并入下一轮。
+                  lines: splitDialogueReplySegments(text),
                   reasoning: messageReasoning,
-                  tools: accumulatedTools.length
-                    ? accumulatedTools.map((tool) => ({ ...tool }))
+                  tools: roundTools.length
+                    ? roundTools.map((tool) => ({ ...tool }))
                     : undefined,
                   streaming,
                   memoryUsed: memoryUsed > 0 ? memoryUsed : undefined,
+                  voiceMode:
+                    !streaming && final ? requestedVoiceMode : undefined,
                 };
                 const last = messages[messages.length - 1];
                 if (last?.role === "ai" && last.id === aiMessage.id) {
@@ -474,6 +486,7 @@ export function useDialogueChat({
                 requestTools.length && !forceFinal ? requestTools : undefined,
               toolResults: toolResults.length ? toolResults : undefined,
               assistantReasoningContent: toolRoundReasoning || undefined,
+              clientContext: getClientRuntimeContext(activeAgentId),
             },
             abortController.signal,
           );
@@ -677,13 +690,13 @@ export function useDialogueChat({
                     arguments: String(payload.arguments ?? "{}"),
                   };
                   pendingToolCalls.push(toolCall);
-                  accumulatedTools.push(
-                    toRunningRecord({
-                      ...toolCall,
-                      content: "",
-                    }),
-                  );
-                  setThinkingTools([...accumulatedTools]);
+                  const record = toRunningRecord({
+                    ...toolCall,
+                    content: "",
+                  });
+                  roundTools.push(record);
+                  allThinkingTools.push({ ...record });
+                  setThinkingTools([...allThinkingTools]);
                 }
                 if (event === "awaiting_tools") {
                   awaitingTools = true;
@@ -769,13 +782,13 @@ export function useDialogueChat({
                 arguments: String(call.arguments ?? "{}"),
               };
               pendingToolCalls.push(toolCall);
-              accumulatedTools.push(
-                toRunningRecord({
-                  ...toolCall,
-                  content: "",
-                }),
-              );
-              setThinkingTools([...accumulatedTools]);
+              const record = toRunningRecord({
+                ...toolCall,
+                content: "",
+              });
+              roundTools.push(record);
+              allThinkingTools.push({ ...record });
+              setThinkingTools([...allThinkingTools]);
             }
           }
 
@@ -785,26 +798,20 @@ export function useDialogueChat({
           }
 
           if (!awaitingTools || pendingToolCalls.length === 0) {
-            finalReplyText = [accumulatedNotes, assistantText.trim()]
-              .filter(Boolean)
-              .join("\n\n");
-            commitAssistantText(false);
+            finalReplyText = assistantText.trim();
+            commitAssistantText(false, true);
             setThinking(null);
             setThinkingConversationId(null);
             break;
           }
           if (forceFinal) {
-            finalReplyText = [accumulatedNotes, assistantText.trim()]
-              .filter(Boolean)
-              .join("\n\n");
+            finalReplyText = assistantText.trim();
+            commitAssistantText(false, true);
             break;
           }
 
-          if (assistantText.trim()) {
-            accumulatedNotes = [accumulatedNotes, assistantText.trim()]
-              .filter(Boolean)
-              .join("\n\n");
-          }
+          // 工具调用轮先固定为独立消息，后续结果只更新这一轮自己的工具卡片。
+          commitAssistantText(false);
 
           if (round >= MAX_TOOL_ROUNDS) {
             toolRoundReasoning = assistantReasoning;
@@ -820,18 +827,35 @@ export function useDialogueChat({
             }));
             toolResults = [...toolResults, ...exhaustedResults];
             for (const result of exhaustedResults) {
-              const index = accumulatedTools.findIndex(
+              const index = roundTools.findIndex(
                 (tool) => tool.id === result.tool_call_id,
               );
               if (index >= 0) {
-                accumulatedTools[index] = {
-                  ...accumulatedTools[index],
+                roundTools[index] = {
+                  ...roundTools[index],
                   status: "error",
                   result: result.content,
                 };
               }
             }
-            setThinkingTools([...accumulatedTools]);
+            const allIndexById = new Map(
+              exhaustedResults.map((result) => [
+                result.tool_call_id,
+                result.content,
+              ]),
+            );
+            for (let index = 0; index < allThinkingTools.length; index += 1) {
+              const result = allIndexById.get(allThinkingTools[index].id);
+              if (result !== undefined) {
+                allThinkingTools[index] = {
+                  ...allThinkingTools[index],
+                  status: "error",
+                  result,
+                };
+              }
+            }
+            setThinkingTools([...allThinkingTools]);
+            commitAssistantText(false);
             forceFinal = true;
             continue;
           }
@@ -848,44 +872,70 @@ export function useDialogueChat({
             if (attempts > MAX_IDENTICAL_TOOL_CALLS) {
               const repeated = repeatedToolCallResult(call);
               results.push(repeated);
-              const index = accumulatedTools.findIndex(
+              const index = roundTools.findIndex(
                 (tool) => tool.id === repeated.tool_call_id,
               );
               if (index >= 0) {
-                accumulatedTools[index] = {
-                  ...accumulatedTools[index],
+                roundTools[index] = {
+                  ...roundTools[index],
                   status: "error",
                   result: repeated.content,
                 };
               }
-              setThinkingTools([...accumulatedTools]);
+              const thinkingIndex = allThinkingTools.findIndex(
+                (tool) => tool.id === repeated.tool_call_id,
+              );
+              if (thinkingIndex >= 0) {
+                allThinkingTools[thinkingIndex] = {
+                  ...allThinkingTools[thinkingIndex],
+                  status: "error",
+                  result: repeated.content,
+                };
+              }
+              setThinkingTools([...allThinkingTools]);
               continue;
             }
 
             const result = await executeAgentTool(call, {
               conversationId,
+              agentId: activeAgentId,
               signal: abortController.signal,
               supportsInteraction: true,
             });
             results.push(result);
-            const index = accumulatedTools.findIndex(
+            const index = roundTools.findIndex(
               (tool) => tool.id === result.tool_call_id,
             );
             if (index >= 0) {
-              accumulatedTools[index] = {
-                ...accumulatedTools[index],
+              roundTools[index] = {
+                ...roundTools[index],
                 status: "done",
                 result: result.content,
               };
             }
-            setThinkingTools([...accumulatedTools]);
+            const thinkingIndex = allThinkingTools.findIndex(
+              (tool) => tool.id === result.tool_call_id,
+            );
+            if (thinkingIndex >= 0) {
+              allThinkingTools[thinkingIndex] = {
+                ...allThinkingTools[thinkingIndex],
+                status: "done",
+                result: result.content,
+              };
+            }
+            setThinkingTools([...allThinkingTools]);
           }
           toolRoundReasoning = assistantReasoning;
-          toolResults = [...toolResults, ...results];
+          // 每轮只回传当前 pending tool_calls 的结果；历史轮次由后端按消息 ID 读取。
+          toolResults = results;
+          commitAssistantText(false);
         }
 
         if (!storyMode && finalReplyText.trim()) {
           void syncClientReplyToWechat(conversationId, finalReplyText.trim());
+        }
+        if (!storyMode && finalReplyText.trim()) {
+          void autoPlayAssistantReply(finalReplyText, text, activeAgentId);
         }
 
         setThinking(null);
@@ -926,6 +976,7 @@ export function useDialogueChat({
     abortRef.current?.abort();
     abortRef.current = null;
     void window.terminalTools?.cancel?.();
+    stopLocalVoice();
     isSendingRef.current = false;
     setIsSending(false);
   };

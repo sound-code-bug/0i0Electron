@@ -1,1 +1,0 @@
-import{Dn as e,kn as t,mt as n}from"./index-DCLu_6Ab.js";var r=n();function i(){let{id:n}=t(),i=n&&/^\d+$/.test(n)?n:``;return(0,r.jsx)(e,{to:i?`/dialogue?agent=${encodeURIComponent(i)}`:`/dialogue`,replace:!0})}export{i as default};

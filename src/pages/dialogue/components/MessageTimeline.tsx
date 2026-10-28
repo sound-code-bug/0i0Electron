@@ -50,6 +50,7 @@ class MessageErrorBoundary extends Component<
 interface MessageTimelineProps {
   messages: DialogueMessage[];
   conversationId?: string;
+  agentId?: number;
   thinking: DialogueCharacterId | null;
   thinkingReasoning?: string;
   thinkingTools?: ToolRecord[];
@@ -77,6 +78,7 @@ export function shouldShowThinkingPanel(
 export default function MessageTimeline({
   messages,
   conversationId = "",
+  agentId,
   thinking,
   thinkingReasoning = "",
   thinkingTools = [],
@@ -220,6 +222,7 @@ export default function MessageTimeline({
             <MessageErrorBoundary key={item.id}>
               <Message
                 item={item}
+                agentId={item.role === "ai" ? item.agentId ?? agentId : undefined}
                 isLatest={index === messages.length - 1}
                 streamMode={streamMode}
                 characterOverride={roleplayCharacter}

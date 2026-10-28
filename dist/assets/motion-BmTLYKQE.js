@@ -1,0 +1,1 @@
+function e(){return typeof window>`u`?!1:window.matchMedia(`(prefers-reduced-motion: reduce)`).matches||document.documentElement.classList.contains(`reduce-motion`)}export{e as t};

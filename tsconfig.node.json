@@ -12,6 +12,7 @@
   "include": [
     "electron",
     "src/types/wechat-gateway.ts",
+    "src/types/local-voice.ts",
     "vite.config.ts",
     "vitest.config.ts",
     "package.json"

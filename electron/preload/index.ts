@@ -1,6 +1,10 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron') as typeof import('electron')
 import type { WechatGatewayApi } from '../../src/types/wechat-gateway'
 import type { LocalSkillPayload } from '../../src/types/skill-tools'
+import type {
+  LocalVoiceSynthesizeRequest,
+  LocalVoiceToolsApi,
+} from '../../src/types/local-voice'
 
 // --------- Expose some API to the Renderer process ---------
 contextBridge.exposeInMainWorld('ipcRenderer', {
@@ -39,6 +43,15 @@ contextBridge.exposeInMainWorld('terminalTools', {
   tool: (name: string, args: unknown) => ipcRenderer.invoke('terminal:tool', name, args),
   cancel: () => ipcRenderer.invoke('terminal:cancel'),
 })
+
+const localVoiceTools: LocalVoiceToolsApi = {
+  synthesize: (request: LocalVoiceSynthesizeRequest) =>
+    ipcRenderer.invoke('local-voice:synthesize', request),
+  cancel: (requestId: string) =>
+    ipcRenderer.invoke('local-voice:cancel', requestId),
+  discover: () => ipcRenderer.invoke('local-voice:discover'),
+}
+contextBridge.exposeInMainWorld('localVoiceTools', localVoiceTools)
 
 contextBridge.exposeInMainWorld('skillTools', {
   saveLocal: (payload: LocalSkillPayload) => ipcRenderer.invoke('skill:save-local', payload),

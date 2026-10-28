@@ -94,4 +94,55 @@ describe('client action tools', () => {
         'H:\\0i0\\0i0Electron\\skill\\7-测试技能\\SKILL.md',
     })
   })
+
+  it('lets the current agent save its own local TTS profile', async () => {
+    const storage = new Map<string, string>()
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+      },
+      dispatchEvent: vi.fn(),
+    })
+    vi.stubGlobal('CustomEvent', class {
+      constructor(public type: string, public init?: unknown) {}
+    })
+
+    const result = await executeClientActionTool(
+      {
+        tool_call_id: 'call-agent-tts',
+        name: 'configure_agent_tts',
+        arguments: JSON.stringify({
+          action: 'configure',
+          enabled: true,
+          auto_speak: true,
+          speech: {
+            endpoint: 'http://127.0.0.1:9880',
+            protocol: 'openai',
+            voice: 'female-01',
+            model: 'local-tts',
+          },
+        }),
+      },
+      { conversationId: 'conv-voice', agentId: 672 },
+    )
+
+    const payload = JSON.parse(result.content)
+    expect(payload).toMatchObject({
+      ok: true,
+      saved: true,
+      agent_id: 672,
+      config: {
+        enabled: true,
+        speech: {
+          endpoint: 'http://127.0.0.1:9880',
+          voice: 'female-01',
+        },
+      },
+    })
+    const stored = JSON.parse(storage.get('0i0-local-voice-config') ?? '{}')
+    expect(stored.agentProfiles['672'].speech.endpoint).toBe(
+      'http://127.0.0.1:9880',
+    )
+  })
 })

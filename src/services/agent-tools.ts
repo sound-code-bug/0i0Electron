@@ -24,6 +24,8 @@ const TERMINAL_TOOL_NAMES = new Set(['terminal_exec'])
 export interface AgentToolContext {
   /** 当前对话 uuid，用于「本对话允许」审批与审计 */
   conversationId?: string
+  /** 当前对话主 Agent ID，用于隔离本地语音等客户端配置 */
+  agentId?: number
   /** 中止信号：对话停止时让挂起的审批/选择立即结束 */
   signal?: AbortSignal
   /** 当前界面是否能渲染审批/选择卡片；无 UI 的入口必须拒绝敏感工具 */
@@ -135,6 +137,12 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '主动发送消息：' + String(args.content ?? '').slice(0, 80)
     case 'create_client_skill':
       return '创建 Skill：' + String(args.name ?? '')
+    case 'configure_agent_tts':
+      return args.action === 'clear'
+        ? '恢复 Agent 默认语音'
+        : args.action === 'status'
+          ? '查看 Agent 语音配置'
+          : '配置 Agent 语音'
     case 'desktop_list_dir':
       return '查看目录：' + String(args.path ?? '桌面目录')
     case 'desktop_parse_document':
