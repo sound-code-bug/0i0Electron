@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
+  "productName": "0i0",
   "appId": "YourAppID",
   "asar": true,
   "electronDist": "node_modules/electron/dist",
@@ -10,8 +11,14 @@
     "dist-electron",
     "dist"
   ],
+  "extraResources": [
+    {
+      "from": "build/icon.png",
+      "to": "icon.png"
+    }
+  ],
   "mac": {
-    "artifactName": "${productName}_${version}.${ext}",
+    "artifactName": "0i0_${version}.${ext}",
     "target": [
       "dmg",
       "zip"
@@ -26,7 +33,7 @@
         ]
       }
     ],
-    "artifactName": "${productName}_${version}.${ext}"
+    "artifactName": "0i0_${version}_Setup.${ext}"
   },
   "nsis": {
     "oneClick": false,

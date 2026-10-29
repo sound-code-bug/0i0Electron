@@ -5,6 +5,7 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { app, ipcMain, net, shell } from 'electron'
+import { assertNsisInstaller } from './update-package'
 
 interface UpdateEndpoints {
   apiBase: string
@@ -109,10 +110,17 @@ async function writePendingUpdate(pending: PendingUpdate): Promise<void> {
   )
 }
 
-function spawnInstaller(filePath: string, silent: boolean): Promise<void> {
+async function spawnInstaller(
+  filePath: string,
+  silent: boolean,
+): Promise<void> {
   const args = ['--updated']
   if (silent) args.push('/S')
   args.push('--force-run')
+
+  if (process.platform === 'win32') {
+    await assertNsisInstaller(filePath)
+  }
 
   return new Promise((resolve, reject) => {
     const child = spawn(filePath, args, {
@@ -221,6 +229,10 @@ async function downloadPackage(
     await fs.rm(finalPath, { force: true }).catch(() => {})
     await fs.rename(temporaryPath, finalPath)
 
+    if (process.platform === 'win32') {
+      await assertNsisInstaller(finalPath)
+    }
+
     await writePendingUpdate({
       createdAt: new Date().toISOString(),
       fileName,
@@ -277,7 +289,10 @@ export async function installPendingUpdateOnBoot(): Promise<boolean> {
     await spawnInstaller(pending.filePath, true)
     setTimeout(() => app.quit(), 300)
     return true
-  } catch {
+  } catch (error) {
+    console.error('[update] 无法启动待安装更新，已丢弃无效安装包:', error)
+    await clearPendingUpdate()
+    await fs.rm(pending.filePath, { force: true }).catch(() => {})
     return false
   }
 }

@@ -1,1 +1,0 @@
-import{l as e}from"./request-BbECdDa9.js";function t(t){return e(`/client/upload`,t,{fieldName:`file`})}export{t};

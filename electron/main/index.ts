@@ -27,6 +27,12 @@ import { registerMemoryNoteHandlers } from './memory-notes'
 const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
+// 产品名改为 0i0 后仍沿用旧数据目录，避免升级后丢失登录、对话和本地设置。
+app.setPath(
+  'userData',
+  path.join(app.getPath('appData'), 'electron-vite-react'),
+)
+
 // The built directory structure
 //
 // ├─┬ dist-electron
