@@ -93,6 +93,18 @@ async function createWindow() {
     },
   })
 
+  // 摄像头由渲染层的 camera_look 工具显式触发，并在调用前经过用户审批。
+  // 仅允许主窗口申请 media 权限，侧边浏览器和嵌入页面不能直接使用摄像头。
+  session.defaultSession.setPermissionCheckHandler(
+    (webContents, permission) =>
+      permission === 'media' && webContents === win?.webContents,
+  )
+  session.defaultSession.setPermissionRequestHandler(
+    (webContents, permission, callback) => {
+      callback(permission === 'media' && webContents === win?.webContents)
+    },
+  )
+
   if (VITE_DEV_SERVER_URL) { // #298
     win.loadURL(VITE_DEV_SERVER_URL)
     // 不自动打开 DevTools：禁用硬件加速后走 WARP 软渲染，

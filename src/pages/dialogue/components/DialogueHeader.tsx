@@ -1,5 +1,6 @@
 import {
   Brain,
+  Camera,
   Menu,
   Network,
   PanelRightClose,
@@ -20,6 +21,7 @@ interface DialogueHeaderProps {
   leftOpen: boolean;
   streamMode: boolean;
   thinkingMode: boolean;
+  cameraSessionActive: boolean;
   terminalApprovalMode: TerminalApprovalMode;
   browserOpen: boolean;
   roleplayCharacter?: DialogueCharacter;
@@ -28,6 +30,7 @@ interface DialogueHeaderProps {
   onToggleLeft: () => void;
   onToggleStreamMode: () => void;
   onToggleThinkingMode: () => void;
+  onToggleCameraSession: () => void;
   onTerminalApprovalModeChange: (mode: TerminalApprovalMode) => void;
   onToggleBrowser: () => void;
   onToggleRight: () => void;
@@ -66,6 +69,7 @@ export default function DialogueHeader({
   leftOpen,
   streamMode,
   thinkingMode,
+  cameraSessionActive,
   terminalApprovalMode,
   browserOpen,
   roleplayCharacter,
@@ -73,6 +77,7 @@ export default function DialogueHeader({
   onToggleLeft,
   onToggleStreamMode,
   onToggleThinkingMode,
+  onToggleCameraSession,
   onTerminalApprovalModeChange,
   onToggleBrowser,
   onToggleRight,
@@ -104,6 +109,12 @@ export default function DialogueHeader({
           label={thinkingMode ? "思考模式：开" : "思考模式：关"}
           active={thinkingMode}
           onClick={onToggleThinkingMode}
+        />
+        <ModeButton
+          icon={Camera}
+          label={cameraSessionActive ? "视觉：开" : "视觉：关"}
+          active={cameraSessionActive}
+          onClick={onToggleCameraSession}
         />
         <label
           title={TERMINAL_APPROVAL_MODE_OPTIONS.find(

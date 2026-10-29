@@ -14,6 +14,11 @@ import {
 } from "@/services/api/client-chat";
 import { registerBrowserCallbacks } from "@/services/agent-tools";
 import { takeHomeEntry } from "@/services/home-entry";
+import {
+  startCameraSession,
+  stopCameraSession,
+  useCameraSession,
+} from "@/services/camera-session";
 import CharacterIdentitySidebar from "./components/CharacterIdentitySidebar";
 import ConversationSidebar from "./components/ConversationSidebar";
 import DialogueComposer from "./components/DialogueComposer";
@@ -53,6 +58,7 @@ export default function Dialogue() {
   // 思考模式默认关闭：只开流式对话时不做思考，也不显示思考过程
   const [thinkingMode, setThinkingMode] = useState(false);
   const terminalApprovalMode = useTerminalApprovalMode();
+  const cameraSession = useCameraSession();
   const [browserOpen, setBrowserOpen] = useState(false);
   // AI 使用浏览器工具时只后台挂载 webview，不自动把侧边栏弹出来。
   const [browserBackground, setBrowserBackground] = useState(false);
@@ -306,6 +312,23 @@ export default function Dialogue() {
     return [active.charId];
   }, [active]);
 
+  const toggleCameraSession = useCallback(async () => {
+    if (
+      cameraSession.status === "active" ||
+      cameraSession.status === "starting"
+    ) {
+      stopCameraSession();
+      return;
+    }
+    try {
+      await startCameraSession();
+    } catch (error) {
+      message.error(
+        error instanceof Error ? error.message : "摄像头开启失败",
+      );
+    }
+  }, [cameraSession.status]);
+
   useEffect(() => {
     const nextActive = conversations.find(
       (conversation) => conversation.id === activeId,
@@ -456,6 +479,7 @@ export default function Dialogue() {
               leftOpen={leftOpen}
               streamMode={streamMode}
               thinkingMode={thinkingMode}
+              cameraSessionActive={cameraSession.status === "active"}
               terminalApprovalMode={terminalApprovalMode}
               browserOpen={browserOpen}
               roleplayCharacter={roleplayCharacter}
@@ -463,6 +487,7 @@ export default function Dialogue() {
               onToggleLeft={() => setLeftOpen((value) => !value)}
               onToggleStreamMode={() => setStreamMode((value) => !value)}
               onToggleThinkingMode={() => setThinkingMode((value) => !value)}
+              onToggleCameraSession={() => void toggleCameraSession()}
               onTerminalApprovalModeChange={(mode) => {
                 if (
                   mode === "full" &&

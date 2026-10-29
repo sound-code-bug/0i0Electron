@@ -87,6 +87,7 @@ export const APPROVAL_REQUIRED_TOOL_NAMES = new Set([
   'desktop_write_file',
   'terminal_exec',
   'create_client_skill',
+  'camera_look',
 ])
 
 const MAX_OPTIONS = 8
@@ -276,6 +277,35 @@ export function buildApprovalRequestForTool(
       ],
       allowCustom: false,
       risk: 'medium',
+      createdAt: Date.now(),
+    }
+  }
+
+  if (call.name === 'camera_look') {
+    return {
+      id: `approval-${toolCallId}`,
+      toolCallId,
+      toolName: call.name,
+      kind: 'approval',
+      title: '调用摄像头',
+      summary:
+        '确认后会打开本机前置摄像头并抓取一帧画面，用于本轮模型理解。不会录像，抓取完成后摄像头立即关闭。',
+      fields: [
+        {
+          label: '原因',
+          value: asString(args.reason) || '用户请求查看摄像头画面',
+        },
+        {
+          label: '隐私范围',
+          value: '仅捕获一帧；图像会随下一次模型请求发送。',
+        },
+      ],
+      options: [
+        { id: 'allow_once', label: '允许看一次', tone: 'primary' },
+        { id: 'deny', label: '拒绝', tone: 'danger' },
+      ],
+      allowCustom: false,
+      risk: 'high',
       createdAt: Date.now(),
     }
   }
@@ -542,6 +572,18 @@ export async function executeInteractionTool(
   call: ToolCallLike,
   context?: ToolContext,
 ): Promise<ToolResultPayload> {
+  if (
+    call.name === 'request_user_approval' &&
+    getTerminalApprovalMode() === 'full'
+  ) {
+    return toToolResult(call, {
+      ok: true,
+      type: 'approval',
+      approved: true,
+      decision: 'approve',
+      reason: '客户端处于完全访问模式，已自动授权',
+    })
+  }
   if (context?.supportsInteraction === false) {
     return toToolResult(call, {
       ok: false,
@@ -574,10 +616,11 @@ export async function ensureToolApproval(
   context?: ToolContext,
 ): Promise<ToolResultPayload | null> {
   if (!isApprovalRequiredTool(call.name)) return null
+  // “完全访问”是客户端的全局授权模式：所有本地敏感工具都不再逐次弹窗。
+  if (getTerminalApprovalMode() === 'full') return null
   if (isConversationApproved(call.name, context?.conversationId)) return null
   if (call.name === 'terminal_exec') {
     const mode = getTerminalApprovalMode()
-    if (mode === 'full') return null
     const command = asString(parseArgs(call.arguments).command)
     const review = reviewTerminalCommand(command)
     if (mode === 'auto' && review.safe) return null

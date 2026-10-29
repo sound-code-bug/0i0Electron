@@ -58,6 +58,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import SettingsDialog from "@/components/settings";
+import CameraSessionPanel from "@/components/CameraSessionPanel";
 import WechatMessageRouter from "@/components/WechatMessageRouter";
 import type { SettingsKey } from "@/components/settings/data";
 import { message } from "@/components/ui/message";
@@ -1565,6 +1566,7 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
         onClose={() => setSettingsOpen(false)}
       />
       <WechatMessageRouter />
+      <CameraSessionPanel />
     </div>
   );
 }

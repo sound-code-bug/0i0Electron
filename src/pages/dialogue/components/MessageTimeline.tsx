@@ -2,6 +2,7 @@ import {
   Component,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ErrorInfo,
@@ -10,6 +11,7 @@ import {
 import { ArrowDown, LoaderCircle } from "lucide-react";
 import {
   characters,
+  type AiMessage,
   type DialogueCharacter,
   type DialogueCharacterId,
   type DialogueMessage,
@@ -47,6 +49,62 @@ class MessageErrorBoundary extends Component<
   }
 }
 
+function toolRecordKey(tool: ToolRecord): string {
+  return tool.name + ':' + tool.args
+}
+
+function mergeToolRecords(
+  previous: ToolRecord[] | undefined,
+  latest: ToolRecord[] | undefined,
+): ToolRecord[] | undefined {
+  const merged = new Map<string, ToolRecord>()
+  for (const tool of [...(previous ?? []), ...(latest ?? [])]) {
+    merged.set(toolRecordKey(tool), tool)
+  }
+  return merged.size ? Array.from(merged.values()) : undefined
+}
+
+/**
+ * 工具轮次会把同一段正文拆成连续的多条 AI 消息。
+ * 显示时合并正文完全相同的相邻工具消息，并采用最新一条的工具状态。
+ */
+export function mergeAdjacentToolMessages(
+  messages: DialogueMessage[],
+): DialogueMessage[] {
+  const merged: DialogueMessage[] = []
+  for (const message of messages) {
+    const previous = merged[merged.length - 1]
+    if (
+      message.role === 'ai' &&
+      previous?.role === 'ai' &&
+      message.charId === previous.charId &&
+      (message.speakerName ?? '') === (previous.speakerName ?? '')
+    ) {
+      const previousText = previous.lines.join('\n').trim()
+      const currentText = message.lines.join('\n').trim()
+      if (
+        previousText &&
+        previousText === currentText &&
+        ((previous.tools?.length ?? 0) > 0 || (message.tools?.length ?? 0) > 0)
+      ) {
+        const latest = message as AiMessage
+        const older = previous as AiMessage
+        merged[merged.length - 1] = {
+          ...older,
+          ...latest,
+          reasoning: latest.reasoning || older.reasoning,
+          tools: mergeToolRecords(older.tools, latest.tools),
+          memoryUsed: latest.memoryUsed ?? older.memoryUsed,
+          agentId: latest.agentId ?? older.agentId,
+        }
+        continue
+      }
+    }
+    merged.push(message)
+  }
+  return merged
+}
+
 interface MessageTimelineProps {
   messages: DialogueMessage[];
   conversationId?: string;
@@ -70,9 +128,13 @@ export function shouldShowThinkingPanel(
   hasStreamingContent: boolean,
   thinkingTools: readonly ToolRecord[],
 ): boolean {
-  return Boolean(
-    thinking && (!hasStreamingContent || thinkingTools.length > 0),
-  );
+  if (!thinking || hasStreamingContent) return false
+  const uniqueTools = Array.from(
+    new Map(thinkingTools.map((tool) => [tool.id || `${tool.name}:${tool.args}`, tool])).values(),
+  )
+  if (uniqueTools.length === 0) return true
+  // 已完成的工具已经由消息气泡展示；实时面板只负责正在执行或等待确认的工具。
+  return uniqueTools.some((tool) => tool.status === 'running')
 }
 
 export default function MessageTimeline({
@@ -102,23 +164,45 @@ export default function MessageTimeline({
     scrollTop: number;
   } | null>(null);
   const [isNearBottom, setIsNearBottom] = useState(true);
+  const visibleMessages = useMemo(
+    () => mergeAdjacentToolMessages(messages),
+    [messages],
+  );
   /**
    * 是否已有正在流式输出的正文。
    * 正文一旦开始就由消息气泡承载，实时面板只负责「等待首字 / 思考中」，
    * 否则同一段内容会在气泡和面板里各渲染一遍。
    */
-  const hasStreamingContent = messages.some((item) => {
+  const hasStreamingContent = visibleMessages.some((item) => {
     if (item.role === "user") return false;
     if (!item.streaming) return false;
     // 旁白先出现也算已有内容，此时不需要再挂一个等待指示
     if (item.role === "narration") return item.text.trim().length > 0;
     return item.lines.join("").trim().length > 0;
   });
-  // 工具活动（尤其是审批）必须始终可见；正文已经流出时也不能把状态面板整块隐藏。
+  const messageToolIds = useMemo(
+    () =>
+      new Set(
+        visibleMessages.flatMap((message) =>
+          message.role === "ai"
+            ? (message.tools ?? []).map((tool) => tool.id)
+            : [],
+        ),
+      ),
+    [visibleMessages],
+  );
+  const unrepresentedThinkingTools = useMemo(
+    () =>
+      thinkingTools.filter(
+        (tool) => !tool.id || !messageToolIds.has(tool.id),
+      ),
+    [messageToolIds, thinkingTools],
+  );
+  // 已被消息气泡接管的工具不再进入底部面板，避免同一 tool_call_id 被渲染两份。
   const showThinking = shouldShowThinkingPanel(
     thinking,
     hasStreamingContent,
-    thinkingTools,
+    unrepresentedThinkingTools,
   );
 
   const scrollToBottom = (behavior: ScrollBehavior = "smooth") => {
@@ -146,7 +230,7 @@ export default function MessageTimeline({
   useEffect(() => {
     if (!isNearBottom) return;
     scrollToBottom(shouldReduceMotion() ? "auto" : "smooth");
-  }, [messages, thinking, thinkingTools, isNearBottom]);
+  }, [messages, thinking, unrepresentedThinkingTools, isNearBottom]);
 
   useLayoutEffect(() => {
     const pending = pendingPrependRef.current;
@@ -218,12 +302,12 @@ export default function MessageTimeline({
           role="log"
           aria-label="对话消息"
         >
-          {messages.map((item, index) => (
+          {visibleMessages.map((item, index) => (
             <MessageErrorBoundary key={item.id}>
               <Message
                 item={item}
                 agentId={item.role === "ai" ? item.agentId ?? agentId : undefined}
-                isLatest={index === messages.length - 1}
+                isLatest={index === visibleMessages.length - 1}
                 streamMode={streamMode}
                 characterOverride={roleplayCharacter}
                 onOpenLink={onOpenLink}
@@ -255,7 +339,7 @@ export default function MessageTimeline({
                 }
               }
               reasoning={thinkingReasoning}
-              tools={thinkingTools}
+              tools={unrepresentedThinkingTools}
             />
           )}
         </div>

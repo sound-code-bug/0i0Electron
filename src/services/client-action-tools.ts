@@ -3,14 +3,37 @@ import { createSkill } from '@/services/api/client-characters'
 import { sendProactiveMessage } from '@/services/api/client-proactive'
 import { sendMessageNotification } from '@/services/notification'
 import type { AgentToolContext } from '@/services/agent-tools'
+import { captureCameraFrame } from '@/services/camera-tools'
+import {
+  captureCameraSessionFrame,
+  getCameraSessionSnapshot,
+} from '@/services/camera-session'
 
 export const CLIENT_ACTION_TOOL_NAMES = new Set([
   'send_proactive_message',
   'create_client_skill',
   'write_local_memory',
+  'camera_look',
 ])
 
 export const CLIENT_ACTION_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'camera_look',
+      description:
+        '在当前桌面客户端调用前置摄像头并抓取一帧画面，让模型看到用户或当前环境。仅在用户明确要求“看看我”“打开摄像头”或同意让你查看画面时调用。调用前会弹出确认；不会录像，抓取一帧后立即关闭摄像头。',
+      parameters: {
+        type: 'object',
+        properties: {
+          reason: {
+            type: 'string',
+            description: '简短说明为什么需要查看摄像头画面',
+          },
+        },
+      },
+    },
+  },
   {
     type: 'function',
     function: {
@@ -135,6 +158,39 @@ export async function executeClientActionTool(
   context?: AgentToolContext,
 ): Promise<ToolResultPayload> {
   const args = parseArgs(call.arguments)
+
+  if (call.name === 'camera_look') {
+    try {
+      const frame =
+        getCameraSessionSnapshot().status === 'active'
+          ? await captureCameraSessionFrame({ force: true })
+          : await captureCameraFrame()
+      if (!frame) {
+        return result(call, {
+          ok: false,
+          error: '摄像头视觉会话不可用',
+        })
+      }
+      return {
+        ...result(call, {
+          ok: true,
+          image_attached: true,
+          width: frame.width,
+          height: frame.height,
+          note: '摄像头画面已附加到当前模型请求。请直接描述你看到的内容，不要说需要等待下一条消息。',
+        }),
+        clientImages: [frame.imageDataUrl],
+      }
+    } catch (error) {
+      return result(call, {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : '摄像头画面获取失败',
+      })
+    }
+  }
 
   if (call.name === 'write_local_memory') {
     const title = String(args.title ?? '').trim()

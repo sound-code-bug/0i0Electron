@@ -268,6 +268,7 @@ export function useChatStream({
       /** 自主工具轮次上限：允许「搜索 → 读页 → 再搜」这类多步研究，同时防止死循环 */
       let toolRound = 0
       let forceFinal = false
+      let pendingToolImages: string[] = []
       const toolAttempts = new Map<string, number>()
       let lastToolSignature = ''
 
@@ -298,6 +299,10 @@ export function useChatStream({
                   ],
               useAgentTools: shouldSendTools ? true : undefined,
               toolResults: pendingToolResults,
+              images:
+                pendingToolImages.length > 0
+                  ? pendingToolImages.splice(0, 4)
+                  : undefined,
               assistantReasoningContent: assistantReasoningContent || undefined,
               clientContext: getClientRuntimeContext(),
             },
@@ -493,6 +498,10 @@ export function useChatStream({
                 supportsInteraction: true,
               })
               results.push(result)
+              for (const image of result.clientImages ?? []) {
+                if (pendingToolImages.length >= 4) break
+                pendingToolImages.push(image)
+              }
               // 以 tool_result 事件更新消息里的工具状态为「已完成」
               queueStreamEvent('tool_result', {
                 tool_call_id: result.tool_call_id,

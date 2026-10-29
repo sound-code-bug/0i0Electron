@@ -141,6 +141,8 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '创建 Skill：' + String(args.name ?? '')
     case 'write_local_memory':
       return '记到本地：' + String(args.title ?? '')
+    case 'camera_look':
+      return '调用摄像头查看画面'
     case 'desktop_list_dir':
       return '查看目录：' + String(args.path ?? '桌面目录')
     case 'desktop_parse_document':

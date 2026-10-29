@@ -192,6 +192,11 @@ export interface ToolResultPayload {
   name: string;
   arguments: string;
   content: string;
+  /**
+   * 仅在前端工具轮内部传递的图片数据；不会写入 tool_results。
+   * 摄像头抓帧后会在下一次模型请求的 images 字段中发送。
+   */
+  clientImages?: string[];
 }
 
 /** SSE 事件载荷 */
@@ -991,7 +996,11 @@ export async function streamChat(
       ...(params.tools && params.tools.length ? { tools: params.tools } : {}),
       ...(params.useAgentTools ? { use_db_tools: 1 } : {}),
       ...(params.toolResults && params.toolResults.length
-        ? { tool_results: params.toolResults }
+        ? {
+            tool_results: params.toolResults.map(
+              ({ clientImages: _clientImages, ...tool }) => tool,
+            ),
+          }
         : {}),
       ...(params.assistantReasoningContent
         ? { assistant_reasoning_content: params.assistantReasoningContent }

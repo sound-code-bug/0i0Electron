@@ -152,6 +152,7 @@ function getToolCategory(tool: ToolRecord): string {
   if (label.startsWith('分析页面')) return '分析'
   if (label.startsWith('点击')) return '点击'
   if (label.startsWith('输入')) return '输入'
+  if (label.startsWith('调用摄像头') || tool.name === 'camera_look') return '摄像头'
   if (label.startsWith('写入')) return '写入'
   if (label.startsWith('读取')) return '读取'
   return '其他'

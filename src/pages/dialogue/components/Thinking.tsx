@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createTimeline, stagger } from "animejs";
 import type { DialogueCharacter } from "../data";
 import { shouldReduceMotion } from "@/utils/motion";
@@ -35,6 +35,7 @@ function describeActiveTool(name: string): string {
   if (name === "desktop_system_info" || name === "desktop_now_playing") {
     return "正在读取系统信息…";
   }
+  if (name === "camera_look") return "正在获取摄像头画面…";
   return "正在使用工具…";
 }
 
@@ -46,13 +47,25 @@ export default function Thinking({
   const dotsRef = useRef<HTMLDivElement>(null);
   const [reasoningExpanded, setReasoningExpanded] = useState(false);
   const interactionSnapshot = useInteractionSnapshot();
-  const waitingForUser = tools.some((tool) =>
+  const uniqueTools = useMemo(
+    () =>
+      Array.from(
+        new Map(
+          tools.map((tool) => [
+            tool.id || `${tool.name}:${tool.args}`,
+            tool,
+          ]),
+        ).values(),
+      ),
+    [tools],
+  );
+  const waitingForUser = uniqueTools.some((tool) =>
     Boolean(interactionSnapshot.pending[tool.id]),
   );
-  const pendingTool = tools.find((tool) =>
+  const pendingTool = uniqueTools.find((tool) =>
     Boolean(interactionSnapshot.pending[tool.id]),
   );
-  const runningTool = [...tools]
+  const runningTool = [...uniqueTools]
     .reverse()
     .find(
       (tool) =>
@@ -68,12 +81,12 @@ export default function Thinking({
     ? waitingLabel
     : runningTool
       ? describeActiveTool(runningTool.name)
-      : tools.length > 0
+      : uniqueTools.length > 0
         ? "工具已完成，正在继续…"
         : reasoning
           ? "正在思考…"
           : "正在生成…";
-  const chipTools = tools.filter(
+  const chipTools = uniqueTools.filter(
     (tool) =>
       !isInteractionTool(tool.name) &&
       !interactionSnapshot.pending[tool.id] &&
@@ -135,10 +148,10 @@ export default function Thinking({
           />
         </div>
       )}
-      {(chipTools.length > 0 || tools.length > 0) && (
+      {(chipTools.length > 0 || uniqueTools.length > 0) && (
         <div className="ml-9 mt-3 flex flex-col gap-2">
           {chipTools.length > 0 && <ToolChips tools={chipTools} />}
-          {tools.map((tool) => (
+          {uniqueTools.map((tool) => (
             <InteractionCard key={tool.id} tool={tool} />
           ))}
         </div>

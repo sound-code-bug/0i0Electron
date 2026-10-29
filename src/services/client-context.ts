@@ -7,6 +7,7 @@ export interface ClientRuntimeContext {
     desktop_tools: boolean
     browser_tools: boolean
     terminal: boolean
+    camera: boolean
   }
 }
 
@@ -26,6 +27,9 @@ export function getClientRuntimeContext(): ClientRuntimeContext {
       browser_tools:
         typeof window !== 'undefined' && Boolean(window.browserView),
       terminal: typeof window !== 'undefined' && Boolean(window.terminalTools),
+      camera:
+        typeof navigator !== 'undefined' &&
+        Boolean(navigator.mediaDevices?.getUserMedia),
     },
   }
 }

@@ -2,12 +2,18 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 
 import Thinking from "./Thinking";
-import { shouldShowThinkingPanel } from "./MessageTimeline";
+import {
+  mergeAdjacentToolMessages,
+  shouldShowThinkingPanel,
+} from "./MessageTimeline";
 import {
   answerInteraction,
+  buildApprovalRequestForTool,
   ensureToolApproval,
+  executeInteractionTool,
   resetInteractionStore,
 } from "@/services/interaction-tools";
+import { setTerminalApprovalMode } from "@/services/terminal-approval-mode";
 import type { DialogueCharacter } from "../data";
 
 const character: DialogueCharacter = {
@@ -22,10 +28,93 @@ const character: DialogueCharacter = {
 
 afterEach(() => {
   resetInteractionStore();
+  setTerminalApprovalMode("auto");
 });
 
 describe("dialogue tool activity", () => {
-  it("keeps tool activity visible after assistant text starts streaming", () => {
+  it("requires explicit approval before opening the camera", () => {
+    const request = buildApprovalRequestForTool({
+      tool_call_id: "call-camera",
+      name: "camera_look",
+      arguments: JSON.stringify({ reason: "用户让我看看他" }),
+    });
+    expect(request?.title).toBe("调用摄像头");
+    expect(request?.risk).toBe("high");
+    expect(request?.options.map((option) => option.id)).toEqual([
+      "allow_once",
+      "deny",
+    ]);
+  });
+
+  it("skips approval for camera and approval tools in full-access mode", async () => {
+    setTerminalApprovalMode("full");
+    const denied = await ensureToolApproval({
+      tool_call_id: "call-camera-full",
+      name: "camera_look",
+      arguments: "{}",
+    });
+    expect(denied).toBeNull();
+
+    const approval = await executeInteractionTool({
+      tool_call_id: "call-approval-full",
+      name: "request_user_approval",
+      arguments: JSON.stringify({
+        title: "查看摄像头",
+        summary: "完全访问模式测试",
+      }),
+    });
+    const payload = JSON.parse(approval.content);
+    expect(payload.approved).toBe(true);
+    expect(payload.decision).toBe("approve");
+  });
+
+  it("merges repeated adjacent tool-round bubbles and keeps the latest state", () => {
+    const messages = [
+      {
+        id: 1,
+        role: "ai" as const,
+        charId: "su",
+        speakerName: "大肥鱼",
+        lines: ["唔，PowerShell 没找到。我换 cmd 试试。"],
+        tools: [
+          {
+            id: "call-old",
+            name: "terminal_exec",
+            args: '{"command":"reg query camera"}',
+            status: "done" as const,
+          },
+        ],
+      },
+      {
+        id: 2,
+        role: "ai" as const,
+        charId: "su",
+        speakerName: "大肥鱼",
+        lines: ["唔，PowerShell 没找到。我换 cmd 试试。"],
+        streaming: true,
+        tools: [
+          {
+            id: "call-new",
+            name: "terminal_exec",
+            args: '{"command":"reg query camera"}',
+            status: "running" as const,
+          },
+        ],
+      },
+    ];
+    const merged = mergeAdjacentToolMessages(messages);
+    expect(merged).toHaveLength(1);
+    const message = merged[0];
+    expect(message.role).toBe("ai");
+    if (message.role === "ai") {
+      expect(message.id).toBe(2);
+      expect(message.streaming).toBe(true);
+      expect(message.tools).toHaveLength(1);
+      expect(message.tools?.[0]?.status).toBe("running");
+    }
+  });
+
+  it("keeps tool activity in the message bubble once assistant text starts streaming", () => {
     expect(
       shouldShowThinkingPanel(
         "su",
@@ -39,8 +128,21 @@ describe("dialogue tool activity", () => {
           },
         ],
       ),
-    ).toBe(true);
+    ).toBe(false);
     expect(shouldShowThinkingPanel("su", true, [])).toBe(false);
+  });
+
+  it("hides the thinking panel after all tools have completed", () => {
+    expect(
+      shouldShowThinkingPanel("su", false, [
+        {
+          id: "call-done",
+          name: "desktop_list_roots",
+          args: "{}",
+          status: "done",
+        },
+      ]),
+    ).toBe(false);
   });
 
   it("shows a clear running-command status", () => {

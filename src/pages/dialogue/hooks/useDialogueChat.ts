@@ -54,6 +54,10 @@ import {
   toolCallSignature,
 } from "../utils/tool-loop";
 import { getClientRuntimeContext } from "@/services/client-context";
+import {
+  captureCameraSessionFrame,
+  getCameraSessionSnapshot,
+} from "@/services/camera-session";
 
 interface UseDialogueChatOptions {
   activeId: string;
@@ -186,6 +190,16 @@ export function useDialogueChat({
         error instanceof Error ? error.message : "图片附件处理失败",
       );
       return;
+    }
+
+    let conversationKeyframe: string | undefined;
+    if (getCameraSessionSnapshot().status === "active") {
+      try {
+        const frame = await captureCameraSessionFrame();
+        if (frame?.changed) conversationKeyframe = frame.imageDataUrl;
+      } catch {
+        // 视觉会话失败不能阻塞普通文字聊天
+      }
     }
 
     let conversationId = activeId;
@@ -344,6 +358,8 @@ export function useDialogueChat({
         let accumulatedReasoning = "";
         // 只用于思考面板展示整个任务的活动；消息卡片必须使用每轮自己的 roundTools。
         const allThinkingTools: ToolRecord[] = [];
+        // 摄像头等客户端工具产生的图片，在下一次模型请求中作为多模态输入发送。
+        const pendingCameraImages: string[] = [];
 
         let finalReplyText = "";
         for (let round = 0; round <= MAX_TOOL_ROUNDS + 1; round += 1) {
@@ -462,7 +478,15 @@ export function useDialogueChat({
               message: text,
               stream: streamMode,
               splitReply: true,
-              images: round === 0 && images.length ? images : undefined,
+              images:
+                round === 0
+                  ? [
+                      ...images,
+                      ...(conversationKeyframe
+                        ? [conversationKeyframe]
+                        : []),
+                    ].slice(0, 4)
+                  : pendingCameraImages.splice(0, 4),
               fileIds: round === 0 && fileIds.length ? fileIds : undefined,
               // 只有用户打开「思考模式」才请求推理；只开流式对话时不做思考
               thinkingMode: thinkingMode ? "enabled" : "disabled",
@@ -892,6 +916,7 @@ export function useDialogueChat({
                 };
               }
               setThinkingTools([...allThinkingTools]);
+              commitAssistantText(false);
               continue;
             }
 
@@ -903,6 +928,10 @@ export function useDialogueChat({
               supportsInteraction: true,
             });
             results.push(result);
+            for (const image of result.clientImages ?? []) {
+              if (pendingCameraImages.length >= 4) break;
+              pendingCameraImages.push(image);
+            }
             const index = roundTools.findIndex(
               (tool) => tool.id === result.tool_call_id,
             );
@@ -924,6 +953,7 @@ export function useDialogueChat({
               };
             }
             setThinkingTools([...allThinkingTools]);
+            commitAssistantText(false);
           }
           toolRoundReasoning = assistantReasoning;
           // 每轮只回传当前 pending tool_calls 的结果；历史轮次由后端按消息 ID 读取。
