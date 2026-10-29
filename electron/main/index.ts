@@ -530,7 +530,7 @@ const activeTerminalProcesses = new Set<ChildProcess>()
 function localSkillRoot(): string {
   return VITE_DEV_SERVER_URL
     ? path.join(process.env.APP_ROOT!, 'skill')
-    : path.join(path.dirname(app.getPath('exe')), 'skill')
+    : path.join(app.getPath('userData'), 'skills')
 }
 
 ipcMain.handle('skill:get-root', async () => {

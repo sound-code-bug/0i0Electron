@@ -94,7 +94,7 @@ export const CLIENT_ACTION_TOOLS = [
     function: {
       name: 'create_client_skill',
       description:
-        '创建并提交一个新的客户端 Skill。创建成功后会同时写入远端 Skill 库，并在客户端安装目录的 skill 文件夹保存 SKILL.md 和 skill.json 本地副本。仅在用户明确要求创建 Skill 时使用。',
+        '当任务缺少可复用的工作流、现有已安装 Skill 明显不匹配，且可通过现有工具完成时，创建一份私人 Skill 并立即使用。创建前会要求用户确认；成功后会在当前用户技能库中启用，并把 SKILL.md 和 skill.json 保存到本机。不要为一次性小任务或已有同功能的 Skill 重复创建。只有需要公开分享时才进入审核流程。',
       parameters: {
         type: 'object',
         properties: {
@@ -308,11 +308,27 @@ export async function executeClientActionTool(
         error: response.info || 'Skill 创建失败',
       })
     }
+    const instructions = response.data.body || body
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('skills-changed', {
+          detail: {
+            action: 'created',
+            skillId: response.data.skill_id,
+            enabled: response.data.is_enabled !== false,
+          },
+        }),
+      )
+    }
     return result(call, {
       ok: true,
       skill_id: response.data.skill_id,
       local_path: response.data.local_path,
       local_save_error: response.data.local_save_error,
+      enabled: response.data.is_enabled !== false,
+      instructions,
+      next_step:
+        '私人 Skill 已创建并启用。继续当前任务时直接按 instructions 执行；涉及文件、终端、网络或外部 API 时仍遵守对应工具的审批与权限边界。',
     })
   }
 

@@ -3,9 +3,36 @@ import path from 'node:path'
 
 const NSIS_MARKER = Buffer.from('Nullsoft', 'ascii')
 const INSTALLER_HEADER_BYTES = 2 * 1024 * 1024
+const INSTALLER_VERSION_PATTERN = /(?:^|[_-])v?(\d+\.\d+\.\d+)(?:[_-]|\.)/i
 
 export function isNsisInstallerHeader(header: Buffer): boolean {
   return header.includes(NSIS_MARKER)
+}
+
+export function versionFromInstallerFileName(fileName: string): string | null {
+  const match = path.basename(fileName || '').match(INSTALLER_VERSION_PATTERN)
+  return match?.[1] ?? null
+}
+
+/**
+ * 后端发布记录和实际安装包文件名必须指向同一个版本。
+ * 版本不一致会让客户端升级后仍被判定为旧版本，从而反复安装。
+ */
+export function assertInstallerVersionMatches(
+  fileName: string,
+  version: string,
+): void {
+  const declaredVersion = String(version || '')
+    .trim()
+    .replace(/^v/i, '')
+  const packageVersion = versionFromInstallerFileName(fileName)
+
+  if (!declaredVersion || !packageVersion) return
+  if (packageVersion !== declaredVersion) {
+    throw new Error(
+      `更新包版本不一致：发布记录为 ${declaredVersion}，安装包文件名为 ${packageVersion}。请重新上传对应版本的 Setup.exe。`,
+    )
+  }
 }
 
 /**

@@ -5,7 +5,10 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { app, ipcMain, net, shell } from 'electron'
-import { assertNsisInstaller } from './update-package'
+import {
+  assertInstallerVersionMatches,
+  assertNsisInstaller,
+} from './update-package'
 
 interface UpdateEndpoints {
   apiBase: string
@@ -229,6 +232,7 @@ async function downloadPackage(
     await fs.rm(finalPath, { force: true }).catch(() => {})
     await fs.rename(temporaryPath, finalPath)
 
+    assertInstallerVersionMatches(fileName, options.version)
     if (process.platform === 'win32') {
       await assertNsisInstaller(finalPath)
     }
@@ -271,6 +275,15 @@ export async function installPendingUpdateOnBoot(): Promise<boolean> {
 
   const pending = await readPendingUpdate()
   if (!pending) return false
+
+  try {
+    assertInstallerVersionMatches(pending.fileName, pending.version)
+  } catch (error) {
+    console.error('[update] 待安装包版本不一致，已丢弃:', error)
+    await clearPendingUpdate()
+    await fs.rm(pending.filePath, { force: true }).catch(() => {})
+    return false
+  }
 
   try {
     await fs.access(pending.filePath)
@@ -321,6 +334,7 @@ function registerUpdateHandlers() {
         return { update: false, version: currentVersion }
       }
 
+      assertInstallerVersionMatches(latest.file_name || '', latest.version)
       return {
         update: compareVersions(latest.version, currentVersion) > 0,
         version: currentVersion,

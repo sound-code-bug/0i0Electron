@@ -92,6 +92,8 @@ describe('client action tools', () => {
       skill_id: 7,
       local_path:
         'H:\\0i0\\0i0Electron\\skill\\7-测试技能\\SKILL.md',
+      enabled: true,
+      instructions: '执行测试步骤。',
     })
   })
 

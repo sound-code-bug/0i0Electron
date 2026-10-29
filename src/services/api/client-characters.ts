@@ -292,6 +292,8 @@ export interface CreatedSkill {
   local_path?: string
   /** 远端创建成功但本地副本写入失败时的原因 */
   local_save_error?: string
+  /** 私人 Skill 是否已在创建者的技能库中启用 */
+  is_enabled?: boolean
 }
 
 /** 我喜欢的内容 */

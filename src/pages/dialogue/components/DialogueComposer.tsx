@@ -90,6 +90,20 @@ export default function DialogueComposer({
   const sentAttachmentsRef = useRef<ComposerAttachment[]>([]);
   const identity = useDialogueIdentity();
 
+  const refreshInstalledSkills = useCallback(async () => {
+    try {
+      const response = await getMySkills();
+      const enabled = (response.data?.data ?? []).filter(
+        (skill) => skill.is_enabled,
+      );
+      setInstalledSkills(enabled);
+      return enabled;
+    } catch {
+      setInstalledSkills([]);
+      return [];
+    }
+  }, []);
+
   useEffect(() => {
     attachmentsRef.current = attachments;
   }, [attachments]);
@@ -119,14 +133,35 @@ export default function DialogueComposer({
   }, [input]);
 
   useEffect(() => {
-    void getMySkills()
-      .then((response) =>
-        setInstalledSkills(
-          (response.data?.data ?? []).filter((skill) => skill.is_enabled),
-        ),
-      )
-      .catch(() => setInstalledSkills([]));
-  }, []);
+    void refreshInstalledSkills();
+  }, [refreshInstalledSkills]);
+
+  useEffect(() => {
+    const handleSkillsChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        enabled?: boolean
+        skillId?: number
+      }>).detail
+      void refreshInstalledSkills().then((skills) => {
+        if (
+          detail?.enabled &&
+          detail.skillId &&
+          skills.some((skill) => skill.skill_id === detail.skillId)
+        ) {
+          setSelectedSkillIds((current) =>
+            current.includes(detail.skillId!)
+              ? current
+              : [...current, detail.skillId!],
+          )
+        }
+      })
+    }
+
+    window.addEventListener('skills-changed', handleSkillsChanged)
+    return () => {
+      window.removeEventListener('skills-changed', handleSkillsChanged)
+    }
+  }, [refreshInstalledSkills]);
 
   useEffect(() => {
     if (!skillMenuOpen) return;

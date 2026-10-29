@@ -42,14 +42,15 @@ export function selectDialogueToolGroups(
   const browser = BROWSER_HINT.test(text)
   const desktop = DESKTOP_HINT.test(text)
   const terminal = TERMINAL_HINT.test(text)
-  const clientActions = CLIENT_ACTION_HINT.test(text)
-  const taskTools = browser || desktop || terminal || clientActions
+  const explicitClientAction = CLIENT_ACTION_HINT.test(text)
+  const taskTools = browser || desktop || terminal || explicitClientAction
 
   return {
     browser,
     desktop,
     terminal,
-    clientActions,
+    // 可复用任务需要一并下发 Skill 创建能力，由模型判断是否值得沉淀。
+    clientActions: taskTools,
     interactions: taskTools || INTERACTION_HINT.test(text),
   }
 }
