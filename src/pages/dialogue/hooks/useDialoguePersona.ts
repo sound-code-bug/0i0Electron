@@ -1,0 +1,166 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  getConversationState,
+  type DialoguePersonaState,
+} from '@/services/api/client-chat'
+import { getAgentMemories } from '@/services/api/client-settings'
+import type { LocalMemoryNote } from '@/types/memory-notes'
+
+const EMPTY_PERSONA: DialoguePersonaState = {
+  version: 0,
+  stage: '初识',
+  familiarity: 0,
+  trust: 0,
+  mood: '平静',
+  traits: [],
+  communication_style: [],
+  recent_reflection: '',
+  conversation_summary: '',
+  turns_reflected: 0,
+}
+
+const PERSONA_STATE_MARKER =
+  /<!--\s*0i0-persona-state:([\s\S]*?)-->/i
+
+function normalizePersonaState(
+  value: unknown,
+): DialoguePersonaState {
+  if (!value || typeof value !== 'object') return EMPTY_PERSONA
+  const state = value as Partial<DialoguePersonaState>
+  return {
+    ...EMPTY_PERSONA,
+    ...state,
+    version: Number(state.version) || 0,
+    familiarity: Math.max(0, Math.min(100, Number(state.familiarity) || 0)),
+    trust: Math.max(0, Math.min(100, Number(state.trust) || 0)),
+    traits: Array.isArray(state.traits)
+      ? state.traits.filter((item): item is string => typeof item === 'string')
+      : [],
+    communication_style: Array.isArray(state.communication_style)
+      ? state.communication_style.filter(
+          (item): item is string => typeof item === 'string',
+        )
+      : [],
+    turns_reflected: Number(state.turns_reflected) || 0,
+  }
+}
+
+function readLocalPersonaNote(
+  note: LocalMemoryNote | undefined,
+): DialoguePersonaState | null {
+  if (!note) return null
+  const match = PERSONA_STATE_MARKER.exec(note.content)
+  if (!match) return null
+  try {
+    return normalizePersonaState(JSON.parse(match[1]))
+  } catch {
+    return null
+  }
+}
+
+export function useDialoguePersona(
+  conversationId: string,
+  agentId: number | undefined,
+  agentName: string | undefined,
+  isSending: boolean,
+) {
+  const [persona, setPersona] = useState<DialoguePersonaState>(EMPTY_PERSONA)
+  const [loading, setLoading] = useState(false)
+  const wasSendingRef = useRef(false)
+
+  const refresh = async (id: string, currentAgentId?: number) => {
+    if (!id || !currentAgentId) return
+    setLoading(true)
+    try {
+      const localResult = await window.memoryNotes?.list()
+      const localNote = localResult?.ok
+        ? localResult.data.find(
+            (note) =>
+              note.agentId === currentAgentId &&
+              note.memoryKey === 'relationship_state',
+          )
+        : undefined
+      const localPersona = readLocalPersonaNote(localNote)
+      if (localPersona) setPersona(localPersona)
+
+      const memoryResponse = await getAgentMemories({
+        agentId: currentAgentId,
+        pageSize: 200,
+      })
+      const relationshipMemory = memoryResponse.data?.items?.find(
+        (item) =>
+          item.memoryKey === 'relationship_state' &&
+          item.metadata &&
+          typeof item.metadata.state === 'object' &&
+          item.metadata.state !== null,
+      )
+      if (relationshipMemory?.metadata?.state) {
+        const nextPersona = normalizePersonaState(
+          relationshipMemory.metadata.state,
+        )
+        setPersona(nextPersona)
+        if (window.memoryNotes) {
+          void window.memoryNotes.save({
+            localId: `${currentAgentId}/relationship_state.md`,
+            memoryKey: 'relationship_state',
+            title: `${agentName || relationshipMemory.agentName || '角色'} · 关系成长`,
+            content:
+              relationshipMemory.content
+              + '\n\n<!-- 0i0-persona-state:'
+              + JSON.stringify(nextPersona)
+              + ' -->',
+            tags: ['relationship', 'relationship_state', '0i0'],
+            agentId: currentAgentId,
+            agentName:
+              agentName || relationshipMemory.agentName || '角色',
+            importance: 5,
+          })
+        }
+        return
+      }
+
+      // 兼容尚未生成关系记忆的旧会话。
+      const stateResponse = await getConversationState(id)
+      if (stateResponse.status === 200 && stateResponse.data?.persona_state) {
+        setPersona(normalizePersonaState(stateResponse.data.persona_state))
+      }
+    } catch {
+      // 成长状态是增强信息，失败不影响对话。
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    setPersona(EMPTY_PERSONA)
+    if (!conversationId || !agentId) return
+    void refresh(conversationId, agentId)
+  }, [agentId, agentName, conversationId])
+
+  useEffect(() => {
+    const wasSending = wasSendingRef.current
+    wasSendingRef.current = isSending
+    if (!conversationId || !agentId || !wasSending || isSending) return
+
+    // afterResponse 中的角色成长反思可能晚于 done，分两次刷新覆盖慢模型。
+    const first = window.setTimeout(
+      () => void refresh(conversationId, agentId),
+      3500,
+    )
+    const second = window.setTimeout(
+      () => void refresh(conversationId, agentId),
+      12000,
+    )
+    const third = window.setTimeout(
+      () => void refresh(conversationId, agentId),
+      30000,
+    )
+    return () => {
+      window.clearTimeout(first)
+      window.clearTimeout(second)
+      window.clearTimeout(third)
+    }
+  }, [agentId, conversationId, isSending])
+
+  return { persona, loading, refresh }
+}

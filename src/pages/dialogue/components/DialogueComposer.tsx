@@ -1,4 +1,5 @@
 import {
+  BellRing,
   ArrowUp,
   Lightbulb,
   Mic,
@@ -53,6 +54,9 @@ interface DialogueComposerProps {
     skillIds: number[],
   ) => void;
   onStop: () => void;
+  proactiveEnabled?: boolean;
+  proactiveLoading?: boolean;
+  onToggleProactive?: (enabled: boolean) => void;
 }
 
 export default function DialogueComposer({
@@ -65,6 +69,9 @@ export default function DialogueComposer({
   onShowHintsChange,
   onSend,
   onStop,
+  proactiveEnabled = false,
+  proactiveLoading = false,
+  onToggleProactive,
 }: DialogueComposerProps) {
   const [input, setInput] = useState("");
   const [focused, setFocused] = useState(false);
@@ -441,6 +448,20 @@ export default function DialogueComposer({
                   label={terminalOpen ? "关闭终端" : "打开终端"}
                   active={terminalOpen}
                   onClick={() => setTerminalOpen((value) => !value)}
+                  size="sm"
+                />
+              )}
+              {!isGroup && onToggleProactive && (
+                <DialogueIconButton
+                  icon={BellRing}
+                  label={
+                    proactiveEnabled
+                      ? "关闭定时主动消息"
+                      : "开启定时主动消息"
+                  }
+                  active={proactiveEnabled}
+                  disabled={proactiveLoading}
+                  onClick={() => onToggleProactive(!proactiveEnabled)}
                   size="sm"
                 />
               )}

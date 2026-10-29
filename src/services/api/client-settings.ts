@@ -52,6 +52,8 @@ export interface AgentMemoryItem {
   category: string
   content: string
   importance: number
+  memoryKey?: string
+  metadata?: Record<string, unknown> | null
   lastUsedAt: string | null
   createdAt: string | null
   updatedAt: string | null

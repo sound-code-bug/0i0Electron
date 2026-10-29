@@ -16,7 +16,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   summary: '摘要',
   custom: '自定义',
   fact: '事实',
-  relationship: '关系',
+  relationship: '关系成长',
   state: '状态',
   knowledge: '知识',
 }
@@ -30,6 +30,19 @@ export default function MemoryPanel({ settings, update, notify }: SettingsPanelP
   const [content, setContent] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const confirmDialog = useConfirm()
+
+  const removeLocalRelationshipMirror = async (agentId?: number) => {
+    const result = await window.memoryNotes?.list()
+    if (!result?.ok) return
+    const targets = result.data.filter(
+      (note) =>
+        note.memoryKey === 'relationship_state' &&
+        (agentId === undefined || note.agentId === agentId),
+    )
+    await Promise.all(
+      targets.map((note) => window.memoryNotes?.remove(note.id)),
+    )
+  }
 
   /** 新增一条自定义记忆片段 */
   const handleAdd = async () => {
@@ -109,6 +122,9 @@ export default function MemoryPanel({ settings, update, notify }: SettingsPanelP
     }
     try {
       await longTerm.remove(item.id)
+      if (item.memoryKey === 'relationship_state') {
+        await removeLocalRelationshipMirror(item.agentId)
+      }
       notify('记忆已删除')
     } catch {
       notify('删除失败，请稍后重试', 'error')
@@ -129,6 +145,7 @@ export default function MemoryPanel({ settings, update, notify }: SettingsPanelP
     }
     try {
       await longTerm.clearAll()
+      await removeLocalRelationshipMirror()
       notify('长期记忆已清空')
     } catch {
       notify('清空失败，请稍后重试', 'error')

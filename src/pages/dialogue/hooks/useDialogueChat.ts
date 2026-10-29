@@ -22,7 +22,6 @@ import {
 import {
   BROWSER_TOOLS,
   isBrowserAvailable,
-  isBrowserToolRequest,
 } from "@/services/browser-tools";
 import { getDesktopToolDefs } from "@/services/desktop-tools";
 import { INTERACTION_TOOLS } from "@/services/interaction-tools";
@@ -58,6 +57,7 @@ import {
   captureCameraSessionFrame,
   getCameraSessionSnapshot,
 } from "@/services/camera-session";
+import { selectDialogueToolGroups } from "../utils/tool-selection";
 
 interface UseDialogueChatOptions {
   activeId: string;
@@ -140,6 +140,10 @@ export function useDialogueChat({
             ],
             last: content,
             time: "刚刚",
+            unread:
+              activeIdRef.current === conversationId && document.hasFocus()
+                ? 0
+                : Math.max(1, conversation.unread ?? 0),
           };
         }),
       );
@@ -338,16 +342,25 @@ export function useDialogueChat({
 
     void (async () => {
       try {
+        const toolGroups = selectDialogueToolGroups(text)
         const requestTools = storyMode
           ? []
           : [
-              ...(isBrowserAvailable() || isBrowserToolRequest(text)
+              ...(toolGroups.browser && isBrowserAvailable()
                 ? (BROWSER_TOOLS as unknown as unknown[])
                 : []),
-              ...(getDesktopToolDefs() as unknown as unknown[]),
-              ...(getTerminalToolDefs() as unknown as unknown[]),
-              ...(getClientActionToolDefs() as unknown as unknown[]),
-              ...(INTERACTION_TOOLS as unknown as unknown[]),
+              ...(toolGroups.desktop
+                ? (getDesktopToolDefs() as unknown as unknown[])
+                : []),
+              ...(toolGroups.terminal
+                ? (getTerminalToolDefs() as unknown as unknown[])
+                : []),
+              ...(toolGroups.clientActions
+                ? (getClientActionToolDefs() as unknown as unknown[])
+                : []),
+              ...(toolGroups.interactions
+                ? (INTERACTION_TOOLS as unknown as unknown[])
+                : []),
             ];
         let toolResults: ToolResultPayload[] = [];
         let toolRoundReasoning = "";

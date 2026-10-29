@@ -3,6 +3,10 @@ import { useNavigate } from 'react-router-dom'
 import { Bell, X } from 'lucide-react'
 import { onFallback } from '@/services/notification'
 import type { NotifyPayload } from '@/types/notification'
+import {
+  selectUnreadCount,
+  useNotificationStore,
+} from '@/stores/notificationStore'
 
 interface FallbackItem extends Omit<NotifyPayload, 'id'> {
   id: number
@@ -10,6 +14,22 @@ interface FallbackItem extends Omit<NotifyPayload, 'id'> {
 
 /** 同屏最多展示的兜底弹窗条数（超出丢弃最旧） */
 const MAX_VISIBLE = 8
+
+function notificationTarget(
+  payload: Pick<NotifyPayload, 'route' | 'conversationId' | 'agentId'>,
+): string | null {
+  if (!payload.route) return null
+  const target = new URL(payload.route, window.location.origin)
+  if (
+    payload.conversationId &&
+    target.pathname.startsWith('/dialogue')
+  ) {
+    target.searchParams.set('uuid', payload.conversationId)
+  } else if (payload.agentId && target.pathname.startsWith('/dialogue')) {
+    target.searchParams.set('agent', String(payload.agentId))
+  }
+  return `${target.pathname}${target.search}${target.hash}`
+}
 
 /** 单条兜底弹窗内容 */
 function FallbackCard({ item, onClose }: { item: FallbackItem; onClose: (e: React.MouseEvent) => void }) {
@@ -55,6 +75,11 @@ export default function NotificationFallback() {
   const navigate = useNavigate()
   const [items, setItems] = useState<FallbackItem[]>([])
   const idRef = useRef(0)
+  const unreadCount = useNotificationStore(selectUnreadCount)
+
+  useEffect(() => {
+    window.notify?.setUnreadCount(unreadCount)
+  }, [unreadCount])
 
   useEffect(() => {
     const offFallback = onFallback((payload) => {
@@ -69,11 +94,8 @@ export default function NotificationFallback() {
     // 桌面端：点击系统通知 → 聚焦窗口并跳转路由（携带会话 id 则自动打开对应聊天）
     const offClicked = window.notify
       ? window.notify.onClicked((payload) => {
-          if (!payload.route) return
-          const url = payload.conversationId
-            ? `${payload.route}?conv=${encodeURIComponent(payload.conversationId)}`
-            : payload.route
-          navigate(url)
+          const url = notificationTarget(payload)
+          if (url) navigate(url)
         })
       : () => {}
 
@@ -94,20 +116,14 @@ export default function NotificationFallback() {
           tabIndex={0}
           onClick={() => {
             setItems((prev) => prev.filter((i) => i.id !== item.id))
-            if (!item.route) return
-            const url = item.conversationId
-              ? `${item.route}?conv=${encodeURIComponent(item.conversationId)}`
-              : item.route
-            navigate(url)
+            const url = notificationTarget(item)
+            if (url) navigate(url)
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               setItems((prev) => prev.filter((i) => i.id !== item.id))
-              if (!item.route) return
-              const url = item.conversationId
-                ? `${item.route}?conv=${encodeURIComponent(item.conversationId)}`
-                : item.route
-              navigate(url)
+              const url = notificationTarget(item)
+              if (url) navigate(url)
             }
           }}
           className="pointer-events-auto block cursor-pointer text-left"

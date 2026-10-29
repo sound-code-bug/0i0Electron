@@ -7,6 +7,7 @@ import BrowserSidebar, {
 import type { ComposerAttachment } from "@/components/composer/attachments";
 import { message } from "@/components/ui/message";
 import { getClientToken } from "@/services/api";
+import { ackBatchProactive } from "@/services/api/client-proactive";
 import {
   getConversations,
   startConversation,
@@ -42,7 +43,14 @@ import {
 } from "@/services/terminal-approval-mode";
 import { useDialogueHistory } from "./hooks/useDialogueHistory";
 import { useWechatConversationUuids } from "./hooks/useWechatConversations";
+import { useProactiveSchedule } from "./hooks/useProactiveSchedule";
+import { useDialoguePersona } from "./hooks/useDialoguePersona";
 import { toDialogueConversation } from "./utils/dialogue-data";
+import {
+  getActiveConversationUuid,
+  setActiveConversationUuid,
+} from "@/components/ProactivePollPump";
+import { useNotificationStore } from "@/stores/notificationStore";
 import "./dialogue.css";
 
 export default function Dialogue() {
@@ -278,6 +286,37 @@ export default function Dialogue() {
   const isWechatConversation = Boolean(activeId && wechatUuids.has(activeId));
   const isGroup = active?.type === "group";
   const isStory = active?.type === "story";
+  const proactiveSchedule = useProactiveSchedule(activeId);
+
+  // 通知点击后通过 ?uuid= 打开对应角色会话；记录当前视图，
+  // 只有窗口聚焦且会话匹配时才把主动消息视为已读。
+  useEffect(() => {
+    if (!activeId) return
+    setActiveConversationUuid(activeId)
+
+    const markRead = () => {
+      if (document.hasFocus() && getActiveConversationUuid() === activeId) {
+        setConversations((current) =>
+          current.map((conversation) =>
+            conversation.id === activeId
+              ? { ...conversation, unread: 0 }
+              : conversation,
+          ),
+        )
+        useNotificationStore.getState().markConversationRead(activeId)
+        void ackBatchProactive(activeId).catch(() => {})
+      }
+    }
+
+    markRead()
+    window.addEventListener("focus", markRead)
+    return () => {
+      window.removeEventListener("focus", markRead)
+      if (getActiveConversationUuid() === activeId) {
+        setActiveConversationUuid("")
+      }
+    }
+  }, [activeId, setConversations])
 
   // 新的行动选项到达时自动展开提示区：否则用户手动收过一次提示后，
   // 后续每轮生成的选项都会被 showHints 挡住，看起来像"选项没生成"。
@@ -366,6 +405,12 @@ export default function Dialogue() {
     streamMode,
     thinkingMode,
   });
+  const persona = useDialoguePersona(
+    activeId,
+    active?.agentId,
+    active?.agentName,
+    isSending,
+  );
 
   /**
    * 未开启思考模式时，一律不把推理内容交给渲染层：
@@ -375,7 +420,9 @@ export default function Dialogue() {
     const messages = active?.messages ?? [];
     if (thinkingMode) return messages;
     return messages.map((item) =>
-      item.reasoning ? { ...item, reasoning: undefined } : item,
+      'reasoning' in item && item.reasoning
+        ? { ...item, reasoning: undefined }
+        : item,
     );
   }, [active?.messages, thinkingMode]);
 
@@ -461,6 +508,7 @@ export default function Dialogue() {
             isStory={isStory}
             sceneProgress={active?.type === "story" ? active.scene.progress : 0}
             roleplayCharacter={roleplayCharacter}
+            personaState={persona.persona}
             onMouseEnter={() => setRightHover(true)}
             onMouseLeave={() => setRightHover(false)}
             onSpeakingChange={setSpeaking}
@@ -557,6 +605,11 @@ export default function Dialogue() {
                   onShowHintsChange={setShowHints}
                   onSend={send}
                   onStop={stop}
+                  proactiveEnabled={proactiveSchedule.enabled}
+                  proactiveLoading={proactiveSchedule.loading}
+                  onToggleProactive={(enabled) =>
+                    void proactiveSchedule.toggle(enabled)
+                  }
                 />
               </div>
             </div>

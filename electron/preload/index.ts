@@ -65,6 +65,19 @@ contextBridge.exposeInMainWorld('cacheTools', {
   clear: () => ipcRenderer.invoke('cache:clear'),
 })
 
+contextBridge.exposeInMainWorld('notify', {
+  isSupported: () => ipcRenderer.invoke('notify:is-supported'),
+  show: (payload: unknown) => ipcRenderer.invoke('notify:show', payload),
+  incoming: (payload: unknown) => ipcRenderer.send('notify:incoming', payload),
+  setUnreadCount: (count: number) =>
+    ipcRenderer.send('notify:set-unread-count', count),
+  onClicked: (callback: (payload: unknown) => void) => {
+    const listener = (_event: unknown, payload: unknown) => callback(payload)
+    ipcRenderer.on('notification:clicked', listener)
+    return () => ipcRenderer.off('notification:clicked', listener)
+  },
+})
+
 const wechatGatewayApi: WechatGatewayApi = {
   getStatus: () => ipcRenderer.invoke('wechat:get-status'),
   startBind: () => ipcRenderer.invoke('wechat:start-bind'),

@@ -28,7 +28,7 @@ import MemoryNebula, {
 const CATEGORY_LABELS: Record<string, string> = {
   preference: '偏好',
   knowledge: '知识',
-  relationship: '关系',
+  relationship: '关系成长',
   event: '事件',
   goal: '目标',
   identity: '身份',
@@ -67,12 +67,16 @@ type MemoryNode = AgentMemoryItem & {
 type SourceFilter = 'all' | MemorySource
 
 function toLocalMemoryNode(note: LocalMemoryNote): MemoryNode {
+  const content = (note.content || note.title).replace(
+    /\n?<!--\s*0i0-persona-state:[\s\S]*?-->/i,
+    '',
+  ).trim()
   return {
     id: `local:${note.id}`,
     agentId: note.agentId ?? 0,
     agentName: note.agentName || '本地',
     category: note.tags[0] ?? 'knowledge',
-    content: note.content || note.title,
+    content,
     importance: note.importance ?? 3,
     lastUsedAt: note.updatedAt,
     createdAt: note.createdAt,
@@ -81,6 +85,7 @@ function toLocalMemoryNode(note: LocalMemoryNote): MemoryNode {
     notePath: note.filePath,
     noteTitle: note.title,
     permalink: note.permalink,
+    memoryKey: note.memoryKey,
     observations: note.observations,
     relations: note.relations,
   }
@@ -177,6 +182,26 @@ export default function MemoryPage() {
   const [refreshingLocal, setRefreshingLocal] = useState(false)
   const localRequestRef = useRef<Promise<void> | null>(null)
 
+  const logicalMemories = useMemo(() => {
+    const cloudRelationshipKeys = new Set(
+      memories
+        .filter(
+          (memory) =>
+            memory.source === 'cloud' &&
+            memory.memoryKey === 'relationship_state',
+        )
+        .map((memory) => `${memory.agentId}:${memory.memoryKey}`),
+    )
+    return memories.filter(
+      (memory) =>
+        !(
+          memory.source === 'local' &&
+          memory.memoryKey === 'relationship_state' &&
+          cloudRelationshipKeys.has(`${memory.agentId}:${memory.memoryKey}`)
+        ),
+    )
+  }, [memories])
+
   useEffect(() => {
     let alive = true
     void (async () => {
@@ -264,7 +289,7 @@ export default function MemoryPage() {
         count: 0,
       })
     }
-    for (const memory of memories) {
+    for (const memory of logicalMemories) {
       const id = Number(memory.agentId) || 0
       const current = byId.get(id)
       if (current) {
@@ -276,7 +301,7 @@ export default function MemoryPage() {
     return Array.from(byId.values())
       .filter((entry) => entry.count > 0)
       .sort((left, right) => right.count - left.count)
-  }, [agents, memories])
+  }, [agents, logicalMemories])
 
   useEffect(() => {
     if (entries.length === 0) return
@@ -287,10 +312,10 @@ export default function MemoryPage() {
   const activeEntry = entries.find((entry) => entry.id === activeAgentId)
   const activeMemories = useMemo(
     () =>
-      memories
+      logicalMemories
         .filter((memory) => Number(memory.agentId) === activeAgentId)
         .filter((memory) => sourceFilter === 'all' || memory.source === sourceFilter),
-    [memories, activeAgentId, sourceFilter],
+    [logicalMemories, activeAgentId, sourceFilter],
   )
   const selected =
     activeMemories.find((memory) => memory.id === selectedId) ?? null
@@ -427,6 +452,11 @@ export default function MemoryPage() {
         await window.memoryNotes?.remove(selected.id.replace(/^local:/, ''))
       } else {
         await deleteAgentMemory(selected.id)
+        if (selected.memoryKey === 'relationship_state') {
+          await window.memoryNotes?.remove(
+            `${selected.agentId}/relationship_state.md`,
+          )
+        }
       }
       setMemories((current) => current.filter((item) => item.id !== selected.id))
       setSelectedId(null)
@@ -450,7 +480,7 @@ export default function MemoryPage() {
           <div className="min-w-0">
             <div className="truncate text-sm font-medium">记忆</div>
             <div className="text-[11px] text-(--color-text-secondary)">
-              {memories.length} 条 · {entries.length} 个角色
+              {logicalMemories.length} 条 · {entries.length} 个角色
             </div>
           </div>
         </div>

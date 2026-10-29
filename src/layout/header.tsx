@@ -274,7 +274,7 @@ export function Header({
   }[] = [
     { action: "minimize", label: "最小化", icon: Minus },
     { action: "maximize", label: "最大化 / 还原", icon: Square },
-    { action: "close", label: "关闭", icon: X },
+    { action: "close", label: "关闭到托盘", icon: X },
   ];
   const isElectron = Boolean(window.windowActions?.control);
 

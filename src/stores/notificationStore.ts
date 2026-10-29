@@ -60,6 +60,8 @@ interface NotificationState {
   markRead: (id: string) => void
   /** 一键全读 */
   markAllRead: () => void
+  /** 本地将某个会话关联的通知标记为已读（服务端由主动消息 ack 同步） */
+  markConversationRead: (conversationId: string) => void
   /** 从服务端拉取通知列表（成功时整体替换本地列表与未读数） */
   fetchNotifications: () => Promise<void>
   /** 拉取服务端未读数（侧边栏角标轻量同步） */
@@ -107,6 +109,24 @@ export const useNotificationStore = create<NotificationState>()(
           notifications: state.notifications.map((n) => ({ ...n, read: true })),
           unreadCount: state.unreadCount !== null ? 0 : state.unreadCount,
         }))
+      },
+      markConversationRead: (conversationId) => {
+        if (!conversationId) return
+        set((state) => {
+          let readCount = 0
+          const notifications = state.notifications.map((item) => {
+            if (item.conversationId !== conversationId || item.read) return item
+            readCount += 1
+            return { ...item, read: true }
+          })
+          return {
+            notifications,
+            unreadCount:
+              state.unreadCount !== null
+                ? Math.max(0, state.unreadCount - readCount)
+                : state.unreadCount,
+          }
+        })
       },
       fetchNotifications: async () => {
         set({ loading: true })

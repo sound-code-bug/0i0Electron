@@ -1,7 +1,11 @@
 import { useEffect, useRef } from 'react'
-import { pollProactive } from '@/services/api/client-proactive'
+import {
+  ackBatchProactive,
+  pollProactive,
+} from '@/services/api/client-proactive'
 import { getClientToken } from '@/services/api'
 import { sendMessageNotification } from '@/services/notification'
+import { useNotificationStore } from '@/stores/notificationStore'
 import { attachUrl } from '@/utils/attach'
 import { urlToDataUrl } from '@/utils/image-reference'
 
@@ -17,7 +21,7 @@ export function getActiveConversationUuid(): string {
 
 /**
  * 全局主动消息轮询泵（独立于对话页面，挂在 MainLayout 内）。
- * - 每 60 秒拉取一次全局待推送消息，用户在任意页面都能触发主动消息生成
+ * - 每 15 秒拉取一次全局待推送消息，用户在任意页面都能及时收到主动消息
  * - 收到消息后确认（ack）移出队列，再通过 CustomEvent('proactive-message') 广播：
  *   - useConversations 监听 → 刷新会话列表未读数
  *   - 对话页 useProactiveMessages 监听 → 自动追加到当前会话消息列表
@@ -88,9 +92,14 @@ export function ProactivePollPump() {
           }),
         )
 
-        // 注：不再在此处 ack 消息。ProactivePollPump 提前 ack 会过早推进已读位置，
-        // 导致 useConversations 监听到事件后刷新列表时未读数已归零，
-        // ConversationList 的红色徽标无法正常显示。
+        // 用户正在查看同一会话时立即读掉 active 队列，并同步通知中心。
+        // 非激活会话保持未读，等待用户进入对应角色窗口后再 ack。
+        if (watching && msg.conversation_uuid) {
+          useNotificationStore
+            .getState()
+            .markConversationRead(msg.conversation_uuid)
+          void ackBatchProactive(msg.conversation_uuid).catch(() => {})
+        }
       } catch {
         // 全局 poll 静默失败
       }
@@ -98,7 +107,8 @@ export function ProactivePollPump() {
 
     // 启动后立即跑一次
     void doPoll()
-    timerRef.current = setInterval(() => void doPoll(), 60_000)
+    // 后台常驻时 15 秒检查一次，保证定时主动消息能及时触发桌面通知。
+    timerRef.current = setInterval(() => void doPoll(), 15_000)
 
     return () => {
       if (timerRef.current) {

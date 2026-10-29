@@ -41,6 +41,7 @@ interface ImportMetaEnv {
       isSupported(): Promise<boolean>
       show(payload: unknown): Promise<import('@/types/notification').NotifyResult>
       incoming(raw: unknown): void
+      setUnreadCount(count: number): void
       onClicked(cb: (payload: import('@/types/notification').NotifyPayload) => void): () => void
     }
     /**

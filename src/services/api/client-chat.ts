@@ -635,6 +635,20 @@ export interface StartedConversation {
   uuid: string;
 }
 
+export interface DialoguePersonaState {
+  version: number;
+  stage: string;
+  familiarity: number;
+  trust: number;
+  mood: string;
+  traits: string[];
+  communication_style: string[];
+  recent_reflection: string;
+  conversation_summary: string;
+  turns_reflected: number;
+  updated_at?: string | null;
+}
+
 export function startConversation(
   agentId: number,
 ): Promise<ApiResp<StartedConversation>> {
@@ -650,6 +664,8 @@ export function getConversationState(uuid: string): Promise<
       description?: string;
       name: string;
     };
+    persona_state?: DialoguePersonaState | null;
+    persona_version?: number;
   }>
 > {
   return get(`/client/conversations/${uuid}/state`, undefined, {

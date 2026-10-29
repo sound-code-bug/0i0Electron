@@ -8,6 +8,8 @@ export interface LocalMemoryNote {
   /** Basic Memory 的稳定引用名 */
   permalink?: string
   noteType?: string
+  /** 结构化记忆键，例如 relationship_state */
+  memoryKey?: string
   observations: string[]
   /** Markdown 中的 `[[...]]` 关系 */
   relations: MemoryRelation[]
@@ -33,6 +35,9 @@ export interface SaveLocalMemoryInput {
   agentId?: number | null
   agentName?: string
   importance?: number
+  /** 固定相对路径；提供时更新同一篇笔记 */
+  localId?: string
+  memoryKey?: string
   relatedTo?: string[]
 }
 

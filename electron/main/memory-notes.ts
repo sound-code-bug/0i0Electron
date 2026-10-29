@@ -19,6 +19,8 @@ export interface LocalMemoryNote {
   /** Basic Memory 的稳定引用名 */
   permalink?: string
   noteType?: string
+  /** 结构化记忆键，例如 relationship_state */
+  memoryKey?: string
   /** `- [preference] ...` 形式的 Basic Memory observation */
   observations: string[]
   /** `- related_to [[另一篇记忆]]` 形式的显式关系 */
@@ -45,6 +47,9 @@ export interface SaveLocalMemoryInput {
   agentId?: number | null
   agentName?: string
   importance?: number
+  /** 固定相对路径；提供时更新同一篇笔记而不是新建 */
+  localId?: string
+  memoryKey?: string
   /** 写入 Basic Memory 可识别的 `[[...]]` 关系 */
   relatedTo?: string[]
 }
@@ -138,6 +143,7 @@ function serializeNote(input: {
   agentId: number | null
   agentName: string
   importance: number
+  memoryKey?: string
   relatedTo: string[]
   createdAt: string
   updatedAt: string
@@ -152,6 +158,7 @@ function serializeNote(input: {
     `agent_id: ${input.agentId ?? ''}`,
     `agent_name: "${input.agentName.replace(/"/g, '\\"')}"`,
     `importance: ${input.importance}`,
+    ...(input.memoryKey ? [`memory_key: ${input.memoryKey}`] : []),
     'source: 0i0',
     `created: ${input.createdAt}`,
     `updated: ${input.updatedAt}`,
@@ -214,6 +221,7 @@ export async function listLocalMemoryNotes(): Promise<LocalMemoryNote[]> {
         tags: normalizeTags(data.tags?.replace(/^\[|\]$/g, '')),
         permalink: data.permalink || undefined,
         noteType: data.type || 'note',
+        memoryKey: data.memory_key || undefined,
         observations: metadata.observations,
         relations: metadata.relations,
         agentId: Number.isFinite(agentId) && agentId > 0 ? agentId : null,
@@ -241,8 +249,28 @@ export async function saveLocalMemoryNote(
   await fs.mkdir(dir, { recursive: true })
 
   const importance = Math.min(5, Math.max(1, Math.round(input.importance ?? 3)))
-  const file = path.join(dir, `${slugify(title)}-${Date.now()}.md`)
+  const requestedLocalId = String(input.localId ?? '').trim()
+  const file = requestedLocalId
+    ? path.resolve(root, requestedLocalId)
+    : path.join(dir, `${slugify(title)}-${Date.now()}.md`)
+  if (
+    requestedLocalId &&
+    (!file.startsWith(path.resolve(root) + path.sep) ||
+      !file.toLowerCase().endsWith('.md'))
+  ) {
+    throw new Error('本地记忆路径无效')
+  }
+  await fs.mkdir(path.dirname(file), { recursive: true })
   const now = new Date().toISOString()
+  let createdAt = now
+  if (requestedLocalId) {
+    try {
+      createdAt =
+        parseFrontmatter(await fs.readFile(file, 'utf8')).data.created || now
+    } catch {
+      // 文件不存在时按首次创建处理
+    }
+  }
   const content = serializeNote({
     title,
     content: input.content ?? '',
@@ -250,8 +278,9 @@ export async function saveLocalMemoryNote(
     agentId,
     agentName: input.agentName ?? '',
     importance,
+    memoryKey: input.memoryKey,
     relatedTo: (input.relatedTo ?? []).map((target) => target.trim()).filter(Boolean),
-    createdAt: now,
+    createdAt,
     updatedAt: now,
   })
   await fs.writeFile(file, content, 'utf8')
@@ -262,6 +291,7 @@ export async function saveLocalMemoryNote(
     tags: normalizeTags(input.tags),
     permalink: slugify(title),
     noteType: 'memory',
+    memoryKey: input.memoryKey,
     observations: [],
     relations: (input.relatedTo ?? [])
       .map((target) => target.trim())
@@ -270,7 +300,7 @@ export async function saveLocalMemoryNote(
     agentId,
     agentName: input.agentName ?? '',
     importance,
-    createdAt: now,
+    createdAt,
     updatedAt: now,
     filePath: file,
   }

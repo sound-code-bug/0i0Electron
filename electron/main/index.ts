@@ -1,4 +1,15 @@
-import { app, BrowserWindow, dialog, net, session, shell, ipcMain } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  net,
+  session,
+  shell,
+  Tray,
+} from 'electron'
 import { execFile, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -23,6 +34,7 @@ import {
   type LocalSkillPayload,
 } from './skill-storage'
 import { registerMemoryNoteHandlers } from './memory-notes'
+import { registerNotificationHandlers } from './notifications'
 
 const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -65,15 +77,93 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 let win: BrowserWindow | null = null
+let tray: Tray | null = null
+let isQuitting = false
+let unreadNotificationCount = 0
 const preload = path.join(__dirname, '../preload/index.mjs')
 const indexHtml = path.join(RENDERER_DIST, 'index.html')
+
+function applicationIconPath() {
+  return VITE_DEV_SERVER_URL
+    ? path.join(process.env.APP_ROOT, 'build', 'icon.png')
+    : path.join(process.resourcesPath, 'icon.png')
+}
+
+function rebuildTrayMenu() {
+  if (!tray) return
+  const unreadLabel =
+    unreadNotificationCount > 0
+      ? `消息通知（${unreadNotificationCount} 条未读）`
+      : '消息通知'
+
+  tray.setToolTip(
+    unreadNotificationCount > 0
+      ? `0i0 · ${unreadNotificationCount} 条未读消息`
+      : '0i0',
+  )
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      {
+        label: '打开 0i0',
+        click: () => void showMainWindow(),
+      },
+      {
+        label: unreadLabel,
+        click: () => {
+          void showMainWindow().then(() => {
+            win?.webContents.send('notification:clicked', {
+              title: '消息通知',
+              body: '',
+              route: '/notifications',
+            })
+          })
+        },
+      },
+      { type: 'separator' },
+      {
+        label: '退出 0i0',
+        click: () => {
+          isQuitting = true
+          app.quit()
+        },
+      },
+    ]),
+  )
+}
+
+function updateUnreadNotificationCount(count: number) {
+  unreadNotificationCount = count
+  rebuildTrayMenu()
+  if (process.platform === 'darwin') {
+    app.setBadgeCount(count)
+  }
+}
+
+function createTray() {
+  if (tray) return
+  const image = nativeImage
+    .createFromPath(applicationIconPath())
+    .resize({ width: 16, height: 16 })
+  tray = new Tray(image)
+  tray.on('click', () => void showMainWindow())
+  tray.on('double-click', () => void showMainWindow())
+  rebuildTrayMenu()
+}
+
+async function showMainWindow() {
+  if (!win || win.isDestroyed()) {
+    await createWindow()
+  }
+  if (!win) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+}
 
 async function createWindow() {
   win = new BrowserWindow({
     title: '0i0',
-    icon: VITE_DEV_SERVER_URL
-      ? path.join(process.env.APP_ROOT, 'build', 'icon.ico')
-      : path.join(process.resourcesPath, 'icon.png'),
+    icon: applicationIconPath(),
     // 去除 Windows 系统原生标题栏（默认显示「Electron - Vite - React」），
     // 改为由 React 渲染层 MenuBar 作为窗口顶栏（已含 logo、菜单与自绘窗口控制按钮）。
     frame: false,
@@ -90,6 +180,8 @@ async function createWindow() {
       webviewTag: true,
       // 允许页面内音频自动播放，避免被当成无交互弹窗拦截。
       autoplayPolicy: 'no-user-gesture-required',
+      // 窗口隐藏到托盘后仍要保持主动消息轮询和 WebSocket 活跃。
+      backgroundThrottling: false,
       // Warning: Enable nodeIntegration and disable contextIsolation is not secure in production
       // nodeIntegration: true,
 
@@ -97,6 +189,15 @@ async function createWindow() {
       // Read more on https://www.electronjs.org/docs/latest/tutorial/context-isolation
       // contextIsolation: false,
     },
+  })
+
+  win.on('close', (event) => {
+    if (isQuitting) return
+    event.preventDefault()
+    win?.hide()
+  })
+  win.on('closed', () => {
+    win = null
   })
 
   // 摄像头由渲染层的 camera_look 工具显式触发，并在调用前经过用户审批。
@@ -164,33 +265,35 @@ async function createWindow() {
 app.whenReady().then(async () => {
   registerWechatGatewayHandlers()
   registerMemoryNoteHandlers()
+  registerNotificationHandlers({
+    getWindow: () => win,
+    showWindow: () => void showMainWindow(),
+    iconPath: applicationIconPath(),
+    onUnreadCountChange: updateUnreadNotificationCount,
+  })
   // 本地技能目录（打包后与 exe 同级）需在首次运行时存在，否则写入技能会失败。
   await fs.mkdir(localSkillRoot(), { recursive: true }).catch(() => { })
   const installing = await installPendingUpdateOnBoot()
   if (installing) return
-  return createWindow()
+  createTray()
+  await createWindow()
 })
 
 app.on('window-all-closed', () => {
   win = null
-  if (process.platform !== 'darwin') app.quit()
+  // 关闭窗口只隐藏到托盘，由托盘菜单显式退出。
 })
 
 app.on('second-instance', () => {
-  if (win) {
-    // Focus on the main window if the user tried to open another
-    if (win.isMinimized()) win.restore()
-    win.focus()
-  }
+  void showMainWindow()
 })
 
 app.on('activate', () => {
-  const allWindows = BrowserWindow.getAllWindows()
-  if (allWindows.length) {
-    allWindows[0].focus()
-  } else {
-    createWindow()
-  }
+  void showMainWindow()
+})
+
+app.on('before-quit', () => {
+  isQuitting = true
 })
 
 // New window example arg: new windows url
