@@ -5,7 +5,6 @@ import SettingsMenu from './components/SettingsMenu'
 import SystemPanel from './components/SystemPanel'
 import AccountPanel from './components/AccountPanel'
 import MemoryPanel from './components/MemoryPanel'
-import VoicePanel from './components/VoicePanel'
 import DataPanel from './components/DataPanel'
 import SecurityPanel from './components/SecurityPanel'
 import PrivacyPanel from './components/PrivacyPanel'
@@ -21,7 +20,6 @@ function buildPanels(props: SettingsPanelProps): Record<SettingsKey, React.React
     system: <SystemPanel {...props} />,
     account: <AccountPanel {...props} />,
     memory: <MemoryPanel {...props} />,
-    voice: <VoicePanel {...props} />,
     data: <DataPanel {...props} />,
     security: <SecurityPanel {...props} />,
     privacy: <PrivacyPanel {...props} />,

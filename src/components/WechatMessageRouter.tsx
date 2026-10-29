@@ -18,7 +18,7 @@ import {
 import { getHomeAssistant } from '@/services/api/client-characters'
 import { getClientToken } from '@/services/api'
 import { executeAgentTool, hasAgentTools } from '@/services/agent-tools'
-import { getClientRuntimeContext } from '@/services/local-voice'
+import { getClientRuntimeContext } from '@/services/client-context'
 import { loadWechatSelection } from '@/services/wechat-selection'
 import { sendMessageNotification } from '@/services/notification'
 import { getActiveConversationUuid } from '@/components/ProactivePollPump'
@@ -139,7 +139,7 @@ async function streamChatWithFallback(
         toolResults: toolResults && toolResults.length ? toolResults : undefined,
         stream: true,
         splitReply: true,
-        clientContext: getClientRuntimeContext(ag),
+        clientContext: getClientRuntimeContext(),
       },
       signal,
     )

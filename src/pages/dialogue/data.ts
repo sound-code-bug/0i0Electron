@@ -31,7 +31,7 @@ export interface DialogueScene {
 
 interface DialogueConversationBase {
   id: string;
-  /** 当前会话主 Agent ID；本地语音配置按此 ID 隔离。 */
+  /** 当前会话主 Agent ID。 */
   agentId?: number;
   last: string;
   time: string;
@@ -112,8 +112,6 @@ export interface AiMessage {
   streaming?: boolean;
   /** 本轮实际使用的长期记忆条数 */
   memoryUsed?: number;
-  /** 本条回复在客户端使用的语音类型 */
-  voiceMode?: "speech" | "singing";
   /** 本条回复所属的 Agent */
   agentId?: number;
 }

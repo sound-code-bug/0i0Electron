@@ -2,9 +2,9 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron') as typeof i
 import type { WechatGatewayApi } from '../../src/types/wechat-gateway'
 import type { LocalSkillPayload } from '../../src/types/skill-tools'
 import type {
-  LocalVoiceSynthesizeRequest,
-  LocalVoiceToolsApi,
-} from '../../src/types/local-voice'
+  MemoryNotesApi,
+  SaveLocalMemoryInput,
+} from '../../src/types/memory-notes'
 
 // --------- Expose some API to the Renderer process ---------
 contextBridge.exposeInMainWorld('ipcRenderer', {
@@ -44,17 +44,16 @@ contextBridge.exposeInMainWorld('terminalTools', {
   cancel: () => ipcRenderer.invoke('terminal:cancel'),
 })
 
-const localVoiceTools: LocalVoiceToolsApi = {
-  synthesize: (request: LocalVoiceSynthesizeRequest) =>
-    ipcRenderer.invoke('local-voice:synthesize', request),
-  cancel: (requestId: string) =>
-    ipcRenderer.invoke('local-voice:cancel', requestId),
-  discover: () => ipcRenderer.invoke('local-voice:discover'),
+const memoryNotesApi: MemoryNotesApi = {
+  list: () => ipcRenderer.invoke('memory-notes:list'),
+  save: (input: SaveLocalMemoryInput) =>
+    ipcRenderer.invoke('memory-notes:save', input),
+  remove: (id: string) => ipcRenderer.invoke('memory-notes:remove', id),
+  openVault: () => ipcRenderer.invoke('memory-notes:open-vault'),
 }
-contextBridge.exposeInMainWorld('localVoiceTools', localVoiceTools)
+contextBridge.exposeInMainWorld('memoryNotes', memoryNotesApi)
 
-contextBridge.exposeInMainWorld('skillTools', {
-  saveLocal: (payload: LocalSkillPayload) => ipcRenderer.invoke('skill:save-local', payload),
+contextBridge.exposeInMainWorld('skillTools', {  saveLocal: (payload: LocalSkillPayload) => ipcRenderer.invoke('skill:save-local', payload),
   getRoot: () => ipcRenderer.invoke('skill:get-root'),
 })
 

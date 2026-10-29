@@ -63,8 +63,6 @@ export interface MessageView {
   retryable?: boolean
   /** 是否为自动存储了记忆的消息 */
   hasMemory?: boolean
-  /** 本条回复在客户端使用的语音类型 */
-  voiceMode?: 'speech' | 'singing'
   /** 本条回复所属的 Agent */
   agentId?: number
 }

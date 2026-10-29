@@ -70,6 +70,11 @@ type NewWindowEvent = Event & {
 export interface BrowserSidebarProps {
   /** 侧边栏是否展开 */
   isOpen: boolean
+  /**
+   * 面板保持收起，但 webview 仍挂载（供 AI 后台搜索/读取）。
+   * 为 true 时不会自动把侧边栏弹出来。
+   */
+  backgroundMounted?: boolean
   /** 切换展开/收起 */
   onToggle: () => void
   /** 当前浏览器中访问的 URL */
@@ -101,6 +106,7 @@ const MIN_WIDTH = 320
 const MAX_WIDTH_RATIO = 0.75
 export default function BrowserSidebar({
   isOpen,
+  backgroundMounted = false,
   onToggle,
   url,
   onUrlChange,
@@ -318,9 +324,10 @@ export default function BrowserSidebar({
 
   // 注册 webview 事件 → 同步状态 + 回调父组件
   useEffect(() => {
-    // 侧边栏关闭时 webview 已卸载：复位就绪状态并通知控制接口失效，
-    // 避免 AI 浏览器工具拿到已失效的引用；重开时重新注册新 webview 事件
-    if (!isOpen) {
+    // 只有「完全卸载」（未展开且不需要后台保活）时才复位就绪状态并通知控制接口失效，
+    // 避免 AI 浏览器工具拿到已失效的引用；重开时重新注册新 webview 事件。
+    // backgroundMounted 为 true 时面板不可见，但 webview 仍挂载，供 AI 搜索/读取使用。
+    if (!isOpen && !backgroundMounted) {
       readyRef.current = false
       setWebviewReady(false)
       resetBrowserControl('侧边栏已关闭')
@@ -448,7 +455,7 @@ export default function BrowserSidebar({
       wv.removeEventListener('render-process-gone', onCrash)
       wv.removeEventListener('new-window', onNewWindow as EventListener)
     }
-  }, [isOpen, syncState, onUrlChange, applyNavigation])
+  }, [isOpen, backgroundMounted, syncState, onUrlChange, applyNavigation])
 
   // 组件卸载时通知外部控制接口失效
   useEffect(() => {
@@ -618,9 +625,10 @@ export default function BrowserSidebar({
       )}
 
       {/* ---- Electron Webview ----
-          关闭侧边栏时卸载 webview：guest 渲染进程随之销毁，CPU/内存立即释放；
-          状态只缓存 URL，重开时按需重新加载页面 */}
-      {isOpen && (
+          展开时渲染；AI 在后台使用时（backgroundMounted）也保持挂载，
+          但面板本身仍是 hidden，不会自动弹出来打扰用户。
+          完全关闭且无后台任务时卸载 webview：guest 渲染进程随之销毁，CPU/内存立即释放 */}
+      {(isOpen || backgroundMounted) && (
         <webview
           ref={webviewRef}
           src={webviewSrc}

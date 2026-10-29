@@ -22,7 +22,7 @@ import {
   writeLocalSkill,
   type LocalSkillPayload,
 } from './skill-storage'
-import { registerLocalVoiceHandlers } from './local-voice'
+import { registerMemoryNoteHandlers } from './memory-notes'
 
 const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -82,7 +82,7 @@ async function createWindow() {
       preload,
       // 侧边栏浏览器：渲染层 <webview> 标签需要 webviewTag 权限
       webviewTag: true,
-      // 对话回复由本地 TTS 异步生成，自动播放不能被当成无交互弹窗拦截。
+      // 允许页面内音频自动播放，避免被当成无交互弹窗拦截。
       autoplayPolicy: 'no-user-gesture-required',
       // Warning: Enable nodeIntegration and disable contextIsolation is not secure in production
       // nodeIntegration: true,
@@ -145,7 +145,7 @@ async function createWindow() {
 
 app.whenReady().then(async () => {
   registerWechatGatewayHandlers()
-  registerLocalVoiceHandlers()
+  registerMemoryNoteHandlers()
   // 本地技能目录（打包后与 exe 同级）需在首次运行时存在，否则写入技能会失败。
   await fs.mkdir(localSkillRoot(), { recursive: true }).catch(() => { })
   const installing = await installPendingUpdateOnBoot()

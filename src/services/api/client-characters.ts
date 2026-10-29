@@ -193,7 +193,6 @@ export interface MyAgent {
   boundary?: string
   text_model?: string
   image_model?: string
-  tts_model?: string
   status?: number
   tags?: string[]
   audit_status?: number

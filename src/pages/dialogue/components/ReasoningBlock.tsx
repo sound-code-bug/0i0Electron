@@ -97,18 +97,20 @@ export default memo(function ReasoningBlock({
   const renderedReasoning = streaming ? deferredReasoning : reasoning
 
   return (
-    <div className="w-full max-w-full pl-10">
+    <div className="w-full max-w-full">
       <button
+        type="button"
         onClick={() => onToggle(messageId)}
-        className="flex cursor-pointer select-none items-center gap-1 text-[11px] text-(--color-text-secondary)"
+        aria-expanded={show}
+        className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full border border-(--dlg-border) bg-(--dlg-surface)/70 px-2.5 py-1 text-[11px] text-(--dlg-text-muted) transition-colors hover:border-(--color-accent)/45 hover:text-(--dlg-text)"
       >
         <ChevronDown className={`size-3 transition-transform ${show ? '' : '-rotate-90'}`} />
-        思考过程
+        {show ? '收起思考过程' : '思考过程'}
       </button>
       {show && (
         /* 限高 + 内部滚动：思考文本通常很长，流式逐 token 全量重排是布局大头，
            固定最大高度后重排成本有界，界面不再被长思考文本拖卡 */
-        <div className="markdown-body mt-1 max-h-60 overflow-y-auto break-words rounded-lg border border-(--color-border) bg-(--color-bg-primary) px-2.5 py-1.5 text-[11px] text-(--color-text-secondary)">
+        <div className="markdown-body mt-2 max-h-60 overflow-y-auto break-words rounded-xl border border-(--dlg-border) bg-(--dlg-surface)/45 px-3 py-2 text-[12px] leading-relaxed text-(--dlg-text-muted)">
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
             rehypePlugins={SAFE_REHYPE_PLUGINS}

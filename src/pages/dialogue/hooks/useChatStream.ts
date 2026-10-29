@@ -26,12 +26,7 @@ import {
   repeatedToolCallResult,
   toolCallSignature,
 } from '../utils/tool-loop'
-import {
-  autoPlayAssistantReply,
-  getClientRuntimeContext,
-  isSingingRequest,
-  stopLocalVoice,
-} from '@/services/local-voice'
+import { getClientRuntimeContext } from '@/services/client-context'
 import type { ChatOptions, MessageView, MessageVersion } from '../types'
 import type { RealtimeEvent } from '@/services/realtime'
 
@@ -304,7 +299,7 @@ export function useChatStream({
               useAgentTools: shouldSendTools ? true : undefined,
               toolResults: pendingToolResults,
               assistantReasoningContent: assistantReasoningContent || undefined,
-              clientContext: getClientRuntimeContext(agentId),
+              clientContext: getClientRuntimeContext(),
             },
             controller.signal,
           )
@@ -493,6 +488,7 @@ export function useChatStream({
               const result = await executeAgentTool(call, {
                 conversationId: conversationIdRef.current,
                 agentId,
+                agentName,
                 signal: controller.signal,
                 supportsInteraction: true,
               })
@@ -526,13 +522,6 @@ export function useChatStream({
         onConversationsChanged?.()
         // 后端错误事件：不写记忆、不发回复通知
         if (sawErrorEvent) return
-        if (lastReply) {
-          void autoPlayAssistantReply(
-            lastReply,
-            lastSentTextRef.current ?? '',
-            agentId,
-          )
-        }
         // 智能体记忆：整轮对话完成后记录用户消息 + AI 回复
         console.log('[Hermes] runTurn 完成, 即将调用 onSendComplete, userText:', lastSentTextRef.current?.slice(0, 30), 'reply:', lastReply?.slice(0, 30))
         onSendComplete?.(lastSentTextRef.current, lastReply)
@@ -630,7 +619,6 @@ export function useChatStream({
           typewriter: true,
           tools: [],
           messageIndex: 0,
-          voiceMode: isSingingRequest(content) ? 'singing' : 'speech',
         },
       ])
       setIsReplying(true)
@@ -643,7 +631,6 @@ export function useChatStream({
   /** 中止当前生成 */
   const stop = useCallback(() => {
     abortRef.current?.abort()
-    stopLocalVoice()
   }, [])
 
   /** 重新生成指定 assistant 消息（保留旧版本到 versions，流式替换） */
@@ -690,12 +677,6 @@ export function useChatStream({
                 typewriter: true,
                 tools: [],
                 messageIndex: 0,
-                voiceMode: isSingingRequest(
-                  msgs.slice(0, idx).reverse().find((item) => item.role === 'user')?.content ??
-                    '',
-                )
-                  ? 'singing'
-                  : 'speech',
                 versions: [...oldVersions, oldVersion],
                 currentVersionIndex: oldVersions.length,
               }
@@ -787,7 +768,6 @@ export function useChatStream({
           typewriter: true,
           tools: [],
           messageIndex: 0,
-          voiceMode: isSingingRequest(content) ? 'singing' : 'speech',
         },
       ])
       reducerRef.current.setStreamingId(aid)

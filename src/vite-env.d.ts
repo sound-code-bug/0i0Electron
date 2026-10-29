@@ -8,7 +8,7 @@ import type { DesktopToolsApi, FileToolsApi, WebToolsApi, TerminalToolsApi } fro
 import type { BrowserViewApi } from './types/browser-view'
 import type { CacheToolsApi } from './types/cache-tools'
 import type { SkillToolsApi } from './types/skill-tools'
-import type { LocalVoiceToolsApi } from './types/local-voice'
+import type { MemoryNotesApi } from './types/memory-notes'
 
 declare global {
 interface ImportMetaEnv {
@@ -73,10 +73,10 @@ interface ImportMetaEnv {
      * 提供 terminal_exec，让 AI 能在本机执行 shell 命令。
      */
     terminalTools?: TerminalToolsApi
-    /** 本机 TTS / 歌声合成 API；不经过线上后端 */
-    localVoiceTools?: LocalVoiceToolsApi
     /** 新建 Skill 的本地文件同步 API */
     skillTools?: SkillToolsApi
+    /** 本地记忆笔记（Obsidian / Basic Memory 兼容的 Markdown） */
+    memoryNotes?: MemoryNotesApi
     /**
      * 浏览器视图 API（由 preload 暴露；浏览器环境不存在，需先判空）。
      * 侧边栏浏览器弹窗模式：openPopup / closePopup / evalJs。

@@ -2,7 +2,6 @@ import { getConversationMessages, type ChatMessage } from '@/services/api/client
 import { formatTime, parseTime } from '@/pages/dialogue/utils/format'
 import type { MessageView } from '@/pages/dialogue/types'
 import { describeToolCall } from '@/services/agent-tools'
-import { isSingingRequest } from '@/services/local-voice'
 
 /**
  * ChatPanel 历史消息加载逻辑。
@@ -48,25 +47,29 @@ export async function fetchHistory(uuid: string): Promise<ChatMessage[]> {
 
 /** 后端历史消息 → 本地视图 */
 export function toViews(list: ChatMessage[]): MessageView[] {
-  let previousUserPrompt = ''
+  // 同一次工具调用可能同时挂在两条消息上，按 id 去重，避免重复渲染工具/审批卡片。
+  const seenToolIds = new Set<string>()
   return (list ?? []).flatMap((m, index) => {
-    if (m.role === 'user') {
-      previousUserPrompt = m.content
-    }
     const base = {
       time: formatTime(m.created_at),
       timestamp: typeof m.ts === 'number' ? m.ts : parseTime(m.created_at),
       reasoning: m.reasoning_content ?? undefined,
       totalTokens: m.total_tokens ?? undefined,
       pointsConsumed: m.points_consumed ?? undefined,
-      tools: (m.tools ?? []).map((tool) => ({
-        id: tool.id,
-        name: tool.name,
-        args: tool.arguments,
-        label: describeToolCall(tool.name, tool.arguments),
-        status: tool.status === 'error' ? ('error' as const) : ('done' as const),
-        result: tool.result,
-      })),
+      tools: (m.tools ?? [])
+        .filter((tool) => {
+          if (seenToolIds.has(tool.id)) return false
+          seenToolIds.add(tool.id)
+          return true
+        })
+        .map((tool) => ({
+          id: tool.id,
+          name: tool.name,
+          args: tool.arguments,
+          label: describeToolCall(tool.name, tool.arguments),
+          status: tool.status === 'error' ? ('error' as const) : ('done' as const),
+          result: tool.result,
+        })),
       imageUrl: m.image_url ?? undefined,
       messageIndex: index,
     }
@@ -106,12 +109,6 @@ export function toViews(list: ChatMessage[]): MessageView[] {
             ? ('user' as const)
             : ('assistant' as const),
       content: m.content,
-      voiceMode:
-        m.role !== 'user' && previousUserPrompt
-          ? isSingingRequest(previousUserPrompt)
-            ? ('singing' as const)
-            : ('speech' as const)
-          : undefined,
       ...base,
     }]
   })

@@ -1,6 +1,7 @@
 import {
   Brain,
   Menu,
+  Network,
   PanelRightClose,
   PanelRightOpen,
   ShieldCheck,
@@ -30,6 +31,8 @@ interface DialogueHeaderProps {
   onTerminalApprovalModeChange: (mode: TerminalApprovalMode) => void;
   onToggleBrowser: () => void;
   onToggleRight: () => void;
+  /** 跳转到记忆页面 */
+  onOpenMemory: () => void;
 }
 
 interface ModeButtonProps {
@@ -73,6 +76,7 @@ export default function DialogueHeader({
   onTerminalApprovalModeChange,
   onToggleBrowser,
   onToggleRight,
+  onOpenMemory,
 }: DialogueHeaderProps) {
   return (
     <header
@@ -134,6 +138,16 @@ export default function DialogueHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <button
+          type="button"
+          onClick={onOpenMemory}
+          title="查看角色记忆"
+          className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-(--dlg-border) bg-(--dlg-panel) px-2 text-[11px] text-(--dlg-text-muted) backdrop-blur-md transition-colors outline-none hover:bg-(--dlg-hover) hover:text-(--dlg-text) focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 sm:px-3"
+        >
+          <Network className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
+          <span className="hidden sm:inline">记忆</span>
+        </button>
+
         <button
           type="button"
           onClick={onToggleBrowser}

@@ -651,6 +651,8 @@ export default function ChatPanel({
   // 侧边栏浏览器（open_webpage 工具）
   // 打开状态与当前 URL 按会话 uuid 缓存于内存：切换对话后可恢复，重启后回默认关闭
   const [sidebarOpen, setSidebarOpen] = useState(() => getBrowserState(uuid).open)
+  // AI 使用浏览器工具时只后台挂载 webview，不自动展开侧边栏
+  const [sidebarBackground, setSidebarBackground] = useState(false)
   const [browserUrl, setBrowserUrl] = useState(() => getBrowserState(uuid).url)
   const toggleSidebar = useCallback(() => setSidebarOpen((v) => !v), [])
   /** 侧边栏 webview 控制接口（AI 浏览器操作工具：click/type/read/eval 等） */
@@ -675,7 +677,8 @@ export default function ChatPanel({
   useEffect(() => {
     registerBrowserCallbacks({
       async sidebar(url: string) {
-        setSidebarOpen(true)
+        // 不自动展开：后台挂载 webview 完成搜索/读取，用户需要时再手动打开侧边栏。
+        setSidebarBackground(true)
         const startedAt = Date.now()
         while (!browserControlRef.current && Date.now() - startedAt < 15000) {
           await new Promise((resolve) => setTimeout(resolve, 50))
@@ -1447,6 +1450,7 @@ export default function ChatPanel({
       {/* 侧边栏浏览器（open_webpage 工具） */}
       <BrowserSidebar
         isOpen={sidebarOpen}
+        backgroundMounted={sidebarBackground}
         onToggle={toggleSidebar}
         url={browserUrl}
         onUrlChange={setBrowserUrl}

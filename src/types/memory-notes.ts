@@ -1,0 +1,50 @@
+/** 本地记忆笔记（Obsidian / Basic Memory 兼容的 Markdown） */
+export interface LocalMemoryNote {
+  /** 相对 vault 的路径，作为稳定 id */
+  id: string
+  title: string
+  content: string
+  tags: string[]
+  /** Basic Memory 的稳定引用名 */
+  permalink?: string
+  noteType?: string
+  observations: string[]
+  /** Markdown 中的 `[[...]]` 关系 */
+  relations: MemoryRelation[]
+  agentId: number | null
+  agentName: string
+  /** 记忆重要度 1–5，决定星图里的颜色与大小 */
+  importance: number
+  createdAt: string
+  updatedAt: string
+  /** 绝对路径 */
+  filePath: string
+}
+
+export interface MemoryRelation {
+  type: string
+  target: string
+}
+
+export interface SaveLocalMemoryInput {
+  title: string
+  content: string
+  tags?: string[]
+  agentId?: number | null
+  agentName?: string
+  importance?: number
+  relatedTo?: string[]
+}
+
+export type MemoryNotesResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: string }
+
+export interface MemoryNotesApi {
+  list(): Promise<MemoryNotesResult<LocalMemoryNote[]>>
+  save(
+    input: SaveLocalMemoryInput,
+  ): Promise<MemoryNotesResult<LocalMemoryNote>>
+  remove(id: string): Promise<MemoryNotesResult<{ removed: boolean }>>
+  openVault(): Promise<{ ok: boolean; error?: string }>
+}

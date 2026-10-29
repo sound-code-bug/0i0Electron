@@ -25,7 +25,7 @@ import {
 import { clientFetch } from "./index";
 import type { ApiResult } from "./index";
 import type { ApiResp } from "./client-characters";
-import type { ClientRuntimeContext } from "@/types/local-voice";
+import type { ClientRuntimeContext } from "@/services/client-context";
 
 /** API 基地址：Web 走同源 /Api，Electron 自动使用正式域名。 */
 const API_BASE_URL = resolveApiBaseURL();

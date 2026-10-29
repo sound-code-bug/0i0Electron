@@ -53,12 +53,7 @@ import {
   repeatedToolCallResult,
   toolCallSignature,
 } from "../utils/tool-loop";
-import {
-  autoPlayAssistantReply,
-  getClientRuntimeContext,
-  isSingingRequest,
-  stopLocalVoice,
-} from "@/services/local-voice";
+import { getClientRuntimeContext } from "@/services/client-context";
 
 interface UseDialogueChatOptions {
   activeId: string;
@@ -163,9 +158,6 @@ export function useDialogueChat({
       .join("、");
     const fileIds = collectAttachmentFileIds(attachments);
     const text = buildOutgoingMessage(textArg ?? "", attachmentNames);
-    const requestedVoiceMode = isSingingRequest(textArg ?? text)
-      ? "singing"
-      : "speech";
     if (!text && attachments.length === 0) return;
 
     if (!getClientToken()) {
@@ -377,7 +369,7 @@ export function useDialogueChat({
           let awaitingTools = false;
           let memoryUsed = 0;
 
-          const commitAssistantText = (streaming: boolean, final = false) => {
+          const commitAssistantText = (streaming: boolean) => {
             if (storyMode) return;
             const text = visibleAssistantText || assistantText;
             // 不再因为「只有推理文本」就创建气泡（推理过程不展示）
@@ -408,8 +400,6 @@ export function useDialogueChat({
                     : undefined,
                   streaming,
                   memoryUsed: memoryUsed > 0 ? memoryUsed : undefined,
-                  voiceMode:
-                    !streaming && final ? requestedVoiceMode : undefined,
                 };
                 const last = messages[messages.length - 1];
                 if (last?.role === "ai" && last.id === aiMessage.id) {
@@ -486,7 +476,7 @@ export function useDialogueChat({
                 requestTools.length && !forceFinal ? requestTools : undefined,
               toolResults: toolResults.length ? toolResults : undefined,
               assistantReasoningContent: toolRoundReasoning || undefined,
-              clientContext: getClientRuntimeContext(activeAgentId),
+              clientContext: getClientRuntimeContext(),
             },
             abortController.signal,
           );
@@ -689,14 +679,20 @@ export function useDialogueChat({
                     name: String(payload.name ?? ""),
                     arguments: String(payload.arguments ?? "{}"),
                   };
-                  pendingToolCalls.push(toolCall);
-                  const record = toRunningRecord({
-                    ...toolCall,
-                    content: "",
-                  });
-                  roundTools.push(record);
-                  allThinkingTools.push({ ...record });
-                  setThinkingTools([...allThinkingTools]);
+                  // 同一次调用可能被重复下发（重试 / 事件重放）：按 id 去重，
+                  // 否则同一个审批卡片会在气泡里渲染两三遍。
+                  if (
+                    !roundTools.some((tool) => tool.id === toolCall.tool_call_id)
+                  ) {
+                    pendingToolCalls.push(toolCall);
+                    const record = toRunningRecord({
+                      ...toolCall,
+                      content: "",
+                    });
+                    roundTools.push(record);
+                    allThinkingTools.push({ ...record });
+                    setThinkingTools([...allThinkingTools]);
+                  }
                 }
                 if (event === "awaiting_tools") {
                   awaitingTools = true;
@@ -781,6 +777,9 @@ export function useDialogueChat({
                 name: String(call.name ?? ""),
                 arguments: String(call.arguments ?? "{}"),
               };
+              if (roundTools.some((tool) => tool.id === toolCall.tool_call_id)) {
+                continue;
+              }
               pendingToolCalls.push(toolCall);
               const record = toRunningRecord({
                 ...toolCall,
@@ -799,14 +798,14 @@ export function useDialogueChat({
 
           if (!awaitingTools || pendingToolCalls.length === 0) {
             finalReplyText = assistantText.trim();
-            commitAssistantText(false, true);
+            commitAssistantText(false);
             setThinking(null);
             setThinkingConversationId(null);
             break;
           }
           if (forceFinal) {
             finalReplyText = assistantText.trim();
-            commitAssistantText(false, true);
+            commitAssistantText(false);
             break;
           }
 
@@ -899,6 +898,7 @@ export function useDialogueChat({
             const result = await executeAgentTool(call, {
               conversationId,
               agentId: activeAgentId,
+              agentName: (active as { agentName?: string } | undefined)?.agentName,
               signal: abortController.signal,
               supportsInteraction: true,
             });
@@ -933,9 +933,6 @@ export function useDialogueChat({
 
         if (!storyMode && finalReplyText.trim()) {
           void syncClientReplyToWechat(conversationId, finalReplyText.trim());
-        }
-        if (!storyMode && finalReplyText.trim()) {
-          void autoPlayAssistantReply(finalReplyText, text, activeAgentId);
         }
 
         setThinking(null);
@@ -976,7 +973,6 @@ export function useDialogueChat({
     abortRef.current?.abort();
     abortRef.current = null;
     void window.terminalTools?.cancel?.();
-    stopLocalVoice();
     isSendingRef.current = false;
     setIsSending(false);
   };

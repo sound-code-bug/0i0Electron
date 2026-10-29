@@ -71,6 +71,27 @@ describe("dialogue reply bubbles", () => {
     ).toEqual(["嗯……", "忙到把我晾这儿啦。", "不过你来了就好。"]);
   });
 
+  it("keeps source order when the same reply streams in character pieces", () => {
+    const reply = "第一句。\n第二句。\n第三句。";
+    const finalSegments: string[] = [];
+    let accumulated = "";
+    // 模拟 SSE 逐字下发：每个分片都重新拆分一次，最终结果必须与整段一致。
+    for (const character of reply) {
+      accumulated += character;
+      finalSegments.splice(
+        0,
+        finalSegments.length,
+        ...splitDialogueReplySegments(accumulated),
+      );
+    }
+    expect(finalSegments).toEqual(["第一句。", "第二句。", "第三句。"]);
+    expect(splitDialogueReplySegments(reply)).toEqual([
+      "第一句。",
+      "第二句。",
+      "第三句。",
+    ]);
+  });
+
   it("maps stored quoted replies to separate bubble lines", () => {
     expect(
       toDialogueMessages([

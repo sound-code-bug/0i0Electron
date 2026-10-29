@@ -3,79 +3,48 @@ import { createSkill } from '@/services/api/client-characters'
 import { sendProactiveMessage } from '@/services/api/client-proactive'
 import { sendMessageNotification } from '@/services/notification'
 import type { AgentToolContext } from '@/services/agent-tools'
-import {
-  clearAgentVoicePreferences,
-  effectiveLocalVoiceConfig,
-  loadLocalVoiceConfig,
-  saveAgentVoicePreferences,
-} from '@/services/local-voice'
-import type {
-  LocalVoiceEndpointConfig,
-  LocalVoicePreferences,
-  LocalVoiceProtocol,
-} from '@/types/local-voice'
 
 export const CLIENT_ACTION_TOOL_NAMES = new Set([
   'send_proactive_message',
   'create_client_skill',
-  'configure_agent_tts',
+  'write_local_memory',
 ])
 
 export const CLIENT_ACTION_TOOLS = [
   {
     type: 'function',
     function: {
-      name: 'configure_agent_tts',
+      name: 'write_local_memory',
       description:
-        '配置当前对话 Agent 自己的本机 TTS/歌声。配置只保存在当前客户端并按 Agent 隔离，不上传本地地址。仅在用户明确要求为当前 Agent 设置、切换或查看语音时使用。地址必须是用户电脑可访问的本机或局域网 HTTP(S) 服务；不要编造地址。',
+        '把值得长期记住的信息写成一条「本地记忆」：以 Markdown 存进本机的 Obsidian 记忆库，按当前角色归档。只在用户明确要求记住某件事、或信息明显具有长期陪伴价值时使用。不要记录密码、密钥、身份证号、银行卡等敏感信息。',
       parameters: {
         type: 'object',
         properties: {
-          action: {
+          title: {
             type: 'string',
-            enum: ['discover', 'status', 'configure', 'clear'],
+            description: '一句话标题，不超过 30 字，会作为笔记标题',
+          },
+          content: {
+            type: 'string',
+            description: '记忆正文：写清事实、时间和必要的上下文',
+          },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '分类标签，例如 偏好、关系、事件、约定',
+          },
+          importance: {
+            type: 'number',
+            description: '记忆重要度 1–5：1–2 普通、3 一般、4 重要、5 核心',
+          },
+          relatedTo: {
+            type: 'array',
+            items: { type: 'string' },
             description:
-              'discover 探测常见本机语音端口；status 查看当前配置；configure 保存当前 Agent 的覆盖；clear 删除当前 Agent 覆盖并恢复全局设置',
-          },
-          enabled: { type: 'boolean' },
-          auto_speak: { type: 'boolean' },
-          auto_sing: { type: 'boolean' },
-          voice_bubble: { type: 'boolean' },
-          speech: {
-            type: 'object',
-            description: '普通朗读配置',
-            properties: {
-              endpoint: { type: 'string' },
-              protocol: {
-                type: 'string',
-                enum: ['openai', 'gpt-sovits', 'generic'],
-              },
-              voice: { type: 'string' },
-              model: { type: 'string' },
-              ref_audio_path: { type: 'string' },
-              prompt_text: { type: 'string' },
-              format: { type: 'string' },
-            },
-          },
-          singing: {
-            type: 'object',
-            description: '唱歌配置；普通 TTS 不要当作歌声服务',
-            properties: {
-              endpoint: { type: 'string' },
-              protocol: {
-                type: 'string',
-                enum: ['openai', 'gpt-sovits', 'generic'],
-              },
-              voice: { type: 'string' },
-              model: { type: 'string' },
-              ref_audio_path: { type: 'string' },
-              prompt_text: { type: 'string' },
-              style: { type: 'string' },
-              format: { type: 'string' },
-            },
+              '可选的关联记忆标题；会写成 Basic Memory 的 `- related_to [[标题]]`',
           },
         },
-        required: ['action'],
+        required: ['title', 'content'],
       },
     },
   },
@@ -138,71 +107,6 @@ export const CLIENT_ACTION_TOOLS = [
   },
 ] as const
 
-function mergeVoiceEndpoint(
-  current: LocalVoiceEndpointConfig,
-  raw: unknown,
-): LocalVoiceEndpointConfig {
-  if (!raw || typeof raw !== 'object') return current
-  const value = raw as Record<string, unknown>
-  const protocol = ['openai', 'gpt-sovits', 'generic'].includes(
-    String(value.protocol ?? ''),
-  )
-    ? (String(value.protocol) as LocalVoiceProtocol)
-    : current.protocol
-  const text = (key: string, fallback: string) =>
-    value[key] === undefined ? fallback : String(value[key]).trim()
-  return {
-    endpoint: text('endpoint', current.endpoint),
-    protocol,
-    voice: text('voice', current.voice),
-    model: text('model', current.model),
-    refAudioPath: text('ref_audio_path', current.refAudioPath),
-    promptText: text('prompt_text', current.promptText),
-    style: text('style', current.style),
-    format: text('format', current.format) || 'wav',
-  }
-}
-
-function publicVoicePreferences(preferences: LocalVoicePreferences) {
-  return {
-    enabled: preferences.enabled,
-    auto_speak: preferences.autoSpeak,
-    auto_sing: preferences.autoSing,
-    voice_bubble: preferences.voiceBubble,
-    speech: preferences.speech,
-    singing: preferences.singing,
-  }
-}
-
-function assertLocalVoiceEndpoint(endpoint: string): void {
-  if (!endpoint.trim()) return
-  let url: URL
-  try {
-    url = new URL(endpoint)
-  } catch {
-    throw new Error('TTS 地址格式不正确')
-  }
-  if (!['http:', 'https:'].includes(url.protocol)) {
-    throw new Error('TTS 地址只支持 http 或 https')
-  }
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '')
-  const private172 = /^172\.(\d{1,2})\./.exec(host)
-  const local =
-    host === 'localhost' ||
-    host === '0.0.0.0' ||
-    host === '::1' ||
-    host.endsWith('.local') ||
-    /^127\./.test(host) ||
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    Boolean(
-      private172 &&
-        Number(private172[1]) >= 16 &&
-        Number(private172[1]) <= 31,
-    )
-  if (!local) throw new Error('TTS 地址必须是本机或局域网地址')
-}
-
 function parseArgs(raw: string): Record<string, unknown> {
   try {
     const parsed = JSON.parse(raw || '{}') as unknown
@@ -231,6 +135,48 @@ export async function executeClientActionTool(
   context?: AgentToolContext,
 ): Promise<ToolResultPayload> {
   const args = parseArgs(call.arguments)
+
+  if (call.name === 'write_local_memory') {
+    const title = String(args.title ?? '').trim()
+    const content = String(args.content ?? '').trim()
+    if (!title || !content) {
+      return result(call, { ok: false, error: '标题和正文都不能为空' })
+    }
+    const api = typeof window !== 'undefined' ? window.memoryNotes : undefined
+    if (!api) {
+      return result(call, { ok: false, error: '本地记忆仅在桌面客户端可用' })
+    }
+    const tags = Array.isArray(args.tags)
+      ? args.tags.map((tag) => String(tag).trim()).filter(Boolean)
+      : []
+    const relatedTo = Array.isArray(args.relatedTo)
+      ? args.relatedTo.map((target) => String(target).trim()).filter(Boolean)
+      : []
+    const importance = Math.min(
+      5,
+      Math.max(1, Math.round(Number(args.importance) || 3)),
+    )
+    const saved = await api.save({
+      title,
+      content,
+      tags,
+      importance,
+      relatedTo,
+      agentId: context?.agentId ?? null,
+      agentName: context?.agentName ?? '',
+    })
+    if (!saved.ok) {
+      return result(call, { ok: false, error: saved.error })
+    }
+    return result(call, {
+      ok: true,
+      title: saved.data.title,
+      path: saved.data.filePath,
+      tags: saved.data.tags,
+      importance: saved.data.importance,
+      relations: saved.data.relations,
+    })
+  }
 
   if (call.name === 'send_proactive_message') {
     const content = String(args.content ?? '').trim()
@@ -311,94 +257,6 @@ export async function executeClientActionTool(
       skill_id: response.data.skill_id,
       local_path: response.data.local_path,
       local_save_error: response.data.local_save_error,
-    })
-  }
-
-  if (call.name === 'configure_agent_tts') {
-    if (!context?.agentId || context.agentId <= 0) {
-      return result(call, {
-        ok: false,
-        error: '缺少当前 Agent，无法保存独立语音配置',
-      })
-    }
-    const action = String(args.action ?? 'status')
-    if (action === 'discover') {
-      if (!window.localVoiceTools) {
-        return result(call, {
-          ok: false,
-          error: '本地语音发现仅在桌面客户端可用',
-        })
-      }
-      const discovery = await window.localVoiceTools.discover()
-      return result(
-        call,
-        discovery.ok
-          ? {
-              ok: true,
-              services: discovery.data.services,
-              note:
-                discovery.data.services.length > 0
-                  ? '请根据协议选择服务，再调用 configure 保存到当前 Agent。'
-                  : '未发现常见端口；请让用户提供实际本地服务地址，不要猜端口。',
-            }
-          : discovery,
-      )
-    }
-    if (action === 'clear') {
-      clearAgentVoicePreferences(context.agentId)
-      return result(call, {
-        ok: true,
-        cleared: true,
-        config: publicVoicePreferences(
-          effectiveLocalVoiceConfig(context.agentId),
-        ),
-      })
-    }
-    if (action === 'configure') {
-      const current = effectiveLocalVoiceConfig(context.agentId)
-      const next: LocalVoicePreferences = {
-        enabled:
-          typeof args.enabled === 'boolean' ? args.enabled : current.enabled,
-        autoSpeak:
-          typeof args.auto_speak === 'boolean'
-            ? args.auto_speak
-            : current.autoSpeak,
-        autoSing:
-          typeof args.auto_sing === 'boolean'
-            ? args.auto_sing
-            : current.autoSing,
-        voiceBubble:
-          typeof args.voice_bubble === 'boolean'
-            ? args.voice_bubble
-            : current.voiceBubble,
-        speech: mergeVoiceEndpoint(current.speech, args.speech),
-        singing: mergeVoiceEndpoint(current.singing, args.singing),
-      }
-      try {
-        assertLocalVoiceEndpoint(next.speech.endpoint)
-        assertLocalVoiceEndpoint(next.singing.endpoint)
-        saveAgentVoicePreferences(context.agentId, next)
-      } catch (error) {
-        return result(call, {
-          ok: false,
-          error: error instanceof Error ? error.message : String(error),
-        })
-      }
-      return result(call, {
-        ok: true,
-        saved: true,
-        agent_id: context.agentId,
-        config: publicVoicePreferences(next),
-      })
-    }
-    return result(call, {
-      ok: true,
-      agent_id: context.agentId,
-      inherited_from_global:
-        !loadLocalVoiceConfig().agentProfiles[String(context.agentId)],
-      config: publicVoicePreferences(
-        effectiveLocalVoiceConfig(context.agentId),
-      ),
     })
   }
 

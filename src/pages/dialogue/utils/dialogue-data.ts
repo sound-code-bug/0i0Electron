@@ -2,7 +2,6 @@ import type {
   ChatMessage,
   Conversation,
 } from "@/services/api/client-chat";
-import { isSingingRequest } from "@/services/local-voice";
 import type { UserInfo } from "@/services/api/client-user";
 import { describeToolCall } from "@/services/agent-tools";
 import { attachUrl } from "@/utils/attach";
@@ -325,7 +324,9 @@ export function toDialogueMessages(
   messages: ChatMessage[],
   agentId?: number,
 ): DialogueMessage[] {
-  let previousUserPrompt = "";
+  // 旧数据里同一次工具调用可能同时挂在「等待工具」和「最终回答」两条消息上，
+  // 这里按 tool_call_id 去重，避免历史消息渲染出重复的审批/工具卡片。
+  const seenToolIds = new Set<string>();
   return (messages ?? []).flatMap((message) => {
     const memoryUsed = Number(message.metadata?.agent_memory_used ?? 0);
     if (message.msg_type === "narration") {
@@ -368,7 +369,6 @@ export function toDialogueMessages(
       if (storyItems.length > 0) return storyItems;
     }
     if (message.role === "user") {
-      previousUserPrompt = message.content;
       const images = Array.isArray(message.metadata?.images)
         ? message.metadata.images.filter(
             (path): path is string => typeof path === "string" && Boolean(path),
@@ -399,13 +399,12 @@ export function toDialogueMessages(
         lines: splitDialogueReplySegments(message.content),
         imageUrl: imageUrl || undefined,
         reasoning: message.reasoning_content || undefined,
-        tools: toToolRecords(message.tools),
+        tools: toToolRecords(message.tools).filter((tool) => {
+          if (seenToolIds.has(tool.id)) return false;
+          seenToolIds.add(tool.id);
+          return true;
+        }),
         memoryUsed: memoryUsed > 0 ? memoryUsed : undefined,
-        voiceMode: previousUserPrompt
-          ? isSingingRequest(previousUserPrompt)
-            ? "singing"
-            : "speech"
-          : undefined,
       },
     ];
   });

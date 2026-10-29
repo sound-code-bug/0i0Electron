@@ -54,6 +54,8 @@ export default function Dialogue() {
   const [thinkingMode, setThinkingMode] = useState(false);
   const terminalApprovalMode = useTerminalApprovalMode();
   const [browserOpen, setBrowserOpen] = useState(false);
+  // AI 使用浏览器工具时只后台挂载 webview，不自动把侧边栏弹出来。
+  const [browserBackground, setBrowserBackground] = useState(false);
   const [browserUrl, setBrowserUrl] = useState("");
   const browserControlRef = useRef<BrowserControlApi | null>(null);
   const browserControlWaitersRef = useRef<
@@ -189,7 +191,8 @@ export default function Dialogue() {
   useEffect(() => {
     registerBrowserCallbacks({
       async sidebar(url: string) {
-        setBrowserOpen(true);
+        // 不自动展开：后台挂载 webview 完成搜索/读取，用户需要时再手动打开侧边栏。
+        setBrowserBackground(true);
         const control = await waitForBrowserControl();
         await control.open(url);
       },
@@ -476,6 +479,12 @@ export default function Dialogue() {
                 setBrowserOpen((value) => !value);
               }}
               onToggleRight={() => setRightOpen((value) => !value)}
+              onOpenMemory={() => {
+                const agentId = active?.agentId;
+                navigate(
+                  agentId ? `/memory?agent=${agentId}` : "/memory",
+                );
+              }}
             />
 
             <MessageTimeline
@@ -530,6 +539,7 @@ export default function Dialogue() {
 
           <BrowserSidebar
             isOpen={browserOpen}
+            backgroundMounted={browserBackground}
             onToggle={() => setBrowserOpen((value) => !value)}
             url={browserUrl}
             onUrlChange={setBrowserUrl}
