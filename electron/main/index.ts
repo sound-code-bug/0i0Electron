@@ -593,7 +593,24 @@ ipcMain.handle('terminal:tool', async (_, name: string, args: Record<string, any
 
   const cwd = args.cwd
     ? String(args.cwd)
-    : process.env.APP_ROOT
+    : VITE_DEV_SERVER_URL
+      ? process.env.APP_ROOT!
+      : path.dirname(app.getPath('exe'))
+
+  try {
+    const cwdStat = await fs.stat(cwd)
+    if (!cwdStat.isDirectory()) {
+      return {
+        ok: false,
+        error: `工作目录不是文件夹：${cwd}`,
+      }
+    }
+  } catch {
+    return {
+      ok: false,
+      error: `工作目录不存在：${cwd}`,
+    }
+  }
 
   return new Promise((resolve) => {
     const invocation = buildTerminalInvocation(command)
@@ -605,6 +622,8 @@ ipcMain.handle('terminal:tool', async (_, name: string, args: Record<string, any
         timeout: 120_000,
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
+        windowsVerbatimArguments:
+          invocation.windowsVerbatimArguments,
         env: buildTerminalEnvironment(process.env),
       },
       (error: any, stdout, stderr) => {
