@@ -1,6 +1,9 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
 import { createSkill } from '@/services/api/client-characters'
-import { sendProactiveMessage } from '@/services/api/client-proactive'
+import {
+  sendProgressMessage,
+  sendProactiveMessage,
+} from '@/services/api/client-proactive'
 import { sendMessageNotification } from '@/services/notification'
 import type { AgentToolContext } from '@/services/agent-tools'
 import { captureCameraFrame } from '@/services/camera-tools'
@@ -11,6 +14,7 @@ import {
 
 export const CLIENT_ACTION_TOOL_NAMES = new Set([
   'send_proactive_message',
+  'send_progress_message',
   'create_client_skill',
   'write_local_memory',
   'camera_look',
@@ -68,6 +72,24 @@ export const CLIENT_ACTION_TOOLS = [
           },
         },
         required: ['title', 'content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'send_progress_message',
+      description:
+        '在执行需要多步工具调用的长任务时，向当前用户立即发送一条简短进度，然后继续思考和执行。适合“我先检查页面”“找到音色了，正在测试”“命令失败，换一种方式”等阶段反馈。每条 1-2 句，不冒充最终答案，不频繁刷屏。',
+      parameters: {
+        type: 'object',
+        properties: {
+          content: {
+            type: 'string',
+            description: '给用户看的简短进度，最多 300 字，不要包含内部推理全文',
+          },
+        },
+        required: ['content'],
       },
     },
   },
@@ -285,6 +307,44 @@ export async function executeClientActionTool(
       }
     }
     return result(call, { ok: true, ...response.data })
+  }
+
+  if (call.name === 'send_progress_message') {
+    const content = String(args.content ?? '').trim()
+    if (!content) {
+      return result(call, { ok: false, error: '进度消息不能为空' })
+    }
+    if (!context?.conversationId) {
+      return result(call, { ok: false, error: '缺少当前对话，无法发送进度' })
+    }
+
+    const response = await sendProgressMessage(
+      context.conversationId,
+      content.slice(0, 1000),
+    )
+    if (response.status !== 200) {
+      return result(call, {
+        ok: false,
+        error: response.info || '进度消息发送失败',
+      })
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('proactive-message', {
+          detail: {
+            id: response.data.message_id,
+            content: response.data.content,
+            conversationUuid: context.conversationId,
+            triggerType: 'progress',
+          },
+        }),
+      )
+    }
+    return result(call, {
+      ok: true,
+      ...response.data,
+      note: '进度已发送给用户，请继续当前任务。',
+    })
   }
 
   if (call.name === 'create_client_skill') {

@@ -142,3 +142,14 @@ export function sendProactiveMessage(
     content,
   })
 }
+
+/** 写入一条当前任务的阶段进度，不产生主动消息未读或系统通知。 */
+export function sendProgressMessage(
+  conversationId: string,
+  content: string,
+): Promise<ProactiveResponse<ProactiveSendResult>> {
+  return post('/client/progress/send', {
+    conversation_id: conversationId,
+    content,
+  })
+}

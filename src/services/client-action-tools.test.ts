@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   createSkill: vi.fn(),
   sendProactiveMessage: vi.fn(),
+  sendProgressMessage: vi.fn(),
   sendMessageNotification: vi.fn(),
 }))
 
@@ -11,6 +12,7 @@ vi.mock('@/services/api/client-characters', () => ({
 }))
 vi.mock('@/services/api/client-proactive', () => ({
   sendProactiveMessage: mocks.sendProactiveMessage,
+  sendProgressMessage: mocks.sendProgressMessage,
 }))
 vi.mock('@/services/notification', () => ({
   sendMessageNotification: mocks.sendMessageNotification,
@@ -21,6 +23,7 @@ import { executeClientActionTool } from './client-action-tools'
 beforeEach(() => {
   mocks.createSkill.mockReset()
   mocks.sendProactiveMessage.mockReset()
+  mocks.sendProgressMessage.mockReset()
   mocks.sendMessageNotification.mockReset()
 })
 
@@ -110,6 +113,44 @@ describe('client action tools', () => {
       enabled: true,
       instructions: '执行测试步骤。',
       allowed_tools: ['terminal_exec'],
+    })
+  })
+
+  it('shows a progress message without creating an unread proactive notification', async () => {
+    mocks.sendProgressMessage.mockResolvedValue({
+      status: 200,
+      info: '发送成功',
+      data: {
+        message_id: 32,
+        conversation_uuid: 'conv-32',
+        content: '找到音色了，正在测试',
+        created_at: '2026-10-28 12:00:01',
+      },
+    })
+    const dispatchEvent = vi.fn()
+    vi.stubGlobal('window', { dispatchEvent })
+    vi.stubGlobal('CustomEvent', class {
+      constructor(public type: string, public init?: unknown) {}
+    })
+
+    const result = await executeClientActionTool(
+      {
+        tool_call_id: 'call-progress',
+        name: 'send_progress_message',
+        arguments: JSON.stringify({ content: '找到音色了，正在测试' }),
+      },
+      { conversationId: 'conv-32' },
+    )
+
+    expect(mocks.sendProgressMessage).toHaveBeenCalledWith(
+      'conv-32',
+      '找到音色了，正在测试',
+    )
+    expect(mocks.sendMessageNotification).not.toHaveBeenCalled()
+    expect(dispatchEvent).toHaveBeenCalledOnce()
+    expect(JSON.parse(result.content)).toMatchObject({
+      ok: true,
+      message_id: 32,
     })
   })
 

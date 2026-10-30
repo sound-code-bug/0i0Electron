@@ -153,6 +153,8 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '用角色声音朗读：' + String(args.text ?? '').slice(0, 60)
     case 'send_proactive_message':
       return '主动发送消息：' + String(args.content ?? '').slice(0, 80)
+    case 'send_progress_message':
+      return '同步进度：' + String(args.content ?? '').slice(0, 80)
     case 'create_client_skill':
       return '创建 Skill：' + String(args.name ?? '')
     case 'write_local_memory':
