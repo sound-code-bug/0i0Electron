@@ -23,6 +23,7 @@ import { useProactiveMessages } from './hooks/useProactiveMessages'
 import { useAgentMemory } from './hooks/useAgentMemory'
 import { useHermesMemory } from './hooks/useHermesMemory'
 import { tickTurn, distillSoul } from '@/services/soul-distill'
+import { agentSoulKey } from '@/services/agent-memory'
 import type { ChatOptions, FunctionChip, ToolRecord } from '@/pages/dialogue/types'
 import { fetchHistoryPage, toViews } from './history'
 import { createStreamReducer } from '@/pages/dialogue/utils/sse-reducer'
@@ -205,7 +206,7 @@ export default function ChatPanel({
   })
 
   // 智能体灵魂（SOUL.md）：加载角色人设快照（空时自动从 agent 详情初始化）
-  useAgentMemory(agentName, agentId)
+  const { agentMemoryRef } = useAgentMemory(agentName, agentId)
 
   // Hermes 记忆：自动提炼关键事实
   const hermes = useHermesMemory({ conversationUuid: uuid })
@@ -220,9 +221,13 @@ export default function ChatPanel({
         void hermes.learn(userText, aiResponse)
       }, 0)
       // Soul 提炼：每 20 轮自动用模型提炼人设覆写 soul.md
-      if (agentName && tickTurn(agentName)) {
+      const soulKey = agentSoulKey(agentId, agentName)
+      if (soulKey && tickTurn(soulKey)) {
         const conversation = `用户：${userText}\nAI：${aiResponse}`
-        void distillSoul(agentName, conversation)
+        void distillSoul(soulKey, conversation, {
+          agentId,
+          conversationId: uuid,
+        })
       }
       // 客户端触发的一轮对话：若当前会话绑定了微信用户，将 AI 回复回发到微信对话
       if (uuid) {
@@ -230,7 +235,7 @@ export default function ChatPanel({
       }
       onTurnComplete?.(userText, aiResponse)
     },
-    [uuid, hermes, onTurnComplete, agentName],
+    [uuid, hermes, onTurnComplete, agentId, agentName],
   )
 
   // 切换 ConversationList 会复用 ChatPanel 实例，主动触发当前输入框聚焦。
@@ -394,6 +399,7 @@ export default function ChatPanel({
     agentName: resolvedAgentName || undefined,
     agentAvatar: resolvedAgentAvatar || undefined,
     conversationUuid: uuid,
+    clientSoulRef: agentMemoryRef,
     // 新对话等场景下 agent-info 拿不到角色信息时，用 SSE start 事件下发的 agent 信息兜底
     onAgentInfo: (info) => {
       if (info.name) setResolvedAgentName(info.name)

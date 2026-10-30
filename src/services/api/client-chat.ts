@@ -186,6 +186,8 @@ export interface ChatRequest {
   allowAgentSwitch?: boolean;
   /** 当前客户端身份与真实能力，用于避免模型反问“你用的什么客户端”。 */
   clientContext?: ClientRuntimeContext;
+  /** 当前 Agent 的本地 SOUL.md 内容，由客户端在发送时读取 */
+  clientSoul?: string;
 }
 
 /** 本地工具调用结果（回传给后端继续工具循环） */
@@ -1037,6 +1039,7 @@ export async function streamChat(
       ...(params.thinkingMode ? { thinking_mode: params.thinkingMode } : {}),
       ...(params.allowAgentSwitch ? { allow_agent_switch: 1 } : {}),
       ...(params.clientContext ? { client_context: params.clientContext } : {}),
+      ...(params.clientSoul ? { client_soul: params.clientSoul } : {}),
     }),
     signal: effectiveSignal,
   });

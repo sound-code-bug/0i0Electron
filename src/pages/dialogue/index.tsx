@@ -45,6 +45,7 @@ import { useDialogueHistory } from "./hooks/useDialogueHistory";
 import { useWechatConversationUuids } from "./hooks/useWechatConversations";
 import { useProactiveSchedule } from "./hooks/useProactiveSchedule";
 import { useDialoguePersona } from "./hooks/useDialoguePersona";
+import { useAgentMemory } from "@/components/chat-panel/hooks/useAgentMemory";
 import { toDialogueConversation } from "./utils/dialogue-data";
 import {
   getActiveConversationUuid,
@@ -287,6 +288,7 @@ export default function Dialogue() {
   const isGroup = active?.type === "group";
   const isStory = active?.type === "story";
   const proactiveSchedule = useProactiveSchedule(activeId);
+  useAgentMemory(active?.agentName, active?.agentId);
 
   // 通知点击后通过 ?uuid= 打开对应角色会话；记录当前视图，
   // 只有窗口聚焦且会话匹配时才把主动消息视为已读。
@@ -402,6 +404,7 @@ export default function Dialogue() {
     ensurePendingConversation,
     isWechatConversation,
     speaking,
+    agentName: active?.agentName,
     streamMode,
     thinkingMode,
   });

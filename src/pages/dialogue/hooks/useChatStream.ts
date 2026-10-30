@@ -58,6 +58,8 @@ export interface UseChatStreamOptions {
   agentAvatar?: string
   /** 当前会话 uuid（直接传入，不依赖调用链透传） */
   conversationUuid?: string
+  /** 当前 Agent 本地 SOUL.md；发送前实时读取，确保灵魂提炼后立即生效 */
+  clientSoulRef?: { current: { content?: string } | null }
   /** SSE start 事件回传的角色信息（agent_name / agent_icon，用于新对话头像兜底） */
   onAgentInfo?: (info: { name: string; icon: string }) => void
 }
@@ -71,6 +73,7 @@ export function useChatStream({
   agentName,
   agentAvatar,
   conversationUuid,
+  clientSoulRef,
   onAgentInfo,
 }: UseChatStreamOptions) {
   const [messages, setMessages] = useState<MessageView[]>([])
@@ -300,6 +303,10 @@ export function useChatStream({
                   : undefined,
               assistantReasoningContent: assistantReasoningContent || undefined,
               clientContext: getClientRuntimeContext(),
+              clientSoul:
+                clientSoulRef?.current?.content
+                  ?.replace(/<!--[\s\S]*?-->/g, '')
+                  .trim() || undefined,
             },
             controller.signal,
           )
@@ -586,6 +593,7 @@ export function useChatStream({
       skillIds,
       agentId,
       conversationUuid,
+      clientSoulRef,
       queueStreamEvent,
       flushPendingEvents,
       applyDoneImmediately,

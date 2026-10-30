@@ -9,6 +9,7 @@
  * - client-points  积分 / 充值（需 token）
  * - client-proactive 主动消息（需 token）
  * - client-scheduled-tasks 定时 Agent 任务（需 token）
+ * - client-agent-learning Agent 私有学习记录（需 token）
  */
 
 
@@ -87,6 +88,15 @@ export {
   type ScheduledTaskScheduleInput,
   type CreateScheduledTaskInput,
 } from './api/client-scheduled-tasks'
+
+export {
+  saveAgentLearning,
+  listAgentLearning,
+  deleteAgentLearning,
+  type AgentLearningSource,
+  type AgentLearningRecord,
+  type SaveAgentLearningInput,
+} from './api/client-agent-learning'
 
 export {
   getClientToken,

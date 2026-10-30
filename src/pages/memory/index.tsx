@@ -17,6 +17,7 @@ import {
   type AgentMemoryItem,
 } from '@/services/api/client-settings'
 import { getAgents, type Agent } from '@/services/api/client-characters'
+import { message } from '@/components/ui/message'
 import type { LocalMemoryNote, MemoryRelation } from '@/types/memory-notes'
 import { attachUrl } from '@/utils/attach'
 import MemoryNebula, {
@@ -607,6 +608,25 @@ export default function MemoryPage() {
                 className="ml-1 cursor-pointer rounded-full border border-(--color-border) px-2.5 py-1 text-[11px] text-(--color-text-secondary) transition-colors hover:text-(--color-text-primary)"
               >
                 打开记忆库
+              </button>
+            )}
+
+            {localAvailable && (
+              <button
+                type="button"
+                onClick={() => {
+                  void window.ipcRenderer
+                    .invoke('soul:open-root')
+                    .then((result) => {
+                      if (!result?.ok) {
+                        message.error(result?.error || '打开灵魂目录失败')
+                      }
+                    })
+                }}
+                title="打开 SOUL.md 所在目录；修改后下一条消息生效"
+                className="ml-1 cursor-pointer rounded-full border border-(--color-border) px-2.5 py-1 text-[11px] text-(--color-text-secondary) transition-colors hover:text-(--color-text-primary)"
+              >
+                打开灵魂目录
               </button>
             )}
 

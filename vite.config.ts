@@ -34,10 +34,10 @@ export default defineConfig(({ command, mode }) => {
       host: '127.0.0.1',
       port: 5173,
       strictPort: true,
-      // 仅排除项目根目录下应用运行时自写的目录（智能体记忆 soul.md、本地技能 skill 等），避免误触发整页刷新。
+      // 仅排除项目根目录下应用运行时自写的目录（灵魂 soul、旧版 agent 和本地技能 skill）。
       // 注意：不能写成 '**/agent/**' 这类通配，否则会连带忽略 src/pages 下的同名源码目录，导致路由无法热更新。
       watch: {
-        ignored: ['agent/**', 'logs/**', 'skill/**'],
+        ignored: ['agent/**', 'logs/**', 'skill/**', 'soul/**'],
       },
       proxy: {
         '/Api': {

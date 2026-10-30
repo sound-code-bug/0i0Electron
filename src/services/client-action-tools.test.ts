@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   createSkill: vi.fn(),
   createScheduledTask: vi.fn(),
+  saveAgentLearning: vi.fn(),
   listScheduledTasks: vi.fn(),
   resolveScheduledTask: vi.fn(),
   sendProactiveMessage: vi.fn(),
@@ -22,6 +23,9 @@ vi.mock('@/services/api/client-scheduled-tasks', () => ({
   listScheduledTasks: mocks.listScheduledTasks,
   resolveScheduledTask: mocks.resolveScheduledTask,
 }))
+vi.mock('@/services/api/client-agent-learning', () => ({
+  saveAgentLearning: mocks.saveAgentLearning,
+}))
 vi.mock('@/services/notification', () => ({
   sendMessageNotification: mocks.sendMessageNotification,
 }))
@@ -31,6 +35,7 @@ import { executeClientActionTool } from './client-action-tools'
 beforeEach(() => {
   mocks.createSkill.mockReset()
   mocks.createScheduledTask.mockReset()
+  mocks.saveAgentLearning.mockReset()
   mocks.listScheduledTasks.mockReset()
   mocks.resolveScheduledTask.mockReset()
   mocks.sendProactiveMessage.mockReset()
@@ -43,6 +48,51 @@ afterEach(() => {
 })
 
 describe('client action tools', () => {
+  it('saves reusable knowledge through the private agent endpoint', async () => {
+    mocks.saveAgentLearning.mockResolvedValue({
+      status: 200,
+      info: '学习内容已保存',
+      data: {
+        memory: {
+          id: 91,
+          title: 'RAG 踩坑经验',
+        },
+      },
+    })
+
+    const result = await executeClientActionTool(
+      {
+        tool_call_id: 'call-learning',
+        name: 'save_agent_learning',
+        arguments: JSON.stringify({
+          title: 'RAG 踩坑经验',
+          summary: '分段前保留标题层级，召回时保留来源。',
+          category: 'research',
+          sources: [{ title: '案例', url: 'https://example.com/case' }],
+          tags: ['RAG', 'Agent'],
+          importance: 5,
+        }),
+      },
+      {
+        agentId: 672,
+        conversationId: 'conversation-718',
+      },
+    )
+
+    expect(mocks.saveAgentLearning).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversation_id: 'conversation-718',
+        title: 'RAG 踩坑经验',
+        category: 'research',
+        importance: 5,
+      }),
+    )
+    expect(JSON.parse(result.content)).toMatchObject({
+      ok: true,
+      memory_id: 91,
+    })
+  })
+
   it('sends a proactive message to the current conversation', async () => {
     mocks.sendProactiveMessage.mockResolvedValue({
       status: 200,

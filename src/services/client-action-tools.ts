@@ -9,6 +9,7 @@ import {
   listScheduledTasks,
   resolveScheduledTask,
 } from '@/services/api/client-scheduled-tasks'
+import { saveAgentLearning } from '@/services/api/client-agent-learning'
 import { sendMessageNotification } from '@/services/notification'
 import type { AgentToolContext } from '@/services/agent-tools'
 import { captureCameraFrame } from '@/services/camera-tools'
@@ -22,6 +23,7 @@ export const CLIENT_ACTION_TOOL_NAMES = new Set([
   'send_progress_message',
   'create_client_skill',
   'write_local_memory',
+  'save_agent_learning',
   'camera_look',
   'create_scheduled_task',
   'list_scheduled_tasks',
@@ -29,6 +31,62 @@ export const CLIENT_ACTION_TOOL_NAMES = new Set([
 ])
 
 export const CLIENT_ACTION_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'save_agent_learning',
+      description:
+        '把已经阅读、核实或实践得到的知识保存到 Agent 私有学习库。完成资料研究、踩坑排查、任务复盘或学会一套新流程后调用；保存后会进入后续对话的长期知识上下文。只保存可复用结论和来源，不要保存密码、密钥、隐私数据或未核实的猜测。',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: {
+            type: 'string',
+            description: '学习主题，不超过 160 字',
+          },
+          summary: {
+            type: 'string',
+            description: '可直接复用的结论摘要，不超过 2000 字',
+          },
+          details: {
+            type: 'string',
+            description: '关键步骤、注意事项、踩坑经验或任务复盘',
+          },
+          category: {
+            type: 'string',
+            enum: ['research', 'task', 'knowledge', 'skill', 'experience'],
+            description: '学习内容类型',
+          },
+          sources: {
+            type: 'array',
+            maxItems: 8,
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string' },
+                url: { type: 'string' },
+              },
+              required: ['url'],
+            },
+            description: '实际阅读过的网页或文档来源',
+          },
+          tags: {
+            type: 'array',
+            maxItems: 12,
+            items: { type: 'string' },
+            description: '用于后续检索的主题标签',
+          },
+          importance: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 5,
+            description: '重要度，默认 4',
+          },
+        },
+        required: ['title', 'summary'],
+      },
+    },
+  },
   {
     type: 'function',
     function: {
@@ -434,6 +492,86 @@ export async function executeClientActionTool(
       response.status === 200
         ? { ok: true, task: response.data }
         : { ok: false, error: response.info || '定时任务操作失败' },
+    )
+  }
+
+  if (call.name === 'save_agent_learning') {
+    if (!context?.conversationId) {
+      return result(call, {
+        ok: false,
+        error: '缺少当前对话，无法保存 Agent 学习记录',
+      })
+    }
+    const title = String(args.title ?? '').trim()
+    const summary = String(args.summary ?? '').trim()
+    if (!title || !summary) {
+      return result(call, {
+        ok: false,
+        error: '学习主题和结论摘要不能为空',
+      })
+    }
+
+    const category = String(args.category ?? 'knowledge').trim()
+    const response = await saveAgentLearning({
+      conversation_id: context.conversationId,
+      title,
+      summary,
+      details:
+        typeof args.details === 'string' ? args.details.trim() : undefined,
+      category: [
+        'research',
+        'task',
+        'knowledge',
+        'skill',
+        'experience',
+      ].includes(category)
+        ? (category as
+            | 'research'
+            | 'task'
+            | 'knowledge'
+            | 'skill'
+            | 'experience')
+        : 'knowledge',
+      sources: Array.isArray(args.sources)
+        ? args.sources
+            .map((source) => {
+              if (typeof source === 'string') return source.trim()
+              if (!source || typeof source !== 'object') return ''
+              const row = source as Record<string, unknown>
+              return {
+                title: String(row.title ?? '').trim() || undefined,
+                url: String(row.url ?? '').trim(),
+              }
+            })
+            .filter((source) =>
+              typeof source === 'string'
+                ? Boolean(source)
+                : Boolean(source.url),
+            )
+        : [],
+      tags: Array.isArray(args.tags)
+        ? args.tags.map((tag) => String(tag).trim()).filter(Boolean)
+        : [],
+      importance: Math.min(
+        5,
+        Math.max(1, Math.round(Number(args.importance) || 4)),
+      ),
+    })
+
+    return result(
+      call,
+      response.status === 200
+        ? {
+            ok: true,
+            memory_id: response.data.memory.id,
+            title: response.data.memory.title,
+            next_step:
+              '学习内容已保存，并会参与后续相关对话。继续当前任务即可。',
+          }
+        : {
+            ok: false,
+            error: response.info || 'Agent 学习记录保存失败',
+          },
     )
   }
 

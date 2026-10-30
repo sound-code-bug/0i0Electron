@@ -38,6 +38,11 @@ import {
   writeLocalSkill,
   type LocalSkillPayload,
 } from './skill-storage'
+import {
+  listSouls,
+  loadSoul,
+  saveSoul,
+} from './soul-storage'
 import { executeExternalBrowser } from './external-browser'
 import { registerMemoryNoteHandlers } from './memory-notes'
 import { registerNotificationHandlers } from './notifications'
@@ -283,8 +288,12 @@ app.whenReady().then(async () => {
     iconPath: applicationIconPath(),
     onUnreadCountChange: updateUnreadNotificationCount,
   })
-  // 本地技能目录（打包后与 exe 同级）需在首次运行时存在，否则写入技能会失败。
-  await fs.mkdir(localSkillRoot(), { recursive: true }).catch(() => { })
+  // 灵魂与技能是两套目录：SOUL.md 只存人格，SKILL.md 只存可执行技能。
+  // 两个目录都放在安装目录外侧，升级替换应用文件时不会被覆盖。
+  await Promise.all([
+    fs.mkdir(localSoulRoot(), { recursive: true }).catch(() => { }),
+    fs.mkdir(localSkillRoot(), { recursive: true }).catch(() => { }),
+  ])
   const installing = await installPendingUpdateOnBoot()
   if (installing) return
   createTray()
@@ -590,6 +599,45 @@ function localSkillRoot(): string {
     ? path.join(process.env.APP_ROOT!, 'skill')
     : path.join(path.dirname(app.getPath('exe')), 'skill')
 }
+
+function localSoulRoot(): string {
+  return VITE_DEV_SERVER_URL
+    ? path.join(process.env.APP_ROOT!, 'soul')
+    : path.join(path.dirname(app.getPath('exe')), 'soul')
+}
+
+function legacyAgentRoot(): string {
+  return VITE_DEV_SERVER_URL
+    ? path.join(process.env.APP_ROOT!, 'agent')
+    : path.join(path.dirname(app.getPath('exe')), 'agent')
+}
+
+ipcMain.handle('soul:get-root', async () => {
+  return { ok: true, data: { path: localSoulRoot() } }
+})
+
+ipcMain.handle('soul:open-root', async () => {
+  await fs.mkdir(localSoulRoot(), { recursive: true })
+  const error = await shell.openPath(localSoulRoot())
+  return error
+    ? { ok: false, error }
+    : { ok: true, data: { path: localSoulRoot() } }
+})
+
+ipcMain.handle('memory:load-agent', async (_, agentName: string) => {
+  return loadSoul(localSoulRoot(), agentName, legacyAgentRoot())
+})
+
+ipcMain.handle('memory:list-agents', async () => {
+  return listSouls(localSoulRoot())
+})
+
+ipcMain.handle(
+  'memory:save-agent-soul',
+  async (_, agentName: string, content: string) => {
+    return saveSoul(localSoulRoot(), agentName, content)
+  },
+)
 
 ipcMain.handle('skill:get-root', async () => {
   return { ok: true, data: { path: localSkillRoot() } }

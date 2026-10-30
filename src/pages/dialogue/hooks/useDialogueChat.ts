@@ -47,6 +47,11 @@ import {
 } from "../utils/tool-loop";
 import { getClientRuntimeContext } from "@/services/client-context";
 import {
+  agentSoulKey,
+  loadAgentMemory,
+} from "@/services/agent-memory";
+import { distillSoul, tickTurn } from "@/services/soul-distill";
+import {
   captureCameraSessionFrame,
   getCameraSessionSnapshot,
 } from "@/services/camera-session";
@@ -60,6 +65,7 @@ interface UseDialogueChatOptions {
   ensurePendingConversation: () => Promise<string | null>;
   isWechatConversation: boolean;
   speaking: DialogueCharacterId;
+  agentName?: string;
   streamMode: boolean;
   /** 思考模式：默认关闭，只有用户主动打开才会请求推理并展示思考过程 */
   thinkingMode: boolean;
@@ -74,6 +80,7 @@ export function useDialogueChat({
   ensurePendingConversation,
   isWechatConversation,
   speaking,
+  agentName,
   streamMode,
   thinkingMode,
 }: UseDialogueChatOptions) {
@@ -91,6 +98,7 @@ export function useDialogueChat({
   const abortRef = useRef<AbortController | null>(null);
   const activeIdRef = useRef(activeId);
   const activeAgentId = active?.agentId;
+  const soulKey = agentSoulKey(activeAgentId, agentName);
 
   useEffect(() => {
     activeIdRef.current = activeId;
@@ -200,6 +208,15 @@ export function useDialogueChat({
       } catch {
         // 视觉会话失败不能阻塞普通文字聊天
       }
+    }
+
+    let clientSoul = "";
+    if (agentName) {
+      const soul = await loadAgentMemory(soulKey).catch(() => null);
+      clientSoul =
+        soul?.content
+          ?.replace(/<!--[\s\S]*?-->/g, "")
+          .trim() || "";
     }
 
     let conversationId = activeId;
@@ -496,6 +513,7 @@ export function useDialogueChat({
               toolResults: toolResults.length ? toolResults : undefined,
               assistantReasoningContent: toolRoundReasoning || undefined,
               clientContext: getClientRuntimeContext(),
+              clientSoul: clientSoul || undefined,
             },
             abortController.signal,
           );
@@ -958,6 +976,16 @@ export function useDialogueChat({
 
         if (!storyMode && finalReplyText.trim()) {
           void syncClientReplyToWechat(conversationId, finalReplyText.trim());
+          if (agentName && tickTurn(soulKey)) {
+            void distillSoul(
+              soulKey,
+              `用户：${text}\nAI：${finalReplyText.trim()}`,
+              {
+                agentId: activeAgentId,
+                conversationId,
+              },
+            );
+          }
         }
 
         setThinking(null);
