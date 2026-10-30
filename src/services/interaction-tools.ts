@@ -85,6 +85,7 @@ export const INTERACTION_TOOL_NAMES = new Set([
 /** 需要人工审批的本地工具。新增有副作用的工具时在这里登记。 */
 export const APPROVAL_REQUIRED_TOOL_NAMES = new Set([
   'desktop_write_file',
+  'desktop_open_path',
   'terminal_exec',
   'create_client_skill',
   'camera_look',
@@ -423,6 +424,31 @@ export function buildApprovalRequestForTool(
         { id: 'allow_once', label: '允许一次', tone: 'primary' },
         { id: 'allow_conversation', label: '本对话允许写入' },
         { id: 'deny', label: '拒绝', tone: 'danger' },
+      ],
+      allowCustom: false,
+      risk: 'medium',
+      createdAt: Date.now(),
+    }
+  }
+
+  if (call.name === 'desktop_open_path') {
+    return {
+      id: `approval-${toolCallId}`,
+      toolCallId,
+      toolName: call.name,
+      kind: 'approval',
+      title: '打开本地内容',
+      summary: '确认后会使用系统默认应用打开该文件或文件夹。',
+      fields: [
+        {
+          label: '路径',
+          value: asString(args.path) || '（未提供）',
+          long: true,
+        },
+      ],
+      options: [
+        { id: 'allow_once', label: '打开', tone: 'primary' },
+        { id: 'deny', label: '取消', tone: 'danger' },
       ],
       allowCustom: false,
       risk: 'medium',

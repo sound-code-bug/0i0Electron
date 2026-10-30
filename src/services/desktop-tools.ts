@@ -23,6 +23,57 @@ export const DESKTOP_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'desktop_search_files',
+      description:
+        '按文件名或扩展名搜索用户电脑中的文件。未指定 path 时会搜索当前用户桌面、图片、文档、下载、视频、音乐和其他本地磁盘；系统目录和敏感凭据目录不会扫描。用户只记得文件名、想找某类文件时使用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: '文件名关键词，多个词用空格分隔',
+          },
+          path: {
+            type: 'string',
+            description: '可选的搜索目录；留空搜索所有允许目录和本地磁盘',
+          },
+          extensions: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '可选扩展名，例如 .pdf、.docx、.xlsx',
+          },
+          max_results: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 200,
+            description: '最多返回数量，默认 80',
+          },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'desktop_open_path',
+      description:
+        '使用系统默认应用打开一个允许访问的文件或文件夹。用户明确要求打开本机文件、目录或应用内容时使用；执行前会要求用户确认。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: {
+            type: 'string',
+            description: '要打开的文件或文件夹路径',
+          },
+        },
+        required: ['path'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'desktop_system_info',
       description:
         '读取本机基础系统信息：操作系统、版本、架构、CPU 型号、内存和运行时长。不会读取 C 盘文件。',
@@ -71,7 +122,8 @@ export const DESKTOP_TOOLS = [
     type: 'function',
     function: {
       name: 'desktop_read_file',
-      description: '读取用户电脑上某个文本文件的内容。支持绝对路径和相对路径（相对桌面）。用户询问某个文件内容、需要基于文件回答时使用。',
+      description:
+        '读取用户电脑上的文档内容，支持常用文本、代码、Markdown、CSV、JSON、PDF 和 DOCX。支持绝对路径和相对路径（相对桌面）。用户询问某个文件内容、需要基于文件回答时使用。',
       parameters: {
         type: 'object',
         properties: {
@@ -89,7 +141,7 @@ export const DESKTOP_TOOLS = [
     function: {
       name: 'desktop_parse_document',
       description:
-        '解析用户本地的 CSV、JSON、Markdown 或文本文件。用户明确给出文件路径、拖入文件后要求总结/提问/整理内容时使用。可以访问桌面、图片、文档、下载、视频、音乐和其他非 C 盘目录；系统目录永久禁止。',
+        '解析用户本地的 CSV、TSV、JSON、Markdown、文本、代码、PDF 或 DOCX 文件。用户明确给出文件路径、拖入文件后要求总结/提问/整理内容时使用。可以访问桌面、图片、文档、下载、视频、音乐和其他非 C 盘目录；系统目录永久禁止。',
       parameters: {
         type: 'object',
         properties: {

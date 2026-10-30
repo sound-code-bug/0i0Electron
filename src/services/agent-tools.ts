@@ -219,6 +219,10 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '调用摄像头查看画面'
     case 'desktop_list_dir':
       return '查看目录：' + String(args.path ?? '桌面目录')
+    case 'desktop_search_files':
+      return '搜索文件：' + String(args.query ?? '')
+    case 'desktop_open_path':
+      return '打开本地内容：' + String(args.path ?? '')
     case 'desktop_parse_document':
       return '解析文件：' + String(args.path ?? '')
     case 'desktop_now_playing':

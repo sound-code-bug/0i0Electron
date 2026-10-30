@@ -41,6 +41,8 @@ import {
 import { executeExternalBrowser } from './external-browser'
 import { registerMemoryNoteHandlers } from './memory-notes'
 import { registerNotificationHandlers } from './notifications'
+import { searchDesktopFiles } from './file-search'
+import { readLocalDocument } from './document-reader'
 
 const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -502,8 +504,8 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
 
     if (name === 'desktop_read_file') {
       const target = await resolveAllowedPath(args.path)
-      const content = await fs.readFile(target, 'utf8')
-      return { ok: true, data: { path: target, content } }
+      const document = await readLocalDocument(target)
+      return { ok: true, data: { path: target, ...document } }
     }
 
     if (name === 'desktop_write_file') {
@@ -525,14 +527,54 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
       }
     }
 
+    if (name === 'desktop_search_files') {
+      const query = String(args.query ?? '').trim()
+      const explicitPath = String(args.path ?? '').trim()
+      let roots: string[]
+      if (explicitPath) {
+        roots = [await resolveAllowedPath(explicitPath)]
+      } else {
+        const drives = await availableDesktopDrives(allowedCDriveRoots)
+        roots = [
+          ...allowedCDriveRoots,
+          ...drives
+            .filter((drive) => drive.drive !== 'C:')
+            .map((drive) => drive.path),
+        ]
+      }
+      const extensions = Array.isArray(args.extensions)
+        ? args.extensions.map((item: unknown) => String(item))
+        : []
+      return {
+        ok: true,
+        data: await searchDesktopFiles({
+          roots,
+          query,
+          extensions,
+          maxResults: Number(args.max_results ?? 80),
+          maxDepth: Number(args.max_depth ?? 7),
+        }),
+      }
+    }
+
+    if (name === 'desktop_open_path') {
+      const target = await resolveAllowedPath(args.path)
+      if (
+        ['.exe', '.bat', '.cmd', '.ps1', '.msi', '.com'].includes(
+          path.extname(target).toLowerCase(),
+        )
+      ) {
+        throw new Error('不能通过“打开路径”启动可执行文件，请使用终端工具并确认')
+      }
+      const error = await shell.openPath(target)
+      if (error) throw new Error(error)
+      return { ok: true, data: { path: target } }
+    }
+
     if (name === 'desktop_parse_document') {
       const target = await resolveAllowedPath(args.path)
-      const extension = path.extname(target).toLowerCase()
-      if (['.csv', '.json', '.md', '.txt'].includes(extension)) {
-        const content = await fs.readFile(target, 'utf8')
-        return { ok: true, data: { path: target, content } }
-      }
-      return { ok: false, error: `暂不支持解析 ${extension || '该'} 格式` }
+      const document = await readLocalDocument(target)
+      return { ok: true, data: { path: target, ...document } }
     }
 
     return { ok: false, error: `不支持的桌面工具：${name}` }
