@@ -659,14 +659,13 @@ export default function MemoryPage() {
         )}
 
         {!loading && activeMemories.length === 0 && (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-center">
-            <span className="flex size-10 items-center justify-center rounded-full bg-(--color-accent)/12 text-(--color-accent)">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <span
+              aria-hidden="true"
+              className="flex size-10 items-center justify-center rounded-full bg-(--color-accent)/12 text-(--color-accent)"
+            >
               <Sparkles className="size-4" />
             </span>
-            <p className="text-[13px] text-(--color-text-secondary)">这个角色还没有记忆</p>
-            <p className="text-[11px] text-(--color-text-secondary)/80">
-              聊天里标记「长期记忆」的内容会在这里凝成星云
-            </p>
           </div>
         )}
 
