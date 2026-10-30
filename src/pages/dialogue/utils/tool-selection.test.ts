@@ -49,4 +49,23 @@ describe('dialogue tool selection', () => {
       interactions: true,
     })
   })
+
+  it('enables scheduled task tools for recurring work', () => {
+    expect(
+      selectDialogueToolGroups(
+        '给你一个任务，定时查网上别人案例并生成升级方案',
+      ),
+    ).toMatchObject({
+      browser: true,
+      clientActions: true,
+      interactions: true,
+    })
+  })
+
+  it('keeps task tools available when confirming a scheduled result', () => {
+    expect(selectDialogueToolGroups('确认这个执行方案')).toMatchObject({
+      clientActions: true,
+      interactions: true,
+    })
+  })
 })

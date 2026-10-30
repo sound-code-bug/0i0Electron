@@ -1,6 +1,11 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
 import { createSkill } from '@/services/api/client-characters'
 import { sendProactiveMessage } from '@/services/api/client-proactive'
+import {
+  createScheduledTask,
+  listScheduledTasks,
+  resolveScheduledTask,
+} from '@/services/api/client-scheduled-tasks'
 import { sendMessageNotification } from '@/services/notification'
 import type { AgentToolContext } from '@/services/agent-tools'
 import { captureCameraFrame } from '@/services/camera-tools'
@@ -14,9 +19,129 @@ export const CLIENT_ACTION_TOOL_NAMES = new Set([
   'create_client_skill',
   'write_local_memory',
   'camera_look',
+  'create_scheduled_task',
+  'list_scheduled_tasks',
+  'resolve_scheduled_task',
 ])
 
 export const CLIENT_ACTION_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'create_scheduled_task',
+      description:
+        '创建由后台定时执行的 Agent 任务。用户要求定期查资料、生成报告、监控变化、提醒或长期自动化时使用。若用户没有说明执行频率，必须先调用 ask_user_choice 询问，不要自行猜测。创建前会要求用户确认完整任务和执行计划。',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: {
+            type: 'string',
+            description: '简短任务名称，不超过 60 字',
+          },
+          instruction: {
+            type: 'string',
+            description:
+              '每次执行时要完成的完整任务、判断标准、输出格式和禁止事项',
+          },
+          schedule_type: {
+            type: 'string',
+            enum: ['once', 'daily', 'weekly', 'interval'],
+            description:
+              'once=一次；daily=每天；weekly=每周；interval=固定间隔',
+          },
+          schedule: {
+            type: 'object',
+            properties: {
+              once_at: {
+                type: 'string',
+                description: '单次任务的 ISO 8601 时间，包含时区',
+              },
+              first_run_at: {
+                type: 'string',
+                description: '固定间隔任务的可选首次执行时间',
+              },
+              time: {
+                type: 'string',
+                description: 'daily/weekly 的执行时间，格式 HH:MM',
+              },
+              weekdays: {
+                type: 'array',
+                items: { type: 'integer', minimum: 1, maximum: 7 },
+                description: 'weekly 的执行星期，1=周一，7=周日',
+              },
+              interval_minutes: {
+                type: 'integer',
+                minimum: 15,
+                maximum: 10080,
+                description: 'interval 任务的执行间隔分钟数',
+              },
+            },
+          },
+          timezone: {
+            type: 'string',
+            description: 'IANA 时区，默认 Asia/Shanghai',
+          },
+          research_query: {
+            type: 'string',
+            description:
+              '需要联网检索时使用的明确搜索词；不需要联网时留空',
+          },
+          confirmation_required: {
+            type: 'boolean',
+            description:
+              '生成结果后是否暂停并等待用户确认，涉及方案变更或后续行动时默认 true',
+          },
+        },
+        required: [
+          'title',
+          'instruction',
+          'schedule_type',
+          'schedule',
+        ],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_scheduled_tasks',
+      description:
+        '列出当前对话关联的定时任务，包括状态、下次执行时间和最近结果。用户询问任务状态、或需要确认/取消任务但未提供 ID 时使用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          include_finished: {
+            type: 'boolean',
+            description: '是否包含已完成、已取消和失败的任务',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'resolve_scheduled_task',
+      description:
+        '确认、暂停或取消一个定时任务。只有用户明确表达相应意图时使用；确认会恢复周期执行或结束一次任务。',
+      parameters: {
+        type: 'object',
+        properties: {
+          task_id: {
+            type: 'integer',
+            description: '定时任务 ID',
+          },
+          action: {
+            type: 'string',
+            enum: ['confirm', 'pause', 'resume', 'cancel'],
+            description:
+              'confirm=确认，pause=暂停，resume=恢复，cancel=取消',
+          },
+        },
+        required: ['task_id', 'action'],
+      },
+    },
+  },
   {
     type: 'function',
     function: {
@@ -158,6 +283,131 @@ export async function executeClientActionTool(
   context?: AgentToolContext,
 ): Promise<ToolResultPayload> {
   const args = parseArgs(call.arguments)
+
+  if (call.name === 'create_scheduled_task') {
+    if (!context?.conversationId) {
+      return result(call, {
+        ok: false,
+        error: '缺少当前对话，无法创建定时任务',
+      })
+    }
+    const title = String(args.title ?? '').trim()
+    const instruction = String(args.instruction ?? '').trim()
+    const scheduleType = String(args.schedule_type ?? '').trim()
+    if (!title || !instruction) {
+      return result(call, {
+        ok: false,
+        error: '任务名称和执行说明不能为空',
+      })
+    }
+    if (!['once', 'daily', 'weekly', 'interval'].includes(scheduleType)) {
+      return result(call, { ok: false, error: '定时任务类型无效' })
+    }
+    const schedule =
+      args.schedule && typeof args.schedule === 'object'
+        ? (args.schedule as Record<string, unknown>)
+        : {}
+    const response = await createScheduledTask({
+      conversation_id: context.conversationId,
+      title,
+      instruction,
+      schedule_type: scheduleType as
+        | 'once'
+        | 'daily'
+        | 'weekly'
+        | 'interval',
+      schedule: {
+        once_at:
+          typeof schedule.once_at === 'string'
+            ? schedule.once_at
+            : undefined,
+        first_run_at:
+          typeof schedule.first_run_at === 'string'
+            ? schedule.first_run_at
+            : undefined,
+        time:
+          typeof schedule.time === 'string' ? schedule.time : undefined,
+        weekdays: Array.isArray(schedule.weekdays)
+          ? schedule.weekdays.map(Number).filter(Number.isFinite)
+          : undefined,
+        interval_minutes: Number.isFinite(Number(schedule.interval_minutes))
+          ? Number(schedule.interval_minutes)
+          : undefined,
+      },
+      timezone:
+        typeof args.timezone === 'string' ? args.timezone : undefined,
+      research_query:
+        typeof args.research_query === 'string'
+          ? args.research_query
+          : undefined,
+      confirmation_required:
+        typeof args.confirmation_required === 'boolean'
+          ? args.confirmation_required
+          : true,
+    })
+    if (response.status === 200 && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('scheduled-tasks-changed', {
+          detail: { action: 'created', taskId: response.data.id },
+        }),
+      )
+    }
+    return result(
+      call,
+      response.status === 200
+        ? { ok: true, task: response.data }
+        : { ok: false, error: response.info || '定时任务创建失败' },
+    )
+  }
+
+  if (call.name === 'list_scheduled_tasks') {
+    const response = await listScheduledTasks(context?.conversationId)
+    if (response.status !== 200) {
+      return result(call, {
+        ok: false,
+        error: response.info || '读取定时任务失败',
+      })
+    }
+    const includeFinished = args.include_finished === true
+    const tasks = (response.data?.data ?? []).filter((task) =>
+      includeFinished
+        ? true
+        : !['completed', 'cancelled', 'failed'].includes(task.status),
+    )
+    return result(call, { ok: true, tasks })
+  }
+
+  if (call.name === 'resolve_scheduled_task') {
+    const taskId = Math.trunc(Number(args.task_id))
+    const action = String(args.action ?? '').trim()
+    if (
+      !Number.isFinite(taskId) ||
+      taskId <= 0 ||
+      !['confirm', 'pause', 'resume', 'cancel'].includes(action)
+    ) {
+      return result(call, {
+        ok: false,
+        error: '定时任务 ID 或操作无效',
+      })
+    }
+    const response = await resolveScheduledTask(
+      taskId,
+      action as 'confirm' | 'pause' | 'resume' | 'cancel',
+    )
+    if (response.status === 200 && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('scheduled-tasks-changed', {
+          detail: { action, taskId },
+        }),
+      )
+    }
+    return result(
+      call,
+      response.status === 200
+        ? { ok: true, task: response.data }
+        : { ok: false, error: response.info || '定时任务操作失败' },
+    )
+  }
 
   if (call.name === 'camera_look') {
     try {

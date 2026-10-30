@@ -12,6 +12,7 @@ import {
   Bell,
   BellRing,
   Bot,
+  CalendarClock,
   Check,
   ChevronRight,
   CircleHelp,
@@ -121,6 +122,7 @@ const ICONS: Record<string, LucideIcon> = {
   Sparkles,
   Bot,
   Compass,
+  CalendarClock,
 };
 
 const DEFAULT_NAV_ITEMS: NavItem[] = [
@@ -139,6 +141,14 @@ const DEFAULT_NAV_ITEMS: NavItem[] = [
     icon: MessagesSquare,
     section: "workspace",
     shortcut: "Ctrl+2",
+  },
+  {
+    key: "scheduled-tasks",
+    label: "定时任务",
+    path: "/scheduled-tasks",
+    icon: CalendarClock,
+    section: "workspace",
+    shortcut: "Ctrl+3",
   },
   {
     key: "digital-life",

@@ -3,6 +3,7 @@ import { useEffect, type ReactNode } from 'react'
 import { realtimeClient, type RealtimeEvent } from '@/services/realtime'
 import { useAuthStore } from '@/stores/authStore'
 import { useNotificationStore } from '@/stores/notificationStore'
+import { showLocalMessageNotification } from '@/services/notification'
 
 interface RealtimeProviderProps {
   children: ReactNode
@@ -26,6 +27,39 @@ export function RealtimeProvider({ children }: RealtimeProviderProps) {
       if (event.event?.startsWith('notification.')) {
         void useNotificationStore.getState().fetchNotifications()
         void useNotificationStore.getState().fetchUnreadCount()
+      }
+      if (event.event === 'notification.created') {
+        const notification = (
+          event.data as {
+            notification?: Record<string, unknown>
+          }
+        )?.notification
+        const title =
+          typeof notification?.title === 'string'
+            ? notification.title
+            : ''
+        if (title.startsWith('定时任务：')) {
+          void showLocalMessageNotification({
+            title,
+            body:
+              typeof notification?.desc === 'string'
+                ? notification.desc
+                : '',
+            source: '定时任务',
+            route:
+              typeof notification?.route === 'string'
+                ? notification.route
+                : '/dialogue',
+            conversationId:
+              typeof notification?.conversation_uuid === 'string'
+                ? notification.conversation_uuid
+                : undefined,
+            agentId:
+              typeof notification?.agent_id === 'number'
+                ? notification.agent_id
+                : undefined,
+          })
+        }
       }
 
       window.dispatchEvent(

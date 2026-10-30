@@ -139,6 +139,12 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '主动发送消息：' + String(args.content ?? '').slice(0, 80)
     case 'create_client_skill':
       return '创建 Skill：' + String(args.name ?? '')
+    case 'create_scheduled_task':
+      return '创建定时任务：' + String(args.title ?? '')
+    case 'list_scheduled_tasks':
+      return '查看定时任务'
+    case 'resolve_scheduled_task':
+      return '更新定时任务：' + String(args.action ?? '')
     case 'write_local_memory':
       return '记到本地：' + String(args.title ?? '')
     case 'camera_look':

@@ -88,6 +88,8 @@ export const APPROVAL_REQUIRED_TOOL_NAMES = new Set([
   'terminal_exec',
   'create_client_skill',
   'camera_look',
+  'create_scheduled_task',
+  'resolve_scheduled_task',
 ])
 
 const MAX_OPTIONS = 8
@@ -274,6 +276,88 @@ export function buildApprovalRequestForTool(
       options: [
         { id: 'allow_once', label: '创建 Skill', tone: 'primary' },
         { id: 'deny', label: '拒绝', tone: 'danger' },
+      ],
+      allowCustom: false,
+      risk: 'medium',
+      createdAt: Date.now(),
+    }
+  }
+
+  if (call.name === 'create_scheduled_task') {
+    const instruction = asString(args.instruction)
+    const preview =
+      instruction.length > 1400
+        ? `${instruction.slice(0, 1400)}\n…（仅预览）`
+        : instruction
+    const scheduleType = asString(args.schedule_type)
+    const schedule =
+      args.schedule && typeof args.schedule === 'object'
+        ? (args.schedule as Record<string, unknown>)
+        : {}
+    const scheduleText =
+      scheduleType === 'daily'
+        ? `每天 ${asString(schedule.time) || '--:--'}`
+        : scheduleType === 'weekly'
+          ? `每周 ${Array.isArray(schedule.weekdays) ? schedule.weekdays.join('、') : '-'} ${asString(schedule.time) || '--:--'}`
+          : scheduleType === 'interval'
+            ? `每 ${Number(schedule.interval_minutes) || '-'} 分钟`
+            : `单次 ${asString(schedule.once_at) || '-'}`
+    return {
+      id: `approval-${toolCallId}`,
+      toolCallId,
+      toolName: call.name,
+      kind: 'approval',
+      title: '创建定时任务',
+      summary:
+        '确认后任务会保存到后台，并按计划自动执行 Agent、发送会话消息和桌面通知。',
+      fields: [
+        { label: '任务', value: asString(args.title) },
+        { label: '执行计划', value: scheduleText },
+        {
+          label: '联网检索',
+          value: asString(args.research_query) || '不联网',
+        },
+        {
+          label: '结果处理',
+          value:
+            args.confirmation_required === false
+              ? '自动完成'
+              : '生成后等待确认',
+        },
+        { label: '任务内容', value: preview || '（空内容）', long: true },
+      ],
+      options: [
+        { id: 'allow_once', label: '创建任务', tone: 'primary' },
+        { id: 'deny', label: '拒绝', tone: 'danger' },
+      ],
+      allowCustom: false,
+      risk: 'medium',
+      createdAt: Date.now(),
+    }
+  }
+
+  if (call.name === 'resolve_scheduled_task') {
+    const action = asString(args.action)
+    const labels: Record<string, string> = {
+      confirm: '确认任务',
+      pause: '暂停任务',
+      resume: '恢复任务',
+      cancel: '取消任务',
+    }
+    return {
+      id: `approval-${toolCallId}`,
+      toolCallId,
+      toolName: call.name,
+      kind: 'approval',
+      title: labels[action] || '更新定时任务',
+      summary: '确认后会立即更新该定时任务的状态。',
+      fields: [
+        { label: '任务 ID', value: asString(args.task_id) },
+        { label: '操作', value: labels[action] || action },
+      ],
+      options: [
+        { id: 'allow_once', label: '确认操作', tone: 'primary' },
+        { id: 'deny', label: '返回', tone: 'danger' },
       ],
       allowCustom: false,
       risk: 'medium',

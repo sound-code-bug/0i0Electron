@@ -119,6 +119,39 @@ export async function sendMessageNotification(raw: unknown): Promise<NotifyResul
     silent: !settings.sound,
   }
 
+  return deliverNotification(payload)
+}
+
+/**
+ * 只展示本机通知，不重复写入服务端通知中心。
+ * 用于后端已经创建通知、再通过 WebSocket 推送的定时任务等场景。
+ */
+export async function showLocalMessageNotification(
+  raw: unknown,
+): Promise<NotifyResult> {
+  const message = parseIncomingMessage(raw)
+  if (!message) {
+    return { ok: false, code: 'error', message: '消息格式不合法' }
+  }
+  const settings = readNotificationSettings()
+  if (!settings.notifications) {
+    return { ok: false, code: 'skipped', message: '消息通知已关闭' }
+  }
+  return deliverNotification({
+    title: message.title,
+    body: settings.messagePreview ? message.body : '你有一条新消息',
+    source: message.source,
+    route: message.route,
+    icon: message.icon,
+    conversationId: message.conversationId,
+    agentId: message.agentId,
+    silent: !settings.sound,
+  })
+}
+
+async function deliverNotification(
+  payload: NotifyPayload,
+): Promise<NotifyResult> {
   // 桌面端：走 Electron 原生系统通知
   if (window.notify) {
     try {

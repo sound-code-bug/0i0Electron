@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   createSkill: vi.fn(),
+  createScheduledTask: vi.fn(),
+  listScheduledTasks: vi.fn(),
+  resolveScheduledTask: vi.fn(),
   sendProactiveMessage: vi.fn(),
   sendMessageNotification: vi.fn(),
 }))
@@ -12,6 +15,11 @@ vi.mock('@/services/api/client-characters', () => ({
 vi.mock('@/services/api/client-proactive', () => ({
   sendProactiveMessage: mocks.sendProactiveMessage,
 }))
+vi.mock('@/services/api/client-scheduled-tasks', () => ({
+  createScheduledTask: mocks.createScheduledTask,
+  listScheduledTasks: mocks.listScheduledTasks,
+  resolveScheduledTask: mocks.resolveScheduledTask,
+}))
 vi.mock('@/services/notification', () => ({
   sendMessageNotification: mocks.sendMessageNotification,
 }))
@@ -20,6 +28,9 @@ import { executeClientActionTool } from './client-action-tools'
 
 beforeEach(() => {
   mocks.createSkill.mockReset()
+  mocks.createScheduledTask.mockReset()
+  mocks.listScheduledTasks.mockReset()
+  mocks.resolveScheduledTask.mockReset()
   mocks.sendProactiveMessage.mockReset()
   mocks.sendMessageNotification.mockReset()
 })
@@ -94,6 +105,49 @@ describe('client action tools', () => {
         'H:\\0i0\\0i0Electron\\skill\\7-测试技能\\SKILL.md',
       enabled: true,
       instructions: '执行测试步骤。',
+    })
+  })
+
+  it('creates a scheduled task in the current conversation', async () => {
+    mocks.createScheduledTask.mockResolvedValue({
+      status: 200,
+      info: '定时任务已创建',
+      data: {
+        id: 42,
+        title: '每日案例升级方案',
+        status: 'active',
+        next_run_at: '2026-10-31T01:00:00+00:00',
+      },
+    })
+
+    const result = await executeClientActionTool(
+      {
+        tool_call_id: 'call-schedule',
+        name: 'create_scheduled_task',
+        arguments: JSON.stringify({
+          title: '每日案例升级方案',
+          instruction: '整理网上案例并输出升级建议',
+          schedule_type: 'daily',
+          schedule: { time: '09:00' },
+          timezone: 'Asia/Shanghai',
+          research_query: 'AI 客服 升级案例',
+          confirmation_required: true,
+        }),
+      },
+      { conversationId: 'conv-42' },
+    )
+
+    expect(mocks.createScheduledTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversation_id: 'conv-42',
+        schedule_type: 'daily',
+        schedule: expect.objectContaining({ time: '09:00' }),
+        confirmation_required: true,
+      }),
+    )
+    expect(JSON.parse(result.content)).toMatchObject({
+      ok: true,
+      task: { id: 42, status: 'active' },
     })
   })
 

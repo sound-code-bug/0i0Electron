@@ -8,6 +8,7 @@
  * - client-chat    流式对话 / 会话管理（需 token）
  * - client-points  积分 / 充值（需 token）
  * - client-proactive 主动消息（需 token）
+ * - client-scheduled-tasks 定时 Agent 任务（需 token）
  */
 
 
@@ -73,6 +74,18 @@ export {
   type ProactiveStatus,
   type UnreadSummary,
 } from './api/client-proactive'
+
+export {
+  listScheduledTasks,
+  createScheduledTask,
+  resolveScheduledTask,
+  deleteScheduledTask,
+  type ScheduledTask,
+  type ScheduledTaskStatus,
+  type ScheduledTaskType,
+  type ScheduledTaskScheduleInput,
+  type CreateScheduledTaskInput,
+} from './api/client-scheduled-tasks'
 
 export {
   getClientToken,
