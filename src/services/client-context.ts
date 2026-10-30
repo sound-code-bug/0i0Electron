@@ -12,6 +12,7 @@ export interface ClientRuntimeContext {
     browser_tools: boolean
     terminal: boolean
     camera: boolean
+    voice?: boolean
   }
 }
 
@@ -58,6 +59,9 @@ export function getClientRuntimeContext(): ClientRuntimeContext {
       camera:
         typeof navigator !== 'undefined' &&
         Boolean(navigator.mediaDevices?.getUserMedia),
+      voice:
+        typeof window !== 'undefined' &&
+        typeof globalThis.Audio === 'function',
     },
   }
 }
