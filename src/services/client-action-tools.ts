@@ -151,7 +151,7 @@ export const CLIENT_ACTION_TOOLS = [
           confirmation_required: {
             type: 'boolean',
             description:
-              '生成结果后是否暂停并等待用户确认，涉及方案变更或后续行动时默认 true',
+              '报告中是否列出需要用户确认的具体决定。周期任务不会因此停止，仍会按计划继续学习；单次任务会在生成结果后等待确认。涉及方案变更或后续行动时默认 true',
           },
         },
         required: [

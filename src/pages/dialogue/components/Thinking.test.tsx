@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import Thinking from "./Thinking";
 import {
+  filterThinkingReasoningByMessages,
+  filterThinkingToolsByMessages,
   mergeAdjacentToolMessages,
   shouldShowThinkingPanel,
 } from "./MessageTimeline";
@@ -143,6 +145,41 @@ describe("dialogue tool activity", () => {
         },
       ]),
     ).toBe(false);
+  });
+
+  it("does not repeat a completed tool round in the live activity area", () => {
+    const message = {
+      id: 1,
+      role: "ai" as const,
+      charId: "su",
+      speakerName: "大肥鱼",
+      lines: ["我先看看回落到哪里了。"],
+      reasoning: "先检查客户端目录。",
+      tools: [
+        {
+          id: "call-old",
+          name: "terminal_exec",
+          args: '{"command":"dir"}',
+          status: "done" as const,
+        },
+      ],
+    };
+    const liveTools = [
+      {
+        id: "call-new",
+        name: "terminal_exec",
+        args: '{"command":"dir"}',
+        status: "running" as const,
+      },
+    ];
+
+    expect(filterThinkingToolsByMessages(liveTools, [message])).toEqual([]);
+    expect(
+      filterThinkingReasoningByMessages(
+        "先检查客户端目录。",
+        [message],
+      ),
+    ).toBe("");
   });
 
   it("shows a clear running-command status", () => {

@@ -58,6 +58,44 @@ function toolRecordKey(tool: ToolRecord): string {
   return tool.name + ':' + tool.args
 }
 
+function toolSignatureKey(tool: ToolRecord): string {
+  return `${tool.name}\u0000${tool.args}`
+}
+
+export function filterThinkingToolsByMessages(
+  tools: readonly ToolRecord[],
+  messages: readonly DialogueMessage[],
+): ToolRecord[] {
+  const represented = new Set<string>()
+  for (const message of messages) {
+    if (message.role !== "ai") continue
+    for (const tool of message.tools ?? []) {
+      if (tool.id) represented.add(`id:${tool.id}`)
+      represented.add(`call:${toolSignatureKey(tool)}`)
+    }
+  }
+  return tools.filter(
+    (tool) =>
+      (!tool.id || !represented.has(`id:${tool.id}`)) &&
+      !represented.has(`call:${toolSignatureKey(tool)}`),
+  )
+}
+
+export function filterThinkingReasoningByMessages(
+  reasoning: string,
+  messages: readonly DialogueMessage[],
+): string {
+  const normalized = reasoning.trim()
+  if (!normalized) return ""
+  return messages.some(
+    (message) =>
+      message.role === "ai" &&
+      message.reasoning?.trim() === normalized,
+  )
+    ? ""
+    : reasoning
+}
+
 function mergeToolRecords(
   previous: ToolRecord[] | undefined,
   latest: ToolRecord[] | undefined,
@@ -185,23 +223,13 @@ export default function MessageTimeline({
     if (item.role === "narration") return item.text.trim().length > 0;
     return item.lines.join("").trim().length > 0;
   });
-  const messageToolIds = useMemo(
-    () =>
-      new Set(
-        visibleMessages.flatMap((message) =>
-          message.role === "ai"
-            ? (message.tools ?? []).map((tool) => tool.id)
-            : [],
-        ),
-      ),
-    [visibleMessages],
-  );
   const unrepresentedThinkingTools = useMemo(
-    () =>
-      thinkingTools.filter(
-        (tool) => !tool.id || !messageToolIds.has(tool.id),
-      ),
-    [messageToolIds, thinkingTools],
+    () => filterThinkingToolsByMessages(thinkingTools, visibleMessages),
+    [visibleMessages, thinkingTools],
+  );
+  const unrepresentedThinkingReasoning = useMemo(
+    () => filterThinkingReasoningByMessages(thinkingReasoning, visibleMessages),
+    [thinkingReasoning, visibleMessages],
   );
   // 已被消息气泡接管的工具不再进入底部面板，避免同一 tool_call_id 被渲染两份。
   const showThinking = shouldShowThinkingPanel(
@@ -383,7 +411,7 @@ export default function MessageTimeline({
                   emotion: "",
                 }
               }
-              reasoning={thinkingReasoning}
+              reasoning={unrepresentedThinkingReasoning}
               tools={unrepresentedThinkingTools}
             />
           )}

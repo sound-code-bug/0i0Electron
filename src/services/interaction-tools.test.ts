@@ -193,4 +193,22 @@ describe('interaction tools', () => {
       ),
     ).toMatchObject({ kind: 'choice', optionId: 'team' })
   })
+
+  it('shows that recurring task confirmation does not stop learning', () => {
+    const request = buildApprovalRequestForTool({
+      tool_call_id: 'call-scheduled-learning',
+      name: 'create_scheduled_task',
+      arguments: JSON.stringify({
+        title: '持续学习',
+        instruction: '每小时检索案例并更新升级方案',
+        schedule_type: 'interval',
+        schedule: { interval_minutes: 60 },
+        confirmation_required: true,
+      }),
+    })
+
+    expect(
+      request?.fields.find((field) => field.label === '结果处理')?.value,
+    ).toBe('列出待确认建议，后台继续学习')
+  })
 })

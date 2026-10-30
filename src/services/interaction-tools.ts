@@ -303,6 +303,8 @@ export function buildApprovalRequestForTool(
           : scheduleType === 'interval'
             ? `每 ${Number(schedule.interval_minutes) || '-'} 分钟`
             : `单次 ${asString(schedule.once_at) || '-'}`
+    const isRecurring = scheduleType !== 'once'
+    const confirmationRequired = args.confirmation_required !== false
     return {
       id: `approval-${toolCallId}`,
       toolCallId,
@@ -320,10 +322,13 @@ export function buildApprovalRequestForTool(
         },
         {
           label: '结果处理',
-          value:
-            args.confirmation_required === false
-              ? '自动完成'
-              : '生成后等待确认',
+          value: isRecurring
+            ? confirmationRequired
+              ? '列出待确认建议，后台继续学习'
+              : '自动完成，后台继续学习'
+            : confirmationRequired
+              ? '生成后等待确认'
+              : '自动完成',
         },
         { label: '任务内容', value: preview || '（空内容）', long: true },
       ],

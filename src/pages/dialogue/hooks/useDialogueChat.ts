@@ -364,10 +364,6 @@ export function useDialogueChat({
         let forceFinal = false;
         const toolAttempts = new Map<string, number>();
         let lastToolSignature = "";
-        // 思考模式下收集的推理文本，仅用于展示思考过程
-        let accumulatedReasoning = "";
-        // 只用于思考面板展示整个任务的活动；消息卡片必须使用每轮自己的 roundTools。
-        const allThinkingTools: ToolRecord[] = [];
         // 摄像头等客户端工具产生的图片，在下一次模型请求中作为多模态输入发送。
         const pendingCameraImages: string[] = [];
 
@@ -393,6 +389,12 @@ export function useDialogueChat({
             arguments: string;
           }> = [];
           const roundTools: ToolRecord[] = [];
+          // 实时活动区只承载当前轮。上一轮已经由消息气泡保存，不能让它的
+          // 思考和工具在下一轮的等待阶段再次出现。
+          let accumulatedReasoning = "";
+          const roundThinkingTools: ToolRecord[] = [];
+          setThinkingReasoning("");
+          setThinkingTools([]);
           let awaitingTools = false;
           let memoryUsed = 0;
 
@@ -727,8 +729,8 @@ export function useDialogueChat({
                       content: "",
                     });
                     roundTools.push(record);
-                    allThinkingTools.push({ ...record });
-                    setThinkingTools([...allThinkingTools]);
+                    roundThinkingTools.push({ ...record });
+                    setThinkingTools([...roundThinkingTools]);
                   }
                 }
                 if (event === "awaiting_tools") {
@@ -823,8 +825,8 @@ export function useDialogueChat({
                 content: "",
               });
               roundTools.push(record);
-              allThinkingTools.push({ ...record });
-              setThinkingTools([...allThinkingTools]);
+              roundThinkingTools.push({ ...record });
+              setThinkingTools([...roundThinkingTools]);
             }
           }
 
@@ -848,6 +850,9 @@ export function useDialogueChat({
 
           // 工具调用轮先固定为独立消息，后续结果只更新这一轮自己的工具卡片。
           commitAssistantText(false);
+          // 工具轮已落成消息；清掉实时副本，等下一轮推理真正开始再展示。
+          setThinkingReasoning("");
+          setThinkingTools([]);
 
           if (round >= MAX_TOOL_ROUNDS) {
             toolRoundReasoning = assistantReasoning;
@@ -874,23 +879,23 @@ export function useDialogueChat({
                 };
               }
             }
-            const allIndexById = new Map(
+            const roundIndexById = new Map(
               exhaustedResults.map((result) => [
                 result.tool_call_id,
                 result.content,
               ]),
             );
-            for (let index = 0; index < allThinkingTools.length; index += 1) {
-              const result = allIndexById.get(allThinkingTools[index].id);
+            for (let index = 0; index < roundThinkingTools.length; index += 1) {
+              const result = roundIndexById.get(roundThinkingTools[index].id);
               if (result !== undefined) {
-                allThinkingTools[index] = {
-                  ...allThinkingTools[index],
+                roundThinkingTools[index] = {
+                  ...roundThinkingTools[index],
                   status: "error",
                   result,
                 };
               }
             }
-            setThinkingTools([...allThinkingTools]);
+            setThinkingTools([...roundThinkingTools]);
             commitAssistantText(false);
             forceFinal = true;
             continue;
@@ -918,17 +923,17 @@ export function useDialogueChat({
                   result: repeated.content,
                 };
               }
-              const thinkingIndex = allThinkingTools.findIndex(
+              const thinkingIndex = roundThinkingTools.findIndex(
                 (tool) => tool.id === repeated.tool_call_id,
               );
               if (thinkingIndex >= 0) {
-                allThinkingTools[thinkingIndex] = {
-                  ...allThinkingTools[thinkingIndex],
+                roundThinkingTools[thinkingIndex] = {
+                  ...roundThinkingTools[thinkingIndex],
                   status: "error",
                   result: repeated.content,
                 };
               }
-              setThinkingTools([...allThinkingTools]);
+              setThinkingTools([...roundThinkingTools]);
               commitAssistantText(false);
               continue;
             }
@@ -955,17 +960,17 @@ export function useDialogueChat({
                 result: result.content,
               };
             }
-            const thinkingIndex = allThinkingTools.findIndex(
+            const thinkingIndex = roundThinkingTools.findIndex(
               (tool) => tool.id === result.tool_call_id,
             );
             if (thinkingIndex >= 0) {
-              allThinkingTools[thinkingIndex] = {
-                ...allThinkingTools[thinkingIndex],
+              roundThinkingTools[thinkingIndex] = {
+                ...roundThinkingTools[thinkingIndex],
                 status: "done",
                 result: result.content,
               };
             }
-            setThinkingTools([...allThinkingTools]);
+            setThinkingTools([...roundThinkingTools]);
             commitAssistantText(false);
           }
           toolRoundReasoning = assistantReasoning;
