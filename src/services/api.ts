@@ -80,6 +80,7 @@ export {
   createScheduledTask,
   resolveScheduledTask,
   deleteScheduledTask,
+  runScheduledTaskNow,
   type ScheduledTask,
   type ScheduledTaskStatus,
   type ScheduledTaskType,

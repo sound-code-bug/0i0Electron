@@ -77,3 +77,9 @@ export function deleteScheduledTask(
 ): Promise<ApiResp<boolean>> {
   return del(`/client/scheduled-tasks/${taskId}`)
 }
+
+export function runScheduledTaskNow(
+  taskId: number,
+): Promise<ApiResp<ScheduledTask>> {
+  return post(`/client/scheduled-tasks/${taskId}/run-now`)
+}

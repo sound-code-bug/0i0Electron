@@ -18,6 +18,7 @@ import {
   deleteScheduledTask,
   listScheduledTasks,
   resolveScheduledTask,
+  runScheduledTaskNow,
   type ScheduledTask,
   type ScheduledTaskStatus,
 } from '@/services/api/client-scheduled-tasks'
@@ -206,6 +207,24 @@ export default function ScheduledTasksPage() {
     }
   }
 
+  const runNow = async (task: ScheduledTask) => {
+    setBusyId(task.id)
+    try {
+      const response = await runScheduledTaskNow(task.id)
+      if (response.status !== 200) {
+        throw new Error(response.info || '立即执行失败')
+      }
+      message.success('任务已执行')
+      await loadTasks()
+    } catch (reason) {
+      message.error(
+        reason instanceof Error ? reason.message : '立即执行失败',
+      )
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   return (
     <AppPageShell
       title="定时任务"
@@ -380,15 +399,30 @@ export default function ScheduledTasksPage() {
                           开启
                         </button>
                       ) : task.status === 'active' ? (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void changeStatus(task, 'pause')}
-                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-(--color-border) px-3 text-[10.5px] text-(--color-text-primary) disabled:cursor-wait disabled:opacity-50"
-                        >
-                          <Pause className="size-3.5" />
-                          关闭
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void runNow(task)}
+                            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-(--color-accent) px-3 text-[10.5px] font-medium text-white disabled:cursor-wait disabled:opacity-50"
+                          >
+                            {busy ? (
+                              <LoaderCircle className="size-3.5 animate-spin" />
+                            ) : (
+                              <Play className="size-3.5" />
+                            )}
+                            立即执行
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void changeStatus(task, 'pause')}
+                            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-(--color-border) px-3 text-[10.5px] text-(--color-text-primary) disabled:cursor-wait disabled:opacity-50"
+                          >
+                            <Pause className="size-3.5" />
+                            关闭
+                          </button>
+                        </>
                       ) : null}
                       <button
                         type="button"
