@@ -38,6 +38,7 @@ import {
   writeLocalSkill,
   type LocalSkillPayload,
 } from './skill-storage'
+import { executeExternalBrowser } from './external-browser'
 import { registerMemoryNoteHandlers } from './memory-notes'
 import { registerNotificationHandlers } from './notifications'
 
@@ -582,6 +583,15 @@ ipcMain.handle('terminal:cancel', async () => {
   processes.forEach((child) => child.kill())
   return { ok: true, data: { cancelled: processes.length } }
 })
+
+ipcMain.handle(
+  'external-browser:execute',
+  async (
+    _,
+    action: string,
+    args: Record<string, unknown> = {},
+  ) => executeExternalBrowser(action, args),
+)
 
 ipcMain.handle('terminal:tool', async (_, name: string, args: Record<string, any> = {}) => {
   if (name !== 'terminal_exec') {

@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron') as typeof import('electron')
 import type { WechatGatewayApi } from '../../src/types/wechat-gateway'
 import type { LocalSkillPayload } from '../../src/types/skill-tools'
+import type { ExternalBrowserApi } from '../../src/types/external-browser'
 import type {
   MemoryNotesApi,
   SaveLocalMemoryInput,
@@ -43,6 +44,12 @@ contextBridge.exposeInMainWorld('terminalTools', {
   tool: (name: string, args: unknown) => ipcRenderer.invoke('terminal:tool', name, args),
   cancel: () => ipcRenderer.invoke('terminal:cancel'),
 })
+
+const externalBrowserApi: ExternalBrowserApi = {
+  execute: (action, args = {}) =>
+    ipcRenderer.invoke('external-browser:execute', action, args),
+}
+contextBridge.exposeInMainWorld('externalBrowser', externalBrowserApi)
 
 const memoryNotesApi: MemoryNotesApi = {
   list: () => ipcRenderer.invoke('memory-notes:list'),

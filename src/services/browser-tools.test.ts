@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BROWSER_TOOLS,
   buildSiteSearchUrl,
   executeBrowserTool,
   isBrowserToolRequest,
   registerBrowserCallbacks,
+  resetBrowserToolTarget,
 } from "./browser-tools";
 import {
   resetBrowserControl,
@@ -14,6 +15,8 @@ import {
 afterEach(() => {
   registerBrowserCallbacks(null);
   resetBrowserControl("test cleanup");
+  resetBrowserToolTarget();
+  vi.unstubAllGlobals();
 });
 
 describe("browser tool planning", () => {
@@ -24,6 +27,14 @@ describe("browser tool planning", () => {
   it("exposes browser_search to the model", () => {
     expect(
       BROWSER_TOOLS.some((tool) => tool.function.name === "browser_search"),
+    ).toBe(true);
+  });
+
+  it("exposes the AI desktop browser tool", () => {
+    expect(
+      BROWSER_TOOLS.some(
+        (tool) => tool.function.name === "open_desktop_browser",
+      ),
     ).toBe(true);
   });
 
@@ -68,6 +79,32 @@ describe("browser tool planning", () => {
 });
 
 describe("browser_search execution", () => {
+  it("routes follow-up browser tools through the desktop Edge session", async () => {
+    const execute = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, data: { mode: "desktop" } })
+      .mockResolvedValueOnce({ ok: true, data: { items: [] } });
+    vi.stubGlobal("window", {
+      externalBrowser: { execute },
+    });
+
+    await executeBrowserTool({
+      tool_call_id: "call-desktop-open",
+      name: "open_desktop_browser",
+      arguments: JSON.stringify({ url: "https://example.com" }),
+    });
+    await executeBrowserTool({
+      tool_call_id: "call-desktop-snapshot",
+      name: "browser_snapshot",
+      arguments: "{}",
+    });
+
+    expect(execute).toHaveBeenNthCalledWith(1, "open", {
+      url: "https://example.com",
+    });
+    expect(execute).toHaveBeenNthCalledWith(2, "snapshot", {});
+  });
+
   it("waits for sidebar navigation before reporting success", async () => {
     let finishNavigation: (() => void) | null = null;
     let navigationFinished = false;

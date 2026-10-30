@@ -181,6 +181,24 @@ export const BROWSER_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'open_desktop_browser',
+      description:
+        '打开由 0i0 管理的 AI 专用桌面 Edge 浏览器，并切换后续 browser_snapshot、browser_read、browser_click、browser_type、browser_eval 和导航工具到该窗口。用户要求操作桌面浏览器、真实浏览器窗口或希望看到浏览器操作过程时使用。该模式使用独立 Edge 配置目录，不会接管用户当前已经打开的普通 Edge 标签，也不能保证已有网站登录状态；首次使用可能需要在专用窗口中登录。',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: {
+            type: 'string',
+            description: '要在 AI 桌面浏览器中打开的完整 URL',
+          },
+        },
+        required: ['url'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'open_webpage',
       description:
         '在侧边栏浏览器中打开一个明确的网页地址或本地文件（所有浏览器操作的前置步骤）。当用户指定具体站点或平台并要求在站内寻找内容时，必须先用本工具打开对应站点首页，再调用 browser_snapshot、browser_type、browser_click、browser_read 完成站内搜索，禁止把站内任务降级为 browser_search。用户给出明确 URL 或本地文件路径时也使用本工具。参数 url 支持 http://、https:// 和本机文件路径；打开后可用 browser_snapshot → browser_click/browser_type → browser_read 等工具链操作页面。必须实际调用工具，不能只用文字声称已打开。',
@@ -319,6 +337,23 @@ export const BROWSER_TOOLS = [
 
 export const BROWSER_TOOL_NAMES = new Set(BROWSER_TOOLS.map((t) => t.function.name as string))
 
+let browserTarget: 'desktop' | 'sidebar' = 'sidebar'
+
+const EXTERNAL_BROWSER_ACTIONS: Record<string, string> = {
+  browser_snapshot: 'snapshot',
+  browser_read: 'read',
+  browser_click: 'click',
+  browser_type: 'type',
+  browser_eval: 'eval',
+  browser_back: 'back',
+  browser_forward: 'forward',
+  browser_reload: 'reload',
+}
+
+export function resetBrowserToolTarget(): void {
+  browserTarget = 'sidebar'
+}
+
 /** ---------- 回调注册（聊天面板挂载时注入） ---------- */
 
 export interface BrowserCallbacks {
@@ -341,7 +376,8 @@ let browserCallbacks: BrowserCallbacks | null = null
 export function isBrowserAvailable(): boolean {
   return (
     browserCallbacks !== null ||
-    (typeof window !== 'undefined' && !!window.browserView)
+    (typeof window !== 'undefined' &&
+      (!!window.browserView || !!window.externalBrowser))
   )
 }
 
@@ -626,8 +662,40 @@ export async function executeBrowserTool(call: {
 
   try {
     const args = parseArgs(call.arguments)
+    const externalApi =
+      typeof window !== 'undefined'
+        ? window.externalBrowser
+        : undefined
 
-    switch (call.name) {
+    if (call.name === 'open_desktop_browser') {
+      const rawUrl = typeof args.url === 'string' ? args.url : ''
+      const url = normalizeBrowserUrl(rawUrl)
+      if (!url) {
+        result = { ok: false, error: '缺少有效的 URL，请提供完整网页地址' }
+      } else if (!externalApi) {
+        result = { ok: false, error: '当前客户端不支持 AI 桌面浏览器' }
+      } else {
+        const externalResult = (await externalApi.execute('open', {
+          url,
+        })) as Record<string, unknown> | null
+        if (externalResult?.ok === true) browserTarget = 'desktop'
+        result = externalResult
+      }
+    } else if (
+      browserTarget === 'desktop' &&
+      externalApi &&
+      EXTERNAL_BROWSER_ACTIONS[call.name]
+    ) {
+      result = await externalApi.execute(
+        EXTERNAL_BROWSER_ACTIONS[call.name],
+        args,
+      )
+    } else {
+      if (call.name === 'open_webpage' || call.name === 'browser_search') {
+        browserTarget = 'sidebar'
+      }
+
+      switch (call.name) {
       case 'open_webpage': {
         const rawUrl = typeof args.url === 'string' ? args.url : ''
         const url = normalizeBrowserUrl(rawUrl)
@@ -806,8 +874,9 @@ export async function executeBrowserTool(call: {
         result = await evalInBrowser('刷新页面', navScript('reload'))
         break
 
-      default:
-        result = { ok: false, error: '未知浏览器工具：' + call.name }
+        default:
+          result = { ok: false, error: '未知浏览器工具：' + call.name }
+      }
     }
   } catch (err) {
     result = { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -827,6 +896,8 @@ export function describeBrowserTool(name: string, rawArgs: string): string {
   switch (name) {
     case 'open_webpage':
       return '打开网页：' + String(args.url ?? '')
+    case 'open_desktop_browser':
+      return '打开 AI 桌面浏览器：' + String(args.url ?? '')
     case 'browser_search':
       return '搜索网页：' + String(args.query ?? '')
     case 'browser_snapshot':
