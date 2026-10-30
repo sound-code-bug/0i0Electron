@@ -41,6 +41,8 @@ export interface AppSettings {
   // 记忆
   longTermMemory: boolean
   autoSummarize: boolean
+  /** 是否允许定时任务在后台自动调用模型；默认关闭以控制 Token 消耗 */
+  backgroundLearningEnabled: boolean
   // 模型
   modelId: ModelId
   temperature: number
@@ -75,6 +77,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   longTermMemory: true,
   /** 默认开启：与服务端「未设置时按开启处理」保持一致 */
   autoSummarize: true,
+  backgroundLearningEnabled: false,
   modelId: 'balanced',
   temperature: 0.7,
   maxTokens: 2048,

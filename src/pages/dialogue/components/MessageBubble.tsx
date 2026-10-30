@@ -184,8 +184,8 @@ export const ToolChips = memo(function ToolChips({
 
   const hasRunning = items.some((tool) => tool.status === 'running')
   const hasError = items.some((tool) => tool.status === 'error')
-  const collapsible = items.length > 2
-  const showDetails = expanded || !collapsible
+  // 与“思考过程”一致：执行期间自动展开，完成后默认收起为一行摘要。
+  const showDetails = expanded || hasRunning
   const summaryIcon = hasRunning ? (
     <Loader2 className="size-3 shrink-0 animate-spin text-(--color-accent)" />
   ) : hasError ? (
@@ -248,26 +248,25 @@ export const ToolChips = memo(function ToolChips({
 
   return (
     <div className="mb-1.5 flex w-full flex-col items-start gap-1">
-      {collapsible && (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          title={expanded ? '收起工具调用明细' : '展开工具调用明细'}
-          onClick={() => setExpanded((value) => !value)}
-          className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-(--color-border) bg-(--color-bg-secondary) px-2 py-1 text-[11px] text-(--color-text-secondary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-text-primary)"
-        >
-          {summaryIcon}
-          <span className="shrink-0 font-medium text-(--color-text-primary)">
-            工具调用 {items.length} 项
-          </span>
-          <span className="truncate opacity-80">{summarizeTools(items)}</span>
-          <ChevronDown
-            className={`size-3 shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
-          />
-        </button>
-      )}
+      <button
+        type="button"
+        aria-expanded={showDetails}
+        title={hasRunning ? '工具正在执行' : showDetails ? '收起工具执行记录' : '展开工具执行记录'}
+        onClick={() => setExpanded((value) => !value)}
+        disabled={hasRunning}
+        className="inline-flex max-w-full cursor-pointer select-none items-center gap-1.5 rounded-full border border-(--dlg-border) bg-(--dlg-surface)/70 px-2.5 py-1 text-[11px] text-(--dlg-text-muted) transition-colors hover:border-(--color-accent)/45 hover:text-(--dlg-text) disabled:cursor-default"
+      >
+        <ChevronDown
+          className={`size-3 shrink-0 transition-transform ${showDetails ? '' : '-rotate-90'}`}
+        />
+        {summaryIcon}
+        <span className="shrink-0 font-medium text-(--dlg-text)">
+          工具执行记录 {items.length} 项
+        </span>
+        <span className="truncate opacity-80">{summarizeTools(items)}</span>
+      </button>
       {showDetails && (
-        <div className="flex w-full flex-col gap-0.5">
+        <div className="mt-1 flex w-full max-h-60 flex-col gap-0.5 overflow-y-auto rounded-xl border border-(--dlg-border) bg-(--dlg-surface)/45 px-2 py-1.5">
           {items.map(renderTool)}
         </div>
       )}

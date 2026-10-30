@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 
 import Thinking from "./Thinking";
+import { ToolChips } from "./MessageBubble";
 import {
   filterThinkingReasoningByMessages,
   filterThinkingToolsByMessages,
@@ -198,6 +199,45 @@ describe("dialogue tool activity", () => {
     );
 
     expect(html).toContain("正在执行命令…");
+  });
+
+  it("collapses completed local tool records like the reasoning block", () => {
+    const html = renderToStaticMarkup(
+      <ToolChips
+        tools={[
+          {
+            id: "call-done",
+            name: "terminal_exec",
+            args: JSON.stringify({ command: "Get-Process" }),
+            label: "执行命令：Get-Process",
+            status: "done",
+          },
+        ]}
+      />,
+    );
+
+    expect(html).toContain("工具执行记录 1 项");
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain("执行命令：Get-Process");
+  });
+
+  it("keeps a running local tool record expanded", () => {
+    const html = renderToStaticMarkup(
+      <ToolChips
+        tools={[
+          {
+            id: "call-running",
+            name: "terminal_exec",
+            args: JSON.stringify({ command: "Get-Process" }),
+            label: "执行命令：Get-Process",
+            status: "running",
+          },
+        ]}
+      />,
+    );
+
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain("执行命令：Get-Process");
   });
 
   it("keeps the approval card visible while waiting for the user", () => {

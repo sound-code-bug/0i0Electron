@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
+  Brain,
   CalendarClock,
   Check,
   Clock3,
@@ -13,7 +14,9 @@ import {
 
 import { AppPageShell } from '@/layout'
 import { message } from '@/components/ui/message'
+import { Switch } from '@/components/ui/switch'
 import { useConfirm } from '@/components/ui/use-confirm'
+import { useSettings } from '@/components/settings/useSettings'
 import {
   deleteScheduledTask,
   listScheduledTasks,
@@ -107,6 +110,7 @@ function formatDateTime(
 }
 
 export default function ScheduledTasksPage() {
+  const { settings, update, syncError } = useSettings()
   const [tasks, setTasks] = useState<ScheduledTask[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -232,6 +236,42 @@ export default function ScheduledTasksPage() {
       icon={CalendarClock}
     >
       <div className="workspace-canvas">
+        <section className="mb-4 flex items-center justify-between gap-4 rounded-lg border border-(--color-border) bg-(--color-bg-secondary) px-4 py-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="grid size-9 shrink-0 place-items-center rounded-md bg-(--color-surface-muted) text-(--color-text-secondary)">
+              <Brain className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-sm font-medium text-(--color-text-primary)">
+                后台学习
+              </h2>
+              <p className="mt-0.5 text-[10.5px] leading-4 text-(--color-text-secondary)">
+                {settings.backgroundLearningEnabled
+                  ? '定时学习会按计划自动运行'
+                  : '任务仍保留，但不会自动调用模型；立即执行仍会消耗 Token'}
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="text-[10.5px] text-(--color-text-secondary)">
+              {settings.backgroundLearningEnabled ? '已开启' : '已关闭'}
+            </span>
+            <Switch
+              aria-label="后台学习"
+              checked={settings.backgroundLearningEnabled}
+              onCheckedChange={(backgroundLearningEnabled) =>
+                update({ backgroundLearningEnabled })
+              }
+            />
+          </div>
+        </section>
+
+        {syncError ? (
+          <p className="mb-3 rounded-md border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-[10.5px] text-amber-600">
+            {syncError}
+          </p>
+        ) : null}
+
         <div className="mb-4 grid grid-cols-3 gap-3">
           <div className="rounded-lg border border-(--color-border) bg-(--color-bg-secondary) px-4 py-3">
             <div className="text-[10px] text-(--color-text-secondary)">
