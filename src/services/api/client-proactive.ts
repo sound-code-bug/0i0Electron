@@ -95,7 +95,16 @@ export function toggleCurrent(
 
 /** 轮询主动消息（不传对话则全局泵；传对话则优先该对话） */
 export function pollProactive(conversationId?: string): Promise<ProactiveResponse<ProactivePollResult>> {
-  return get('/client/proactive/poll', conversationId ? { conversation_id: conversationId } : undefined)
+  return get(
+    '/client/proactive/poll',
+    conversationId ? { conversation_id: conversationId } : undefined,
+    {
+      repeatable: true,
+      skipErrorToast: true,
+      skipReport: true,
+      timeout: 30_000,
+    },
+  )
 }
 
 /** 确认单条主动消息 */
