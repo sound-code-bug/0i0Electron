@@ -28,14 +28,24 @@ export function getActiveConversationUuid(): string {
  * - 通知提示：窗口未聚焦（失焦/最小化）或用户不在该会话时，发系统通知/应用内弹窗
  */
 export function ProactivePollPump() {
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pollingRef = useRef(false)
+  const disposedRef = useRef(false)
   /** 已广播的消息 ID 集合（跨轮次去重，避免重复刷新列表） */
   const receivedIdsRef = useRef(new Set<string>())
 
   useEffect(() => {
     const doPoll = async () => {
       // 未登录时不轮询主动消息，登录后由本定时器继续拉取
-      if (!getClientToken()) return
+      if (disposedRef.current) return
+      if (!getClientToken()) {
+        if (!disposedRef.current) {
+          timerRef.current = setTimeout(() => void doPoll(), 15_000)
+        }
+        return
+      }
+      if (pollingRef.current) return
+      pollingRef.current = true
       try {
         const res = await pollProactive()
         if (res.status !== 200) return
@@ -102,17 +112,24 @@ export function ProactivePollPump() {
         }
       } catch {
         // 全局 poll 静默失败
+      } finally {
+        pollingRef.current = false
+        // 使用递归定时器：必须等上一次请求结束再等待 15 秒。
+        // 固定 setInterval 在慢网络下会堆积并发请求，并连续触发超时提示。
+        if (!disposedRef.current) {
+          timerRef.current = setTimeout(() => void doPoll(), 15_000)
+        }
       }
     }
 
-    // 启动后立即跑一次
+    disposedRef.current = false
+    // 启动后立即跑一次，之后串行轮询。
     void doPoll()
-    // 后台常驻时 15 秒检查一次，保证定时主动消息能及时触发桌面通知。
-    timerRef.current = setInterval(() => void doPoll(), 15_000)
 
     return () => {
+      disposedRef.current = true
       if (timerRef.current) {
-        clearInterval(timerRef.current)
+        clearTimeout(timerRef.current)
         timerRef.current = null
       }
     }

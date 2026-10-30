@@ -16,7 +16,11 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import os from 'node:os'
-import { installPendingUpdateOnBoot, update } from './update'
+import {
+  installPendingUpdateOnBoot,
+  installPendingUpdateOnQuit,
+  update,
+} from './update'
 import { registerWechatGatewayHandlers } from './wechat-gateway'
 import { readCurrentMedia } from './current-media'
 import {
@@ -30,9 +34,11 @@ import {
   buildTerminalInvocation,
 } from './terminal-invocation'
 import {
+  deleteLocalSkill,
   writeLocalSkill,
   type LocalSkillPayload,
 } from './skill-storage'
+import { executeExternalBrowser } from './external-browser'
 import { registerMemoryNoteHandlers } from './memory-notes'
 import { registerNotificationHandlers } from './notifications'
 
@@ -71,7 +77,10 @@ if (process.platform === 'win32' && os.release().startsWith('6.1')) app.disableH
 // Set application name for Windows 10+ notifications
 if (process.platform === 'win32') app.setAppUserModelId(app.getName())
 
-if (!app.requestSingleInstanceLock()) {
+// 开发实例使用独立源码和 Vite 服务，不应被正在运行的安装版抢占单实例锁。
+// 正式包仍保持只能启动一个实例，避免托盘、通知和更新任务重复运行。
+const isDevelopmentInstance = Boolean(process.env.VITE_DEV_SERVER_URL)
+if (!isDevelopmentInstance && !app.requestSingleInstanceLock()) {
   app.quit()
   process.exit(0)
 }
@@ -79,6 +88,7 @@ if (!app.requestSingleInstanceLock()) {
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let isQuitting = false
+let quitUpdateHandled = false
 let unreadNotificationCount = 0
 const preload = path.join(__dirname, '../preload/index.mjs')
 const indexHtml = path.join(RENDERER_DIST, 'index.html')
@@ -292,8 +302,14 @@ app.on('activate', () => {
   void showMainWindow()
 })
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
   isQuitting = true
+  if (quitUpdateHandled) return
+
+  // 给已下载的安装包一次可见启动的机会；安装器启动后再继续正常退出。
+  quitUpdateHandled = true
+  event.preventDefault()
+  void installPendingUpdateOnQuit().finally(() => app.quit())
 })
 
 // New window example arg: new windows url
@@ -530,7 +546,7 @@ const activeTerminalProcesses = new Set<ChildProcess>()
 function localSkillRoot(): string {
   return VITE_DEV_SERVER_URL
     ? path.join(process.env.APP_ROOT!, 'skill')
-    : path.join(app.getPath('userData'), 'skills')
+    : path.join(path.dirname(app.getPath('exe')), 'skill')
 }
 
 ipcMain.handle('skill:get-root', async () => {
@@ -552,12 +568,33 @@ ipcMain.handle(
   },
 )
 
+ipcMain.handle('skill:delete-local', async (_, skillId: number) => {
+  try {
+    const removed = await deleteLocalSkill(localSkillRoot(), skillId)
+    return { ok: true, data: { removed } }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+})
+
 ipcMain.handle('terminal:cancel', async () => {
   const processes = [...activeTerminalProcesses]
   activeTerminalProcesses.clear()
   processes.forEach((child) => child.kill())
   return { ok: true, data: { cancelled: processes.length } }
 })
+
+ipcMain.handle(
+  'external-browser:execute',
+  async (
+    _,
+    action: string,
+    args: Record<string, unknown> = {},
+  ) => executeExternalBrowser(action, args),
+)
 
 ipcMain.handle('terminal:tool', async (_, name: string, args: Record<string, any> = {}) => {
   if (name !== 'terminal_exec') {
@@ -569,7 +606,24 @@ ipcMain.handle('terminal:tool', async (_, name: string, args: Record<string, any
 
   const cwd = args.cwd
     ? String(args.cwd)
-    : process.env.APP_ROOT
+    : VITE_DEV_SERVER_URL
+      ? process.env.APP_ROOT!
+      : path.dirname(app.getPath('exe'))
+
+  try {
+    const cwdStat = await fs.stat(cwd)
+    if (!cwdStat.isDirectory()) {
+      return {
+        ok: false,
+        error: `工作目录不是文件夹：${cwd}`,
+      }
+    }
+  } catch {
+    return {
+      ok: false,
+      error: `工作目录不存在：${cwd}`,
+    }
+  }
 
   return new Promise((resolve) => {
     const invocation = buildTerminalInvocation(command)
@@ -581,6 +635,8 @@ ipcMain.handle('terminal:tool', async (_, name: string, args: Record<string, any
         timeout: 120_000,
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
+        windowsVerbatimArguments:
+          invocation.windowsVerbatimArguments,
         env: buildTerminalEnvironment(process.env),
       },
       (error: any, stdout, stderr) => {

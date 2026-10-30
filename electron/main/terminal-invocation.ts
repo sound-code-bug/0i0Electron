@@ -4,6 +4,7 @@ import path from 'node:path'
 export interface TerminalInvocation {
   executable: string
   args: string[]
+  windowsVerbatimArguments?: boolean
 }
 
 interface TerminalInvocationOptions {
@@ -85,7 +86,11 @@ export function buildTerminalInvocation(
 
   return {
     executable: cmdExecutable,
-    args: ['/d', '/s', '/c', `chcp 65001>nul & ${command}`],
+    // cmd.exe applies its own quote stripping after Node has already quoted
+    // arguments. Keep the complete /c payload verbatim and wrap it once so
+    // internal quotes such as /FI "IMAGENAME eq chrome.exe" survive.
+    args: ['/d', '/s', '/c', `"chcp 65001>nul & ${command}"`],
+    windowsVerbatimArguments: true,
   }
 }
 

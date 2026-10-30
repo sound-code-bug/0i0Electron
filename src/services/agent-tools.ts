@@ -16,8 +16,13 @@ import {
   CLIENT_ACTION_TOOL_NAMES,
   executeClientActionTool,
 } from '@/services/client-action-tools'
+import {
+  VOICE_TOOL_NAMES,
+  executeVoiceTool,
+  isVoiceAvailable,
+} from '@/services/voice-tools'
 
-/** 统一 Agent 工具层：执行器分发入口。工具 schema 已由后端 iot_agent_tools 数据库维护。 */
+/** 统一 Agent 工具层：客户端工具 schema 与后端 Skill 定义合并后由此分发执行。 */
 const WEB_TOOL_NAMES = new Set(['web_search', 'web_fetch'])
 const TERMINAL_TOOL_NAMES = new Set(['terminal_exec'])
 
@@ -39,7 +44,13 @@ export function hasAgentTools(): boolean {
   const hasWeb = typeof window !== 'undefined' && Boolean(window.webTools)
   const hasDesktop = typeof window !== 'undefined' && Boolean(window.desktopTools)
   const hasTerminal = typeof window !== 'undefined' && Boolean(window.terminalTools)
-  return hasWeb || hasDesktop || hasTerminal || isBrowserAvailable()
+  return (
+    hasWeb ||
+    hasDesktop ||
+    hasTerminal ||
+    isBrowserAvailable() ||
+    isVoiceAvailable()
+  )
 }
 
 /** 解析模型返回的 arguments JSON 字符串 */
@@ -102,6 +113,9 @@ export async function executeAgentTool(call: {
   if (denied) return denied
 
   if (BROWSER_TOOL_NAMES.has(call.name)) return executeBrowserTool(call)
+  if (VOICE_TOOL_NAMES.has(call.name)) {
+    return executeVoiceTool(call, context?.signal)
+  }
   if (CLIENT_ACTION_TOOL_NAMES.has(call.name)) {
     return executeClientActionTool(call, context)
   }
@@ -135,8 +149,12 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '读取文件：' + String(args.path ?? '')
     case 'terminal_exec':
       return '执行命令：' + String(args.command ?? '')
+    case 'speak_text':
+      return '用角色声音朗读：' + String(args.text ?? '').slice(0, 60)
     case 'send_proactive_message':
       return '主动发送消息：' + String(args.content ?? '').slice(0, 80)
+    case 'send_progress_message':
+      return '同步进度：' + String(args.content ?? '').slice(0, 80)
     case 'create_client_skill':
       return '创建 Skill：' + String(args.name ?? '')
     case 'create_scheduled_task':

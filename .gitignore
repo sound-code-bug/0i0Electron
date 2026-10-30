@@ -12,6 +12,7 @@ dist-ssr
 dist-electron
 .edge-headless
 .codex-*.png
+/playwright-*.png
 release
 *.local
 

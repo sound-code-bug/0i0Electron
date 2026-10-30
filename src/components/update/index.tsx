@@ -21,7 +21,7 @@ import { message } from '@/components/ui/message'
  *
  * - 启动后自动检查一次，之后每小时轮询一次（有弹窗/下载/安装中时跳过）。
  * - 后端标记 is_force=1 时进入强制更新：弹窗不可关闭、无“稍后”，
- *   自动下载并在完成后由主进程静默安装、退出应用。
+ *   自动下载并在完成后由主进程打开可见安装器、退出应用。
  * - 设置页“检查更新”通过 checkUpdateNow() 手动触发。
  */
 
@@ -111,9 +111,9 @@ export default function Update() {
     setShowLog(false)
   }, [setPhase])
 
-  /** 下载完成后暂不安装：保留更新包，下次启动自动安装。 */
+  /** 下载完成后暂不打开安装器：保留更新包，退出或下次启动时再打开。 */
   const deferInstall = useCallback(() => {
-    message('已取消本次安装，下次启动将自动完成更新', 'success')
+    message('已保留安装包，退出应用时会打开安装程序', 'success')
     close()
   }, [close])
 
@@ -134,7 +134,7 @@ export default function Update() {
       await window.ipcRenderer.invoke('update:start-download', {
         url,
         fileName: cur.file_name,
-        silent: Boolean(cur.is_force),
+        autoLaunchInstaller: Boolean(cur.is_force),
         attachBase,
         version: cur.newVersion,
       })
@@ -222,11 +222,11 @@ export default function Update() {
     }
     const onDownloaded = (
       _event: Electron.IpcRendererEvent,
-      arg: { filePath: string; silent?: boolean },
+      arg: { autoLaunchInstaller?: boolean; filePath: string },
     ) => {
       filePathRef.current = arg.filePath
-      if (arg.silent) {
-        // 强制更新：主进程已安排静默安装并退出应用
+      if (arg.autoLaunchInstaller) {
+        // 强制更新：主进程已打开安装器并即将退出应用。
         setPhase('installing')
       } else {
         setPhase('downloaded')
@@ -336,7 +336,7 @@ export default function Update() {
           {phase === 'downloaded' ? (
             <>
               <button onClick={deferInstall} className={ghostBtn}>
-                取消
+                稍后
               </button>
               <button onClick={installNow} className={primaryBtn}>
                 安装
@@ -466,9 +466,11 @@ export default function Update() {
         <div className="flex flex-col items-center gap-3 py-4 text-center">
           <LoaderCircle className="size-7 animate-spin text-(--color-accent)" />
           <div className="text-base font-semibold text-(--color-text-primary)">
-            正在安装更新…
+            正在打开安装程序…
           </div>
-          <p className="text-sm text-(--color-text-secondary)">应用即将自动重启，请稍候。</p>
+          <p className="text-sm text-(--color-text-secondary)">
+            应用即将退出，请按安装程序提示完成更新。
+          </p>
         </div>
       )}
 

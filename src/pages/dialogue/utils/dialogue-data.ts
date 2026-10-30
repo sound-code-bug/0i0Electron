@@ -248,6 +248,122 @@ function toToolRecords(
   });
 }
 
+function mergeHistoryTools(
+  previous: ChatMessage["tools"],
+  latest: ChatMessage["tools"],
+): ChatMessage["tools"] {
+  const merged = new Map<string, NonNullable<ChatMessage["tools"]>[number]>();
+  for (const tool of [...(previous ?? []), ...(latest ?? [])]) {
+    const key =
+      tool.id ||
+      `${tool.name}:${tool.arguments}`;
+    merged.set(key, tool);
+  }
+  return merged.size ? Array.from(merged.values()) : undefined;
+}
+
+/**
+ * 把服务端原始历史整理成页面时间线。
+ *
+ * 旧客户端会在一次工具循环里重复发送同一条用户消息，中间只产生
+ * 空的或尚未收尾的工具消息。页面只合并「同一请求仍处于工具轮」期间的
+ * 重复项，保留用户在其他位置主动连续发送的相同文本。
+ */
+export function normalizeDialogueHistory(
+  messages: ChatMessage[],
+): ChatMessage[] {
+  const normalized: ChatMessage[] = [];
+  let pendingTools: ChatMessage["tools"];
+  let pendingAnchor: ChatMessage | undefined;
+  let lastUserContent: string | undefined;
+  let onlyToolRoundsSinceUser = true;
+
+  const flushPendingTools = () => {
+    if (!pendingTools?.length || !pendingAnchor) {
+      pendingTools = undefined;
+      pendingAnchor = undefined;
+      return;
+    }
+    normalized.push({
+      ...pendingAnchor,
+      content: "",
+      reasoning_content: "",
+      image_url: undefined,
+      tools: pendingTools,
+      metadata: {
+        ...(pendingAnchor.metadata ?? {}),
+        pending_tool_calls: false,
+      },
+    });
+    pendingTools = undefined;
+    pendingAnchor = undefined;
+  };
+
+  for (const message of messages ?? []) {
+    if (message.role === "system") continue;
+
+    const content = String(message.content ?? "");
+    const imageUrl = String(message.image_url ?? "");
+    const tools = message.tools ?? [];
+    const hasStructuredStoryContent =
+      message.msg_type === "story" &&
+      Boolean(
+        message.metadata?.narration ||
+          message.metadata?.dialogue?.length,
+      );
+    const isBlankAssistant =
+      message.role === "assistant" &&
+      content.trim() === "" &&
+      imageUrl.trim() === "" &&
+      !hasStructuredStoryContent;
+
+    if (isBlankAssistant) {
+      if (tools.length > 0) {
+        pendingTools = mergeHistoryTools(pendingTools, tools);
+        pendingAnchor = message;
+      }
+      continue;
+    }
+
+    if (message.role === "user") {
+      if (
+        lastUserContent !== undefined &&
+        lastUserContent === content &&
+        onlyToolRoundsSinceUser
+      ) {
+        continue;
+      }
+
+      flushPendingTools();
+      normalized.push(message);
+      lastUserContent = content;
+      onlyToolRoundsSinceUser = true;
+      continue;
+    }
+
+    const nextMessage: ChatMessage = { ...message };
+    if (message.role === "assistant" && pendingTools?.length) {
+      nextMessage.tools = mergeHistoryTools(
+        pendingTools,
+        message.tools,
+      );
+      nextMessage.metadata = {
+        ...(message.metadata ?? {}),
+        pending_tool_calls: false,
+      };
+      pendingTools = undefined;
+      pendingAnchor = undefined;
+    }
+    normalized.push(nextMessage);
+    onlyToolRoundsSinceUser =
+      message.role === "assistant" &&
+      message.msg_type === "tool";
+  }
+
+  flushPendingTools();
+  return normalized;
+}
+
 export function toDialogueConversation(
   item: Conversation,
 ): DialogueConversation {
@@ -327,7 +443,7 @@ export function toDialogueMessages(
   // 旧数据里同一次工具调用可能同时挂在「等待工具」和「最终回答」两条消息上，
   // 这里按 tool_call_id 去重，避免历史消息渲染出重复的审批/工具卡片。
   const seenToolIds = new Set<string>();
-  return (messages ?? []).flatMap((message) => {
+  return normalizeDialogueHistory(messages).flatMap((message) => {
     const memoryUsed = Number(message.metadata?.agent_memory_used ?? 0);
     if (message.msg_type === "narration") {
       return [
@@ -505,9 +621,34 @@ export function endDialogueStreaming(
 ): DialogueMessage[] {
   let changed = false;
   const next = messages.map((message) => {
-    if (message.role === "user" || !message.streaming) return message;
+    if (message.role === "user") return message;
+    const tools = message.role === "ai" ? message.tools : undefined;
+    const hasRunningTools = tools?.some((tool) => tool.status === "running");
+    if (!message.streaming && !hasRunningTools) return message;
     changed = true;
-    return { ...message, streaming: false };
+    return {
+      ...message,
+      streaming: false,
+      ...(hasRunningTools
+        ? {
+            tools: tools?.map((tool) =>
+              tool.status === "running"
+                ? {
+                    ...tool,
+                    status: "error" as const,
+                    result:
+                      tool.result ||
+                      JSON.stringify({
+                        ok: false,
+                        interrupted: true,
+                        error: "对话已结束，工具执行被中断",
+                      }),
+                  }
+                : tool,
+            ),
+          }
+        : {}),
+    };
   });
   return changed ? next : messages;
 }

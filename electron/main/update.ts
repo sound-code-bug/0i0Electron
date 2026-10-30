@@ -34,6 +34,7 @@ interface LatestVersionPayload {
 let activeDownloadTempPath: null | string = null
 let downloadController: AbortController | null = null
 let isDownloading = false
+let pendingInstallerLaunched = false
 let updateHandlersRegistered = false
 
 function normalizeVersion(value: unknown): string {
@@ -113,13 +114,12 @@ async function writePendingUpdate(pending: PendingUpdate): Promise<void> {
   )
 }
 
-async function spawnInstaller(
-  filePath: string,
-  silent: boolean,
-): Promise<void> {
-  const args = ['--updated']
-  if (silent) args.push('/S')
-  args.push('--force-run')
+/**
+ * 更新安装必须保留 NSIS 安装界面，由用户确认安装位置和完成安装。
+ * 不要传入 `/S`，否则安装器会在应用退出时静默完成安装。
+ */
+async function spawnInstaller(filePath: string): Promise<void> {
+  const args = ['--updated', '--force-run']
 
   if (process.platform === 'win32') {
     await assertNsisInstaller(filePath)
@@ -129,7 +129,7 @@ async function spawnInstaller(
     const child = spawn(filePath, args, {
       detached: true,
       stdio: 'ignore',
-      windowsHide: silent,
+      windowsHide: false,
     })
     child.once('error', reject)
     child.once('spawn', () => {
@@ -137,6 +137,17 @@ async function spawnInstaller(
       resolve()
     })
   })
+}
+
+async function launchInstallerOnce(filePath: string): Promise<void> {
+  if (pendingInstallerLaunched) return
+  pendingInstallerLaunched = true
+  try {
+    await spawnInstaller(filePath)
+  } catch (error) {
+    pendingInstallerLaunched = false
+    throw error
+  }
 }
 
 async function fetchLatestVersion(
@@ -187,7 +198,7 @@ async function downloadPackage(
   event: Electron.IpcMainInvokeEvent,
   options: {
     fileName?: string
-    silent?: boolean
+    autoLaunchInstaller?: boolean
     url: string
     version: string
   },
@@ -246,11 +257,11 @@ async function downloadPackage(
 
     event.sender.send('update:downloaded', {
       filePath: finalPath,
-      silent: Boolean(options.silent),
+      autoLaunchInstaller: Boolean(options.autoLaunchInstaller),
     })
 
-    if (options.silent && process.platform === 'win32') {
-      await spawnInstaller(finalPath, true)
+    if (options.autoLaunchInstaller && process.platform === 'win32') {
+      await launchInstallerOnce(finalPath)
       setTimeout(() => app.quit(), 300)
     }
   } catch (error) {
@@ -266,11 +277,7 @@ async function downloadPackage(
   }
 }
 
-/**
- * 下载完成后没有立即安装的版本，会在下一次启动时静默安装。
- * 返回值表示当前启动是否应该退出（安装程序已经接管）。
- */
-export async function installPendingUpdateOnBoot(): Promise<boolean> {
+async function launchPendingInstaller(): Promise<boolean> {
   if (!app.isPackaged || process.platform !== 'win32') return false
 
   const pending = await readPendingUpdate()
@@ -299,8 +306,7 @@ export async function installPendingUpdateOnBoot(): Promise<boolean> {
   }
 
   try {
-    await spawnInstaller(pending.filePath, true)
-    setTimeout(() => app.quit(), 300)
+    await launchInstallerOnce(pending.filePath)
     return true
   } catch (error) {
     console.error('[update] 无法启动待安装更新，已丢弃无效安装包:', error)
@@ -308,6 +314,24 @@ export async function installPendingUpdateOnBoot(): Promise<boolean> {
     await fs.rm(pending.filePath, { force: true }).catch(() => {})
     return false
   }
+}
+
+/**
+ * 待安装更新在下一次启动时显示安装器，不再静默安装。
+ * 返回值表示安装程序是否已经成功启动，调用方需要退出当前应用。
+ */
+export async function installPendingUpdateOnBoot(): Promise<boolean> {
+  const launched = await launchPendingInstaller()
+  if (launched) setTimeout(() => app.quit(), 300)
+  return launched
+}
+
+/**
+ * 用户下载更新后直接退出应用时，也要显示安装器，而不是等到下次启动。
+ * 已由“立即安装”或强制更新启动的安装器不会再次打开。
+ */
+export async function installPendingUpdateOnQuit(): Promise<boolean> {
+  return launchPendingInstaller()
 }
 
 export function update(win: Electron.BrowserWindow) {
@@ -354,8 +378,8 @@ function registerUpdateHandlers() {
       event,
       options: {
         attachBase?: string
+        autoLaunchInstaller?: boolean
         fileName?: string
-        silent?: boolean
         url: string
         version?: string
       },
@@ -365,8 +389,8 @@ function registerUpdateHandlers() {
       }
 
       await downloadPackage(event, {
+        autoLaunchInstaller: options.autoLaunchInstaller,
         fileName: options.fileName,
-        silent: options.silent,
         url: resolveDownloadUrl(options.url, options.attachBase || ''),
         version:
           normalizeVersion(options.version) ||
@@ -399,7 +423,7 @@ function registerUpdateHandlers() {
         return true
       }
 
-      await spawnInstaller(filePath, false)
+      await launchInstallerOnce(filePath)
       setTimeout(() => app.quit(), 300)
       return true
     },

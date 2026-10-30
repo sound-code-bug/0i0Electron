@@ -38,6 +38,7 @@
     "lucide-react": "^1.28.0",
     "mammoth": "^1.12.2",
     "pdf-parse": "^2.4.5",
+    "playwright-core": "1.60.0",
     "postcss": "^8.5.25",
     "qrcode.react": "^4.2.0",
     "react-day-picker": "^10.0.1",

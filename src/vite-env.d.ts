@@ -9,6 +9,7 @@ import type { BrowserViewApi } from './types/browser-view'
 import type { CacheToolsApi } from './types/cache-tools'
 import type { SkillToolsApi } from './types/skill-tools'
 import type { MemoryNotesApi } from './types/memory-notes'
+import type { ExternalBrowserApi } from './types/external-browser'
 
 declare global {
 interface ImportMetaEnv {
@@ -83,6 +84,8 @@ interface ImportMetaEnv {
      * 侧边栏浏览器弹窗模式：openPopup / closePopup / evalJs。
      */
     browserView?: BrowserViewApi
+    /** AI 专用桌面 Edge 浏览器（CDP） */
+    externalBrowser?: ExternalBrowserApi
     /** 客户端缓存清理 API（仅 Electron 环境可用） */
     cacheTools?: CacheToolsApi
     /**

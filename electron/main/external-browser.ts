@@ -1,0 +1,313 @@
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { app } from 'electron'
+import {
+  chromium,
+  type Browser,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from 'playwright-core'
+
+const DEBUG_PORT = 9333
+const ENDPOINT = `http://127.0.0.1:${DEBUG_PORT}`
+const INTERACTIVE_SELECTOR =
+  'a[href],button,input,textarea,select,[role="button"],[tabindex],[contenteditable]'
+const MAX_SNAPSHOT_ITEMS = 120
+
+let browserPromise: Promise<Browser> | null = null
+let activePage: Page | null = null
+
+function browserExecutable(): string {
+  const candidates = [
+    path.join(
+      process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)',
+      'Microsoft',
+      'Edge',
+      'Application',
+      'msedge.exe',
+    ),
+    path.join(
+      process.env.PROGRAMFILES || 'C:\\Program Files',
+      'Microsoft',
+      'Edge',
+      'Application',
+      'msedge.exe',
+    ),
+    path.join(
+      process.env.LOCALAPPDATA || '',
+      'Microsoft',
+      'Edge',
+      'Application',
+      'msedge.exe',
+    ),
+  ]
+  return candidates.find((candidate) => candidate && existsSync(candidate)) || ''
+}
+
+async function endpointReady(): Promise<boolean> {
+  try {
+    const response = await fetch(`${ENDPOINT}/json/version`, {
+      signal: AbortSignal.timeout(800),
+    })
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
+async function waitForEndpoint(): Promise<void> {
+  const deadline = Date.now() + 15_000
+  while (Date.now() < deadline) {
+    if (await endpointReady()) return
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
+  throw new Error('AI 桌面浏览器启动超时，请确认 Microsoft Edge 已安装')
+}
+
+async function launchDedicatedEdge(): Promise<void> {
+  if (await endpointReady()) return
+
+  const executable = browserExecutable()
+  if (!executable) throw new Error('未找到 Microsoft Edge，请先安装 Edge')
+
+  const profileDir = path.join(app.getPath('userData'), 'ai-browser-profile')
+  await fs.mkdir(profileDir, { recursive: true })
+  const child = spawn(
+    executable,
+    [
+      `--remote-debugging-port=${DEBUG_PORT}`,
+      `--user-data-dir=${profileDir}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+      'about:blank',
+    ],
+    {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false,
+    },
+  )
+  child.unref()
+  await waitForEndpoint()
+}
+
+async function getBrowser(): Promise<Browser> {
+  if (browserPromise) {
+    const connected = await browserPromise
+    if (connected.isConnected()) return connected
+    browserPromise = null
+  }
+  browserPromise = (async () => {
+    await launchDedicatedEdge()
+    return chromium.connectOverCDP(ENDPOINT)
+  })()
+  return browserPromise
+}
+
+function context(browser: Browser): BrowserContext {
+  const existing = browser.contexts()[0]
+  if (existing) return existing
+  throw new Error('AI 桌面浏览器没有可用上下文')
+}
+
+async function getPage(): Promise<Page> {
+  if (activePage && !activePage.isClosed()) return activePage
+  const browser = await getBrowser()
+  const browserContext = context(browser)
+  activePage = browserContext.pages().find((page) => !page.isClosed()) || null
+  if (!activePage) activePage = await browserContext.newPage()
+  return activePage
+}
+
+function ok(data: unknown) {
+  return { ok: true, data }
+}
+
+function fail(error: unknown) {
+  return {
+    ok: false,
+    error: error instanceof Error ? error.message : String(error),
+  }
+}
+
+export async function executeExternalBrowser(
+  action: string,
+  args: Record<string, unknown> = {},
+): Promise<unknown> {
+  try {
+    if (action === 'status') {
+      return ok({
+        endpoint: ENDPOINT,
+        connected: await endpointReady(),
+      })
+    }
+
+    const page = await getPage()
+    switch (action) {
+      case 'open': {
+        const url = String(args.url ?? '').trim()
+        if (!/^(https?|file):\/\//i.test(url)) {
+          throw new Error('桌面浏览器仅支持 http://、https:// 或 file:// 地址')
+        }
+        await page.goto(url, {
+          waitUntil: 'domcontentloaded',
+          timeout: 30_000,
+        })
+        return ok({
+          mode: 'desktop',
+          url: page.url(),
+          title: await page.title(),
+        })
+      }
+      case 'snapshot':
+        return ok(
+          await page.evaluate(
+            ({ selector, limit }) => {
+              const nodes = Array.from(
+                document.querySelectorAll(selector),
+              )
+              const items: Array<Record<string, unknown>> = []
+              for (let index = 0; index < nodes.length; index += 1) {
+                if (items.length >= limit) break
+                const element = nodes[index] as HTMLElement
+                const style = window.getComputedStyle(element)
+                if (
+                  style.display === 'none' ||
+                  style.visibility === 'hidden' ||
+                  Number(style.opacity) === 0 ||
+                  element.getClientRects().length === 0
+                ) {
+                  continue
+                }
+                const text = (
+                  element.innerText ||
+                  (element as HTMLInputElement).value ||
+                  element.getAttribute('aria-label') ||
+                  (element as HTMLInputElement).placeholder ||
+                  ''
+                )
+                  .replace(/\s+/g, ' ')
+                  .trim()
+                  .slice(0, 80)
+                const tag = element.tagName.toLowerCase()
+                if (!text && tag === 'a') continue
+                items.push({
+                  index,
+                  tag,
+                  ...(text ? { text } : {}),
+                  ...(element.getAttribute('href')
+                    ? { href: element.getAttribute('href') }
+                    : {}),
+                  ...(element.getAttribute('placeholder')
+                    ? {
+                        placeholder:
+                          element.getAttribute('placeholder'),
+                      }
+                    : {}),
+                })
+              }
+              return {
+                url: location.href,
+                title: document.title,
+                items,
+              }
+            },
+            {
+              selector: INTERACTIVE_SELECTOR,
+              limit: MAX_SNAPSHOT_ITEMS,
+            },
+          ),
+        )
+      case 'read':
+        return ok(
+          await page.evaluate(() => ({
+            url: location.href,
+            title: document.title,
+            description:
+              document
+                .querySelector('meta[name="description"]')
+                ?.getAttribute('content') || '',
+            text: (document.body?.innerText || '')
+              .replace(/\s+/g, ' ')
+              .trim()
+              .slice(0, 6000),
+          })),
+        )
+      case 'click': {
+        const selector = String(args.selector ?? '').trim()
+        const text = String(args.text ?? '').trim()
+        if (selector) {
+          await page.locator(selector).first().click()
+        } else if (text) {
+          await page.getByText(text, { exact: false }).first().click()
+        } else {
+          const index = Number(args.index)
+          if (!Number.isInteger(index) || index < 0) {
+            throw new Error('点击需要 index、selector 或 text')
+          }
+          const clicked = await page.evaluate(
+            ({ selector, index }) => {
+              const element = Array.from(
+                document.querySelectorAll(selector),
+              )[index] as HTMLElement | undefined
+              if (!element) return false
+              element.scrollIntoView({ block: 'center' })
+              element.click()
+              return true
+            },
+            { selector: INTERACTIVE_SELECTOR, index },
+          )
+          if (!clicked) throw new Error('页面元素不存在或已经失效')
+        }
+        return ok({ clicked: true })
+      }
+      case 'type': {
+        const content = String(args.text ?? '')
+        if (!content) throw new Error('输入内容不能为空')
+        const selector = String(args.selector ?? '').trim()
+        const index = Number(args.index)
+        let locator: Locator
+        if (selector) {
+          locator = page.locator(selector).first()
+        } else if (Number.isInteger(index) && index >= 0) {
+          locator = page
+            .locator(INTERACTIVE_SELECTOR)
+            .nth(index)
+        } else {
+          locator = page
+            .locator(
+              'input:not([type="hidden"]),textarea,[contenteditable="true"],[role="searchbox"]',
+            )
+            .first()
+        }
+        await locator.fill(content)
+        if (args.submit === true) await locator.press('Enter')
+        return ok({ typed: true, submitted: args.submit === true })
+      }
+      case 'eval': {
+        const script = String(args.script ?? '')
+        if (!script) throw new Error('script 不能为空')
+        const value = await page.evaluate((source) => {
+          return (0, eval)(source)
+        }, script)
+        return ok(value ?? null)
+      }
+      case 'back':
+        await page.goBack({ waitUntil: 'domcontentloaded' })
+        return ok({ action: 'back' })
+      case 'forward':
+        await page.goForward({ waitUntil: 'domcontentloaded' })
+        return ok({ action: 'forward' })
+      case 'reload':
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        return ok({ action: 'reload' })
+      default:
+        throw new Error(`不支持的桌面浏览器操作：${action}`)
+    }
+  } catch (error) {
+    return fail(error)
+  }
+}

@@ -17,15 +17,8 @@ import {
 } from "@/services/api/client-chat";
 import {
   executeAgentTool,
-  getTerminalToolDefs,
 } from "@/services/agent-tools";
-import {
-  BROWSER_TOOLS,
-  isBrowserAvailable,
-} from "@/services/browser-tools";
-import { getDesktopToolDefs } from "@/services/desktop-tools";
-import { INTERACTION_TOOLS } from "@/services/interaction-tools";
-import { getClientActionToolDefs } from "@/services/client-action-tools";
+import { getDialogueToolDefs } from "@/services/dialogue-toolset";
 import { syncClientReplyToWechat } from "@/services/wechat-sync";
 import {
   collectAttachmentFileIds,
@@ -57,7 +50,6 @@ import {
   captureCameraSessionFrame,
   getCameraSessionSnapshot,
 } from "@/services/camera-session";
-import { selectDialogueToolGroups } from "../utils/tool-selection";
 
 interface UseDialogueChatOptions {
   activeId: string;
@@ -342,26 +334,9 @@ export function useDialogueChat({
 
     void (async () => {
       try {
-        const toolGroups = selectDialogueToolGroups(text)
         const requestTools = storyMode
           ? []
-          : [
-              ...(toolGroups.browser && isBrowserAvailable()
-                ? (BROWSER_TOOLS as unknown as unknown[])
-                : []),
-              ...(toolGroups.desktop
-                ? (getDesktopToolDefs() as unknown as unknown[])
-                : []),
-              ...(toolGroups.terminal
-                ? (getTerminalToolDefs() as unknown as unknown[])
-                : []),
-              ...(toolGroups.clientActions
-                ? (getClientActionToolDefs() as unknown as unknown[])
-                : []),
-              ...(toolGroups.interactions
-                ? (INTERACTION_TOOLS as unknown as unknown[])
-                : []),
-            ];
+          : getDialogueToolDefs();
         let toolResults: ToolResultPayload[] = [];
         let toolRoundReasoning = "";
         let forceFinal = false;

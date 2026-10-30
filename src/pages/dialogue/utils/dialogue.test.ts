@@ -12,6 +12,7 @@ import {
   applyStoryState,
   buildStoryMessages,
   endDialogueStreaming,
+  normalizeDialogueHistory,
   splitDialogueReplySegments,
   toDialogueCharacter,
   toDialogueConversation,
@@ -173,6 +174,138 @@ describe("dialogue reply bubbles", () => {
       { ...messages[2], streaming: false },
     ]);
     expect(messages[1].streaming).toBe(true);
+  });
+
+  it("marks unfinished historical tools as interrupted when streaming ends", () => {
+    const messages = [
+      {
+        id: 30,
+        role: "ai" as const,
+        charId: "su" as const,
+        lines: ["我先打开页面看看。"],
+        streaming: true,
+        tools: [
+          {
+            id: "call-browser",
+            name: "browser_open",
+            args: "{}",
+            status: "running" as const,
+          },
+        ],
+      },
+    ];
+
+    const ended = endDialogueStreaming(messages);
+    expect(ended[0]).toMatchObject({
+      streaming: false,
+      tools: [{ id: "call-browser", status: "error" }],
+    });
+  });
+
+  it("collapses duplicate user retries inside one unfinished tool round", () => {
+    const normalized = normalizeDialogueHistory([
+      {
+        id: 1,
+        role: "user",
+        content: "打开这个页面",
+        created_at: "",
+      },
+      {
+        id: 2,
+        role: "assistant",
+        content: "",
+        created_at: "",
+        msg_type: "tool",
+        reasoning_content: "旧的工具思考残留",
+        tools: [
+          {
+            id: "call-1",
+            name: "browser_open",
+            arguments: "{}",
+            status: "running",
+          },
+        ],
+      },
+      {
+        id: 3,
+        role: "user",
+        content: "打开这个页面",
+        created_at: "",
+      },
+      {
+        id: 4,
+        role: "assistant",
+        content: "",
+        created_at: "",
+        msg_type: "tool",
+        tools: [
+          {
+            id: "call-2",
+            name: "browser_open",
+            arguments: "{}",
+            status: "done",
+          },
+        ],
+      },
+      {
+        id: 5,
+        role: "assistant",
+        content: "页面已经打开。",
+        created_at: "",
+        msg_type: "text",
+      },
+    ]);
+
+    expect(normalized.map((message) => message.id)).toEqual([1, 5]);
+    expect(normalized[1].tools).toHaveLength(2);
+  });
+
+  it("keeps the same user text after a completed assistant reply", () => {
+    const normalized = normalizeDialogueHistory([
+      {
+        id: 1,
+        role: "user",
+        content: "继续",
+        created_at: "",
+      },
+      {
+        id: 2,
+        role: "assistant",
+        content: "已经继续完成。",
+        created_at: "",
+        msg_type: "text",
+      },
+      {
+        id: 3,
+        role: "user",
+        content: "继续",
+        created_at: "",
+      },
+    ]);
+
+    expect(normalized.map((message) => message.id)).toEqual([1, 2, 3]);
+  });
+
+  it("interrupts running tools when the stream reports an error", () => {
+    const reducer = createStreamReducer({ nextId: () => "stream-error" });
+    reducer.setStreamingId("stream-error");
+    let messages = reducer.reduce([], "chunk", {
+      content: "正在打开。",
+      message_index: 0,
+    });
+    messages = reducer.reduce(messages, "tool_call", {
+      tool_call_id: "call-error",
+      name: "browser_open",
+      arguments: "{}",
+    });
+    messages = reducer.reduce(messages, "error", {
+      message: "连接中断",
+    });
+
+    expect(messages[0]).toMatchObject({
+      streaming: false,
+      tools: [{ id: "call-error", status: "error" }],
+    });
   });
 });
 

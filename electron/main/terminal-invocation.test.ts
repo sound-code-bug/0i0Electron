@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -42,9 +44,36 @@ describe('terminal invocation', () => {
       }),
     ).toEqual({
       executable: 'C:\\Windows\\System32\\cmd.exe',
-      args: ['/d', '/s', '/c', 'chcp 65001>nul & where python'],
+      args: [
+        '/d',
+        '/s',
+        '/c',
+        '"chcp 65001>nul & where python"',
+      ],
+      windowsVerbatimArguments: true,
     })
   })
+
+  it.runIf(process.platform === 'win32')(
+    'preserves nested quotes through cmd.exe',
+    async () => {
+      const invocation = buildTerminalInvocation(
+        'tasklist /FI "IMAGENAME eq cmd.exe"',
+        'win32',
+      )
+      const { stdout } = await promisify(execFile)(
+        invocation.executable,
+        invocation.args,
+        {
+          windowsHide: true,
+          windowsVerbatimArguments:
+            invocation.windowsVerbatimArguments,
+        },
+      )
+
+      expect(stdout.toLowerCase()).toContain('cmd.exe')
+    },
+  )
 
   it('falls back to absolute System32 cmd.exe when PATH and ComSpec are missing', () => {
     const invocation = buildTerminalInvocation('where python', 'win32', {

@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   listScheduledTasks: vi.fn(),
   resolveScheduledTask: vi.fn(),
   sendProactiveMessage: vi.fn(),
+  sendProgressMessage: vi.fn(),
   sendMessageNotification: vi.fn(),
 }))
 
@@ -14,6 +15,7 @@ vi.mock('@/services/api/client-characters', () => ({
 }))
 vi.mock('@/services/api/client-proactive', () => ({
   sendProactiveMessage: mocks.sendProactiveMessage,
+  sendProgressMessage: mocks.sendProgressMessage,
 }))
 vi.mock('@/services/api/client-scheduled-tasks', () => ({
   createScheduledTask: mocks.createScheduledTask,
@@ -32,6 +34,7 @@ beforeEach(() => {
   mocks.listScheduledTasks.mockReset()
   mocks.resolveScheduledTask.mockReset()
   mocks.sendProactiveMessage.mockReset()
+  mocks.sendProgressMessage.mockReset()
   mocks.sendMessageNotification.mockReset()
 })
 
@@ -82,22 +85,37 @@ describe('client action tools', () => {
       data: {
         skill_id: 7,
         name: '测试技能',
+        allowed_tools: ['terminal_exec'],
         local_path: 'H:\\0i0\\0i0Electron\\skill\\7-测试技能\\SKILL.md',
       },
     })
 
-    const result = await executeClientActionTool({
-      tool_call_id: 'call-skill',
-      name: 'create_client_skill',
-      arguments: JSON.stringify({
-        name: '测试技能',
-        description: '测试',
-        body: '执行测试步骤。',
-        tags: ['测试'],
-      }),
-    })
+    const result = await executeClientActionTool(
+      {
+        tool_call_id: 'call-skill',
+        name: 'create_client_skill',
+        arguments: JSON.stringify({
+          name: '测试技能',
+          description: '测试',
+          body: '执行测试步骤。',
+          allowed_tools: ['terminal_exec'],
+          tags: ['测试'],
+        }),
+      },
+      {
+        agentId: 672,
+        conversationId: 'conversation-718',
+      },
+    )
 
     expect(mocks.createSkill).toHaveBeenCalledOnce()
+    expect(mocks.createSkill).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agent_id: 672,
+        conversation_id: 'conversation-718',
+        allowed_tools: ['terminal_exec'],
+      }),
+    )
     expect(JSON.parse(result.content)).toMatchObject({
       ok: true,
       skill_id: 7,
@@ -105,6 +123,45 @@ describe('client action tools', () => {
         'H:\\0i0\\0i0Electron\\skill\\7-测试技能\\SKILL.md',
       enabled: true,
       instructions: '执行测试步骤。',
+      allowed_tools: ['terminal_exec'],
+    })
+  })
+
+  it('shows a progress message without creating an unread proactive notification', async () => {
+    mocks.sendProgressMessage.mockResolvedValue({
+      status: 200,
+      info: '发送成功',
+      data: {
+        message_id: 32,
+        conversation_uuid: 'conv-32',
+        content: '找到音色了，正在测试',
+        created_at: '2026-10-28 12:00:01',
+      },
+    })
+    const dispatchEvent = vi.fn()
+    vi.stubGlobal('window', { dispatchEvent })
+    vi.stubGlobal('CustomEvent', class {
+      constructor(public type: string, public init?: unknown) {}
+    })
+
+    const result = await executeClientActionTool(
+      {
+        tool_call_id: 'call-progress',
+        name: 'send_progress_message',
+        arguments: JSON.stringify({ content: '找到音色了，正在测试' }),
+      },
+      { conversationId: 'conv-32' },
+    )
+
+    expect(mocks.sendProgressMessage).toHaveBeenCalledWith(
+      'conv-32',
+      '找到音色了，正在测试',
+    )
+    expect(mocks.sendMessageNotification).not.toHaveBeenCalled()
+    expect(dispatchEvent).toHaveBeenCalledOnce()
+    expect(JSON.parse(result.content)).toMatchObject({
+      ok: true,
+      message_id: 32,
     })
   })
 

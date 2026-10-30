@@ -158,6 +158,16 @@ function getToolCategory(tool: ToolRecord): string {
   return '其他'
 }
 
+function isInterruptedTool(tool: ToolRecord): boolean {
+  if (!tool.result) return false
+  try {
+    const result = JSON.parse(tool.result) as { interrupted?: unknown }
+    return result.interrupted === true
+  } catch {
+    return false
+  }
+}
+
 function summarizeTools(tools: ToolRecord[]): string {
   const counts = new Map<string, number>()
   tools.forEach((tool) => {
@@ -209,8 +219,14 @@ export const ToolChips = memo(function ToolChips({
         ) : (
           <Wrench className="size-3 shrink-0 opacity-60" />
         )}
-        <span className="min-w-0 flex-1 truncate text-left">
+        <span
+          className="min-w-0 flex-1 truncate text-left"
+          title={isInterruptedTool(tool) ? '页面重载或对话结束后，工具执行已中断' : undefined}
+        >
           {tool.label || tool.name}
+          {isInterruptedTool(tool) && (
+            <span className="ml-1 text-red-500">（已中断）</span>
+          )}
         </span>
       </>
     )
@@ -442,7 +458,11 @@ export default memo(function MessageBubble({
   const currentIndex = m.currentVersionIndex ?? (versions.length > 0 ? versions.length - 1 : 0)
   const hasVersions = versions.length > 1
 
-  // 纯工具调用的空助手消息（无正文/无图片）：不渲染，避免出现空白头像行
+  // 纯成功工具调用的空助手消息不渲染，避免历史中堆出空白头像行。
+  // 失败或中断仍要显示，否则页面会像什么都没发生一样吞掉一次操作。
+  const hasVisibleToolFailure = toolList.some(
+    (tool) => tool.status === 'error',
+  )
   const isEmptyToolMsg =
     !isUser &&
     !m.content &&
@@ -450,7 +470,8 @@ export default memo(function MessageBubble({
     !m.reasoning &&
     !m.imageUrl &&
     toolList.length > 0 &&
-    interactionTools.length === 0
+    interactionTools.length === 0 &&
+    !hasVisibleToolFailure
   if (isEmptyToolMsg) return null
 
   return (

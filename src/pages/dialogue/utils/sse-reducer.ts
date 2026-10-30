@@ -69,9 +69,34 @@ export function createStreamReducer(opts: StreamReducerOptions = {}): StreamRedu
   const finish = (messages: MessageView[], id: string): MessageView[] =>
     messages.map((m) => (m.id === id && m.streaming ? { ...m, streaming: false } : m))
 
-  /** 结束所有流式气泡（兜底：done/error/流中断时防止残留 streaming 导致耗时一直跳动） */
+  /** 结束所有流式气泡（正常 done 时不能把仍在等待执行的工具误标为中断） */
   const finishAll = (messages: MessageView[]): MessageView[] =>
     messages.map((m) => (m.streaming ? { ...m, streaming: false } : m))
+
+  /** 流已中止或报错：结束生成态，并终止所有无法再完成的 running 工具。 */
+  const interruptAll = (messages: MessageView[]): MessageView[] =>
+    finishAll(messages).map((message) => {
+      if (message.role !== 'assistant' || !message.tools?.length) {
+        return message
+      }
+      let changed = false
+      const tools = message.tools.map((tool) => {
+        if (tool.status !== 'running') return tool
+        changed = true
+        return {
+          ...tool,
+          status: 'error' as const,
+          result:
+            tool.result ||
+            JSON.stringify({
+              ok: false,
+              interrupted: true,
+              error: '对话已中断，工具执行未完成',
+            }),
+        }
+      })
+      return changed ? { ...message, tools } : message
+    })
 
   /** 按 id 就地更新一条消息（不存在则无变化） */
   const patchById = (messages: MessageView[], id: string, patch: Partial<MessageView>): MessageView[] =>
@@ -338,8 +363,8 @@ export function createStreamReducer(opts: StreamReducerOptions = {}): StreamRedu
       }
 
       case 'error': {
-        // 错误信息由调用方展示，此处结束所有流式状态，避免残留光标/耗时计时
-        return finishAll(messages)
+        // 错误信息由调用方展示；同时终止 running 工具，避免一直转圈。
+        return interruptAll(messages)
       }
 
       default:
@@ -353,6 +378,6 @@ export function createStreamReducer(opts: StreamReducerOptions = {}): StreamRedu
       streamingId = id
     },
     getStreamingId: () => streamingId,
-    endStreaming: (messages) => finishAll(messages),
+    endStreaming: (messages) => interruptAll(messages),
   }
 }
