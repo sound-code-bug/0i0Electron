@@ -258,4 +258,46 @@ describe('client action tools', () => {
     })
   })
 
+  it('keeps direct-message delivery mode for delayed proactive messages', async () => {
+    mocks.createScheduledTask.mockResolvedValue({
+      status: 200,
+      info: '定时任务已创建',
+      data: {
+        id: 43,
+        title: '两分钟后主动说一句',
+        status: 'active',
+        next_run_at: '2026-10-31T01:02:00+00:00',
+      },
+    })
+
+    await executeClientActionTool(
+      {
+        tool_call_id: 'call-delayed-message',
+        name: 'create_scheduled_task',
+        arguments: JSON.stringify({
+          title: '两分钟后主动说一句',
+          instruction: '到点后说一句自然、简短的话。',
+          schedule_type: 'once',
+          schedule: {
+            delivery_mode: 'message',
+            once_at: '2026-10-31T09:02:00+08:00',
+          },
+          confirmation_required: false,
+        }),
+      },
+      { conversationId: 'conv-43' },
+    )
+
+    expect(mocks.createScheduledTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        schedule_type: 'once',
+        schedule: expect.objectContaining({
+          delivery_mode: 'message',
+          once_at: '2026-10-31T09:02:00+08:00',
+        }),
+        confirmation_required: false,
+      }),
+    )
+  })
+
 })

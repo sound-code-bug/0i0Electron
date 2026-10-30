@@ -114,6 +114,12 @@ export const CLIENT_ACTION_TOOLS = [
           schedule: {
             type: 'object',
             properties: {
+              delivery_mode: {
+                type: 'string',
+                enum: ['message', 'report'],
+                description:
+                  'message=到点直接发一两句聊天消息，不生成报告；report=执行研究/学习并生成任务报告。用户要求 X 分钟后主动说一句、发消息或提醒时使用 message',
+              },
               once_at: {
                 type: 'string',
                 description: '单次任务的 ISO 8601 时间，包含时区',
@@ -403,6 +409,11 @@ export async function executeClientActionTool(
         | 'weekly'
         | 'interval',
       schedule: {
+        delivery_mode:
+          schedule.delivery_mode === 'message' ||
+          schedule.delivery_mode === 'report'
+            ? schedule.delivery_mode
+            : undefined,
         once_at:
           typeof schedule.once_at === 'string'
             ? schedule.once_at

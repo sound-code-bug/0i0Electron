@@ -12,6 +12,7 @@ export type ScheduledTaskStatus =
   | 'failed'
 
 export interface ScheduledTaskScheduleInput {
+  delivery_mode?: 'message' | 'report'
   once_at?: string
   first_run_at?: string
   time?: string
