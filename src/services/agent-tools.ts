@@ -25,6 +25,54 @@ import {
 /** 统一 Agent 工具层：客户端工具 schema 与后端 Skill 定义合并后由此分发执行。 */
 const WEB_TOOL_NAMES = new Set(['web_search', 'web_fetch'])
 const TERMINAL_TOOL_NAMES = new Set(['terminal_exec'])
+const RETRYABLE_BROWSER_TOOLS = new Set([
+  'open_webpage',
+  'browser_search',
+  'browser_snapshot',
+  'browser_read',
+  'browser_reload',
+])
+
+export function shouldRetryBrowserTool(result: ToolResultPayload): boolean {
+  try {
+    const payload = JSON.parse(result.content) as {
+      ok?: boolean
+      error?: string
+    }
+    if (payload.ok !== false) return false
+    const error = String(payload.error ?? '').toLowerCase()
+    return (
+      error.includes('超时') ||
+      error.includes('timeout') ||
+      error.includes('页面加载') ||
+      error.includes('连接已中断')
+    )
+  } catch {
+    return false
+  }
+}
+
+async function executeBrowserToolWithRetry(
+  call: {
+    tool_call_id: string
+    name: string
+    arguments: string
+  },
+  signal?: AbortSignal,
+): Promise<ToolResultPayload> {
+  const first = await executeBrowserTool(call)
+  if (
+    signal?.aborted ||
+    !RETRYABLE_BROWSER_TOOLS.has(call.name) ||
+    !shouldRetryBrowserTool(first)
+  ) {
+    return first
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, 800))
+  if (signal?.aborted) return first
+  return executeBrowserTool(call)
+}
 
 export interface AgentToolContext {
   /** 当前对话 uuid，用于「本对话允许」审批与审计 */
@@ -112,7 +160,9 @@ export async function executeAgentTool(call: {
   })
   if (denied) return denied
 
-  if (BROWSER_TOOL_NAMES.has(call.name)) return executeBrowserTool(call)
+  if (BROWSER_TOOL_NAMES.has(call.name)) {
+    return executeBrowserToolWithRetry(call, context?.signal)
+  }
   if (VOICE_TOOL_NAMES.has(call.name)) {
     return executeVoiceTool(call, context?.signal)
   }

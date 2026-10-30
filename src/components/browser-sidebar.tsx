@@ -154,7 +154,7 @@ export default function BrowserSidebar({
         await Promise.race([
           navigationReadyRef.current,
           new Promise<void>((_, reject) => {
-            setTimeout(() => reject(new Error('页面加载超时，请重试')), 15000)
+            setTimeout(() => reject(new Error('页面加载超时，请重试')), 25000)
           }),
         ])
         if (options?.waitForIdle) {
@@ -277,7 +277,7 @@ export default function BrowserSidebar({
     await Promise.race([
       navigationReadyRef.current,
       new Promise<void>((_, reject) => {
-        setTimeout(() => reject(new Error('页面加载超时，请重试')), 15000)
+        setTimeout(() => reject(new Error('页面加载超时，请重试')), 25000)
       }),
     ])
   }

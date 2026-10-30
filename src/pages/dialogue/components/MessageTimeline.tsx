@@ -22,6 +22,11 @@ import Message from "./Message";
 import Thinking from "./Thinking";
 import type { ToolRecord } from "../types";
 import { useDialogueCharactersContext } from "../contexts/DialogueCharactersContext";
+import TimeSeparator from "./TimeSeparator";
+import {
+  formatTimeSeparator,
+  shouldShowMessageTimeSeparator,
+} from "../utils/format";
 
 class MessageErrorBoundary extends Component<
   { children: ReactNode },
@@ -330,19 +335,31 @@ export default function MessageTimeline({
           role="log"
           aria-label="对话消息"
         >
-          {visibleMessages.map((item, index) => (
-            <MessageErrorBoundary key={item.id}>
-              <Message
-                item={item}
-                agentId={item.role === "ai" ? item.agentId ?? agentId : undefined}
-                isLatest={index === visibleMessages.length - 1}
-                streamMode={streamMode}
-                characterOverride={roleplayCharacter}
-                onOpenLink={onOpenLink}
-                onSelectChoice={onSelectChoice}
-              />
-            </MessageErrorBoundary>
-          ))}
+          {visibleMessages.map((item, index) => {
+            const previous = visibleMessages[index - 1]
+            const showTime = shouldShowMessageTimeSeparator(
+              previous?.timestamp,
+              item.timestamp,
+            )
+            return (
+              <div key={item.id}>
+                {showTime && item.timestamp ? (
+                  <TimeSeparator time={formatTimeSeparator(item.timestamp)} />
+                ) : null}
+                <MessageErrorBoundary>
+                  <Message
+                    item={item}
+                    agentId={item.role === "ai" ? item.agentId ?? agentId : undefined}
+                    isLatest={index === visibleMessages.length - 1}
+                    streamMode={streamMode}
+                    characterOverride={roleplayCharacter}
+                    onOpenLink={onOpenLink}
+                    onSelectChoice={onSelectChoice}
+                  />
+                </MessageErrorBoundary>
+              </div>
+            )
+          })}
           {historyLoading && messages.length === 0 && (
             <div className="flex justify-center">
               <LoaderCircle

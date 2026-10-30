@@ -23,7 +23,6 @@ import type { Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { normalizeMarkdownSource, SAFE_REHYPE_PLUGINS } from '@/utils/markdown'
 import { useStreamingText } from '@/hooks/use-streaming-text'
-import { formatTimeSeconds } from '../utils/format'
 import { splitDialogueReplySegments } from '../utils/dialogue-data'
 import InteractionCard from './InteractionCard'
 import {
@@ -110,9 +109,7 @@ const ElapsedTime = memo(function ElapsedTime({
     }
   }, [streaming, timestamp])
 
-  const timeLabel = formatTimeSeconds(timestamp)
-
-  if (elapsedMs === null && typeof pointsConsumed !== 'number' && typeof remainingPoints !== 'number' && !timeLabel) {
+  if (elapsedMs === null && typeof pointsConsumed !== 'number' && typeof remainingPoints !== 'number') {
     return null
   }
 
@@ -131,9 +128,6 @@ const ElapsedTime = memo(function ElapsedTime({
             ? `${typeof pointsConsumed === 'number' ? ' · ' : ''}剩余 ${remainingPoints} 积分`
             : ''}
         </span>
-      )}
-      {timeLabel && (
-        <span className="text-[10px] tabular-nums opacity-70">时间{timeLabel}</span>
       )}
     </div>
   )

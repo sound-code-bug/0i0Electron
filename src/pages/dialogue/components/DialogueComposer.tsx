@@ -269,6 +269,10 @@ export default function DialogueComposer({
 
   const submit = () => {
     const text = input.trim();
+    if (sending) {
+      message.warning("当前任务正在执行，请等待完成或先点击停止");
+      return;
+    }
     if (disabled || (!text && attachments.length === 0)) return;
     if (uploading) {
       message.warning("附件上传中，请稍候");

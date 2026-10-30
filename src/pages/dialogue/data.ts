@@ -76,6 +76,8 @@ export interface NarrationMessage {
   id: number;
   role: "narration";
   text: string;
+  /** 原始时间戳（毫秒），用于消息时间分隔 */
+  timestamp?: number;
   /** 本轮实际使用的长期记忆条数 */
   memoryUsed?: number;
   /** 正在接收流式数据；流式与最终结果共用 Markdown 渲染，仅对解析频率节流 */
@@ -93,6 +95,8 @@ export interface UserMessage {
   id: number;
   role: "user";
   text: string;
+  /** 原始时间戳（毫秒），用于消息时间分隔 */
+  timestamp?: number;
   /** 用户发送的附件（图片或文件） */
   attachments?: UserMessageAttachment[];
 }
@@ -101,6 +105,8 @@ export interface AiMessage {
   id: number;
   role: "ai";
   charId: DialogueCharacterId;
+  /** 原始时间戳（毫秒），用于消息时间分隔 */
+  timestamp?: number;
   speakerName?: string;
   speakerAvatarUrl?: string;
   lines: string[];

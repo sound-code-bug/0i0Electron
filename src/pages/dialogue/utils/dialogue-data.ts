@@ -5,6 +5,7 @@ import type {
 import type { UserInfo } from "@/services/api/client-user";
 import { describeToolCall } from "@/services/agent-tools";
 import { attachUrl } from "@/utils/attach";
+import { parseTime } from "./format";
 import type {
   DialogueChoice,
   DialogueCharacter,
@@ -108,6 +109,31 @@ export function splitDialogueReplySegments(text: string): string[] {
     .flatMap((part) => readQuotedParagraph(part) ?? [part]);
 
   return segments.length > 0 ? segments : [source];
+}
+
+/**
+ * 只有简短的口语聊天才拆成多个气泡。
+ * 定时任务报告、长文本和 Markdown 文档必须保留在同一个气泡中渲染。
+ */
+export function toDialogueReplyLines(
+  text: string,
+  metadata?: Record<string, unknown>,
+): string[] {
+  const source = String(text ?? "").trim();
+  if (!source) return [];
+
+  const isScheduledTask =
+    metadata?.trigger_type === "scheduled_task" ||
+    metadata?.task_id !== undefined;
+  const hasDocumentStructure =
+    source.length >= 600 ||
+    /^#{1,6}\s/m.test(source) ||
+    /(^|\n)\s*\|.+\|\s*(\n|$)/m.test(source) ||
+    /```[\s\S]*?```/.test(source);
+
+  return isScheduledTask || hasDocumentStructure
+    ? [source]
+    : splitDialogueReplySegments(source);
 }
 
 export function toDialogueIdentity(user: UserInfo): DialogueIdentity {
@@ -445,12 +471,14 @@ export function toDialogueMessages(
   const seenToolIds = new Set<string>();
   return normalizeDialogueHistory(messages).flatMap((message) => {
     const memoryUsed = Number(message.metadata?.agent_memory_used ?? 0);
+    const timestamp = parseTime(message.created_at);
     if (message.msg_type === "narration") {
       return [
         {
           id: message.id,
           role: "narration" as const,
           text: message.content,
+          ...(timestamp !== undefined ? { timestamp } : {}),
           memoryUsed: memoryUsed > 0 ? memoryUsed : undefined,
         },
       ];
@@ -463,6 +491,7 @@ export function toDialogueMessages(
           id: message.id * 1000,
           role: "narration",
           text: narration,
+          ...(timestamp !== undefined ? { timestamp } : {}),
         });
       }
       (message.metadata.dialogue ?? []).forEach((item, index) => {
@@ -476,6 +505,7 @@ export function toDialogueMessages(
           charId: `story-${speaker || index}`,
           speakerName: speaker || "角色",
           lines: [content],
+          ...(timestamp !== undefined ? { timestamp } : {}),
         });
       });
       if (memoryUsed > 0) {
@@ -495,6 +525,7 @@ export function toDialogueMessages(
           id: message.id,
           role: "user" as const,
           text: message.content,
+          ...(timestamp !== undefined ? { timestamp } : {}),
           attachments: images.length
             ? images.map((path) => ({
                 name: path.split("/").pop() || "图片",
@@ -512,7 +543,8 @@ export function toDialogueMessages(
         role: "ai" as const,
         agentId,
         charId: "su" as const,
-        lines: splitDialogueReplySegments(message.content),
+        ...(timestamp !== undefined ? { timestamp } : {}),
+        lines: toDialogueReplyLines(message.content, message.metadata),
         imageUrl: imageUrl || undefined,
         reasoning: message.reasoning_content || undefined,
         tools: toToolRecords(message.tools).filter((tool) => {

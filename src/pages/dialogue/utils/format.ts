@@ -68,3 +68,27 @@ export function formatTimeSeparator(ts: number): string {
   if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}月${d.getDate()}日 ${time}`
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${time}`
 }
+
+/** 微信式消息时间条：首条显示，之后仅在消息间隔超过 5 分钟时显示。 */
+export const MESSAGE_TIME_SEPARATOR_GAP_MS = 5 * 60 * 1000
+
+export function shouldShowMessageTimeSeparator(
+  previousTimestamp?: number,
+  currentTimestamp?: number,
+): boolean {
+  if (
+    !currentTimestamp ||
+    !Number.isFinite(currentTimestamp) ||
+    currentTimestamp <= 0
+  ) {
+    return false
+  }
+  if (
+    !previousTimestamp ||
+    !Number.isFinite(previousTimestamp) ||
+    previousTimestamp <= 0
+  ) {
+    return true
+  }
+  return currentTimestamp - previousTimestamp >= MESSAGE_TIME_SEPARATOR_GAP_MS
+}

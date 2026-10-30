@@ -35,7 +35,7 @@ import {
   buildStoryMessages,
   dialogueMessageText,
   endDialogueStreaming,
-  splitDialogueReplySegments,
+  toDialogueReplyLines,
 } from "../utils/dialogue-data";
 import { toRunningRecord } from "../utils/sse-reducer";
 import type { ToolRecord } from "../types";
@@ -103,6 +103,7 @@ export function useDialogueChat({
           id?: number | string;
           content?: string;
           conversationUuid?: string;
+          triggerType?: string;
         }>
       ).detail;
       const id = Number(detail?.id);
@@ -127,7 +128,10 @@ export function useDialogueChat({
                 role: "ai",
                 agentId: activeAgentId,
                 charId: conversation.type === "roleplay" ? conversation.charId : speaking,
-                lines: splitDialogueReplySegments(content),
+                lines: toDialogueReplyLines(content, {
+                  trigger_type: detail?.triggerType,
+                }),
+                timestamp: Date.now(),
               },
             ],
             last: content,
@@ -229,6 +233,7 @@ export function useDialogueChat({
                   id: optimisticMessageIdRef.current--,
                   role: "user",
                   text,
+                  timestamp: Date.now(),
                   attachments: attachments.length
                     ? attachments.map((item) => ({
                         name: item.name,
@@ -281,7 +286,7 @@ export function useDialogueChat({
         dialogue,
         streaming,
         memoryUsed,
-      );
+      ).map((message) => ({ ...message, timestamp: Date.now() }));
       if (storyMessages.length === 0) return false;
 
       const lastId = idBase + 1000;
@@ -354,6 +359,7 @@ export function useDialogueChat({
           // 每次请求使用独立气泡，保留工具轮次里的文字、思考和工具状态，
           // 不能复用并清空上一条消息，否则中间内容会全部消失。
           streamingMessageId = conversationMessageBaseId + round * 1000;
+          const roundTimestamp = Date.now();
 
           let assistantText = "";
           let assistantReasoning = "";
@@ -396,8 +402,9 @@ export function useDialogueChat({
                   role: "ai" as const,
                   agentId: activeAgentId,
                   charId: speaking,
+                  timestamp: roundTimestamp,
                   // 每一轮只显示本轮文字，避免工具续传时把旧回复再次并入下一轮。
-                  lines: splitDialogueReplySegments(text),
+                  lines: toDialogueReplyLines(text),
                   reasoning: messageReasoning,
                   tools: roundTools.length
                     ? roundTools.map((tool) => ({ ...tool }))
