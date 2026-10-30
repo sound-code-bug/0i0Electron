@@ -17,7 +17,7 @@ import {
   executeClientActionTool,
 } from '@/services/client-action-tools'
 
-/** 统一 Agent 工具层：执行器分发入口。工具 schema 已由后端 iot_agent_tools 数据库维护。 */
+/** 统一 Agent 工具层：客户端工具 schema 与后端 Skill 定义合并后由此分发执行。 */
 const WEB_TOOL_NAMES = new Set(['web_search', 'web_fetch'])
 const TERMINAL_TOOL_NAMES = new Set(['terminal_exec'])
 

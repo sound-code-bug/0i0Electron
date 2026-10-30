@@ -14,7 +14,10 @@
  * 注意：该格式无 code 字段，请求层按非标准响应原样透出，不进入业务错误分支。
  */
 import { del, get, post, put, upload } from '@/utils/request'
-import { saveLocalSkill } from '@/services/local-skills'
+import {
+  deleteLocalSkill,
+  saveLocalSkill,
+} from '@/services/local-skills'
 
 /** 后端统一响应包装（status=200 成功） */
 export interface ApiResp<T> {
@@ -275,11 +278,13 @@ export interface InstalledSkill {
 export interface CreatedSkill {
   skill_id: number
   name: string
+  created_by_agent_id?: number | null
   category?: string
   remark?: string
   description?: string
   icon?: string
   body?: string
+  allowed_tools?: string[]
   owner?: string
   source?: string
   version?: string
@@ -561,11 +566,14 @@ export function testAgentConfig(
  */
 export function createSkill(data: {
   name: string
+  agent_id?: number
+  conversation_id?: string
   description?: string
   icon?: string
   category?: string
   version?: string
   body?: string
+  allowed_tools?: string[]
   points?: number
   tags?: string[]
 }): Promise<ApiResp<CreatedSkill>> {
@@ -574,11 +582,14 @@ export function createSkill(data: {
 
     const local = await saveLocalSkill({
       skillId: response.data.skill_id,
+      createdByAgentId:
+        response.data.created_by_agent_id ?? data.agent_id,
       name: response.data.name || data.name,
       description: response.data.description || data.description,
       category: response.data.category || data.category,
       version: response.data.version || data.version,
       body: response.data.body || data.body,
+      allowedTools: response.data.allowed_tools || data.allowed_tools,
       tags: response.data.tags || data.tags,
       source: response.data.source || 'custom',
     })
@@ -603,10 +614,64 @@ export function updateMyCreatedSkill(
     category?: string
     version?: string
     body?: string
+    allowed_tools?: string[]
     tags?: string[]
   },
 ): Promise<ApiResp<CreatedSkill>> {
-  return put(`/client/skills/${id}`, data)
+  return put<ApiResp<CreatedSkill>>(`/client/skills/${id}`, data).then(
+    async (response) => {
+      if (response.status !== 200 || !response.data?.skill_id) return response
+
+      const local = await saveLocalSkill({
+        skillId: response.data.skill_id,
+        createdByAgentId: response.data.created_by_agent_id ?? undefined,
+        name: response.data.name || data.name || '',
+        description: response.data.description || data.description,
+        category: response.data.category || data.category,
+        version: response.data.version || data.version,
+        body: response.data.body || data.body,
+        allowedTools: response.data.allowed_tools || data.allowed_tools,
+        tags: response.data.tags || data.tags,
+        source: response.data.source || 'custom',
+      })
+      return {
+        ...response,
+        data: {
+          ...response.data,
+          local_path: local.path,
+          local_save_error: local.error,
+        },
+      }
+    },
+  )
+}
+
+export interface DeleteCreatedSkillResult {
+  deleted: boolean
+  local_delete_error?: string
+}
+
+/** 删除我创建的技能，同时移除安装目录中的本地副本。 */
+export async function deleteMyCreatedSkill(
+  id: number | string,
+): Promise<ApiResp<DeleteCreatedSkillResult>> {
+  const response = await del<ApiResp<boolean>>(`/client/skills/${id}`)
+  const deleted = response.status === 200 && response.data === true
+  if (!deleted) {
+    return {
+      ...response,
+      data: { deleted: false },
+    }
+  }
+
+  const localError = await deleteLocalSkill(Number(id))
+  return {
+    ...response,
+    data: {
+      deleted: true,
+      ...(localError ? { local_delete_error: localError } : {}),
+    },
+  }
 }
 
 /**

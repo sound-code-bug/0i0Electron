@@ -94,7 +94,7 @@ export const CLIENT_ACTION_TOOLS = [
     function: {
       name: 'create_client_skill',
       description:
-        '当任务缺少可复用的工作流、现有已安装 Skill 明显不匹配，且可通过现有工具完成时，创建一份私人 Skill 并立即使用。创建前会要求用户确认；成功后会在当前用户技能库中启用，并把 SKILL.md 和 skill.json 保存到本机。不要为一次性小任务或已有同功能的 Skill 重复创建。只有需要公开分享时才进入审核流程。',
+        '当任务缺少可复用的工作流、现有已安装 Skill 明显不匹配，但能够借助现有工具完成时，自主创建一份私人 Skill 并立即按它执行。不要为一次性小任务或已有同功能的 Skill 重复创建。创建前会要求用户确认；成功后会在当前用户技能库中启用，并把 SKILL.md 和 skill.json 保存到客户端安装目录下的 skill 文件夹。只有需要公开分享时才进入审核流程。',
       parameters: {
         type: 'object',
         properties: {
@@ -109,6 +109,12 @@ export const CLIENT_ACTION_TOOLS = [
           body: {
             type: 'string',
             description: '完整的 Skill 指令、触发条件和执行步骤',
+          },
+          allowed_tools: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              '执行该 Skill 所需的本地工具名称，例如 terminal_exec、desktop_read_file、browser_search、send_proactive_message',
           },
           category: {
             type: 'string',
@@ -296,6 +302,13 @@ export async function executeClientActionTool(
       name,
       description,
       body,
+      allowed_tools: Array.isArray(args.allowed_tools)
+        ? args.allowed_tools
+            .map((name) => String(name).trim())
+            .filter(Boolean)
+        : [],
+      agent_id: context?.agentId,
+      conversation_id: context?.conversationId,
       category: String(args.category ?? 'skill').trim() || 'skill',
       version: String(args.version ?? '1.0.0').trim() || '1.0.0',
       tags: Array.isArray(args.tags)
@@ -327,6 +340,7 @@ export async function executeClientActionTool(
       local_save_error: response.data.local_save_error,
       enabled: response.data.is_enabled !== false,
       instructions,
+      allowed_tools: response.data.allowed_tools || [],
       next_step:
         '私人 Skill 已创建并启用。继续当前任务时直接按 instructions 执行；涉及文件、终端、网络或外部 API 时仍遵守对应工具的审批与权限边界。',
     })

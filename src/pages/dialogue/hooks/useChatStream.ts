@@ -9,11 +9,9 @@ import {
 } from '@/services/api/client-chat'
 import {
   executeAgentTool,
-  getTerminalToolDefs,
   hasAgentTools,
 } from '@/services/agent-tools'
-import { INTERACTION_TOOLS } from '@/services/interaction-tools'
-import { getClientActionToolDefs } from '@/services/client-action-tools'
+import { getDialogueToolDefs } from '@/services/dialogue-toolset'
 import { sendMessageNotification } from '@/services/notification'
 import { attachUrl } from '@/utils/attach'
 import { urlToDataUrl } from '@/utils/image-reference'
@@ -261,8 +259,9 @@ export function useChatStream({
       let sawErrorEvent = false
       let lastReply = ''
       /**
-       * 工具定义由后端数据库下发并按用户意图用 LLM 筛选；
-       * 前端只声明当前环境具备本地工具能力，不再每轮携带整包 tools schema。
+       * 本轮携带当前客户端可用的完整本地工具集，后端再合并 Skill 自带工具。
+       * 不能在首条消息时按关键词裁剪，否则运行中新建或自动匹配的 Skill
+       * 可能缺少执行所需工具，工具循环无法闭合。
        */
       const agentToolDefsEnabled = hasAgentTools()
       /** 自主工具轮次上限：允许「搜索 → 读页 → 再搜」这类多步研究，同时防止死循环 */
@@ -292,11 +291,7 @@ export function useChatStream({
               agentId: agentId && agentId > 0 ? agentId : undefined,
               tools: forceFinal
                 ? undefined
-                : [
-                    ...(getTerminalToolDefs() as unknown as unknown[]),
-                    ...(getClientActionToolDefs() as unknown as unknown[]),
-                    ...(INTERACTION_TOOLS as unknown as unknown[]),
-                  ],
+                : getDialogueToolDefs(),
               useAgentTools: shouldSendTools ? true : undefined,
               toolResults: pendingToolResults,
               images:

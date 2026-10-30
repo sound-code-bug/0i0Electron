@@ -16,7 +16,11 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import os from 'node:os'
-import { installPendingUpdateOnBoot, update } from './update'
+import {
+  installPendingUpdateOnBoot,
+  installPendingUpdateOnQuit,
+  update,
+} from './update'
 import { registerWechatGatewayHandlers } from './wechat-gateway'
 import { readCurrentMedia } from './current-media'
 import {
@@ -30,6 +34,7 @@ import {
   buildTerminalInvocation,
 } from './terminal-invocation'
 import {
+  deleteLocalSkill,
   writeLocalSkill,
   type LocalSkillPayload,
 } from './skill-storage'
@@ -79,6 +84,7 @@ if (!app.requestSingleInstanceLock()) {
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let isQuitting = false
+let quitUpdateHandled = false
 let unreadNotificationCount = 0
 const preload = path.join(__dirname, '../preload/index.mjs')
 const indexHtml = path.join(RENDERER_DIST, 'index.html')
@@ -292,8 +298,14 @@ app.on('activate', () => {
   void showMainWindow()
 })
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
   isQuitting = true
+  if (quitUpdateHandled) return
+
+  // 给已下载的安装包一次可见启动的机会；安装器启动后再继续正常退出。
+  quitUpdateHandled = true
+  event.preventDefault()
+  void installPendingUpdateOnQuit().finally(() => app.quit())
 })
 
 // New window example arg: new windows url
@@ -530,7 +542,7 @@ const activeTerminalProcesses = new Set<ChildProcess>()
 function localSkillRoot(): string {
   return VITE_DEV_SERVER_URL
     ? path.join(process.env.APP_ROOT!, 'skill')
-    : path.join(app.getPath('userData'), 'skills')
+    : path.join(path.dirname(app.getPath('exe')), 'skill')
 }
 
 ipcMain.handle('skill:get-root', async () => {
@@ -551,6 +563,18 @@ ipcMain.handle(
     }
   },
 )
+
+ipcMain.handle('skill:delete-local', async (_, skillId: number) => {
+  try {
+    const removed = await deleteLocalSkill(localSkillRoot(), skillId)
+    return { ok: true, data: { removed } }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+})
 
 ipcMain.handle('terminal:cancel', async () => {
   const processes = [...activeTerminalProcesses]

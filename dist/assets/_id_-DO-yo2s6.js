@@ -1,0 +1,1 @@
+import{An as e,On as t,ft as n}from"./index-x0mM2K8r.js";var r=n();function i(){let{id:n}=e(),i=n&&/^\d+$/.test(n)?n:``;return(0,r.jsx)(t,{to:i?`/dialogue?agent=${encodeURIComponent(i)}`:`/dialogue`,replace:!0})}export{i as default};

@@ -53,7 +53,11 @@ const memoryNotesApi: MemoryNotesApi = {
 }
 contextBridge.exposeInMainWorld('memoryNotes', memoryNotesApi)
 
-contextBridge.exposeInMainWorld('skillTools', {  saveLocal: (payload: LocalSkillPayload) => ipcRenderer.invoke('skill:save-local', payload),
+contextBridge.exposeInMainWorld('skillTools', {
+  saveLocal: (payload: LocalSkillPayload) =>
+    ipcRenderer.invoke('skill:save-local', payload),
+  deleteLocal: (skillId: number) =>
+    ipcRenderer.invoke('skill:delete-local', skillId),
   getRoot: () => ipcRenderer.invoke('skill:get-root'),
 })
 
