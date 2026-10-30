@@ -77,7 +77,10 @@ if (process.platform === 'win32' && os.release().startsWith('6.1')) app.disableH
 // Set application name for Windows 10+ notifications
 if (process.platform === 'win32') app.setAppUserModelId(app.getName())
 
-if (!app.requestSingleInstanceLock()) {
+// 开发实例使用独立源码和 Vite 服务，不应被正在运行的安装版抢占单实例锁。
+// 正式包仍保持只能启动一个实例，避免托盘、通知和更新任务重复运行。
+const isDevelopmentInstance = Boolean(process.env.VITE_DEV_SERVER_URL)
+if (!isDevelopmentInstance && !app.requestSingleInstanceLock()) {
   app.quit()
   process.exit(0)
 }

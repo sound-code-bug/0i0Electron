@@ -65,6 +65,8 @@ export interface ChatMessage {
     choices?: Array<{ id?: string; text?: string }>;
     /** 本轮生成前实际注入的长期记忆条数 */
     agent_memory_used?: number;
+    /** 服务端是否仍在等待客户端工具结果 */
+    pending_tool_calls?: boolean;
     /** 用户上传的图片相对路径 */
     images?: string[];
     /** 本轮上传的可读取文件 */

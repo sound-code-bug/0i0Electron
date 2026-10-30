@@ -281,6 +281,34 @@ export default function MessageTimeline({
     }
   };
 
+  // 历史清洗后，一页原始数据可能只剩一两条可见消息，页面没有滚动条，
+  // 用户就无法触发“滚动到顶部加载更早记录”。此时自动向前补页。
+  useEffect(() => {
+    if (
+      historyLoading ||
+      historyLoadingOlder ||
+      !historyHasMore ||
+      !onLoadOlder
+    ) {
+      return;
+    }
+    const container = scrollRef.current;
+    if (!container || container.scrollHeight > container.clientHeight + 24) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void loadOlderMessages();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [
+    historyHasMore,
+    historyLoading,
+    historyLoadingOlder,
+    messages.length,
+    onLoadOlder,
+    visibleMessages.length,
+  ]);
+
   return (
     <>
       <div
