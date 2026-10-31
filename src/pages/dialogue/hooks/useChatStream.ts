@@ -25,6 +25,7 @@ import {
   toolCallSignature,
 } from '../utils/tool-loop'
 import { getClientRuntimeContext } from '@/services/client-context'
+import { loadLocalMemoryContext } from '@/services/local-memory-context'
 import type { ChatOptions, MessageView, MessageVersion } from '../types'
 import type { RealtimeEvent } from '@/services/realtime'
 
@@ -280,6 +281,7 @@ export function useChatStream({
         // 工具循环：模型自主调用本地工具（联网研究 / 桌面文件）→ 前端执行 → 回传后端继续
         for (;;) {
           const shouldSendTools = agentToolDefsEnabled && !forceFinal
+          const clientMemoryContext = await loadLocalMemoryContext()
           const { stream, response } = await streamChat(
             {
               message: pendingMessage,
@@ -294,7 +296,7 @@ export function useChatStream({
               agentId: agentId && agentId > 0 ? agentId : undefined,
               tools: forceFinal
                 ? undefined
-                : getDialogueToolDefs(),
+                : getDialogueToolDefs(agentId),
               useAgentTools: shouldSendTools ? true : undefined,
               toolResults: pendingToolResults,
               images:
@@ -307,6 +309,7 @@ export function useChatStream({
                 clientSoulRef?.current?.content
                   ?.replace(/<!--[\s\S]*?-->/g, '')
                   .trim() || undefined,
+              clientMemoryContext: clientMemoryContext || undefined,
             },
             controller.signal,
           )

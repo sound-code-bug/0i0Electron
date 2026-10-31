@@ -14,6 +14,7 @@ vi.mock('@/services/terminal-tools', () => ({
 }))
 
 import { getDialogueToolDefs } from './dialogue-toolset'
+import { setAgentSystemPermission } from './system-permissions'
 
 describe('dialogue toolset', () => {
   it('always includes tools needed by self-created skills', () => {
@@ -31,5 +32,20 @@ describe('dialogue toolset', () => {
       'desktop_write_file',
       'ask_user_choice',
     ]))
+  })
+
+  it('removes tools that are disabled for the current agent', () => {
+    setAgentSystemPermission(93001, 'terminal', false)
+    setAgentSystemPermission(93001, 'filesystem_write', false)
+    const names = getDialogueToolDefs(93001).map((tool) => {
+      const definition = tool as {
+        function?: { name?: string }
+      }
+      return definition.function?.name
+    })
+
+    expect(names).not.toContain('terminal_exec')
+    expect(names).not.toContain('desktop_write_file')
+    expect(names).toContain('desktop_read_file')
   })
 })

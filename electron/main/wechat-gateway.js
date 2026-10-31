@@ -21,6 +21,7 @@ const EMPTY_SESSION = {
     qrDataUrl: null,
     qrToken: null,
     qrExpiresAt: null,
+    serverManaged: false,
 };
 let session = { ...EMPTY_SESSION };
 let conversationMap = {};
@@ -73,6 +74,7 @@ function getGatewayStatus() {
         nickname: session.nickname,
         avatar: session.avatar,
         polling: pollingActive,
+        serverManaged: Boolean(session.serverManaged),
         error: lastError,
     };
 }
@@ -259,7 +261,7 @@ async function longPollLoop() {
     }
 }
 async function startPollingInternal() {
-    if (pollingActive || !session.botToken)
+    if (pollingActive || !session.botToken || session.serverManaged)
         return;
     pollingActive = true;
     pollingAbortController = new AbortController();
@@ -322,7 +324,7 @@ export function registerWechatGatewayHandlers() {
         return;
     handlersRegistered = true;
     void loadStore().then(() => {
-        if (session.status === 'confirmed' && session.botToken) {
+        if (session.status === 'confirmed' && session.botToken && !session.serverManaged) {
             void startPollingInternal();
         }
     });
@@ -358,7 +360,9 @@ export function registerWechatGatewayHandlers() {
                 session.status = 'confirmed';
                 await saveStore();
                 emitStatusChange();
-                void startPollingInternal();
+                if (!session.serverManaged) {
+                    void startPollingInternal();
+                }
                 return 'confirmed';
             }
             if (status === 'expired') {
@@ -409,6 +413,17 @@ export function registerWechatGatewayHandlers() {
     });
     ipcMain.handle('wechat:stop-polling', async () => {
         stopPollingInternal();
+    });
+    ipcMain.handle('wechat:set-server-managed', async (_event, enabled) => {
+        session.serverManaged = Boolean(enabled);
+        if (session.serverManaged) {
+            stopPollingInternal();
+        }
+        await saveStore();
+        emitStatusChange();
+        if (!session.serverManaged && session.botToken) {
+            await startPollingInternal();
+        }
     });
     ipcMain.handle('wechat:send', async (_event, to, text, contextToken) => {
         try {

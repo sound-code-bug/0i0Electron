@@ -1,0 +1,361 @@
+import fs from 'node:fs/promises'
+import path from 'node:path'
+
+export const MEMORY_INDEX_FILENAME = '索引.md'
+
+const INDEX_HEADER = [
+  '# 本地记忆索引',
+  '',
+  '| 日期 | 关键词 | 笔记标题 |',
+  '| --- | --- | --- |',
+]
+const HEADER_READ_BYTES = 64 * 1024
+
+export interface MemoryIndexEntry {
+  date: string
+  keywords: string
+  title: string
+}
+
+export interface IndexedMemoryNote {
+  id: string
+  title: string
+  content: string
+  tags: string[]
+  agentId: number | null
+  agentName: string
+  createdAt: string
+  updatedAt: string
+  filePath: string
+}
+
+export interface MemoryContextSnapshot {
+  indexPath: string
+  index: string
+  recentNotes: IndexedMemoryNote[]
+  prompt: string
+}
+
+function normalizeTags(value: string | undefined): string[] {
+  return String(value ?? '')
+    .replace(/^\[|\]$/g, '')
+    .split(',')
+    .map((tag) => tag.trim())
+    .filter(Boolean)
+}
+
+function parseFrontmatter(raw: string): {
+  data: Record<string, string>
+  body: string
+} {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw)
+  if (!match) return { data: {}, body: raw }
+
+  const data: Record<string, string> = {}
+  let listKey = ''
+  for (const line of match[1].split(/\r?\n/)) {
+    const listItem = /^\s+-\s+(.+)$/.exec(line)
+    if (listItem && listKey) {
+      const current = data[listKey]
+      const value = listItem[1].replace(/^["']|["']$/g, '').trim()
+      data[listKey] = current ? `${current}, ${value}` : value
+      continue
+    }
+    const pair = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line.trim())
+    if (!pair) continue
+    data[pair[1]] = pair[2].replace(/^["']|["']$/g, '').trim()
+    listKey = data[pair[1]] ? '' : pair[1]
+  }
+  return { data, body: raw.slice(match[0].length) }
+}
+
+function cleanCell(value: string): string {
+  return String(value ?? '')
+    .replace(/\|/g, '｜')
+    .replace(/\r?\n/g, ' ')
+    .trim()
+}
+
+export function parseMemoryIndex(raw: string): MemoryIndexEntry[] {
+  const entries: MemoryIndexEntry[] = []
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim().startsWith('|')) continue
+    const cells = line
+      .trim()
+      .replace(/^\||\|$/g, '')
+      .split('|')
+      .map((cell) => cell.trim())
+    if (cells.length < 3) continue
+    if (/^[-: ]+$/.test(cells[0])) continue
+    if (cells[0] === '日期' && cells[2] === '笔记标题') continue
+    entries.push({
+      date: cells[0],
+      keywords: cells[1],
+      title: cells[2],
+    })
+  }
+  return entries
+}
+
+export function serializeMemoryIndex(entries: MemoryIndexEntry[]): string {
+  return [
+    ...INDEX_HEADER,
+    ...entries.map((entry) =>
+      `| ${cleanCell(entry.date)} | ${cleanCell(entry.keywords)} | ${cleanCell(entry.title)} |`,
+    ),
+    '',
+  ].join('\n')
+}
+
+export function memoryIndexPath(root: string): string {
+  return path.join(root, MEMORY_INDEX_FILENAME)
+}
+
+async function walkMarkdown(
+  root: string,
+  current = root,
+  out: string[] = [],
+): Promise<string[]> {
+  let entries: Array<{
+    name: string
+    isDirectory: () => boolean
+    isFile: () => boolean
+  }>
+  try {
+    entries = await fs.readdir(current, { withFileTypes: true })
+  } catch {
+    return out
+  }
+  for (const entry of entries) {
+    if (out.length >= 5000) return out
+    if (entry.name.startsWith('.')) continue
+    const full = path.join(current, entry.name)
+    if (entry.isDirectory()) {
+      await walkMarkdown(root, full, out)
+    } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
+      out.push(full)
+    }
+  }
+  return out
+}
+
+export async function listMemoryNoteFiles(root: string): Promise<string[]> {
+  const indexPath = memoryIndexPath(root)
+  return (await walkMarkdown(root))
+    .filter((file) => path.resolve(file) !== path.resolve(indexPath))
+    .sort((left, right) => left.localeCompare(right))
+}
+
+async function readHeader(file: string): Promise<{
+  rawHeader: string
+  data: Record<string, string>
+  bodyHeader: string
+}> {
+  const handle = await fs.open(file, 'r')
+  try {
+    const buffer = Buffer.alloc(HEADER_READ_BYTES)
+    const { bytesRead } = await handle.read(
+      buffer,
+      0,
+      HEADER_READ_BYTES,
+      0,
+    )
+    const rawHeader = buffer.subarray(0, bytesRead).toString('utf8')
+    const parsed = parseFrontmatter(rawHeader)
+    return {
+      rawHeader,
+      data: parsed.data,
+      bodyHeader: parsed.body,
+    }
+  } finally {
+    await handle.close()
+  }
+}
+
+async function noteDescriptor(
+  root: string,
+  file: string,
+): Promise<IndexedMemoryNote> {
+  const header = await readHeader(file)
+  const stat = await fs.stat(file)
+  const heading = /^#\s+(.+)$/m.exec(header.bodyHeader)
+  const agentId = Number(header.data.agent_id)
+  return {
+    id: path.relative(root, file).split(path.sep).join('/'),
+    title:
+      header.data.title ||
+      heading?.[1]?.trim() ||
+      path.basename(file, '.md'),
+    content: '',
+    tags: normalizeTags(header.data.tags),
+    agentId: Number.isFinite(agentId) && agentId > 0 ? agentId : null,
+    agentName: header.data.agent_name || '本地',
+    createdAt: header.data.created || stat.birthtime.toISOString(),
+    updatedAt: header.data.updated || stat.mtime.toISOString(),
+    filePath: file,
+  }
+}
+
+async function readFullNote(
+  root: string,
+  file: string,
+): Promise<IndexedMemoryNote> {
+  const note = await noteDescriptor(root, file)
+  const raw = await fs.readFile(file, 'utf8')
+  const { body } = parseFrontmatter(raw)
+  return {
+    ...note,
+    content: body.replace(/^#\s+.+\r?\n?/m, '').trim(),
+  }
+}
+
+function indexEntryForNote(note: IndexedMemoryNote): MemoryIndexEntry {
+  return {
+    date: note.createdAt.slice(0, 10),
+    keywords: note.tags.join('、') || '未分类',
+    title: note.title,
+  }
+}
+
+async function writeIndex(
+  root: string,
+  entries: MemoryIndexEntry[],
+): Promise<string> {
+  await fs.mkdir(root, { recursive: true })
+  const content = serializeMemoryIndex(entries)
+  await fs.writeFile(memoryIndexPath(root), content, 'utf8')
+  return content
+}
+
+/**
+ * 索引缺失时从各笔记的 frontmatter/标题区重建。
+ * 这里只读取每个文件头，不把历史正文装入上下文。
+ */
+export async function ensureMemoryIndex(root: string): Promise<string> {
+  const indexPath = memoryIndexPath(root)
+  try {
+    const existing = await fs.readFile(indexPath, 'utf8')
+    if (existing.includes('| 日期 | 关键词 | 笔记标题 |')) return existing
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+
+  const entries: MemoryIndexEntry[] = []
+  for (const file of await listMemoryNoteFiles(root)) {
+    try {
+      entries.push(indexEntryForNote(await noteDescriptor(root, file)))
+    } catch {
+      // 单篇损坏不影响其余索引项。
+    }
+  }
+  entries.sort((left, right) => left.date.localeCompare(right.date))
+  return writeIndex(root, entries)
+}
+
+export async function upsertMemoryIndexEntry(
+  root: string,
+  note: IndexedMemoryNote,
+  previousTitle?: string,
+): Promise<string> {
+  const current = parseMemoryIndex(await ensureMemoryIndex(root))
+  const entry = indexEntryForNote(note)
+  const entries = current.filter(
+    (item) =>
+      item.title !== entry.title &&
+      (!previousTitle || item.title !== previousTitle),
+  )
+  entries.push(entry)
+  return writeIndex(root, entries)
+}
+
+export async function removeMemoryIndexEntry(
+  root: string,
+  title: string,
+): Promise<string> {
+  const current = parseMemoryIndex(await ensureMemoryIndex(root))
+  return writeIndex(
+    root,
+    current.filter((entry) => entry.title !== title),
+  )
+}
+
+function formatRecentNote(note: IndexedMemoryNote): string {
+  return [
+    `### ${note.title}`,
+    `日期：${note.createdAt.slice(0, 10)}`,
+    `关键词：${note.tags.join('、') || '未分类'}`,
+    '',
+    note.content,
+  ].join('\n')
+}
+
+/**
+ * 每轮只注入完整索引和最近三条正文。
+ * 其余笔记仅参与 stat 排序，不读取正文。
+ */
+export async function buildMemoryContext(
+  root: string,
+  limit = 3,
+): Promise<MemoryContextSnapshot> {
+  const index = await ensureMemoryIndex(root)
+  const files = await listMemoryNoteFiles(root)
+  const ranked = await Promise.all(
+    files.map(async (file) => ({
+      file,
+      mtime: (await fs.stat(file)).mtimeMs,
+    })),
+  )
+  ranked.sort((left, right) => right.mtime - left.mtime)
+
+  const recentNotes: IndexedMemoryNote[] = []
+  for (const item of ranked.slice(0, Math.max(0, limit))) {
+    try {
+      recentNotes.push(await readFullNote(root, item.file))
+    } catch {
+      // 单篇损坏时继续读取其他最近记录。
+    }
+  }
+
+  const prompt = [
+    '【本地记忆索引】',
+    index.trim(),
+    '',
+    '【最近三条记忆正文】',
+    recentNotes.length
+      ? recentNotes.map(formatRecentNote).join('\n\n')
+      : '（暂无记忆正文）',
+    '',
+    '【本地记忆读取规则】',
+    '索引中未列出的正文本轮没有加载。',
+    '需要旧记忆时调用 read_local_memory，并用索引里的“笔记标题”作为 title。',
+  ].join('\n')
+
+  return {
+    indexPath: memoryIndexPath(root),
+    index,
+    recentNotes,
+    prompt,
+  }
+}
+
+export async function readMemoryByTitle(
+  root: string,
+  title: string,
+): Promise<IndexedMemoryNote | null> {
+  const target = String(title ?? '').trim()
+  if (!target) return null
+
+  const matches: Array<{ file: string; mtime: number }> = []
+  for (const file of await listMemoryNoteFiles(root)) {
+    try {
+      const note = await noteDescriptor(root, file)
+      if (note.title.trim() === target) {
+        matches.push({ file, mtime: (await fs.stat(file)).mtimeMs })
+      }
+    } catch {
+      // 忽略损坏条目。
+    }
+  }
+  matches.sort((left, right) => right.mtime - left.mtime)
+  return matches[0] ? readFullNote(root, matches[0].file) : null
+}

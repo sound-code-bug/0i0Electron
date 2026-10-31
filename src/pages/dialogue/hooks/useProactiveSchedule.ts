@@ -5,15 +5,17 @@ import {
   toggleCurrent,
 } from '@/services/api/client-proactive'
 
-/** 当前角色会话的定时主动消息开关。 */
+/** 当前角色会话的心跳主动消息开关。 */
 export function useProactiveSchedule(conversationId: string) {
   const [enabled, setEnabled] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [nextHeartbeatAt, setNextHeartbeatAt] = useState<string | null>(null)
 
   useEffect(() => {
     if (!conversationId) {
       setEnabled(false)
       setLoading(false)
+      setNextHeartbeatAt(null)
       return
     }
 
@@ -23,6 +25,7 @@ export function useProactiveSchedule(conversationId: string) {
       .then((response) => {
         if (!active || response.status !== 200) return
         setEnabled(Boolean(response.data?.current_enabled))
+        setNextHeartbeatAt(response.data?.next_heartbeat_at ?? null)
       })
       .catch(() => {})
       .finally(() => {
@@ -45,6 +48,12 @@ export function useProactiveSchedule(conversationId: string) {
           throw new Error(response.info || '保存主动消息设置失败')
         }
         setEnabled(Boolean(response.data?.current_enabled))
+        setNextHeartbeatAt(response.data?.next_heartbeat_at ?? null)
+        toast.success(
+          nextEnabled
+            ? '已开启心跳主动消息，角色会按心情择机联系你'
+            : '已关闭心跳主动消息',
+        )
       } catch (error) {
         setEnabled(!nextEnabled)
         toast.error(
@@ -57,5 +66,5 @@ export function useProactiveSchedule(conversationId: string) {
     [conversationId, loading],
   )
 
-  return { enabled, loading, toggle }
+  return { enabled, loading, nextHeartbeatAt, toggle }
 }

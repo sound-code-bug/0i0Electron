@@ -25,9 +25,8 @@ describe('dialogue message bubble grouping', () => {
         created_at: '2026-10-30 21:12:20',
         msg_type: 'text',
         metadata: {
-          task_id: 3,
           trigger_type: 'scheduled_task',
-        },
+        } as Record<string, unknown>,
       },
     ])
 
@@ -47,5 +46,23 @@ describe('dialogue message bubble grouping', () => {
     expect(
       toDialogueReplyLines('“第一句。”\n\n“第二句。”'),
     ).toEqual(['第一句。', '第二句。'])
+  })
+
+  it('caps roleplay replies at four bubbles and keeps overflow text', () => {
+    const content = [
+      '一',
+      '二',
+      '三',
+      '四',
+      '五',
+      '六',
+    ].join('\n')
+
+    expect(toDialogueReplyLines(content)).toEqual([
+      '一',
+      '二',
+      '三',
+      '四\n五\n六',
+    ])
   })
 })

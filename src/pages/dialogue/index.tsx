@@ -510,6 +510,7 @@ export default function Dialogue() {
             speaking={speaking}
             isStory={isStory}
             sceneProgress={active?.type === "story" ? active.scene.progress : 0}
+            agentId={active?.type === "roleplay" ? active.agentId : undefined}
             roleplayCharacter={roleplayCharacter}
             personaState={persona.persona}
             onMouseEnter={() => setRightHover(true)}

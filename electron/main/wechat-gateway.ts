@@ -31,6 +31,7 @@ const EMPTY_SESSION: WechatBindSession = {
   qrDataUrl: null,
   qrToken: null,
   qrExpiresAt: null,
+  serverManaged: false,
 }
 
 let session: WechatBindSession = { ...EMPTY_SESSION }
@@ -94,6 +95,7 @@ function getGatewayStatus() {
     nickname: session.nickname,
     avatar: session.avatar,
     polling: pollingActive,
+    serverManaged: Boolean(session.serverManaged),
     error: lastError,
   }
 }
@@ -321,7 +323,7 @@ async function longPollLoop(): Promise<void> {
 }
 
 async function startPollingInternal(): Promise<void> {
-  if (pollingActive || !session.botToken) return
+  if (pollingActive || !session.botToken || session.serverManaged) return
   pollingActive = true
   pollingAbortController = new AbortController()
   emitStatusChange()
@@ -394,7 +396,11 @@ export function registerWechatGatewayHandlers(): void {
   handlersRegistered = true
 
   void loadStore().then(() => {
-    if (session.status === 'confirmed' && session.botToken) {
+    if (
+      session.status === 'confirmed' &&
+      session.botToken &&
+      !session.serverManaged
+    ) {
       void startPollingInternal()
     }
   })
@@ -433,7 +439,9 @@ export function registerWechatGatewayHandlers(): void {
         session.status = 'confirmed'
         await saveStore()
         emitStatusChange()
-        void startPollingInternal()
+        if (!session.serverManaged) {
+          void startPollingInternal()
+        }
         return 'confirmed'
       }
       if (status === 'expired') {
@@ -488,6 +496,18 @@ export function registerWechatGatewayHandlers(): void {
 
   ipcMain.handle('wechat:stop-polling', async () => {
     stopPollingInternal()
+  })
+
+  ipcMain.handle('wechat:set-server-managed', async (_event, enabled: boolean) => {
+    session.serverManaged = Boolean(enabled)
+    if (session.serverManaged) {
+      stopPollingInternal()
+    }
+    await saveStore()
+    emitStatusChange()
+    if (!session.serverManaged && session.botToken) {
+      await startPollingInternal()
+    }
   })
 
   ipcMain.handle(

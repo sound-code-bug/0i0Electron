@@ -28,8 +28,12 @@ export interface ProactiveResponse<T> {
 export interface ProactiveStatus {
   /** 总开关（用户级） */
   proactive_enabled: boolean | number
+  /** 服务端是否启用心跳主动消息 */
+  heartbeat_enabled?: boolean
   /** 当前对话是否开启（总开关 && 对话开关） */
   current_enabled: boolean
+  /** 下一次心跳检查时间 */
+  next_heartbeat_at?: string | null
   /** 当前对话的 agent id */
   current_agent_id: number | null
 }
@@ -41,6 +45,8 @@ export interface ProactivePollMessage {
   chat_message_id?: number | null
   content: string
   trigger_type: string
+  /** 发送这条主动消息时角色的心情 */
+  mood?: string
   agent_id: number
   conversation_uuid?: string
   /** 角色姓名（通知标题展示） */
@@ -65,6 +71,8 @@ export interface ProactiveSendResult {
   message_id: number
   conversation_uuid: string
   content: string
+  mood?: string
+  next_heartbeat_at?: string | null
   created_at: string
 }
 
@@ -86,7 +94,13 @@ export function toggleMaster(
 export function toggleCurrent(
   conversationId: string,
   enabled?: boolean,
-): Promise<ProactiveResponse<{ current_enabled: boolean }>> {
+): Promise<
+  ProactiveResponse<{
+    current_enabled: boolean
+    heartbeat_enabled?: boolean
+    next_heartbeat_at?: string | null
+  }>
+> {
   return put('/client/proactive/toggle-current', {
     conversation_id: conversationId,
     ...(enabled !== undefined ? { enabled } : {}),

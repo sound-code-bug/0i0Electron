@@ -23,6 +23,7 @@ export const DEFAULT_IDENTITY: DialogueIdentity = {
 };
 
 const MEANINGFUL_TEXT_PATTERN = /[\p{L}\p{N}]/u;
+const MAX_ROLEPLAY_BUBBLES = 4;
 const QUOTE_DELIMITERS = new Map([
   ["“", "”"],
   ["「", "」"],
@@ -133,7 +134,21 @@ export function toDialogueReplyLines(
 
   return isScheduledTask || hasDocumentStructure
     ? [source]
-    : splitDialogueReplySegments(source);
+    : capRoleplayBubbles(splitDialogueReplySegments(source));
+}
+
+/**
+ * 普通角色闲聊最多显示四个气泡。模型偶尔会把内部规划写进正文，
+ * 按每个换行无上限拆分会把十几行元话语渲染成十几个气泡；这里把溢出
+ * 内容合并到最后一个气泡，既保留信息又不让时间线失控。
+ */
+function capRoleplayBubbles(segments: string[]): string[] {
+  if (segments.length <= MAX_ROLEPLAY_BUBBLES) return segments;
+
+  return [
+    ...segments.slice(0, MAX_ROLEPLAY_BUBBLES - 1),
+    segments.slice(MAX_ROLEPLAY_BUBBLES - 1).join("\n"),
+  ];
 }
 
 export function toDialogueIdentity(user: UserInfo): DialogueIdentity {

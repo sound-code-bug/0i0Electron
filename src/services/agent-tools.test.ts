@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { shouldRetryBrowserTool } from './agent-tools'
+import { executeAgentTool, shouldRetryBrowserTool } from './agent-tools'
+import { setAgentSystemPermission } from './system-permissions'
 
 function result(content: unknown) {
   return {
@@ -29,5 +30,25 @@ describe('browser tool retry policy', () => {
       shouldRetryBrowserTool(result({ ok: false, error: '缺少搜索关键词' })),
     ).toBe(false)
     expect(shouldRetryBrowserTool(result('not-json'))).toBe(false)
+  })
+})
+
+describe('agent tool system permissions', () => {
+  it('blocks a revoked tool before it reaches the local executor', async () => {
+    setAgentSystemPermission(92001, 'filesystem_read', false)
+
+    const denied = await executeAgentTool(
+      {
+        tool_call_id: 'call-denied-read',
+        name: 'desktop_read_file',
+        arguments: '{"path":"C:\\\\secret.txt"}',
+      },
+      { agentId: 92001, conversationId: 'conversation-1' },
+    )
+
+    expect(JSON.parse(denied.content)).toMatchObject({
+      ok: false,
+      denied: true,
+    })
   })
 })

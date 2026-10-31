@@ -188,6 +188,8 @@ export interface ChatRequest {
   clientContext?: ClientRuntimeContext;
   /** 当前 Agent 的本地 SOUL.md 内容，由客户端在发送时读取 */
   clientSoul?: string;
+  /** 本地记忆索引全文与最近三条正文，由 Electron 主进程按需构建 */
+  clientMemoryContext?: string;
 }
 
 /** 本地工具调用结果（回传给后端继续工具循环） */
@@ -1040,6 +1042,9 @@ export async function streamChat(
       ...(params.allowAgentSwitch ? { allow_agent_switch: 1 } : {}),
       ...(params.clientContext ? { client_context: params.clientContext } : {}),
       ...(params.clientSoul ? { client_soul: params.clientSoul } : {}),
+      ...(params.clientMemoryContext
+        ? { client_memory_context: params.clientMemoryContext }
+        : {}),
     }),
     signal: effectiveSignal,
   });

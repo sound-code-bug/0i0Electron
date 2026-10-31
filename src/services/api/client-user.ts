@@ -218,6 +218,7 @@ export interface BindWechatBotResult {
   data?: {
     wechat_nickname?: string
     wechat_avatar?: string
+    gateway_mode?: "local" | "server"
   }
 }
 

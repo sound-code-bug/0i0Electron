@@ -1,12 +1,23 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { app, ipcMain, shell } from 'electron'
+import {
+  buildMemoryContext,
+  ensureMemoryIndex,
+  listMemoryNoteFiles,
+  memoryIndexPath,
+  readMemoryByTitle,
+  removeMemoryIndexEntry,
+  upsertMemoryIndexEntry,
+} from './memory-index'
 
 /**
  * 本地记忆（Obsidian / Basic Memory 兼容）。
  *
  * 约定：vault 里每篇 `.md` 就是一条记忆，frontmatter 使用 Basic Memory 认得的字段
  * （title / type / tags），额外带 agent_id、agent_name 方便按角色归组。
+ * 根目录 `索引.md` 每行记录一条记忆的日期、关键词和标题；对话上下文只带
+ * 索引与最近三条正文，其余正文通过 read_local_memory 按标题加载。
  * 这样这份笔记既能在 Obsidian 里直接看，也能被 basic-memory 索引成知识图谱。
  */
 
@@ -181,29 +192,10 @@ function serializeNote(input: {
   ].join('\n')
 }
 
-async function walkMarkdown(root: string, current = root, out: string[] = []) {
-  let entries: Array<{ name: string; isDirectory: () => boolean; isFile: () => boolean }>
-  try {
-    entries = await fs.readdir(current, { withFileTypes: true })
-  } catch {
-    return out
-  }
-  for (const entry of entries) {
-    if (out.length >= 5000) return out
-    if (entry.name.startsWith('.')) continue
-    const full = path.join(current, entry.name)
-    if (entry.isDirectory()) {
-      await walkMarkdown(root, full, out)
-    } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
-      out.push(full)
-    }
-  }
-  return out
-}
-
 export async function listLocalMemoryNotes(): Promise<LocalMemoryNote[]> {
   const root = memoryVaultRoot()
-  const files = await walkMarkdown(root)
+  await ensureMemoryIndex(root)
+  const files = await listMemoryNoteFiles(root)
   const notes: LocalMemoryNote[] = []
   for (const file of files) {
     try {
@@ -263,10 +255,12 @@ export async function saveLocalMemoryNote(
   await fs.mkdir(path.dirname(file), { recursive: true })
   const now = new Date().toISOString()
   let createdAt = now
+  let previousTitle = ''
   if (requestedLocalId) {
     try {
-      createdAt =
-        parseFrontmatter(await fs.readFile(file, 'utf8')).data.created || now
+      const existing = parseFrontmatter(await fs.readFile(file, 'utf8'))
+      createdAt = existing.data.created || now
+      previousTitle = existing.data.title || ''
     } catch {
       // 文件不存在时按首次创建处理
     }
@@ -284,7 +278,7 @@ export async function saveLocalMemoryNote(
     updatedAt: now,
   })
   await fs.writeFile(file, content, 'utf8')
-  return {
+  const saved: LocalMemoryNote = {
     id: path.relative(root, file).split(path.sep).join('/'),
     title,
     content: (input.content ?? '').trim(),
@@ -304,6 +298,22 @@ export async function saveLocalMemoryNote(
     updatedAt: now,
     filePath: file,
   }
+  await upsertMemoryIndexEntry(
+    root,
+    {
+      id: saved.id,
+      title: saved.title,
+      content: saved.content,
+      tags: saved.tags,
+      agentId: saved.agentId,
+      agentName: saved.agentName,
+      createdAt: saved.createdAt,
+      updatedAt: saved.updatedAt,
+      filePath: saved.filePath,
+    },
+    previousTitle,
+  )
+  return saved
 }
 
 export async function removeLocalMemoryNote(id: string): Promise<boolean> {
@@ -311,8 +321,19 @@ export async function removeLocalMemoryNote(id: string): Promise<boolean> {
   const target = path.resolve(root, id)
   // 防止 ../ 跳出 vault
   if (!target.startsWith(path.resolve(root) + path.sep)) return false
+  if (target === path.resolve(memoryIndexPath(root))) return false
+  let previousTitle = ''
+  try {
+    const existing = parseFrontmatter(await fs.readFile(target, 'utf8')).data
+    previousTitle = existing.title || ''
+  } catch {
+    return false
+  }
   try {
     await fs.unlink(target)
+    if (previousTitle) {
+      await removeMemoryIndexEntry(root, previousTitle)
+    }
     return true
   } catch {
     return false
@@ -344,9 +365,32 @@ export function registerMemoryNoteHandlers(): void {
     }
   })
 
+  ipcMain.handle('memory-notes:context', async () => {
+    try {
+      return {
+        ok: true,
+        data: await buildMemoryContext(memoryVaultRoot(), 3),
+      }
+    } catch (error) {
+      return { ok: false, error: (error as Error).message }
+    }
+  })
+
+  ipcMain.handle('memory-notes:read-by-title', async (_event, title: string) => {
+    try {
+      return {
+        ok: true,
+        data: await readMemoryByTitle(memoryVaultRoot(), title),
+      }
+    } catch (error) {
+      return { ok: false, error: (error as Error).message }
+    }
+  })
+
   ipcMain.handle('memory-notes:open-vault', async () => {
     const root = memoryVaultRoot()
     await fs.mkdir(root, { recursive: true }).catch(() => undefined)
+    await ensureMemoryIndex(root).catch(() => undefined)
     const error = await shell.openPath(root)
     return error ? { ok: false, error } : { ok: true }
   })

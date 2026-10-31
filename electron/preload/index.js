@@ -46,6 +46,7 @@ const wechatGatewayApi = {
     getBindCredentials: () => ipcRenderer.invoke('wechat:get-bind-credentials'),
     startPolling: () => ipcRenderer.invoke('wechat:start-polling'),
     stopPolling: () => ipcRenderer.invoke('wechat:stop-polling'),
+    setServerManaged: (enabled) => ipcRenderer.invoke('wechat:set-server-managed', enabled),
     sendMessage: (to, text, contextToken) => ipcRenderer.invoke('wechat:send', to, text, contextToken),
     onMessage: (callback) => {
         const listener = (_event, message) => callback(message);

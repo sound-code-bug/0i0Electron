@@ -32,6 +32,8 @@ export interface WechatBindSession {
   qrToken: string | null
   /** 二维码过期时间戳（ms） */
   qrExpiresAt: number | null
+  /** 消息由服务器常驻进程消费，桌面端不得再次长轮询 */
+  serverManaged?: boolean
 }
 
 /** 微信联系人 ↔ 会话 uuid 映射 */
@@ -95,6 +97,7 @@ export interface WechatGatewayStatus {
   nickname: string | null
   avatar: string | null
   polling: boolean
+  serverManaged: boolean
   error: string | null
 }
 
@@ -120,6 +123,9 @@ export interface WechatGatewayApi {
 
   /** 停止长轮询 */
   stopPolling(): Promise<void>
+
+  /** 切换消息消费方；服务端接管后会立即停止桌面端长轮询 */
+  setServerManaged(enabled: boolean): Promise<void>
 
   /** 向微信联系人发消息（contextToken 为入站消息的会话 token，回复时必须回传） */
   sendMessage(

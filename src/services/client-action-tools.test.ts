@@ -56,6 +56,19 @@ describe('client action tools', () => {
         memory: {
           id: 91,
           title: 'RAG 踩坑经验',
+          summary: '分段前保留标题层级，召回时保留来源。',
+          details: '',
+          agent_id: 672,
+          category: 'research',
+          sources: [],
+          tags: [],
+          importance: 5,
+          task_id: null,
+          revision: 1,
+          revision_reason: '',
+          revision_history: [],
+          learned_at: '',
+          updated_at: null,
         },
       },
     })
@@ -93,6 +106,58 @@ describe('client action tools', () => {
     })
   })
 
+  it('upgrades an existing learning record instead of creating a duplicate', async () => {
+    mocks.saveAgentLearning.mockResolvedValue({
+      status: 200,
+      info: '学习内容已保存',
+      data: {
+        memory: {
+          id: 91,
+          title: 'RAG 踩坑经验',
+          summary: '新版结论',
+          details: '',
+          agent_id: 672,
+          category: 'research',
+          sources: [],
+          tags: [],
+          importance: 5,
+          task_id: null,
+          revision: 2,
+          revision_reason: '补充了冲突处理',
+          revision_history: [{}],
+          learned_at: '',
+          updated_at: null,
+        },
+      },
+    })
+
+    const result = await executeClientActionTool(
+      {
+        tool_call_id: 'call-learning-upgrade',
+        name: 'save_agent_learning',
+        arguments: JSON.stringify({
+          memory_id: 91,
+          title: 'RAG 踩坑经验',
+          summary: '新版结论',
+          revision_reason: '补充了冲突处理',
+        }),
+      },
+      { conversationId: 'conversation-718' },
+    )
+
+    expect(mocks.saveAgentLearning).toHaveBeenCalledWith(
+      expect.objectContaining({
+        memory_id: 91,
+        revision_reason: '补充了冲突处理',
+      }),
+    )
+    expect(JSON.parse(result.content)).toMatchObject({
+      ok: true,
+      memory_id: 91,
+      revision: 2,
+    })
+  })
+
   it('sends a proactive message to the current conversation', async () => {
     mocks.sendProactiveMessage.mockResolvedValue({
       status: 200,
@@ -125,6 +190,85 @@ describe('client action tools', () => {
     expect(JSON.parse(result.content)).toMatchObject({
       ok: true,
       message_id: 31,
+    })
+  })
+
+  it('reads an older local memory by its index title', async () => {
+    const readByTitle = vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        title: '去年冬天的旅行',
+        content: '用户去了哈尔滨看雪。',
+        tags: ['旅行'],
+        updatedAt: '2026-10-01T00:00:00.000Z',
+        filePath: '672/last-winter.md',
+      },
+    })
+    vi.stubGlobal('window', {
+      memoryNotes: { readByTitle },
+    })
+
+    const result = await executeClientActionTool({
+      tool_call_id: 'call-read-memory',
+      name: 'read_local_memory',
+      arguments: JSON.stringify({ title: '去年冬天的旅行' }),
+    })
+
+    expect(readByTitle).toHaveBeenCalledWith('去年冬天的旅行')
+    expect(JSON.parse(result.content)).toMatchObject({
+      ok: true,
+      title: '去年冬天的旅行',
+      content: '用户去了哈尔滨看雪。',
+    })
+  })
+
+  it('upgrades an existing local memory when the title matches', async () => {
+    const list = vi.fn().mockResolvedValue({
+      ok: true,
+      data: [
+        {
+          id: '672/preferences.md',
+          title: '咖啡偏好',
+          agentId: 672,
+          memoryKey: 'preference',
+        },
+      ],
+    })
+    const save = vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        title: '咖啡偏好',
+        filePath: 'H:/0i0-memory/672/preferences.md',
+        tags: ['偏好'],
+        importance: 4,
+        relations: [],
+      },
+    })
+    vi.stubGlobal('window', { memoryNotes: { list, save } })
+
+    const result = await executeClientActionTool(
+      {
+        tool_call_id: 'call-upgrade-local-memory',
+        name: 'write_local_memory',
+        arguments: JSON.stringify({
+          title: '咖啡偏好',
+          content: '用户现在更喜欢燕麦拿铁。',
+          importance: 4,
+        }),
+      },
+      { agentId: 672, agentName: '测试角色' },
+    )
+
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        localId: '672/preferences.md',
+        memoryKey: 'preference',
+        title: '咖啡偏好',
+      }),
+    )
+    expect(JSON.parse(result.content)).toMatchObject({
+      ok: true,
+      updated: true,
     })
   })
 

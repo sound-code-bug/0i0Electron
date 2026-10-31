@@ -797,6 +797,11 @@ export default function MemoryPage() {
             <div className="mt-3 flex items-center justify-between gap-3 text-[11px] text-(--color-text-secondary)">
               <span className="min-w-0">
                 重要度 {selected.importance} · {formatTime(selected.createdAt)}
+                {Number(selected.metadata?.revision) > 1 && (
+                  <span className="ml-1 text-(--color-accent)">
+                    · 自我迭代 v{Number(selected.metadata?.revision)}
+                  </span>
+                )}
                 {selected.notePath && (
                   <span className="mt-1 block truncate opacity-70" title={selected.notePath}>
                     {selected.notePath}
@@ -813,6 +818,12 @@ export default function MemoryPage() {
                 删除
               </button>
             </div>
+            {typeof selected.metadata?.revision_reason === 'string' &&
+              selected.metadata.revision_reason && (
+                <p className="mt-2 rounded-lg bg-(--color-bg-primary)/60 px-2.5 py-2 text-[10px] leading-relaxed text-(--color-text-secondary)">
+                  本次升级原因：{selected.metadata.revision_reason}
+                </p>
+              )}
           </div>
         )}
 

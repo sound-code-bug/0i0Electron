@@ -247,8 +247,8 @@ export default function ScheduledTasksPage() {
               </h2>
               <p className="mt-0.5 text-[10.5px] leading-4 text-(--color-text-secondary)">
                 {settings.backgroundLearningEnabled
-                  ? '定时学习会按计划自动运行'
-                  : '任务仍保留，但不会自动调用模型；立即执行仍会消耗 Token'}
+                  ? '报告任务会按计划自动运行'
+                  : '报告任务不会自动运行；用户明确安排的主动消息仍会按时直发'}
               </p>
             </div>
           </div>

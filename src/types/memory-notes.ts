@@ -41,6 +41,13 @@ export interface SaveLocalMemoryInput {
   relatedTo?: string[]
 }
 
+export interface LocalMemoryContext {
+  indexPath: string
+  index: string
+  recentNotes: LocalMemoryNote[]
+  prompt: string
+}
+
 export type MemoryNotesResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: string }
@@ -50,6 +57,10 @@ export interface MemoryNotesApi {
   save(
     input: SaveLocalMemoryInput,
   ): Promise<MemoryNotesResult<LocalMemoryNote>>
+  context(): Promise<MemoryNotesResult<LocalMemoryContext>>
+  readByTitle(
+    title: string,
+  ): Promise<MemoryNotesResult<LocalMemoryNote | null>>
   remove(id: string): Promise<MemoryNotesResult<{ removed: boolean }>>
   openVault(): Promise<{ ok: boolean; error?: string }>
 }

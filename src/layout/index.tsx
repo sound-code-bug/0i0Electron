@@ -914,19 +914,25 @@ function WechatBotPopover({
       return;
     }
 
+    let serverManaged = false
     try {
-      await bindWechatBot({
+      const bindResult = await bindWechatBot({
         bot_token: credentials.botToken,
         ...(credentials.nickname ? { nickname: credentials.nickname } : {}),
         ...(credentials.avatar ? { avatar: credentials.avatar } : {}),
       });
+      serverManaged = bindResult.data?.gateway_mode === "server"
       await useAuthStore.getState().fetchUserInfo();
     } catch {
       message.warning("微信已绑定本机，但未关联到平台账号，请登录后重试");
     }
 
     try {
-      await gateway.startPolling();
+      if (serverManaged) {
+        await gateway.setServerManaged(true);
+      } else {
+        await gateway.startPolling();
+      }
     } catch {
       /* 长轮询启动失败不影响绑定结果 */
     }
@@ -936,7 +942,8 @@ function WechatBotPopover({
       bound: true,
       nickname: credentials.nickname,
       avatar: credentials.avatar,
-      polling: true,
+      polling: !serverManaged,
+      serverManaged,
       error: null,
     });
     void gateway
@@ -1153,7 +1160,9 @@ function WechatBotPopover({
                   {status?.nickname || "微信用户"}
                 </strong>
                 <span className="mt-1 block text-[10.5px] text-(--color-text-secondary)">
-                  {status?.polling
+                  {status?.serverManaged
+                    ? "服务端监听中，关闭客户端也能对话"
+                    : status?.polling
                     ? "消息监听中，可直接在微信里对话"
                     : "已绑定，消息监听未开启"}
                 </span>

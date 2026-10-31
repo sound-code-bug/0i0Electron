@@ -1305,7 +1305,7 @@ export default function ChatPanel({
 
               <div className="flex shrink-0 items-center gap-2">
                 {/* 主动对话开关（仅当前会话，与 my-app ChatToolbar 一致） */}
-                <label className="flex cursor-pointer items-center gap-1.5" title="开启后 AI 会主动发起对话">
+                <label className="flex cursor-pointer items-center gap-1.5" title="开启后角色会按心情择机主动联系你">
                   <Bot
                     className={`size-3.5 ${proactive.proactiveEnabled ? 'text-(--color-accent)' : 'text-(--color-text-secondary)'
                       }`}

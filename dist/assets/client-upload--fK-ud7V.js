@@ -1,1 +1,0 @@
-import{l as e}from"./request-8bQ0D3kh.js";function t(t){return e(`/client/upload`,t,{fieldName:`file`})}export{t};

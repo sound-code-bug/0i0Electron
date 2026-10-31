@@ -14,6 +14,7 @@ import { useDialogueIdentity } from "../contexts/DialogueIdentityContext";
 import { useDialogueCharactersContext } from "../contexts/DialogueCharactersContext";
 import { useAuthStore } from "@/stores/authStore";
 import type { DialoguePersonaState } from "@/services/api/client-chat";
+import AgentSystemPermissions from "./AgentSystemPermissions";
 
 interface CharacterIdentitySidebarProps {
   visible: boolean;
@@ -21,6 +22,7 @@ interface CharacterIdentitySidebarProps {
   speaking: DialogueCharacterId;
   isStory: boolean;
   sceneProgress: number;
+  agentId?: number;
   roleplayCharacter?: DialogueCharacter;
   personaState?: DialoguePersonaState;
   onMouseEnter: () => void;
@@ -35,6 +37,7 @@ export default function CharacterIdentitySidebar({
   speaking,
   isStory,
   sceneProgress,
+  agentId,
   roleplayCharacter,
   personaState,
   onMouseEnter,
@@ -56,6 +59,7 @@ export default function CharacterIdentitySidebar({
   const userAvatarUrl = identity.currentLocalIdentity
     ? ""
     : identity.globalAvatarUrl;
+  const activeAgentId = Number(agentId ?? speaking);
 
   return (
     <div
@@ -211,7 +215,7 @@ export default function CharacterIdentitySidebar({
             })}
           </div>
 
-          {!isStory && personaState && personaState.version > 0 && (
+          {!isStory && personaState && (
             <div className="mt-4 rounded-xl border border-(--dlg-border-soft) bg-(--dlg-surface) p-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5 text-[11px] font-medium text-(--dlg-text)">
@@ -219,7 +223,9 @@ export default function CharacterIdentitySidebar({
                   关系记忆
                 </div>
                 <span className="text-[9px] text-(--dlg-text-faint)">
-                  记忆库 · v{personaState.version}
+                  记忆库 · {personaState.version > 0
+                    ? `v${personaState.version}`
+                    : '初始状态'}
                 </span>
               </div>
               <div className="mt-2 flex items-center justify-between text-[10px]">
@@ -268,6 +274,10 @@ export default function CharacterIdentitySidebar({
                 </div>
               )}
             </div>
+          )}
+
+          {!isStory && Number.isFinite(activeAgentId) && activeAgentId > 0 && (
+            <AgentSystemPermissions agentId={activeAgentId} />
           )}
 
           {isStory && (

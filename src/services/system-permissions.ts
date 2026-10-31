@@ -1,0 +1,224 @@
+import { useSyncExternalStore } from 'react'
+
+export const SYSTEM_PERMISSION_KEYS = [
+  'filesystem_read',
+  'filesystem_write',
+  'terminal',
+  'browser',
+  'camera',
+  'desktop_control',
+  'tasks',
+  'memory_read',
+  'memory_write',
+  'proactive',
+  'voice',
+] as const
+
+export type SystemPermissionKey = (typeof SYSTEM_PERMISSION_KEYS)[number]
+export type AgentSystemPermissions = Record<SystemPermissionKey, boolean>
+
+export const SYSTEM_PERMISSION_OPTIONS: Array<{
+  key: SystemPermissionKey
+  label: string
+  description: string
+}> = [
+  {
+    key: 'filesystem_read',
+    label: '读取文件',
+    description: '读取桌面、文档、下载中的文件与目录',
+  },
+  {
+    key: 'filesystem_write',
+    label: '写入文件',
+    description: '创建、修改或覆盖本机文件',
+  },
+  {
+    key: 'terminal',
+    label: '终端命令',
+    description: '在本机执行命令，仍受终端审批模式限制',
+  },
+  {
+    key: 'browser',
+    label: '浏览器操作',
+    description: '搜索、打开网页、点击和填写页面',
+  },
+  {
+    key: 'camera',
+    label: '摄像头',
+    description: '按需抓取一帧画面，不录像',
+  },
+  {
+    key: 'desktop_control',
+    label: '打开本机内容',
+    description: '调用系统默认程序打开文件或目录',
+  },
+  {
+    key: 'tasks',
+    label: '定时任务',
+    description: '创建、查看、暂停或取消后台任务',
+  },
+  {
+    key: 'memory_read',
+    label: '读取记忆',
+    description: '读取本地记忆索引和正文',
+  },
+  {
+    key: 'memory_write',
+    label: '自我记忆升级',
+    description: '新增或迭代本地记忆与 Agent 学习成果',
+  },
+  {
+    key: 'proactive',
+    label: '主动发送',
+    description: '发送主动消息和任务进度，仍受心跳开关限制',
+  },
+  {
+    key: 'voice',
+    label: '角色语音',
+    description: '使用角色声音朗读回复',
+  },
+]
+
+const STORAGE_PREFIX = '0i0.agent-system-permissions.v1:'
+const listeners = new Set<() => void>()
+const cache = new Map<number, AgentSystemPermissions>()
+
+function defaults(): AgentSystemPermissions {
+  return Object.fromEntries(
+    SYSTEM_PERMISSION_KEYS.map((key) => [key, true]),
+  ) as AgentSystemPermissions
+}
+
+function normalize(
+  value: unknown,
+): AgentSystemPermissions {
+  const base = defaults()
+  if (!value || typeof value !== 'object') return base
+  const row = value as Record<string, unknown>
+  for (const key of SYSTEM_PERMISSION_KEYS) {
+    if (typeof row[key] === 'boolean') base[key] = row[key]
+  }
+  return base
+}
+
+function storageKey(agentId: number): string {
+  return `${STORAGE_PREFIX}${agentId}`
+}
+
+export function getAgentSystemPermissions(
+  agentId: number | undefined,
+): AgentSystemPermissions {
+  const id = Number.isFinite(agentId) && Number(agentId) > 0
+    ? Math.trunc(Number(agentId))
+    : 0
+  const cached = cache.get(id)
+  if (cached) return cached
+
+  let next = defaults()
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(storageKey(id))
+      if (raw) next = normalize(JSON.parse(raw) as unknown)
+    } catch {
+      // 本地存储异常时使用默认权限。
+    }
+  }
+  cache.set(id, next)
+  return next
+}
+
+export function setAgentSystemPermission(
+  agentId: number | undefined,
+  key: SystemPermissionKey,
+  enabled: boolean,
+): AgentSystemPermissions {
+  const current = getAgentSystemPermissions(agentId)
+  if (current[key] === enabled) return current
+  const next = { ...current, [key]: enabled }
+  const id = Number.isFinite(agentId) && Number(agentId) > 0
+    ? Math.trunc(Number(agentId))
+    : 0
+  cache.set(id, next)
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(storageKey(id), JSON.stringify(next))
+    } catch {
+      // 当前运行期间仍保持设置。
+    }
+  }
+  listeners.forEach((listener) => listener())
+  return next
+}
+
+export function isAgentSystemPermissionEnabled(
+  agentId: number | undefined,
+  key: SystemPermissionKey,
+): boolean {
+  return getAgentSystemPermissions(agentId)[key]
+}
+
+export function permissionForTool(
+  toolName: string,
+): SystemPermissionKey | null {
+  if (toolName === 'terminal_exec') return 'terminal'
+  if (toolName === 'camera_look') return 'camera'
+  if (toolName === 'speak_text') return 'voice'
+  if (
+    toolName === 'send_proactive_message' ||
+    toolName === 'send_progress_message'
+  ) {
+    return 'proactive'
+  }
+  if (toolName === 'write_local_memory') return 'memory_write'
+  if (toolName === 'read_local_memory') return 'memory_read'
+  if (
+    toolName === 'save_agent_learning' ||
+    toolName === 'create_client_skill'
+  ) {
+    return 'memory_write'
+  }
+  if (
+    toolName === 'create_scheduled_task' ||
+    toolName === 'list_scheduled_tasks' ||
+    toolName === 'resolve_scheduled_task'
+  ) {
+    return 'tasks'
+  }
+  if (toolName === 'desktop_write_file') return 'filesystem_write'
+  if (toolName === 'desktop_open_path') return 'desktop_control'
+  if (
+    toolName === 'desktop_read_file' ||
+    toolName === 'desktop_parse_document' ||
+    toolName === 'desktop_list_dir' ||
+    toolName === 'desktop_search_files' ||
+    toolName === 'desktop_list_roots' ||
+    toolName === 'desktop_system_info' ||
+    toolName === 'desktop_now_playing' ||
+    toolName === 'desktop_get_skill_workspace'
+  ) {
+    return 'filesystem_read'
+  }
+  if (
+    toolName.startsWith('browser_') ||
+    toolName === 'open_webpage' ||
+    toolName === 'open_desktop_browser' ||
+    toolName === 'web_search' ||
+    toolName === 'web_fetch'
+  ) {
+    return 'browser'
+  }
+  return null
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+export function useAgentSystemPermissions(agentId: number | undefined) {
+  return useSyncExternalStore(
+    subscribe,
+    () => getAgentSystemPermissions(agentId),
+    () => getAgentSystemPermissions(agentId),
+  )
+}

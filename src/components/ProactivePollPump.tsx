@@ -75,7 +75,7 @@ export function ProactivePollPump() {
           document.hasFocus() && !!msg.conversation_uuid && msg.conversation_uuid === getActiveConversationUuid()
         if (!watching) {
           void sendMessageNotification({
-            title: msg.agent_name || 'AI 主动消息',
+            title: `${msg.agent_name || 'AI 主动消息'}${msg.mood ? ` · ${msg.mood}` : ''}`,
             body: msg.content.slice(0, 80),
             source: msg.story_name || '主动对话',
             icon: iconDataUrl,
@@ -96,6 +96,7 @@ export function ProactivePollPump() {
               agentId: msg.agent_id,
               agentName: msg.agent_name,
               agentIcon: msg.agent_icon,
+              mood: msg.mood,
               storyName: msg.story_name,
               triggerType: msg.trigger_type,
             },

@@ -55,6 +55,7 @@ import {
   captureCameraSessionFrame,
   getCameraSessionSnapshot,
 } from "@/services/camera-session";
+import { loadLocalMemoryContext } from "@/services/local-memory-context";
 
 interface UseDialogueChatOptions {
   activeId: string;
@@ -358,7 +359,7 @@ export function useDialogueChat({
       try {
         const requestTools = storyMode
           ? []
-          : getDialogueToolDefs();
+          : getDialogueToolDefs(activeAgentId);
         let toolResults: ToolResultPayload[] = [];
         let toolRoundReasoning = "";
         let forceFinal = false;
@@ -486,6 +487,7 @@ export function useDialogueChat({
               }
             });
 
+          const clientMemoryContext = await loadLocalMemoryContext();
           const { stream, response } = await streamChat(
             {
               conversationUuid: conversationId,
@@ -516,6 +518,7 @@ export function useDialogueChat({
               assistantReasoningContent: toolRoundReasoning || undefined,
               clientContext: getClientRuntimeContext(),
               clientSoul: clientSoul || undefined,
+              clientMemoryContext: clientMemoryContext || undefined,
             },
             abortController.signal,
           );

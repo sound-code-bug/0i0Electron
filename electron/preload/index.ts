@@ -55,6 +55,9 @@ const memoryNotesApi: MemoryNotesApi = {
   list: () => ipcRenderer.invoke('memory-notes:list'),
   save: (input: SaveLocalMemoryInput) =>
     ipcRenderer.invoke('memory-notes:save', input),
+  context: () => ipcRenderer.invoke('memory-notes:context'),
+  readByTitle: (title: string) =>
+    ipcRenderer.invoke('memory-notes:read-by-title', title),
   remove: (id: string) => ipcRenderer.invoke('memory-notes:remove', id),
   openVault: () => ipcRenderer.invoke('memory-notes:open-vault'),
 }
@@ -98,6 +101,8 @@ const wechatGatewayApi: WechatGatewayApi = {
   getBindCredentials: () => ipcRenderer.invoke('wechat:get-bind-credentials'),
   startPolling: () => ipcRenderer.invoke('wechat:start-polling'),
   stopPolling: () => ipcRenderer.invoke('wechat:stop-polling'),
+  setServerManaged: (enabled: boolean) =>
+    ipcRenderer.invoke('wechat:set-server-managed', enabled),
   sendMessage: (to: string, text: string, contextToken?: string) =>
     ipcRenderer.invoke('wechat:send', to, text, contextToken),
   onMessage: (callback) => {

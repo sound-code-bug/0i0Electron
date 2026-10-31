@@ -21,6 +21,10 @@ import {
   executeVoiceTool,
   isVoiceAvailable,
 } from '@/services/voice-tools'
+import {
+  isAgentSystemPermissionEnabled,
+  permissionForTool,
+} from '@/services/system-permissions'
 
 /** 统一 Agent 工具层：客户端工具 schema 与后端 Skill 定义合并后由此分发执行。 */
 const WEB_TOOL_NAMES = new Set(['web_search', 'web_fetch'])
@@ -153,6 +157,23 @@ export async function executeAgentTool(call: {
     })
   }
 
+  const permission = permissionForTool(call.name)
+  if (
+    permission &&
+    !isAgentSystemPermissionEnabled(context?.agentId, permission)
+  ) {
+    return {
+      tool_call_id: call.tool_call_id,
+      name: call.name,
+      arguments: call.arguments || '{}',
+      content: JSON.stringify({
+        ok: false,
+        denied: true,
+        error: `角色未获得“${permission}”系统权限，本次调用已被阻止。`,
+      }),
+    }
+  }
+
   // 敏感工具不依赖模型“记得先审批”，执行器在这里强制拦截一次。
   const denied = await ensureToolApproval(call, {
     ...context,
@@ -215,6 +236,8 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '更新定时任务：' + String(args.action ?? '')
     case 'write_local_memory':
       return '记到本地：' + String(args.title ?? '')
+    case 'read_local_memory':
+      return '读取本地记忆：' + String(args.title ?? '')
     case 'camera_look':
       return '调用摄像头查看画面'
     case 'desktop_list_dir':

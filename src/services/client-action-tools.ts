@@ -23,6 +23,7 @@ export const CLIENT_ACTION_TOOL_NAMES = new Set([
   'send_progress_message',
   'create_client_skill',
   'write_local_memory',
+  'read_local_memory',
   'save_agent_learning',
   'camera_look',
   'create_scheduled_task',
@@ -36,7 +37,7 @@ export const CLIENT_ACTION_TOOLS = [
     function: {
       name: 'save_agent_learning',
       description:
-        '把已经阅读、核实或实践得到的知识保存到 Agent 私有学习库。完成资料研究、踩坑排查、任务复盘或学会一套新流程后调用；保存后会进入后续对话的长期知识上下文。只保存可复用结论和来源，不要保存密码、密钥、隐私数据或未核实的猜测。',
+        '把已经阅读、核实或实践得到的知识保存到 Agent 私有学习库。完成资料研究、踩坑排查、任务复盘或学会一套新流程后调用；保存后会进入后续对话的长期知识上下文。已有记录需要修正、补充或升级时填写 memory_id，服务端会保留旧版本历史，避免重复新增。只保存可复用结论和来源，不要保存密码、密钥、隐私数据或未核实的猜测。',
       parameters: {
         type: 'object',
         properties: {
@@ -82,6 +83,16 @@ export const CLIENT_ACTION_TOOLS = [
             maximum: 5,
             description: '重要度，默认 4',
           },
+          memory_id: {
+            type: 'integer',
+            description:
+              '已有学习记录的编号。需要修正、补充或升级已有知识时填写；新增学习时留空',
+          },
+          revision_reason: {
+            type: 'string',
+            description:
+              '本次升级、修正或补充的理由，例如“新资料推翻了旧结论”',
+          },
         },
         required: ['title', 'summary'],
       },
@@ -118,7 +129,7 @@ export const CLIENT_ACTION_TOOLS = [
                 type: 'string',
                 enum: ['message', 'report'],
                 description:
-                  'message=到点直接发一两句聊天消息，不生成报告；report=执行研究/学习并生成任务报告。用户要求 X 分钟后主动说一句、发消息或提醒时使用 message',
+                  'message=调度器到点把模型输出直接保存为会话消息，不生成报告，也不需要模型调用发送工具；report=执行研究/学习并生成任务报告。用户要求 X 分钟后主动说一句、发消息或提醒时必须使用 message',
               },
               once_at: {
                 type: 'string',
@@ -144,6 +155,7 @@ export const CLIENT_ACTION_TOOLS = [
                 description: 'interval 任务的执行间隔分钟数',
               },
             },
+            required: ['delivery_mode'],
           },
           timezone: {
             type: 'string',
@@ -232,7 +244,7 @@ export const CLIENT_ACTION_TOOLS = [
     function: {
       name: 'write_local_memory',
       description:
-        '把值得长期记住的信息写成一条「本地记忆」：以 Markdown 存进本机的 Obsidian 记忆库，按当前角色归档。只在用户明确要求记住某件事、或信息明显具有长期陪伴价值时使用。不要记录密码、密钥、身份证号、银行卡等敏感信息。',
+        '把值得长期记住的信息写成一条「本地记忆」：以 Markdown 存进本机的 Obsidian 记忆库，按当前角色归档，并自动更新根目录的索引.md。同一角色下使用相同标题会升级原笔记而不是重复创建。只在用户明确要求记住某件事、或信息明显具有长期陪伴价值时使用。不要记录密码、密钥、身份证号、银行卡等敏感信息。',
       parameters: {
         type: 'object',
         properties: {
@@ -261,6 +273,24 @@ export const CLIENT_ACTION_TOOLS = [
           },
         },
         required: ['title', 'content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'read_local_memory',
+      description:
+        '按标题读取一篇本地记忆正文。对话上下文只包含记忆索引和最近三条正文；当索引里出现当前问题需要的旧笔记时调用。title 必须使用索引中“笔记标题”的原文，不要猜测文件路径。',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: {
+            type: 'string',
+            description: '索引中的笔记标题原文',
+          },
+        },
+        required: ['title'],
       },
     },
   },
@@ -567,6 +597,13 @@ export async function executeClientActionTool(
         5,
         Math.max(1, Math.round(Number(args.importance) || 4)),
       ),
+      ...(Number(args.memory_id) > 0
+        ? { memory_id: Math.trunc(Number(args.memory_id)) }
+        : {}),
+      revision_reason:
+        typeof args.revision_reason === 'string'
+          ? args.revision_reason.trim().slice(0, 200)
+          : undefined,
     })
 
     return result(
@@ -576,8 +613,9 @@ export async function executeClientActionTool(
             ok: true,
             memory_id: response.data.memory.id,
             title: response.data.memory.title,
+            revision: response.data.memory.revision,
             next_step:
-              '学习内容已保存，并会参与后续相关对话。继续当前任务即可。',
+              '学习内容已保存并写入版本历史，会参与后续相关对话。继续当前任务即可。',
           }
         : {
             ok: false,
@@ -639,6 +677,15 @@ export async function executeClientActionTool(
       5,
       Math.max(1, Math.round(Number(args.importance) || 3)),
     )
+    const notes = await api.list().catch(() => null)
+    const existing =
+      notes?.ok && context?.agentId
+        ? notes.data.find(
+            (note) =>
+              note.agentId === context.agentId &&
+              note.title.trim() === title,
+          )
+        : undefined
     const saved = await api.save({
       title,
       content,
@@ -647,6 +694,8 @@ export async function executeClientActionTool(
       relatedTo,
       agentId: context?.agentId ?? null,
       agentName: context?.agentName ?? '',
+      localId: existing?.id,
+      memoryKey: existing?.memoryKey,
     })
     if (!saved.ok) {
       return result(call, { ok: false, error: saved.error })
@@ -658,6 +707,34 @@ export async function executeClientActionTool(
       tags: saved.data.tags,
       importance: saved.data.importance,
       relations: saved.data.relations,
+      indexed: true,
+      updated: Boolean(existing),
+    })
+  }
+
+  if (call.name === 'read_local_memory') {
+    const title = String(args.title ?? '').trim()
+    if (!title) {
+      return result(call, { ok: false, error: '请提供索引中的笔记标题' })
+    }
+    const api = typeof window !== 'undefined' ? window.memoryNotes : undefined
+    if (!api) {
+      return result(call, { ok: false, error: '本地记忆仅在桌面客户端可用' })
+    }
+    const saved = await api.readByTitle(title)
+    if (!saved.ok) {
+      return result(call, { ok: false, error: saved.error })
+    }
+    if (!saved.data) {
+      return result(call, { ok: false, error: `没有找到标题为“${title}”的记忆` })
+    }
+    return result(call, {
+      ok: true,
+      title: saved.data.title,
+      content: saved.data.content,
+      tags: saved.data.tags,
+      path: saved.data.filePath,
+      updatedAt: saved.data.updatedAt,
     })
   }
 
@@ -684,7 +761,8 @@ export async function executeClientActionTool(
             id: response.data.message_id,
             content: response.data.content,
             conversationUuid: context.conversationId,
-            triggerType: 'client',
+            triggerType: 'agent',
+            mood: response.data.mood,
           },
         }),
       )
@@ -697,7 +775,7 @@ export async function executeClientActionTool(
         activeConversation === context.conversationId
       if (!watching) {
         void sendMessageNotification({
-          title: 'AI 主动消息',
+          title: `AI 主动消息${response.data.mood ? ` · ${response.data.mood}` : ''}`,
           body: content.slice(0, 80),
           source: '主动对话',
           route: '/dialogue',

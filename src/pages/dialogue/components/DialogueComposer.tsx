@@ -495,8 +495,8 @@ export default function DialogueComposer({
                   icon={BellRing}
                   label={
                     proactiveEnabled
-                      ? "关闭定时主动消息"
-                      : "开启定时主动消息"
+                      ? "关闭心跳主动消息"
+                      : "开启心跳主动消息"
                   }
                   active={proactiveEnabled}
                   disabled={proactiveLoading}
