@@ -39,6 +39,35 @@ const AUTO_CHECK_INTERVAL = 60 * 60 * 1000
 /** 检查失败后的重试间隔：联网恢复或后台修好版本后能尽快提示 */
 const RETRY_CHECK_INTERVAL = 5 * 60 * 1000
 
+/** 字节数转可读大小（用于下载进度里的「已下载 / 总量 · 速度」） */
+function formatBytes(bytes?: number): string {
+  const value = Number(bytes ?? 0)
+  if (!Number.isFinite(value) || value <= 0) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB']
+  let size = value
+  let index = 0
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024
+    index += 1
+  }
+  return `${size >= 100 || index === 0 ? size.toFixed(0) : size.toFixed(1)} ${units[index]}`
+}
+
+/** 下载进度附加信息：『12.3 MB / 45.6 MB · 1.2 MB/s』 */
+function progressMeta(progress?: Partial<ProgressInfo>): string {
+  if (!progress) return ''
+  const parts: string[] = []
+  if (progress.total && progress.transferred) {
+    parts.push(`${formatBytes(progress.transferred)} / ${formatBytes(progress.total)}`)
+  } else if (progress.total) {
+    parts.push(formatBytes(progress.total))
+  }
+  if (progress.bytesPerSecond) {
+    parts.push(`${formatBytes(progress.bytesPerSecond)}/s`)
+  }
+  return parts.join(' · ')
+}
+
 interface UpdateEndpoints {
   apiBase: string
   attachBase: string
@@ -328,40 +357,53 @@ export default function Update() {
           : '有版本更新'
 
     return (
-      <div className="fixed bottom-6 left-6 z-[100] w-[360px] max-w-[calc(100vw-2rem)] animate-card-in overflow-hidden rounded-xl border border-(--color-border) bg-(--color-bg-secondary) shadow-[0_16px_48px_-16px_rgba(0,0,0,0.45)]">
+      <div className="fixed bottom-6 left-6 z-[100] w-[380px] max-w-[calc(100vw-2rem)] animate-card-in overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) shadow-[0_20px_48px_-20px_rgba(0,0,0,0.45)]">
         {/* 标题栏 */}
-        <div className="flex items-center justify-between px-5 pt-4">
-          <div className="flex items-center gap-2 text-base font-semibold text-(--color-text-primary)">
+        <div className="flex items-start gap-3 px-5 pt-4">
+          <span
+            className={`grid size-9 shrink-0 place-items-center rounded-xl ${
+              phase === 'downloaded'
+                ? 'bg-emerald-500/12 text-emerald-500'
+                : 'bg-(--color-accent)/12 text-(--color-accent-text)'
+            }`}
+          >
             {phase === 'downloaded' ? (
-              <Check className="size-4 text-emerald-500" />
+              <Check className="size-4" />
             ) : (
-              <Download className="size-4 text-(--color-accent)" />
+              <Download className="size-4" />
             )}
-            {title}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[13.5px] font-medium text-(--color-text-primary)">
+              {title}
+            </p>
+            <p className="mt-0.5 text-[11px] tabular-nums text-(--color-text-secondary)">
+              v{info.version} → v{info.newVersion}
+            </p>
           </div>
           {phase === 'downloaded' ? null : (
             <button
               onClick={cancelDownload}
-              className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-(--color-text-secondary) transition hover:bg-(--color-bg-primary) hover:text-(--color-text-primary)"
+              className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-(--color-text-secondary) transition hover:bg-(--color-bg-primary) hover:text-(--color-text-primary)"
             >
               <X className="size-4" />
             </button>
           )}
         </div>
-        {/* 版本信息 */}
-        <div className="mt-0.5 px-5 text-xs text-(--color-text-secondary)">
-          当前 v{info.version} → 最新 v{info.newVersion}
-        </div>
 
-        {phase !== 'available' && (
+        {phase === 'downloading' ? (
           <div className="mt-4 px-5">
-            <Progress percent={progress?.percent} />
+            <Progress percent={progress?.percent} showLabel={false} />
+            <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px] tabular-nums text-(--color-text-secondary)">
+              <span>{(progress?.percent ?? 0).toFixed(1)}%</span>
+              <span className="truncate">{progressMeta(progress) || '准备中…'}</span>
+            </div>
           </div>
-        )}
+        ) : null}
 
         {phase === 'downloaded' ? (
-          <p className="mt-3 px-5 text-sm leading-6 text-(--color-text-secondary)">
-            安装包已经下载完成，是否现在安装？
+          <p className="mt-3 px-5 text-[12px] leading-5 text-(--color-text-secondary)">
+            安装包已经下载完成，安装后应用会自动重启。
           </p>
         ) : null}
 
@@ -442,7 +484,13 @@ export default function Update() {
   }
 
   return (
-    <Modal open={open} closable={!force} onCancel={close} footer={footer} width={420}>
+    <Modal
+      open={open}
+      closable={!force}
+      onCancel={close}
+      footer={footer}
+      width={phase === 'downloading' ? 460 : 420}
+    >
       {phase === 'available' && info && (
         <div>
           <div className="text-left">
@@ -455,9 +503,9 @@ export default function Update() {
           </div>
 
           {force && (
-            <div className="mt-4 flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2.5 text-xs leading-5 text-red-500">
+            <div className="mt-4 flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/[0.08] px-3 py-2.5 text-[11.5px] leading-5 text-amber-600 dark:text-amber-400">
               <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-              <span>本次为强制更新：更新完成前无法继续使用应用，安装完成后将自动重启。</span>
+              <span>本次为强制更新：更新完成前无法继续使用应用，安装完成后会自动重启。</span>
             </div>
           )}
 
@@ -475,23 +523,39 @@ export default function Update() {
       )}
 
       {phase === 'downloading' && (
-        <div>
-          <div className="text-center">
-            <div className="text-base font-semibold text-(--color-text-primary)">
-              {force ? '正在下载强制更新包' : '正在下载更新包'}
-            </div>
-            {info && (
-              <div className="mt-1 text-xs text-(--color-text-secondary)">
-                v{info.version} → v{info.newVersion}
-              </div>
-            )}
-          </div>
-          <div className="mt-5">
-            <Progress percent={progress?.percent} />
-          </div>
-          {force && (
-            <p className="mt-3 text-center text-xs text-red-500">下载期间请不要关闭应用。</p>
+        <div className="text-center">
+          <span className="mx-auto grid size-12 place-items-center rounded-2xl bg-(--color-accent)/12 text-(--color-accent-text)">
+            <Download className="size-5" />
+          </span>
+          <h3 className="mt-4 text-[15px] font-semibold text-(--color-text-primary)">
+            {force ? '正在下载强制更新' : '正在下载更新'}
+          </h3>
+          {info && (
+            <p className="mt-1 text-[11px] tabular-nums text-(--color-text-secondary)">
+              v{info.version} → v{info.newVersion}
+            </p>
           )}
+
+          <div className="mt-5 rounded-xl border border-(--color-border) bg-(--color-bg-primary)/60 px-4 py-3.5 text-left">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-[24px] font-semibold leading-none tabular-nums text-(--color-text-primary)">
+                {Math.min(100, Math.max(0, progress?.percent ?? 0)).toFixed(1)}%
+              </span>
+              <span className="min-w-0 truncate text-[10.5px] tabular-nums text-(--color-text-secondary)">
+                {progressMeta(progress) || '准备中…'}
+              </span>
+            </div>
+            <div className="mt-2.5">
+              <Progress percent={progress?.percent} showLabel={false} />
+            </div>
+          </div>
+
+          <p className="mt-3 flex items-center justify-center gap-1.5 text-[11px] leading-4 text-(--color-text-secondary)">
+            <TriangleAlert className="size-3.5 shrink-0 text-amber-500" />
+            {force
+              ? '更新完成前无法继续使用，请保持应用开启'
+              : '下载期间可以继续使用应用'}
+          </p>
         </div>
       )}
 
@@ -547,3 +611,6 @@ export default function Update() {
     </Modal>
   )
 }
+
+
+

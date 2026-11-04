@@ -91,6 +91,12 @@ type VisualExpression =
 
 type ChatterContext = VisualExpression | 'comfort'
 
+/**
+ * 一次性身体动作：不依赖新立绘，靠 CSS 变换叠在呼吸动画上。
+ * 想加新动作时：这里加一个名字，CSS 里加对应的 @keyframes，再在交互处 playMotion。
+ */
+type MotionKind = 'nod' | 'shake' | 'hop' | 'sway' | 'tilt'
+
 interface ChatterState {
   visible: boolean
   context: ChatterContext
@@ -902,11 +908,13 @@ function DigitalLifeSettings({
 function BrandBar({
   sessionSeconds,
   memory,
+  mood,
   alertActive,
   onOpenSettings,
 }: {
   sessionSeconds: number
   memory: number
+  mood: number
   alertActive: boolean
   onOpenSettings: () => void
 }) {
@@ -927,8 +935,10 @@ function BrandBar({
           <b>{memory.toFixed(1)}%</b>
         </div>
         <div className="dl-datum-line">
-          <span>QUANTUM ARRAY / 8192</span>
-          <i className="dl-barcode" aria-hidden="true" />
+          <span>MOOD</span>
+          <i className="dl-mood-track" title={`心情 ${mood} / 100`}>
+            <b style={{ width: `${mood}%` }} />
+          </i>
         </div>
       </div>
       <div className="dl-top-datum dl-top-status">
@@ -1251,9 +1261,12 @@ function RuntimeConsole({
 function ChatterBubble({
   chatter,
   onClose,
+  onReply,
 }: {
   chatter: ChatterState
   onClose: () => void
+  /** 点击随口说的那句话，把它送回输入框继续聊 */
+  onReply?: (text: string) => void
 }) {
   const bubbleRef = useRef<HTMLElement>(null)
   const replyRef = useRef<HTMLDivElement>(null)
@@ -1375,7 +1388,17 @@ function ChatterBubble({
             )}
           </div>
         ) : (
-          <p>{chatter.text}</p>
+          <button
+            type="button"
+            className="dl-chatter-reply-button"
+            title="接着这句话聊下去"
+            onClick={() => {
+              onReply?.(chatter.text)
+              onClose()
+            }}
+          >
+            {chatter.text}
+          </button>
         )}
       </div>
     </aside>
@@ -1458,30 +1481,30 @@ function QuickActions({
 }) {
   return (
     <nav className="dl-quick-actions" aria-label="数字生命快捷操作">
-      <button
+      {/* <button
         type="button"
         title="陪她看书"
         disabled={isStudying || isFeeding}
         onClick={onStudy}
       >
         <BookOpen />
-      </button>
-      <button
+      </button> */}
+      {/* <button
         type="button"
         title="喂她大白饭"
         disabled={isStudying || isFeeding}
         onClick={onFeed}
       >
         <Utensils />
-      </button>
-      {showHug && (
+      </button> */}
+      {/* {showHug && (
         <button type="button" title="抱抱她" onClick={onHug}>
           <Heart className="fill-current" />
         </button>
       )}
       <button type="button" title="打开设置" onClick={onOpenSettings}>
         <Settings2 />
-      </button>
+      </button> */}
     </nav>
   )
 }
@@ -1656,6 +1679,13 @@ export default function DigitalLifePage() {
     useState<VisualExpression | null>(null)
   const [blinking, setBlinking] = useState(false)
   const [pinchCount, setPinchCount] = useState(0)
+  /** 一次性动作：key 变化时重启动画，同一动作连点也会重新播 */
+  const [motion, setMotion] = useState<{ kind: MotionKind; key: number } | null>(null)
+  const playMotion = useCallback((kind: MotionKind) => {
+    setMotion({ kind, key: Date.now() })
+  }, [])
+  /** 心情值 0-100：摸头/喂饭/学习上升，捏脸下降 */
+  const [mood, setMood] = useState(62)
   const [needsHug, setNeedsHug] = useState(false)
   const [isStudying, setIsStudying] = useState(false)
   const [studyElapsed, setStudyElapsed] = useState(0)
@@ -1898,6 +1928,8 @@ export default function DigitalLifePage() {
     }
     setTemporaryExpression('petting', 1_250)
     setPinchCount(0)
+    playMotion('sway')
+    setMood((value) => clamp(value + 6, 0, 100))
     showChatter(wasCrying ? 'comfort' : 'petting')
     pushLog('PET   head touched / mood softened')
     if (
@@ -1939,6 +1971,8 @@ export default function DigitalLifePage() {
     }
 
     setPinchCount(next)
+    playMotion('shake')
+    setMood((value) => clamp(value - 8, 0, 100))
     const expression: VisualExpression =
       next >= 3 ? 'annoyed_3' : next === 2 ? 'annoyed_2' : 'annoyed_1'
     setTemporaryExpression(expression, 1_300)
@@ -1969,6 +2003,8 @@ export default function DigitalLifePage() {
     setManualExpression('hugging')
     setNeedsHug(false)
     setPinchCount(0)
+    playMotion('hop')
+    setMood((value) => clamp(value + 10, 0, 100))
     showChatter('hugging')
     if (
       emotion.expression === 'asking_hug' ||
@@ -1998,6 +2034,8 @@ export default function DigitalLifePage() {
     setIsStudying(true)
     setNeedsHug(false)
     setManualExpression('study')
+    playMotion('tilt')
+    setMood((value) => clamp(value + 3, 0, 100))
     showChatter('study')
     pushLog(`STUDY round started / ${settings.studyMinutes} min`)
   }, [isFeeding, pushLog, settings.studyMinutes, showChatter])
@@ -2010,6 +2048,8 @@ export default function DigitalLifePage() {
     setFeedProgress(8)
     setFeedStatus('她把饭碗抱稳了')
     setManualExpression('feeding_base')
+    playMotion('nod')
+    setMood((value) => clamp(value + 4, 0, 100))
     showChatter('feeding_base')
     pushLog('MEAL  rice bowl accepted')
 
@@ -2442,6 +2482,15 @@ export default function DigitalLifePage() {
     sceneRef.current?.style.setProperty('--dl-look-y', '0px')
   }, [])
 
+  // 闲置提醒：两分半没动静，她主动开口（复用现有 ambient 气泡）
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (isReplying || settingsOpen || chatter.visible) return
+      showChatter('idle')
+    }, 150_000)
+    return () => window.clearInterval(timer)
+  }, [chatter.visible, isReplying, settingsOpen, showChatter])
+
   return (
     <div
       className="dl-page relative h-full min-h-[560px] w-full overflow-hidden"
@@ -2472,6 +2521,7 @@ export default function DigitalLifePage() {
       <BrandBar
         sessionSeconds={sessionSeconds}
         memory={resources.memory}
+        mood={mood}
         alertActive={
           effectiveExpression === 'crying' ||
           effectiveExpression === 'asking_hug' ||
@@ -2486,8 +2536,14 @@ export default function DigitalLifePage() {
         onPointerMove={handleScenePointerMove}
         onPointerLeave={resetScenePointer}
       >
-        <div className="dl-character-stage">
-          <div className="dl-character-motion">
+        <div className="dl-character-stage" onDoubleClick={hugCharacter}>
+          <div
+            key={motion?.key ?? 'static'}
+            className={cn(
+              'dl-character-motion',
+              motion && `is-${motion.kind}`,
+            )}
+          >
             <CharacterCanvas
               expression={effectiveExpression}
               label={EXPRESSION_LABEL[effectiveExpression]}
@@ -2529,7 +2585,18 @@ export default function DigitalLifePage() {
       )}
 
       {settings.showChatter && !settingsOpen && (
-        <ChatterBubble chatter={chatter} onClose={closeChatter} />
+        <ChatterBubble
+          chatter={chatter}
+          onClose={closeChatter}
+          onReply={(text) => {
+            setInput(text)
+            requestAnimationFrame(() => {
+              document
+                .querySelector<HTMLTextAreaElement>('.dl-inline-chat textarea')
+                ?.focus()
+            })
+          }}
+        />
       )}
 
       <DigitalLifeSidePanel
@@ -2553,7 +2620,10 @@ export default function DigitalLifePage() {
         onFeed={startFeeding}
         onHug={hugCharacter}
         onOpenSettings={openSettings}
-      >
+      />
+
+      {/* 主交互：聊天搬到页面底部中央，不再挤在右侧控制台里 */}
+      <div className="dl-composer-dock">
         <DigitalLifeChatPanel
           messages={messages}
           historyLoading={historyLoading}
@@ -2575,7 +2645,7 @@ export default function DigitalLifePage() {
           }
           onReset={resetConversation}
         />
-      </RuntimeConsole>
+      </div>
 
       <QuickActions
         isStudying={isStudying}

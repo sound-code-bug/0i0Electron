@@ -919,6 +919,159 @@
   pointer-events: none;
 }
 
+/* 一次性动作：叠在 dl-breathe 之上，key 变化即重播 */
+.dl-character-motion.is-nod {
+  animation: dl-motion-nod 520ms cubic-bezier(0.3, 0.8, 0.4, 1);
+}
+
+.dl-character-motion.is-shake {
+  animation: dl-motion-shake 480ms ease-in-out;
+}
+
+.dl-character-motion.is-hop {
+  animation: dl-motion-hop 640ms cubic-bezier(0.3, 1.2, 0.5, 1);
+}
+
+.dl-character-motion.is-sway {
+  animation: dl-motion-sway 900ms ease-in-out;
+}
+
+.dl-character-motion.is-tilt {
+  animation: dl-motion-tilt 700ms ease-in-out;
+}
+
+@keyframes dl-motion-nod {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  35% {
+    transform: translateY(10px);
+  }
+
+  65% {
+    transform: translateY(4px);
+  }
+}
+
+@keyframes dl-motion-shake {
+  0%,
+  100% {
+    transform: translateX(0) rotate(0deg);
+  }
+
+  22% {
+    transform: translateX(-7px) rotate(-1deg);
+  }
+
+  48% {
+    transform: translateX(6px) rotate(1deg);
+  }
+
+  72% {
+    transform: translateX(-4px) rotate(-0.5deg);
+  }
+}
+
+@keyframes dl-motion-hop {
+  0%,
+  100% {
+    transform: translateY(0) scaleY(1);
+  }
+
+  28% {
+    transform: translateY(-26px) scaleY(1.02);
+  }
+
+  55% {
+    transform: translateY(0) scaleY(0.98);
+  }
+
+  72% {
+    transform: translateY(-10px);
+  }
+}
+
+@keyframes dl-motion-sway {
+  0%,
+  100% {
+    transform: rotate(-1.6deg);
+  }
+
+  50% {
+    transform: rotate(1.6deg);
+  }
+}
+
+@keyframes dl-motion-tilt {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+
+  40% {
+    transform: rotate(3.5deg);
+  }
+
+  75% {
+    transform: rotate(-1.5deg);
+  }
+}
+
+/* 心情条 */
+.dl-mood {
+  position: absolute;
+  left: 50%;
+  bottom: 92px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(8, 12, 18, 0.55);
+  backdrop-filter: blur(6px);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.dl-mood-label {
+  opacity: 0.6;
+}
+
+.dl-mood-track {
+  position: relative;
+  width: 96px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.dl-mood-track b {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f472b6, #fb923c);
+  transition: width 320ms cubic-bezier(0.22, 0.72, 0.32, 1);
+}
+
+.dl-mood-value {
+  min-width: 18px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-character-motion[class*='is-'] {
+    animation: none !important;
+  }
+}
+
 .dl-character-canvas,
 .dl-character-fallback {
   position: absolute;
@@ -2309,4 +2462,124 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+/* 底部主聊天坞：把聊天从右侧控制台搬出来，放到页面底部中央 */
+.dl-composer-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 128px;
+  z-index: 26;
+  width: min(720px, 54vw);
+  padding: 12px 14px 10px;
+  border: 1px solid rgba(198, 213, 220, 0.22);
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(10, 16, 20, 0.88), rgba(8, 13, 17, 0.72));
+  backdrop-filter: blur(12px);
+  box-shadow: 0 24px 60px -28px rgba(0, 0, 0, 0.9);
+  transform: translateX(-50%);
+}
+
+.dl-composer-dock .dl-inline-chat {
+  height: auto;
+  flex: none;
+}
+
+.dl-composer-dock .dl-inline-chat-history {
+  max-height: min(30vh, 260px);
+}
+
+@media (max-width: 1100px) {
+  .dl-composer-dock {
+    bottom: 118px;
+    width: min(92vw, 720px);
+  }
+}
+
+/* 聊天坞占了底部中央，把场景文字与心情条抬到坞上方 */
+.dl-scene-caption {
+  bottom: 300px;
+}
+
+.dl-mood {
+  bottom: 344px;
+}
+
+@media (max-width: 1100px) {
+  .dl-scene-caption {
+    bottom: 288px;
+  }
+
+  .dl-mood {
+    bottom: 332px;
+  }
+}
+
+/* 聊天坞占了底部中央，心情条与场景字幕移到左下空白区，避免压住角色 */
+.dl-scene-caption {
+  left: 26px;
+  bottom: 148px;
+  width: min(320px, 24vw);
+  min-width: 190px;
+  align-items: flex-start;
+  text-align: left;
+  transform: none;
+}
+
+.dl-mood {
+  left: 26px;
+  bottom: 198px;
+  transform: none;
+}
+
+@media (max-width: 1100px) {
+  .dl-scene-caption {
+    bottom: 140px;
+    width: 220px;
+  }
+
+  .dl-mood {
+    bottom: 190px;
+  }
+}
+
+/* 顶部信息条里的心情条 */
+.dl-top-memory .dl-mood-track {
+  width: 74px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.dl-top-memory .dl-mood-track b {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f472b6, #fb923c);
+  transition: width 320ms cubic-bezier(0.22, 0.72, 0.32, 1);
+}
+
+/* 场景字幕与左栏信息重复，且与聊天坞位置冲突，隐藏 */
+.dl-scene-caption {
+  display: none;
+}
+
+/* 气泡正文可点：把这句话送回输入框继续聊 */
+.dl-chatter-reply-button {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: color 160ms ease;
+}
+
+.dl-chatter-reply-button:hover {
+  color: #fff;
 }
