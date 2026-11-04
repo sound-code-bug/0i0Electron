@@ -1,17 +1,20 @@
 import {
   BellRing,
   ArrowUp,
+  Brain,
+  Camera,
+  ChevronDown,
   Lightbulb,
   Mic,
   Paperclip,
   Plus,
   Check,
-  Smile,
+  ShieldCheck,
   Square,
-  Terminal,
-  VenetianMask,
+  Waves,
   X,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -22,9 +25,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { message } from "@/components/ui/message";
-import ComposerAttachments, {
-  ComposerDropOverlay,
-} from "@/components/composer/ComposerAttachments";
+import ComposerAttachments from "@/components/composer/ComposerAttachments";
 import {
   createComposerAttachments,
   releaseComposerAttachment,
@@ -36,9 +37,40 @@ import { getMySkills, type InstalledSkill } from "@/services/api/client-characte
 import { appendInputText, getComposerPlaceholder } from "../utils/composer";
 import { useDialogueIdentity } from "../contexts/DialogueIdentityContext";
 import DialogueIconButton from "./DialogueIconButton";
-import TerminalQuickPanel from "./TerminalQuickPanel";
+import {
+  TERMINAL_APPROVAL_MODE_OPTIONS,
+  type TerminalApprovalMode,
+} from "@/services/terminal-approval-mode";
 
 const MAX_ATTACHMENTS = 4;
+
+/** 输入框内的模式开关：常显，不再收进「更多」菜单 */
+function ModeChip({
+  icon: Icon,
+  label,
+  active,
+  onClick,
+}: {
+  icon: LucideIcon;
+  label: string;
+  active?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-[10px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${active
+          ? "border-(--color-accent)/45 bg-(--color-accent)/10 text-(--color-accent-text)"
+          : "border-(--dlg-border) text-(--dlg-text-muted) hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
+        }`}
+    >
+      <Icon className="size-3 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+      <span className="whitespace-nowrap">{label}</span>
+    </button>
+  );
+}
 
 interface DialogueComposerProps {
   isGroup: boolean;
@@ -57,6 +89,15 @@ interface DialogueComposerProps {
   proactiveEnabled?: boolean;
   proactiveLoading?: boolean;
   onToggleProactive?: (enabled: boolean) => void;
+  /* ---- 以下原本在顶栏，现统一收进输入区工具条 ---- */
+  streamMode: boolean;
+  thinkingMode: boolean;
+  onToggleStreamMode: () => void;
+  onToggleThinkingMode: () => void;
+  cameraSessionActive: boolean;
+  terminalApprovalMode: TerminalApprovalMode;
+  onToggleCameraSession: () => void;
+  onTerminalApprovalModeChange: (mode: TerminalApprovalMode) => void;
 }
 
 export default function DialogueComposer({
@@ -72,15 +113,20 @@ export default function DialogueComposer({
   proactiveEnabled = false,
   proactiveLoading = false,
   onToggleProactive,
+  cameraSessionActive,
+  terminalApprovalMode,
+  onToggleCameraSession,
+  onTerminalApprovalModeChange,
 }: DialogueComposerProps) {
   const [input, setInput] = useState("");
   const [focused, setFocused] = useState(false);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
-  const [terminalOpen, setTerminalOpen] = useState(false);
   const [installedSkills, setInstalledSkills] = useState<InstalledSkill[]>([]);
   const [selectedSkillIds, setSelectedSkillIds] = useState<number[]>([]);
+  const [approvalOpen, setApprovalOpen] = useState(false);
+  const approvalRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const skillMenuRef = useRef<HTMLDivElement>(null);
@@ -135,6 +181,27 @@ export default function DialogueComposer({
   useEffect(() => {
     void refreshInstalledSkills();
   }, [refreshInstalledSkills]);
+
+  // 点外面 / Esc 关闭弹出层
+  useEffect(() => {
+    if (!approvalOpen) return;
+    const handlePointerDown = (event: globalThis.MouseEvent) => {
+      const target = event.target as Node;
+      if (approvalRef.current?.contains(target)) return;
+      setApprovalOpen(false);
+    };
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setApprovalOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [approvalOpen]);
 
   useEffect(() => {
     const handleSkillsChanged = (event: Event) => {
@@ -201,11 +268,11 @@ export default function DialogueComposer({
           current.map((entry) =>
             entry.id === uploaded.id
               ? {
-                  ...entry,
-                  uploadStatus: uploaded.uploadStatus,
-                  serverId: uploaded.serverId,
-                  uploadError: uploaded.uploadError,
-                }
+                ...entry,
+                uploadStatus: uploaded.uploadStatus,
+                serverId: uploaded.serverId,
+                uploadError: uploaded.uploadError,
+              }
               : entry,
           ),
         );
@@ -236,32 +303,48 @@ export default function DialogueComposer({
     addFiles(files);
   };
 
-  const handleDragEnter = (event: DragEvent<HTMLDivElement>) => {
-    if (disabled || !event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    dragDepthRef.current += 1;
-    setDragging(true);
-  };
+  // 拖拽整窗生效：文件拖到程序任意位置都算「拖进当前对话」，
+  // 不再要求精确落在输入框上。window 级监听避免嵌套元素反复触发 dragleave。
+  useEffect(() => {
+    const hasFiles = (event: globalThis.DragEvent) =>
+      Array.from(event.dataTransfer?.types ?? []).includes("Files");
 
-  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
-    if (disabled || !event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "copy";
-  };
+    const onDragEnter = (event: globalThis.DragEvent) => {
+      if (disabled || !hasFiles(event)) return;
+      event.preventDefault();
+      dragDepthRef.current += 1;
+      setDragging(true);
+    };
+    const onDragOver = (event: globalThis.DragEvent) => {
+      if (disabled || !hasFiles(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    };
+    const onDragLeave = (event: globalThis.DragEvent) => {
+      if (disabled || !hasFiles(event)) return;
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) setDragging(false);
+    };
+    const onDrop = (event: globalThis.DragEvent) => {
+      if (disabled) return;
+      event.preventDefault();
+      dragDepthRef.current = 0;
+      setDragging(false);
+      const files = Array.from(event.dataTransfer?.files ?? []);
+      if (files.length) addFiles(files);
+    };
 
-  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-    if (dragDepthRef.current === 0) setDragging(false);
-  };
-
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    dragDepthRef.current = 0;
-    setDragging(false);
-    if (disabled) return;
-    addFiles(Array.from(event.dataTransfer.files));
-  };
+    window.addEventListener("dragenter", onDragEnter);
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragenter", onDragEnter);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, [addFiles, disabled]);
 
   const uploading = attachments.some(
     (item) => item.uploadStatus === "uploading",
@@ -269,10 +352,6 @@ export default function DialogueComposer({
 
   const submit = () => {
     const text = input.trim();
-    if (sending) {
-      message.warning("当前任务正在执行，请等待完成或先点击停止");
-      return;
-    }
     if (disabled || (!text && attachments.length === 0)) return;
     if (uploading) {
       message.warning("附件上传中，请稍候");
@@ -313,9 +392,6 @@ export default function DialogueComposer({
     }
     submit();
   };
-  const terminalAvailable =
-    typeof window !== "undefined" && Boolean(window.terminalTools);
-
   const toggleSkill = (skillId: number) => {
     setSelectedSkillIds((current) =>
       current.includes(skillId)
@@ -324,8 +400,24 @@ export default function DialogueComposer({
     );
   };
 
+  const approvalOption =
+    TERMINAL_APPROVAL_MODE_OPTIONS.find(
+      (option) => option.value === terminalApprovalMode,
+    ) ?? TERMINAL_APPROVAL_MODE_OPTIONS[0];
+
   return (
     <div className="flex justify-center">
+      {/* 整窗拖放提示：文件可以丢在程序任意位置，不止输入框 */}
+      {dragging && (
+        <div className="pointer-events-none fixed inset-0 z-[70] flex items-center justify-center bg-black/45 backdrop-blur-sm">
+          <div className="rounded-2xl border border-dashed border-(--color-accent)/60 bg-(--dlg-panel) px-8 py-6 text-center shadow-2xl">
+            <p className="text-sm text-(--dlg-text)">松手添加到当前对话</p>
+            <p className="mt-1 text-[11px] text-(--dlg-text-muted)">
+              图片与文档会作为本轮附件
+            </p>
+          </div>
+        </div>
+      )}
 
       <div
         onFocusCapture={() => setFocused(true)}
@@ -338,39 +430,14 @@ export default function DialogueComposer({
           }
           setFocused(false);
         }}
-        className="relative"
-        style={{
-          width: "min(92vw, 100%, 720px)",
-        }}
+        className="relative w-full"
       >
         <div
-          className="pointer-events-none absolute transition-opacity duration-700"
-          style={{
-            bottom: -30,
-            left: "50%",
-            transform: "translateX(-50%)",
-            width: 900,
-            height: 160,
-            background:
-              "radial-gradient(ellipse at center, color-mix(in srgb, var(--color-accent) 18%, transparent) 0%, transparent 70%)",
-            filter: "blur(40px)",
-            opacity: focused ? 1 : 0,
-          }}
-          aria-hidden="true"
-        />
-
-        <div
-          onDragEnter={handleDragEnter}
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
-          className={`relative rounded-2xl border bg-(--dlg-panel) backdrop-blur-2xl transition-colors duration-300 ${focused || dragging
-            ? "border-(--color-accent) shadow-[0_0_50px_-15px_color-mix(in_srgb,var(--color-accent)_45%,transparent)]"
-            : "border-(--dlg-border)"
+          className={`relative rounded-2xl border bg-(--dlg-panel) backdrop-blur-xl transition-colors duration-300 ${focused || dragging
+              ? "border-(--color-accent)/60"
+              : "border-(--dlg-border)"
             }`}
         >
-          <ComposerDropOverlay visible={dragging} />
-
           {attachments.length > 0 && (
             <ComposerAttachments
               items={attachments}
@@ -378,13 +445,9 @@ export default function DialogueComposer({
               className="px-3 pt-3"
             />
           )}
-          <TerminalQuickPanel
-            open={terminalOpen}
-            onClose={() => setTerminalOpen(false)}
-          />
-
           <textarea
             ref={textareaRef}
+            data-slot="dialogue-composer-input"
             value={input}
             disabled={disabled}
             onChange={(event) => setInput(event.target.value)}
@@ -393,12 +456,14 @@ export default function DialogueComposer({
             placeholder={
               disabled
                 ? "该会话来自微信 ClawBot，请直接在微信中发送消息"
-                : getComposerPlaceholder({
-                  isGroup,
-                  isStory,
-                  identityName: identity.effectiveIdentity.name,
-                  responderName,
-                })
+                : sending
+                  ? "生成中，Enter 可排队发送下一条…"
+                  : getComposerPlaceholder({
+                    isGroup,
+                    isStory,
+                    identityName: identity.effectiveIdentity.name,
+                    responderName,
+                  })
             }
             className="w-full resize-none bg-transparent px-5 pb-1 pt-4 text-sm text-(--dlg-text) outline-none placeholder:text-(--dlg-text-faint) disabled:cursor-not-allowed disabled:opacity-60"
             style={{ minHeight: 48, maxHeight: 160 }}
@@ -412,8 +477,25 @@ export default function DialogueComposer({
             onChange={handleAttachment}
           />
 
+          {/* 对话工具开关；流式与思考是唯一模式，不再提供关闭入口 */}
+
+
           <div className="toolbar flex items-center justify-between px-3 pb-2.5">
-            <div className="flex items-center gap-1">
+            <div className="flex min-w-0 flex-1 items-center gap-1">
+              {/* 高频动作在左：附件优先，其次语音，再是工具 */}
+              <DialogueIconButton
+                icon={Paperclip}
+                label="添加附件"
+                onClick={() => fileInputRef.current?.click()}
+                size="sm"
+              />
+              <DialogueIconButton
+                icon={Mic}
+                label={listening ? "停止语音输入" : "语音输入"}
+                active={listening}
+                onClick={toggleVoiceInput}
+                size="sm"
+              />
               <div ref={skillMenuRef} className="relative">
                 <DialogueIconButton
                   icon={Plus}
@@ -468,84 +550,111 @@ export default function DialogueComposer({
                   </div>
                 )}
               </div>
-              <DialogueIconButton
-                icon={Mic}
-                label={listening ? "停止语音输入" : "语音输入"}
-                active={listening}
-                onClick={toggleVoiceInput}
-                size="sm"
+
+              <ModeChip
+                icon={Camera}
+                label="视觉"
+                active={cameraSessionActive}
+                onClick={onToggleCameraSession}
               />
-              <DialogueIconButton
-                icon={Paperclip}
-                label="添加附件"
-                onClick={() => fileInputRef.current?.click()}
-                size="sm"
-              />
-              {terminalAvailable && (
-                <DialogueIconButton
-                  icon={Terminal}
-                  label={terminalOpen ? "关闭终端" : "打开终端"}
-                  active={terminalOpen}
-                  onClick={() => setTerminalOpen((value) => !value)}
-                  size="sm"
-                />
-              )}
               {!isGroup && onToggleProactive && (
-                <DialogueIconButton
+                <ModeChip
                   icon={BellRing}
-                  label={
-                    proactiveEnabled
-                      ? "关闭心跳主动消息"
-                      : "开启心跳主动消息"
-                  }
+                  label="主动回复"
                   active={proactiveEnabled}
-                  disabled={proactiveLoading}
                   onClick={() => onToggleProactive(!proactiveEnabled)}
-                  size="sm"
                 />
               )}
               {isStory && (
-                <DialogueIconButton
+                <ModeChip
                   icon={Lightbulb}
-                  label={showHints ? "隐藏剧情提示" : "显示剧情提示"}
+                  label="剧情提示"
                   active={showHints}
                   onClick={() => onShowHintsChange(!showHints)}
-                  size="sm"
                 />
-              )}
-
-              {focused && (
-                <>
-                  <span className="mx-1 h-4 w-px bg-(--dlg-border)" />
-                  <DialogueIconButton
-                    icon={Smile}
-                    label="插入表情"
-                    onClick={() => insertIntoInput("🙂")}
-                    size="sm"
-                  />
-                  <DialogueIconButton
-                    icon={VenetianMask}
-                    label="插入动作描述"
-                    onClick={() => insertIntoInput("（动作：）")}
-                    size="sm"
-                  />
-                </>
               )}
             </div>
 
-            <div className="flex items-center gap-2">
-              {(input || attachments.length > 0) && (
-                <DialogueIconButton
-                  icon={X}
-                  label="清空输入"
-                  tone="danger"
-                  onClick={clearInput}
-                  size="sm"
-                />
-              )}
-              <span className="hidden text-[10px] tracking-wider text-(--dlg-text-faint) sm:block">
-                ENTER 发送 · SHIFT+ENTER 换行
+            <div className="flex shrink-0 items-center gap-2 pl-2">
+              {/* 固定宽度占位：清空键出现/消失时不会把右侧控件挤来挤去 */}
+              <span className="inline-flex size-7 items-center justify-center">
+                {(input || attachments.length > 0) && (
+                  <DialogueIconButton
+                    icon={X}
+                    label="清空输入"
+                    tone="danger"
+                    onClick={clearInput}
+                    size="sm"
+                  />
+                )}
               </span>
+              <div ref={approvalRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={approvalOpen}
+                  title={approvalOption.description}
+                  onClick={() => {
+                    setApprovalOpen((value) => !value);
+                  }}
+                  className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-1.5 text-[10px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${terminalApprovalMode === "full"
+                      ? "border-red-500/45 text-red-500"
+                      : terminalApprovalMode === "auto"
+                        ? "border-(--color-accent)/45 bg-(--color-accent)/10 text-(--color-accent)"
+                        : "border-(--dlg-border) text-(--dlg-text-muted) hover:bg-(--dlg-hover)"
+                    }`}
+                >
+                  <ShieldCheck className="size-3.5 shrink-0" strokeWidth={1.8} />
+                  <span>{approvalOption.label}</span>
+                  <ChevronDown
+                    className={`size-3 shrink-0 transition-transform ${approvalOpen ? "rotate-180" : ""}`}
+                    strokeWidth={2}
+                  />
+                </button>
+                {approvalOpen && (
+                  <div className="absolute bottom-9 right-0 z-50 w-60 overflow-hidden rounded-xl border border-(--dlg-border) bg-(--dlg-panel) p-1 shadow-xl backdrop-blur-xl">
+                    {TERMINAL_APPROVAL_MODE_OPTIONS.map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => {
+                          onTerminalApprovalModeChange(option.value);
+                          setApprovalOpen(false);
+                        }}
+                        className="flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-(--dlg-hover)"
+                      >
+                        <span className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center">
+                          {option.value === terminalApprovalMode && (
+                            <Check
+                              className="size-3.5 text-(--color-accent)"
+                              strokeWidth={2.4}
+                            />
+                          )}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-xs text-(--dlg-text)">
+                            {option.label}
+                          </span>
+                          <span className="mt-0.5 block text-[10px] leading-snug text-(--dlg-text-muted)">
+                            {option.description}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {sending && canSubmit && !listening && (
+                <button
+                  type="button"
+                  onClick={submit}
+                  aria-label="排队发送"
+                  title="排队发送（当前回复结束后自动发送）"
+                  className="flex size-7 cursor-pointer items-center justify-center rounded-full border border-(--dlg-border) bg-(--dlg-surface) text-(--dlg-text-muted) transition-colors hover:border-(--color-accent)/45 hover:text-(--color-accent)"
+                >
+                  <ArrowUp className="size-4" strokeWidth={2} />
+                </button>
+              )}
               <button
                 type="button"
                 data-slot="dialogue-send-button"
@@ -570,9 +679,9 @@ export default function DialogueComposer({
                   ? "scale-105 bg-(--color-accent) text-(--dlg-send-fg) shadow-[0_0_0_4px_color-mix(in_srgb,var(--color-accent)_22%,transparent),var(--dlg-send-shadow)]"
                   : sending
                     ? "scale-105 bg-(--color-accent) text-(--dlg-send-fg) shadow-[0_0_0_4px_color-mix(in_srgb,var(--color-accent)_22%,transparent),var(--dlg-send-shadow)]"
-                  : canSubmit
-                    ? "bg-(--dlg-send-bg) text-(--dlg-send-fg) shadow-[var(--dlg-send-shadow)] hover:scale-110 active:scale-95"
-                    : "cursor-not-allowed bg-(--dlg-surface-strong) text-(--dlg-text-faint)"
+                    : canSubmit
+                      ? "bg-(--dlg-send-bg) text-(--dlg-send-fg) shadow-[var(--dlg-send-shadow)] hover:scale-110 active:scale-95"
+                      : "cursor-not-allowed bg-(--dlg-surface-strong) text-(--dlg-text-faint)"
                   }`}
               >
                 {listening || sending ? (

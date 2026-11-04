@@ -11,6 +11,18 @@ const INDEX_HEADER = [
 ]
 const HEADER_READ_BYTES = 64 * 1024
 
+/**
+ * 注入模型的记忆上下文上限。
+ *
+ * 本地记忆索引曾经是全量注入：笔记一多（例如压测留下的 2000 条 fixture）就会
+ * 变成十几万字符，每一轮对话都要重新预填充，直接把首包时间拖到十几秒。
+ * 这里按「最近 N 条索引 + 每条正文限长 + 总字符上限」收口，旧笔记仍可通过
+ * read_local_memory 按标题读取。
+ */
+const MAX_INDEX_ENTRIES = 120
+const MAX_NOTE_CHARS = 2000
+const MAX_CONTEXT_CHARS = 16000
+
 export interface MemoryIndexEntry {
   date: string
   keywords: string
@@ -280,17 +292,55 @@ export async function removeMemoryIndexEntry(
 }
 
 function formatRecentNote(note: IndexedMemoryNote): string {
+  const content =
+    note.content.length > MAX_NOTE_CHARS
+      ? `${note.content.slice(0, MAX_NOTE_CHARS)}\n…（正文已截断）`
+      : note.content
   return [
     `### ${note.title}`,
     `日期：${note.createdAt.slice(0, 10)}`,
     `关键词：${note.tags.join('、') || '未分类'}`,
     '',
-    note.content,
+    content,
   ].join('\n')
 }
 
+function isFixtureToken(value: string): boolean {
+  return /(^|[、,，\s])fixture($|[、,，\s])/i.test(value)
+}
+
 /**
- * 每轮只注入完整索引和最近三条正文。
+ * 只保留最近的索引行，并标注被省略的条数。
+ * 索引本身按日期升序写入，所以末尾就是最近的记录。
+ *
+ * `fixture` 标签的数据是界面/压测用的测试记忆（文件自身也标注了
+ * `source: 0i0-fixture`），不应该进入模型上下文：它们既有几千条会撑爆 prompt，
+ * 又会把不存在的「测试经历」当成用户记忆喂给角色。
+ */
+export function limitMemoryIndex(index: string): {
+  block: string
+  total: number
+  shown: number
+} {
+  const entries = parseMemoryIndex(index).filter(
+    (entry) => !isFixtureToken(entry.keywords),
+  )
+  const shown =
+    entries.length > MAX_INDEX_ENTRIES
+      ? entries.slice(-MAX_INDEX_ENTRIES)
+      : entries
+  return {
+    block:
+      shown.length > 0
+        ? serializeMemoryIndex(shown).trim()
+        : '（暂无真实记忆）',
+    total: entries.length,
+    shown: shown.length,
+  }
+}
+
+/**
+ * 每轮只注入最近一段索引和最近三条正文。
  * 其余笔记仅参与 stat 排序，不读取正文。
  */
 export async function buildMemoryContext(
@@ -308,17 +358,31 @@ export async function buildMemoryContext(
   ranked.sort((left, right) => right.mtime - left.mtime)
 
   const recentNotes: IndexedMemoryNote[] = []
-  for (const item of ranked.slice(0, Math.max(0, limit))) {
+  // 最近正文同样要跳过 fixture 记忆；最多检查 50 篇，避免极端情况下为了
+  // 凑齐三条正文去读几千个测试文件。
+  for (const item of ranked.slice(0, Math.min(ranked.length, 50))) {
+    if (recentNotes.length >= Math.max(0, limit)) break
     try {
-      recentNotes.push(await readFullNote(root, item.file))
+      const note = await readFullNote(root, item.file)
+      if (note.tags.some((tag) => isFixtureToken(tag))) continue
+      recentNotes.push(note)
     } catch {
       // 单篇损坏时继续读取其他最近记录。
     }
   }
 
+  const limited = limitMemoryIndex(index)
+  const omitted = Math.max(0, limited.total - limited.shown)
+  const indexNote =
+    omitted > 0
+      ? `索引共 ${limited.total} 条，为控制上下文只列出最近 ${limited.shown} 条；` +
+        '更早的笔记仍然存在，需要时用 read_local_memory 按标题读取。'
+      : ''
+
   const prompt = [
     '【本地记忆索引】',
-    index.trim(),
+    indexNote,
+    limited.block,
     '',
     '【最近三条记忆正文】',
     recentNotes.length
@@ -328,13 +392,20 @@ export async function buildMemoryContext(
     '【本地记忆读取规则】',
     '索引中未列出的正文本轮没有加载。',
     '需要旧记忆时调用 read_local_memory，并用索引里的“笔记标题”作为 title。',
-  ].join('\n')
+  ]
+    .filter((line) => line !== '')
+    .join('\n')
+
+  const bounded =
+    prompt.length > MAX_CONTEXT_CHARS
+      ? `${prompt.slice(0, MAX_CONTEXT_CHARS)}\n…（本地记忆上下文过长，已截断）`
+      : prompt
 
   return {
     indexPath: memoryIndexPath(root),
     index,
     recentNotes,
-    prompt,
+    prompt: bounded,
   }
 }
 

@@ -12,7 +12,7 @@ export const DESKTOP_TOOLS = [
     function: {
       name: 'desktop_list_roots',
       description:
-        '列出本机可用的盘符，并返回 C 盘允许访问的用户目录。C 盘只开放当前用户的桌面、图片、文档、下载、视频和音乐；D 盘及其他本地盘可用。用户没有给出具体路径、需要先确认数据位置时使用。',
+        '列出本机可用的盘符和路径边界。C 盘除 Windows、Program Files、ProgramData、AppData、系统还原和凭据目录外，用户文件与自建目录都可以访问；D 盘及其他本地盘全部可用。用户没有给出具体路径、需要先确认数据位置时使用。',
       parameters: {
         type: 'object',
         properties: {},
@@ -25,7 +25,7 @@ export const DESKTOP_TOOLS = [
     function: {
       name: 'desktop_search_files',
       description:
-        '按文件名或扩展名搜索用户电脑中的文件。未指定 path 时会搜索当前用户桌面、图片、文档、下载、视频、音乐和其他本地磁盘；系统目录和敏感凭据目录不会扫描。用户只记得文件名、想找某类文件时使用。',
+        '按文件名或扩展名搜索用户电脑中的文件。未指定 path 时会搜索当前用户主目录和其他本地磁盘；Windows 系统目录、AppData 和凭据目录不会扫描。用户只记得文件名、想找某类文件时使用。',
       parameters: {
         type: 'object',
         properties: {
@@ -107,7 +107,7 @@ export const DESKTOP_TOOLS = [
         properties: {
           path: {
             type: 'string',
-            description: '文件路径（带扩展名）。可以是桌面、图片、文档、下载、视频、音乐，或其他非 C 盘路径；禁止 Windows、Program Files、AppData、ProgramData 等系统目录。相对路径以桌面为基准。',
+            description: '文件路径（带扩展名）。可以是 C 盘用户文件、自建项目目录，或其他任意本地盘；禁止 Windows、Program Files、ProgramData、AppData 和凭据目录。相对路径以桌面为基准。',
           },
           content: {
             type: 'string',
@@ -129,7 +129,7 @@ export const DESKTOP_TOOLS = [
         properties: {
           path: {
             type: 'string',
-            description: '文件路径。可以读取桌面、图片、文档、下载、视频、音乐，或其他非 C 盘文件；系统目录永久禁止。相对路径以桌面为基准。',
+            description: '文件路径。可以读取 C 盘用户文件、自建项目目录，或其他任意本地盘文件；系统目录、AppData 和凭据目录不可访问。相对路径以桌面为基准。',
           },
         },
         required: ['path'],
@@ -141,7 +141,7 @@ export const DESKTOP_TOOLS = [
     function: {
       name: 'desktop_parse_document',
       description:
-        '解析用户本地的 CSV、TSV、JSON、Markdown、文本、代码、PDF 或 DOCX 文件。用户明确给出文件路径、拖入文件后要求总结/提问/整理内容时使用。可以访问桌面、图片、文档、下载、视频、音乐和其他非 C 盘目录；系统目录永久禁止。',
+        '解析用户本地的 CSV、TSV、JSON、Markdown、文本、代码、PDF 或 DOCX 文件。用户明确给出文件路径、拖入文件后要求总结/提问/整理内容时使用。可以访问 C 盘用户文件、自建项目目录和其他本地盘；系统目录、AppData 与凭据目录不可访问。',
       parameters: {
         type: 'object',
         properties: {
@@ -158,7 +158,7 @@ export const DESKTOP_TOOLS = [
     type: 'function',
     function: {
       name: 'desktop_list_dir',
-      description: '列出用户电脑上允许目录中的文件与子目录。C 盘只允许桌面、图片、文档、下载、视频和音乐；系统目录永久禁止。',
+      description: '列出用户电脑上可访问目录中的文件与子目录。C 盘除 Windows、Program Files、ProgramData、AppData 和凭据目录外均可访问；其他本地盘全部可用。',
       parameters: {
         type: 'object',
         properties: {

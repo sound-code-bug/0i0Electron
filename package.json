@@ -1,7 +1,7 @@
 {
   "name": "electron-vite-react",
   "productName": "0i0",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "AI dialogue desktop client UI.",
   "license": "MIT",
@@ -11,6 +11,10 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && node scripts/build-desktop.mjs",
+    "release:patch": "vite build && node scripts/build-desktop.mjs --bump patch",
+    "release:minor": "vite build && node scripts/build-desktop.mjs --bump minor",
+    "release:major": "vite build && node scripts/build-desktop.mjs --bump major",
+    "version:show": "node scripts/build-desktop.mjs --print-version",
     "preview": "vite preview",
     "pretest": "vite build --mode=test",
     "test": "vitest run",

@@ -31,6 +31,37 @@ interface LatestVersionPayload {
   version?: string
 }
 
+/** 检查更新失败的原因分类；渲染进程据此决定是否打扰用户。 */
+type UpdateErrorCode = 'network' | 'package' | 'server'
+
+/** update:check 的返回值：不再抛异常，避免渲染进程只能拿到笼统的 IPC 错误。 */
+interface UpdateCheckResult {
+  code?: UpdateErrorCode
+  error?: string
+  file_name?: string
+  file_size?: number
+  install_url?: string
+  is_force?: boolean
+  newVersion?: string
+  update: boolean
+  update_log?: string
+  version: string
+}
+
+class UpdateCheckError extends Error {
+  readonly code: UpdateErrorCode
+
+  constructor(message: string, code: UpdateErrorCode) {
+    super(message)
+    this.name = 'UpdateCheckError'
+    this.code = code
+  }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
 let activeDownloadTempPath: null | string = null
 let downloadController: AbortController | null = null
 let isDownloading = false
@@ -173,22 +204,39 @@ async function fetchLatestVersion(
       envelope = {}
     }
 
-    if (response.status === 404) return null
+    if (response.status === 404) {
+      console.warn(`[update] 版本接口不存在（${url}）`)
+      return null
+    }
     if (!response.ok) {
-      throw new Error(
+      throw new UpdateCheckError(
         envelope?.info ||
           envelope?.message ||
           `检查更新失败（HTTP ${response.status}）`,
+        'server',
       )
     }
 
     const businessStatus = Number(envelope?.status ?? response.status)
     if (businessStatus !== 0 && businessStatus !== 200) {
-      throw new Error(envelope?.info || '检查更新失败')
+      throw new UpdateCheckError(
+        envelope?.info || envelope?.message || '检查更新失败',
+        'server',
+      )
     }
 
     const payload = envelope?.data ?? envelope
-    return payload?.version ? (payload as LatestVersionPayload) : null
+    if (!payload?.version) {
+      // 服务端用 data:null 表示“暂无版本”；其余情况（返回 HTML、字段缺失）
+      // 属于配置问题，记录日志方便排查“为什么客户端不提示更新”。
+      if (envelope?.data !== null || envelope?.status === undefined) {
+        console.warn(
+          `[update] 版本接口未返回可用的版本数据（${url}）：${text.slice(0, 200)}`,
+        )
+      }
+      return null
+    }
+    return payload as LatestVersionPayload
   } finally {
     clearTimeout(timer)
   }
@@ -334,6 +382,74 @@ export async function installPendingUpdateOnQuit(): Promise<boolean> {
   return launchPendingInstaller()
 }
 
+/**
+ * 对比服务端最新版本与本地版本，返回可直接序列化给渲染进程的结果。
+ *
+ * 注意：安装包版本校验只在“确实存在更高版本”时进行。
+ * 历史脏数据（发布记录版本与安装包文件名版本不一致）不应阻断
+ * “已是最新版本”的判断，更不能以异常形式被自动检查静默吞掉。
+ */
+async function checkForUpdate(
+  endpoints: UpdateEndpoints,
+): Promise<UpdateCheckResult> {
+  const currentVersion = app.getVersion()
+  let latest: LatestVersionPayload | null = null
+
+  try {
+    latest = await fetchLatestVersion(endpoints)
+  } catch (error) {
+    const reason = errorMessage(error)
+    console.error('[update] 检查更新失败：', reason)
+    return {
+      code:
+        error instanceof UpdateCheckError && error.code === 'server'
+          ? 'server'
+          : 'network',
+      error: `检查更新失败：${reason}`,
+      update: false,
+      version: currentVersion,
+    }
+  }
+
+  if (!latest?.version) {
+    return { update: false, version: currentVersion }
+  }
+
+  const serverVersion = normalizeVersion(latest.version)
+  if (compareVersions(serverVersion, currentVersion) <= 0) {
+    return {
+      newVersion: serverVersion,
+      update: false,
+      version: currentVersion,
+    }
+  }
+
+  try {
+    assertInstallerVersionMatches(latest.file_name || '', serverVersion)
+  } catch (error) {
+    const reason = errorMessage(error)
+    console.error('[update] 服务端版本记录不可用：', reason)
+    return {
+      code: 'package',
+      error: `检测到新版本 v${serverVersion}，但服务端安装包信息有误，已暂停更新，请联系管理员。（${reason}）`,
+      newVersion: serverVersion,
+      update: false,
+      version: currentVersion,
+    }
+  }
+
+  return {
+    file_name: latest.file_name || '',
+    file_size: Number(latest.file_size || 0),
+    install_url: latest.install_url || '',
+    is_force: Boolean(Number(latest.is_force ?? 0)),
+    newVersion: serverVersion,
+    update: true,
+    update_log: latest.update_log || '',
+    version: currentVersion,
+  }
+}
+
 export function update(win: Electron.BrowserWindow) {
   if (!updateHandlersRegistered) {
     registerUpdateHandlers()
@@ -350,26 +466,7 @@ export function update(win: Electron.BrowserWindow) {
 function registerUpdateHandlers() {
   ipcMain.handle(
     'update:check',
-    async (_event, endpoints: UpdateEndpoints) => {
-      const latest = await fetchLatestVersion(endpoints)
-      const currentVersion = app.getVersion()
-
-      if (!latest?.version) {
-        return { update: false, version: currentVersion }
-      }
-
-      assertInstallerVersionMatches(latest.file_name || '', latest.version)
-      return {
-        update: compareVersions(latest.version, currentVersion) > 0,
-        version: currentVersion,
-        newVersion: normalizeVersion(latest.version),
-        update_log: latest.update_log || '',
-        is_force: Boolean(latest.is_force),
-        install_url: latest.install_url || '',
-        file_name: latest.file_name || '',
-        file_size: Number(latest.file_size || 0),
-      }
-    },
+    async (_event, endpoints: UpdateEndpoints) => checkForUpdate(endpoints),
   )
 
   ipcMain.handle(

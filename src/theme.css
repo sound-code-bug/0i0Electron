@@ -11,26 +11,27 @@
     --medal-2: #6b7280;
     --medal-3: #92400e;
 
-    /* 主背景 */
-    --color-bg-primary: #f7f8f9;
+    /* 主背景：冷调瓷白，比纯灰更通透 */
+    --color-bg-primary: #f5f7fa;
     --color-bg-secondary: #ffffff;
 
-    /* 侧栏：浅灰，和主背景有区分 */
-    --color-bg-sidebar: #eef0f2;
+    /* 侧栏：比主背景略深一档，形成左右分区 */
+    --color-bg-sidebar: #eef1f5;
 
     /* 主区域文字 */
-    --color-text-primary: #18181b;
-    --color-text-secondary: #71717a;
+    --color-text-primary: #14181f;
+    --color-text-secondary: #667085;
+    --color-text-muted: #98a2b3;
 
     /* 边框 */
-    --color-border: #e4e4e7;
+    --color-border: #e6e9ef;
 
     /* 侧栏交互 —— 全部改成深色/中性 */
-    --color-sidebar-hover: #e2e4e8; /* hover：比侧栏底略深 */
+    --color-sidebar-hover: #e4e8ee; /* hover：比侧栏底略深 */
     --color-sidebar-active: #dcefe3; /* 选中：淡绿底，比之前明显 */
     --color-sidebar-active-text: #15803d; /* 选中文字：深绿 */
     --color-sidebar-text: #27272a; /* 侧栏普通文字：深灰（关键！） */
-    --color-sidebar-muted: #71717a; /* 次级文字：中灰 */
+    --color-sidebar-muted: #667085; /* 次级文字：中灰 */
     --theme-text: #16a34a; /* 主题文字颜色 #16a34a*/
 
     --color-sidebar-border: rgba(0, 0, 0, 0.06);
@@ -41,7 +42,8 @@
     --color-surface-muted: #f4f4f5;
 
     --shadow-panel:
-      0 1px 2px rgba(24, 24, 27, 0.04), 0 16px 40px rgba(24, 24, 27, 0.06);
+      0 1px 2px rgba(16, 24, 40, 0.05), 0 1px 3px rgba(16, 24, 40, 0.04),
+      0 18px 44px -12px rgba(16, 24, 40, 0.16);
 
     /* ============ 角色 / 剧情详情弹窗 ============ */
     --character-modal-panel-bg: #ffffff;
@@ -101,6 +103,34 @@
     --dlg-send-fg: #ffffff;
     --dlg-send-shadow: 0 0 20px
       color-mix(in srgb, var(--color-accent) 35%, transparent);
+
+    /* ============ 对话气泡 / 代码块 ============ */
+    /* 工作台容器：留一点透明度，DynamicBackground 还能从背后透上来 */
+    --dlg-card-bg: color-mix(in srgb, var(--color-bg-primary) 84%, transparent);
+    /* 助手气泡底：必须和页面底（--color-bg-primary）区分开，否则只靠 1px 边框立不住 */
+    --dlg-bubble-assistant-bg: var(--color-bg-secondary);
+    --dlg-bubble-assistant-shadow:
+      0 1px 2px rgba(24, 24, 27, 0.04), 0 10px 24px -14px rgba(24, 24, 27, 0.14);
+    /* 用户气泡：淡品牌色填充，让「谁在说」一眼可辨，而不是和助手气泡同一种灰 */
+    --dlg-bubble-user-bg: color-mix(
+      in srgb,
+      var(--color-accent) 9%,
+      var(--color-bg-secondary)
+    );
+    --dlg-bubble-user-border: color-mix(
+      in srgb,
+      var(--color-accent) 26%,
+      var(--color-border)
+    );
+    --dlg-bubble-user-shadow:
+      0 1px 2px rgba(24, 24, 27, 0.06),
+      0 10px 24px -14px
+        color-mix(in srgb, var(--color-accent-strong) 40%, transparent);
+
+    --dlg-code-bg: #f4f4f5; /* 浅色下不能再叠黑色，否则像暗色块掉进亮界面 */
+    --dlg-code-border: #e4e4e7;
+    --dlg-code-text: #18181b;
+    --dlg-code-inline-bg: rgba(24, 24, 27, 0.06);
   }
   .dark {
     --color-accent: #22c55e; /* 强调填充：图标、进度条、装饰线（非文本） */
@@ -114,28 +144,30 @@
     --medal-2: #d1d5db;
     --medal-3: #e0a063;
 
-    --color-bg-primary: #151517;
-    --color-bg-secondary: #29292b;
-    --color-bg-sidebar: #1b1b1c;
-    --color-text-primary: #ececef;
-    --color-text-secondary: #9a9aa2;
-    --color-border: #2a2d33;
+    --color-bg-primary: #0f1115;
+    --color-bg-secondary: #1b1f27;
+    --color-bg-sidebar: #14171d;
+    --color-text-primary: #e8ecf2;
+    --color-text-secondary: #98a2b3;
+    --color-text-muted: #6b7789;
+    --color-border: #2b3140;
 
-    --color-sidebar-hover: #1f2228;
-    --color-sidebar-active: #1f2228;
+    --color-sidebar-hover: #1b2029;
+    --color-sidebar-active: #1b2029;
     --color-sidebar-active-text: #4ade80;
     --color-sidebar-text: #ececef;
-    --color-sidebar-muted: #8b8b93;
+    --color-sidebar-muted: #8b94a3;
     --theme-text: #16a34a; /* 主题文字颜色 #16a34a*/
 
     --color-sidebar-border: rgba(255, 255, 255, 0.07);
     --color-sidebar-active-bg: rgba(34, 197, 94, 0.13);
 
-    --color-surface-raised: #22252b; /* 弹窗、下拉 */
-    --color-surface-muted: #1a1d22; /* 次级背景 */
+    --color-surface-raised: #20242d; /* 弹窗、下拉 */
+    --color-surface-muted: #171a21; /* 次级背景 */
 
     --shadow-panel:
-      0 1px 2px rgba(0, 0, 0, 0.24), 0 20px 48px rgba(0, 0, 0, 0.18);
+      0 1px 2px rgba(0, 0, 0, 0.32), 0 1px 3px rgba(0, 0, 0, 0.24),
+      0 22px 52px -14px rgba(0, 0, 0, 0.6);
 
     /* ============ 角色 / 剧情详情弹窗 ============ */
     --character-modal-panel-bg: #1c1c1f;
@@ -217,5 +249,31 @@
     --dlg-send-fg: #0a0a0a;
     --dlg-send-shadow: 0 0 20px
       color-mix(in srgb, var(--color-accent) 45%, transparent);
+
+    /* ============ 对话气泡 / 代码块 ============ */
+    /* 比 bg-secondary(#29292b) 暗一档：气泡要浮起来，但不能亮到像卡片 */
+    --dlg-bubble-assistant-bg: #1e222a;
+    --dlg-bubble-assistant-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.35), 0 12px 28px -16px rgba(0, 0, 0, 0.55);
+    /* 深色下用户气泡用低饱和品牌色叠底，和助手气泡的冷灰拉开关系 */
+    --dlg-bubble-user-bg: color-mix(
+      in srgb,
+      var(--color-accent) 13%,
+      var(--color-bg-secondary)
+    );
+    --dlg-bubble-user-border: color-mix(
+      in srgb,
+      var(--color-accent) 28%,
+      var(--color-border)
+    );
+    --dlg-bubble-user-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.3),
+      0 12px 28px -16px
+        color-mix(in srgb, var(--color-accent) 35%, transparent);
+
+    --dlg-code-bg: rgba(0, 0, 0, 0.32);
+    --dlg-code-border: #303744;
+    --dlg-code-text: #ececef;
+    --dlg-code-inline-bg: rgba(255, 255, 255, 0.09);
   }
 }

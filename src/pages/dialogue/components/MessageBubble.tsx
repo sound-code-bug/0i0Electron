@@ -18,12 +18,14 @@ import type { ToolRecord } from '../types'
 import ReasoningBlock from './ReasoningBlock'
 import { message } from '@/components/ui/message'
 import { attachUrl } from '@/utils/attach'
+import { copyText } from '@/utils/clipboard'
 import ReactMarkdown from 'react-markdown'
 import type { Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { normalizeMarkdownSource, SAFE_REHYPE_PLUGINS } from '@/utils/markdown'
 import { useStreamingText } from '@/hooks/use-streaming-text'
 import { splitDialogueReplySegments } from '../utils/dialogue-data'
+import { extractToolHistoryReply } from '../utils/tool-history'
 import InteractionCard from './InteractionCard'
 import {
   isInteractionTool,
@@ -316,7 +318,7 @@ const MARKDOWN_COMPONENTS: Components = {
 }
 
 export default memo(function MessageBubble({
-  message: m,
+  message: sourceMessage,
   agentId,
   avatarText,
   avatarUrl,
@@ -332,18 +334,23 @@ export default memo(function MessageBubble({
   onTypewriterDone,
   onOpenToolLink,
 }: MessageBubbleProps) {
+  // 旧数据里的工具日志回声只保留真实答复；没有答复就按空消息处理。
+  const m = {
+    ...sourceMessage,
+    content: extractToolHistoryReply(sourceMessage.content),
+  }
   const isUser = m.role === 'user'
   const interactionSnapshot = useInteractionSnapshot()
   const speakerLabel = m.speakerName?.trim() || ''
   const resolvedAvatarUrl = speakerLabel ? undefined : avatarUrl
-  // 同一条消息里若重复出现同一个 tool_call_id，只渲染一次
+  // 去重：同一轮的工具记录会被后端在后续消息里重复带上，且重试后 tool_call_id 会变，
+  // 只按 id 去重仍会渲染多张相同卡片。这里按「工具名 + 参数」归并并保留最新一条。
   const toolList = (() => {
-    const seen = new Set<string>()
-    return (m.tools ?? []).filter((tool) => {
-      if (seen.has(tool.id)) return false
-      seen.add(tool.id)
-      return true
-    })
+    const byKey = new Map<string, ToolRecord>()
+    for (const tool of m.tools ?? []) {
+      byKey.set(`${tool.name}\u0000${tool.args}`, tool)
+    }
+    return Array.from(byKey.values())
   })()
   const chipTools = toolList.filter(
     (tool) =>
@@ -428,7 +435,11 @@ export default memo(function MessageBubble({
   }
 
   const handleCopy = async () => {
-    await navigator.clipboard?.writeText(m.content)
+    const copiedOk = await copyText(m.content)
+    if (!copiedOk) {
+      message.error('复制失败，请手动选择文本复制')
+      return
+    }
     message.success('复制成功')
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
@@ -522,8 +533,8 @@ export default memo(function MessageBubble({
                 <div
                   key={`${m.id}-content-${index}`}
                   className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${isUser
-                    ? 'rounded-tr-md bg-(--color-accent) text-white whitespace-pre-wrap'
-                    : `rounded-tl-md border border-(--color-border) bg-(--color-bg-primary) text-(--color-text-primary) markdown-body ${
+                    ? 'rounded-tr-md bg-(--color-accent-strong) text-(--color-accent-fg) whitespace-pre-wrap'
+                    : `rounded-tl-md border border-(--color-border) bg-(--dlg-bubble-assistant-bg) text-(--color-text-primary) markdown-body ${
                       m.streaming || isRevealing ? 'is-streaming' : ''
                     }`
                     }`}
@@ -606,7 +617,7 @@ export default memo(function MessageBubble({
 
           {/* 操作区：重新生成 / 版本切换 / 编辑 / 重试 / token */}
           <div
-            className={`flex items-center gap-1 text-(--color-text-secondary) operatingSpace opacity-0
+            className={`flex items-center gap-1 text-(--color-text-secondary) operatingSpace opacity-0 transition-opacity duration-200 focus-within:opacity-100
             ${isUser ? 'flex-row-reverse' : ''}`}
           >
             {/* 复制 */}

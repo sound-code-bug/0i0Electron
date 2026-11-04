@@ -12,7 +12,7 @@ describe("desktop path policy", () => {
     expect(desktopDriveLetter("\\\\?\\D:\\work\\file.txt")).toBe("D");
   });
 
-  it("allows only user content folders on the C drive", () => {
+  it("allows user files anywhere outside system directories on C", () => {
     const allowed = [
       "C:\\Users\\demo\\Desktop",
       "C:\\Users\\demo\\Pictures",
@@ -28,22 +28,35 @@ describe("desktop path policy", () => {
     expect(() =>
       assertDesktopPathAllowed("C:\\Users\\demo\\Documents\\report.md", allowed),
     ).not.toThrow();
+    // 项目目录、用户自建目录也属于「非系统文件」，不再被六个文件夹限制。
+    expect(() =>
+      assertDesktopPathAllowed("C:\\Users\\demo\\Projects\\app.ts", allowed),
+    ).not.toThrow();
+    expect(() =>
+      assertDesktopPathAllowed("C:\\Projects\\notes.txt", allowed),
+    ).not.toThrow();
   });
 
-  it("permanently rejects C system directories", () => {
+  it("rejects C system, cache and credential directories", () => {
     const allowed = [
       "C:\\Users\\demo\\Desktop",
       "C:\\Users\\demo\\Pictures",
     ];
     for (const target of [
       "C:\\Windows\\win.ini",
+      "C:\\Windows.old\\backup.txt",
       "C:\\Program Files\\app\\config.json",
       "C:\\ProgramData\\secret.txt",
+      "C:\\$Recycle.Bin\\deleted.txt",
+      "C:\\System Volume Information\\index.txt",
       "C:\\Users\\demo\\AppData\\Roaming\\token.txt",
+      "C:\\Users\\demo\\.ssh\\id_rsa",
+      "C:\\Users\\demo\\.aws\\credentials",
       "C:\\Users\\demo\\Desktop\\..\\AppData\\token.txt",
+      "C:\\Users\\demo\\NTUSER.DAT",
     ]) {
       expect(() => assertDesktopPathAllowed(target, allowed)).toThrow(
-        "系统目录永久禁止",
+        "不可访问",
       );
     }
   });

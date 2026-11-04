@@ -149,6 +149,8 @@ export interface ChatRequest {
   /** 对话 uuid（新对话不传） */
   conversationUuid?: string;
   message: string;
+  /** 编辑已有用户消息：传目标消息 id，请求会走 PUT 并删除其后的回复 */
+  editMessageId?: number;
   /** 关联技能/专家 id（可选） */
   skillId?: number;
   /** 多个技能 id（可选） */
@@ -1001,13 +1003,23 @@ export async function streamChat(
   chatAbortController = new AbortController();
 
   const effectiveSignal = signal ?? chatAbortController.signal;
-  const response = await clientFetch(`${API_BASE_URL}/client/chat`, {
-    method: "POST",
+  const isEdit =
+    typeof params.editMessageId === "number" && params.editMessageId > 0;
+  if (isEdit && !params.conversationUuid) {
+    throw new Error("缺少会话，无法编辑消息");
+  }
+  const endpoint = isEdit
+    ? `${API_BASE_URL}/client/conversations/${params.conversationUuid}/messages/${params.editMessageId}`
+    : `${API_BASE_URL}/client/chat`;
+  const response = await clientFetch(endpoint, {
+    method: isEdit ? "PUT" : "POST",
     headers: {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      message: params.message,
+      ...(isEdit
+        ? { content: params.message }
+        : { message: params.message }),
       ...(params.conversationUuid ? { uuid: params.conversationUuid } : {}),
       ...(params.skillId ? { skill_id: params.skillId } : {}),
       ...(params.skillIds && params.skillIds.length
@@ -1055,6 +1067,37 @@ export async function streamChat(
         `流式对话请求失败（${response.status})`,
       ),
     );
+  }
+  // 业务错误（消息不存在、内容为空等）会以 HTTP 200 + JSON 返回；
+  // 若不拦住，SSE 解析器会把 JSON 当成空流，界面表现为「什么都没发生」。
+  if (params.stream !== false) {
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!contentType.includes("text/event-stream")) {
+      let info = "";
+      try {
+        const body = (await response.clone().json()) as {
+          info?: unknown;
+          message?: unknown;
+          errors?: Record<string, unknown>;
+        } | null;
+        if (body && typeof body.info === "string" && body.info) {
+          info = body.info;
+        } else if (body?.errors && typeof body.errors === "object") {
+          const first = Object.values(body.errors)[0];
+          const text = Array.isArray(first) ? String(first[0] ?? "") : String(first ?? "");
+          info = text;
+        } else if (
+          body &&
+          typeof body.message === "string" &&
+          body.message !== "The given data was invalid."
+        ) {
+          info = body.message;
+        }
+      } catch {
+        // 非 JSON 响应，使用兜底文案
+      }
+      throw new Error(info || "对话服务返回了非流式响应，请重试");
+    }
   }
   const stream = response.body;
   if (!stream) {

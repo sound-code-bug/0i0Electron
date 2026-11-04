@@ -9,6 +9,7 @@ import {
   readMemoryByTitle,
   removeMemoryIndexEntry,
   upsertMemoryIndexEntry,
+  type MemoryContextSnapshot,
 } from './memory-index'
 
 /**
@@ -20,6 +21,35 @@ import {
  * 索引与最近三条正文，其余正文通过 read_local_memory 按标题加载。
  * 这样这份笔记既能在 Obsidian 里直接看，也能被 basic-memory 索引成知识图谱。
  */
+
+/** 构建上下文要遍历整个 vault（笔记多时是纯 IO），短时间内复用同一份结果。 */
+const MEMORY_CONTEXT_CACHE_MS = 10_000
+let memoryContextCache: {
+  root: string
+  at: number
+  data: MemoryContextSnapshot
+} | null = null
+
+function invalidateMemoryContextCache(): void {
+  memoryContextCache = null
+}
+
+async function cachedMemoryContext(
+  root: string,
+  limit: number,
+): Promise<MemoryContextSnapshot> {
+  const now = Date.now()
+  if (
+    memoryContextCache &&
+    memoryContextCache.root === root &&
+    now - memoryContextCache.at < MEMORY_CONTEXT_CACHE_MS
+  ) {
+    return memoryContextCache.data
+  }
+  const data = await buildMemoryContext(root, limit)
+  memoryContextCache = { root, at: now, data }
+  return data
+}
 
 export interface LocalMemoryNote {
   /** 相对 vault 的路径，作为稳定 id */
@@ -351,7 +381,9 @@ export function registerMemoryNoteHandlers(): void {
 
   ipcMain.handle('memory-notes:save', async (_event, input: SaveLocalMemoryInput) => {
     try {
-      return { ok: true, data: await saveLocalMemoryNote(input) }
+      const note = await saveLocalMemoryNote(input)
+      invalidateMemoryContextCache()
+      return { ok: true, data: note }
     } catch (error) {
       return { ok: false, error: (error as Error).message }
     }
@@ -359,7 +391,9 @@ export function registerMemoryNoteHandlers(): void {
 
   ipcMain.handle('memory-notes:remove', async (_event, id: string) => {
     try {
-      return { ok: true, data: { removed: await removeLocalMemoryNote(id) } }
+      const removed = await removeLocalMemoryNote(id)
+      if (removed) invalidateMemoryContextCache()
+      return { ok: true, data: { removed } }
     } catch (error) {
       return { ok: false, error: (error as Error).message }
     }
@@ -369,7 +403,7 @@ export function registerMemoryNoteHandlers(): void {
     try {
       return {
         ok: true,
-        data: await buildMemoryContext(memoryVaultRoot(), 3),
+        data: await cachedMemoryContext(memoryVaultRoot(), 3),
       }
     } catch (error) {
       return { ok: false, error: (error as Error).message }

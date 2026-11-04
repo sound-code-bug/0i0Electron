@@ -6,6 +6,7 @@ import type { UserInfo } from "@/services/api/client-user";
 import { describeToolCall } from "@/services/agent-tools";
 import { attachUrl } from "@/utils/attach";
 import { parseTime } from "./format";
+import { splitAttachmentMarkers } from "./composer";
 import type {
   DialogueChoice,
   DialogueCharacter,
@@ -535,19 +536,24 @@ export function toDialogueMessages(
             (path): path is string => typeof path === "string" && Boolean(path),
           )
         : [];
+      // 正文里的「[附件] 文件名」是发送时给模型看的标记：展示前拆出来还原成文件卡片，
+      // 否则刷新后附件会变成一行正文，和文件卡片重复。
+      const { text, files } = splitAttachmentMarkers(message.content);
+      const attachments = [
+        ...images.map((path) => ({
+          name: path.split("/").pop() || "图片",
+          url: attachUrl(path),
+          isImage: true,
+        })),
+        ...files.map((name) => ({ name, isImage: false })),
+      ];
       return [
         {
           id: message.id,
           role: "user" as const,
-          text: message.content,
+          text,
           ...(timestamp !== undefined ? { timestamp } : {}),
-          attachments: images.length
-            ? images.map((path) => ({
-                name: path.split("/").pop() || "图片",
-                url: attachUrl(path),
-                isImage: true,
-              }))
-            : undefined,
+          attachments: attachments.length ? attachments : undefined,
         },
       ];
     }

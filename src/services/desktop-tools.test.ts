@@ -6,6 +6,8 @@ describe("desktop tool definitions", () => {
   it("exposes real desktop capabilities for model-side planning", () => {
     expect(DESKTOP_TOOLS.map((tool) => tool.function.name)).toEqual([
       "desktop_list_roots",
+      "desktop_search_files",
+      "desktop_open_path",
       "desktop_system_info",
       "desktop_now_playing",
       "desktop_write_file",
@@ -19,7 +21,7 @@ describe("desktop tool definitions", () => {
     const allDescriptions = DESKTOP_TOOLS.map(
       (tool) => tool.function.description,
     ).join("\n");
-    expect(allDescriptions).toContain("C 盘只开放");
-    expect(allDescriptions).toContain("系统目录永久禁止");
+    expect(allDescriptions).toContain("C 盘除");
+    expect(allDescriptions).toContain("系统目录");
   });
 });

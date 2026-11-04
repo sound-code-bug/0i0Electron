@@ -1,52 +1,91 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createTimeline, stagger } from "animejs";
+import { Check, ChevronDown, X } from "lucide-react";
 import type { DialogueCharacter } from "../data";
-import { shouldReduceMotion } from "@/utils/motion";
 import ReasoningBlock from "./ReasoningBlock";
-import { ToolChips } from "./MessageBubble";
 import InteractionCard from "./InteractionCard";
-import type { ToolRecord } from "../types";
+import type { ProcessStage, ToolRecord } from "../types";
 import {
   isInteractionTool,
   useInteractionSnapshot,
 } from "@/services/interaction-tools";
+import {
+  describeToolActivity,
+  formatStageDuration,
+} from "../utils/process-stage";
+import { attachUrl } from "@/utils/attach";
 
 interface ThinkingProps {
   character: DialogueCharacter;
-  /** 思考模式下的实时推理文本；为空时只展示生成中的等待态 */
+  /** 实时推理文本；有值时过程面板会提供「查看思考」入口 */
   reasoning?: string;
   tools?: ToolRecord[];
+  /** 生成过程时间线；为空时退回单行状态（兼容旧调用与单元测试） */
+  stages?: ProcessStage[];
+  /** 本轮开始时间，用于显示总耗时 */
+  startedAt?: number | null;
+  /** 思考模式开启时，推理内容默认展开 */
+  reasoningAutoExpand?: boolean;
 }
 
-function describeActiveTool(name: string): string {
-  if (name === "terminal_exec") return "正在执行命令…";
-  if (name.startsWith("browser_") || name === "open_webpage") {
-    return "正在操作浏览器…";
+/** 生成中每 250ms 刷新一次计时；没有开始时间时不做任何事。 */
+function useNow(enabled: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [enabled]);
+  return now;
+}
+
+function StageNode({ status }: { status: ProcessStage["status"] }) {
+  if (status === "done") {
+    return (
+      <span className="flex size-3.5 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+        <Check className="size-2.5" strokeWidth={3} aria-hidden="true" />
+      </span>
+    );
   }
-  if (name === "web_search") return "正在联网搜索…";
-  if (name === "web_fetch") return "正在读取网页…";
-  if (name === "desktop_write_file") return "正在写入文件…";
-  if (name === "desktop_read_file" || name === "desktop_parse_document") {
-    return "正在读取文件…";
+  if (status === "error") {
+    return (
+      <span className="flex size-3.5 items-center justify-center rounded-full bg-red-500/10 text-red-500">
+        <X className="size-2.5" strokeWidth={3} aria-hidden="true" />
+      </span>
+    );
   }
-  if (name === "desktop_list_dir" || name === "desktop_list_roots") {
-    return "正在查看目录…";
+  if (status === "pending") {
+    return (
+      <span className="flex size-3.5 items-center justify-center">
+        <span className="size-1.5 rounded-full border border-(--dlg-border-strong)" />
+      </span>
+    );
   }
-  if (name === "desktop_system_info" || name === "desktop_now_playing") {
-    return "正在读取系统信息…";
-  }
-  if (name === "camera_look") return "正在获取摄像头画面…";
-  return "正在使用工具…";
+  return (
+    <span className="relative flex size-3.5 items-center justify-center">
+      <span className="absolute size-2.5 animate-ping rounded-full bg-(--color-accent)/40 motion-reduce:animate-none" />
+      <span className="relative size-1.5 rounded-full bg-(--color-accent)" />
+    </span>
+  );
 }
 
 export default function Thinking({
   character,
   reasoning = "",
   tools = [],
+  stages = [],
+  startedAt = null,
+  reasoningAutoExpand = false,
 }: ThinkingProps) {
-  const dotsRef = useRef<HTMLDivElement>(null);
-  const [reasoningExpanded, setReasoningExpanded] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [reasoningExpanded, setReasoningExpanded] = useState(
+    Boolean(reasoningAutoExpand),
+  );
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const interactionSnapshot = useInteractionSnapshot();
+  useEffect(() => {
+    if (reasoningAutoExpand) setReasoningExpanded(true);
+  }, [reasoningAutoExpand]);
+
   const uniqueTools = useMemo(
     () =>
       Array.from(
@@ -67,95 +106,184 @@ export default function Thinking({
   );
   const runningTool = [...uniqueTools]
     .reverse()
-    .find(
-      (tool) =>
-        tool.status === "running" &&
-        !isInteractionTool(tool.name),
-    );
-  const waitingAction =
-    pendingTool?.name === "ask_user_choice" ? "选择" : "确认";
+    .find((tool) => tool.status === "running" && !isInteractionTool(tool.name));
+  const waitingAction = pendingTool?.name === "ask_user_choice" ? "选择" : "确认";
   const waitingLabel = reasoning
     ? `思考完成，等待你的${waitingAction}…`
     : `等待你的${waitingAction}…`;
-  const statusLabel = waitingForUser
+  // 没有时间线数据时的兜底文案：保持旧行为，供测试和其他调用方使用。
+  const fallbackLabel = waitingForUser
     ? waitingLabel
     : runningTool
-      ? describeActiveTool(runningTool.name)
+      ? describeToolActivity(runningTool.name)
       : uniqueTools.length > 0
         ? "工具已完成，正在继续…"
         : reasoning
           ? "正在思考…"
           : "正在生成…";
-  const chipTools = uniqueTools.filter(
-    (tool) =>
-      !isInteractionTool(tool.name) &&
-      !interactionSnapshot.pending[tool.id] &&
-      !interactionSnapshot.resolved[tool.id],
-  );
 
+  const rows = useMemo<ProcessStage[]>(() => {
+    if (stages.length === 0) {
+      return [{ key: "status", label: fallbackLabel, status: "active" }];
+    }
+    if (!waitingForUser || !pendingTool) return stages;
+    // 等待用户确认时，工具行改说「等待你的确认」，具体动作放到 detail。
+    const key = `tool:${pendingTool.id}`;
+    return stages.map((stage) =>
+      stage.key === key
+        ? {
+            ...stage,
+            label: waitingLabel,
+            detail: stage.detail ?? stage.label,
+          }
+        : stage,
+    );
+  }, [stages, waitingForUser, pendingTool, waitingLabel, fallbackLabel]);
+
+  const activeRow = rows.find((row) => row.status === "active");
+  // 只有最近一次「思考」行能展开正文：旧轮次的推理文本已经被下一轮清空。
+  const latestThinkKey = [...rows]
+    .reverse()
+    .find((row) => row.key.split(":")[0] === "think")?.key;
+  // 等待用户选择/确认时，模型已经停了；时间不应继续往上走，否则会误以为还在生成。
+  const waitingOnUser =
+    waitingForUser ||
+    rows.some(
+      (row) => row.status === "active" && row.label.startsWith("等待"),
+    );
+  const now = useNow(
+    startedAt !== null && Boolean(activeRow) && !waitingOnUser,
+  );
+  const elapsed = startedAt !== null ? Math.max(0, now - startedAt) : 0;
+  const stageElapsed = (stage: ProcessStage): string => {
+    if (stage.status !== "active") return formatStageDuration(stage.durationMs);
+    const from = stage.startedAt ?? startedAt;
+    return from !== null ? formatStageDuration(Math.max(0, now - from)) : "";
+  };
+
+  const rowSignature = rows.map((row) => `${row.key}:${row.status}`).join("|");
   useEffect(() => {
-    if (!dotsRef.current || shouldReduceMotion()) return;
-    const dots = dotsRef.current.querySelectorAll(".dot");
-    if (!dots.length) return;
-    const timeline = createTimeline({ loop: true });
-    timeline.add(dots, {
-      translateY: [-2, 2, -2],
-      opacity: [0.4, 1, 0.4],
-      duration: 900,
-      ease: "inOutSine",
-      delay: stagger(150),
-    });
-    return () => {
-      timeline.pause();
-    };
-  }, []);
+    const list = listRef.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [rowSignature]);
+
+  const avatarNode =
+    character.avatarUrl && !avatarFailed ? (
+      <img
+        src={attachUrl(character.avatarUrl)}
+        alt={character.name}
+        onError={() => setAvatarFailed(true)}
+        className="size-8 shrink-0 rounded-full border border-(--dlg-border) object-cover"
+      />
+    ) : (
+      <span
+        className="flex size-8 shrink-0 items-center justify-center rounded-full border border-(--dlg-border) text-[13px] font-medium text-white"
+        style={{ background: character.color }}
+        aria-hidden="true"
+      >
+        {(character.avatar || character.name).slice(0, 1)}
+      </span>
+    );
 
   return (
     <div className="animate-fade-up">
-      <div className="mb-3 flex items-center gap-3">
-        <span
-          className="h-px w-6"
-          style={{ background: character.color, opacity: 0.5 }}
-        />
-        <span
-          className="text-[11px] uppercase tracking-[0.3em]"
-          style={{ color: character.color }}
-        >
-          {character.name}
-        </span>
-      </div>
-      <div ref={dotsRef} className="flex items-center gap-2 pl-9">
-        {[0, 1, 2].map((index) => (
-          <span
-            key={index}
-            className="dot size-1.5 rounded-full"
-            style={{ background: character.color }}
-          />
-        ))}
-        <span className="ml-2 text-xs tracking-wider text-(--dlg-text-muted)">
-          {statusLabel}
-        </span>
-      </div>
-      {/* 只有开启思考模式拿到推理文本时才展示 */}
-      {reasoning && (
-        <div className="ml-9 mt-3">
-          <ReasoningBlock
-            messageId="dialogue-thinking"
-            reasoning={reasoning}
-            streaming
-            expanded={!waitingForUser || reasoningExpanded}
-            onToggle={() => setReasoningExpanded((value) => !value)}
-          />
+      <div className="flex items-start gap-3">
+        {avatarNode}
+        <div className="min-w-0 flex-1">
+          <div className="flex min-h-8 items-center gap-2.5">
+            <span
+              className="text-[11px] font-medium tracking-[0.12em]"
+              style={{ color: character.color }}
+            >
+              {character.name}
+            </span>
+            {startedAt !== null && (
+              <span className="text-[10.5px] tabular-nums text-(--dlg-text-faint)">
+                {formatStageDuration(elapsed)}
+              </span>
+            )}
+            <span className="sr-only" role="status" aria-live="polite">
+              {activeRow?.label ?? ""}
+            </span>
+          </div>
+          <div
+            ref={listRef}
+            className="scrollbar-hide mt-1 flex max-h-44 flex-col gap-1.5 overflow-y-auto"
+            aria-label="回复生成过程"
+          >
+            {rows.map((row) => {
+              const duration = stageElapsed(row);
+              return (
+                <div
+                  key={`${row.key}:${row.status}`}
+                  className="animate-stage-in flex items-start gap-2 text-[11.5px] leading-[1.7]"
+                >
+                  <span className="mt-[1px]">
+                    <StageNode status={row.status} />
+                  </span>
+                  <span
+                    className={`min-w-0 break-words ${
+                      row.status === "active"
+                        ? "font-medium text-(--dlg-text)"
+                        : row.status === "pending"
+                          ? "text-(--dlg-text-faint)"
+                          : row.status === "error"
+                            ? "text-red-500"
+                            : "text-(--dlg-text-muted)"
+                    }`}
+                  >
+                    {row.label}
+                    {row.detail ? (
+                      <span className="ml-1 font-normal text-(--dlg-text-faint)">
+                        · {row.detail}
+                      </span>
+                    ) : null}
+                  </span>
+                  {row.key === latestThinkKey && reasoning ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setReasoningExpanded((value) => !value)
+                      }
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 pl-1 text-[10.5px] text-(--dlg-accent-text) hover:underline"
+                    >
+                      {reasoningExpanded ? "收起思考" : "查看思考"}
+                      <ChevronDown
+                        className={`size-3 transition-transform ${reasoningExpanded ? "" : "-rotate-90"}`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  ) : null}
+                  {duration ? (
+                    <span className="shrink-0 pl-1 text-[10.5px] tabular-nums text-(--dlg-text-faint)">
+                      {duration}
+                    </span>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+          {/* 有推理文本就提供入口；默认展开与否由思考模式决定 */}
+          {reasoning && (
+            <div className="mt-3">
+              <ReasoningBlock
+                messageId="dialogue-thinking"
+                reasoning={reasoning}
+                streaming
+                expanded={reasoningExpanded}
+                onToggle={() => setReasoningExpanded((value) => !value)}
+              />
+            </div>
+          )}
+          {uniqueTools.length > 0 && (
+            <div className="mt-3 flex flex-col gap-2">
+              {uniqueTools.map((tool) => (
+                <InteractionCard key={tool.id} tool={tool} />
+              ))}
+            </div>
+          )}
         </div>
-      )}
-      {(chipTools.length > 0 || uniqueTools.length > 0) && (
-        <div className="ml-9 mt-3 flex flex-col gap-2">
-          {chipTools.length > 0 && <ToolChips tools={chipTools} />}
-          {uniqueTools.map((tool) => (
-            <InteractionCard key={tool.id} tool={tool} />
-          ))}
-        </div>
-      )}
+      </div>
     </div>
   );
 }

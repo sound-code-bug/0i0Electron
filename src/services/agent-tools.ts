@@ -13,6 +13,10 @@ import {
 } from '@/services/interaction-tools'
 import { executeTerminalTool } from '@/services/terminal-tools'
 import {
+  WECHAT_GATEWAY_TOOL_NAMES,
+  executeWechatGatewayTool,
+} from '@/services/wechat-tools'
+import {
   CLIENT_ACTION_TOOL_NAMES,
   executeClientActionTool,
 } from '@/services/client-action-tools'
@@ -191,6 +195,9 @@ export async function executeAgentTool(call: {
     return executeClientActionTool(call, context)
   }
   if (TERMINAL_TOOL_NAMES.has(call.name)) return executeTerminalTool(call)
+  if (WECHAT_GATEWAY_TOOL_NAMES.has(call.name)) {
+    return executeWechatGatewayTool(call)
+  }
   if (WEB_TOOL_NAMES.has(call.name)) return executeWebTool(call)
   return executeDesktopTool(call)
 }
@@ -220,6 +227,14 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '读取文件：' + String(args.path ?? '')
     case 'terminal_exec':
       return '执行命令：' + String(args.command ?? '')
+    case 'wechat_gateway_status':
+      return '查看微信网关状态'
+    case 'wechat_gateway_start_polling':
+      return '启动微信网关接收'
+    case 'wechat_gateway_stop_polling':
+      return '暂停微信网关接收'
+    case 'wechat_gateway_send':
+      return '发送微信消息：' + String(args.to ?? '')
     case 'speak_text':
       return '用角色声音朗读：' + String(args.text ?? '').slice(0, 60)
     case 'send_proactive_message':

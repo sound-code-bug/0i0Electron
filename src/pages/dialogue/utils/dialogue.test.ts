@@ -5,6 +5,7 @@ import {
   appendInputText,
   buildOutgoingMessage,
   getComposerPlaceholder,
+  splitAttachmentMarkers,
 } from "./composer";
 import { filterConversations } from "./search";
 import { createStreamReducer } from "./sse-reducer";
@@ -353,6 +354,21 @@ describe("dialogue composer helpers", () => {
     expect(buildOutgoingMessage("继续前进", "线索.txt")).toBe(
       "继续前进\n\n[附件] 线索.txt",
     );
+  });
+
+  it("splits attachment markers out of the bubble text", () => {
+    expect(splitAttachmentMarkers("继续前进\n\n[附件] 线索.txt")).toEqual({
+      text: "继续前进",
+      files: ["线索.txt"],
+    });
+    expect(splitAttachmentMarkers("[附件] a.txt、b.txt")).toEqual({
+      text: "",
+      files: ["a.txt", "b.txt"],
+    });
+    expect(splitAttachmentMarkers("没有附件")).toEqual({
+      text: "没有附件",
+      files: [],
+    });
   });
 
   it("builds a context-aware placeholder", () => {

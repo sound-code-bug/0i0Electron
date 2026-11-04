@@ -3,6 +3,7 @@ import { getClientActionToolDefs } from '@/services/client-action-tools'
 import { getDesktopToolDefs } from '@/services/desktop-tools'
 import { INTERACTION_TOOLS } from '@/services/interaction-tools'
 import { getTerminalToolDefs } from '@/services/terminal-tools'
+import { getWechatGatewayToolDefs } from '@/services/wechat-tools'
 import { getVoiceToolDefs } from '@/services/voice-tools'
 import {
   getAgentSystemPermissions,
@@ -21,6 +22,7 @@ export function getDialogueToolDefs(agentId?: number): unknown[] {
       : []),
     ...(getDesktopToolDefs() as unknown as unknown[]),
     ...(getTerminalToolDefs() as unknown as unknown[]),
+    ...(getWechatGatewayToolDefs() as unknown as unknown[]),
     ...(getClientActionToolDefs() as unknown as unknown[]),
     ...(getVoiceToolDefs() as unknown as unknown[]),
     ...(INTERACTION_TOOLS as unknown as unknown[]),

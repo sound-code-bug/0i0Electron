@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Brain,
+  Check,
   ChevronDown,
   ChevronUp,
   Copy,
   FileText,
+  Pencil,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
@@ -14,14 +16,19 @@ import {
   type DialogueCharacter,
   type DialogueMessage,
 } from "../data";
+import type { ToolRecord } from "../types";
 import DialogueIconButton from "./DialogueIconButton";
 import ImageMessage from "./ImageMessage";
 import { ToolChips } from "./MessageBubble";
 import InteractionCard from "./InteractionCard";
 import FallbackChoiceCard from "./FallbackChoiceCard";
 import ReasoningBlock from "./ReasoningBlock";
+import ToolProcessBlock from "./ToolProcessBlock";
+import { splitToolProcess } from "../utils/split-tool-process";
 import { normalizeMarkdownSource, SAFE_REHYPE_PLUGINS } from "@/utils/markdown";
 import { attachUrl } from "@/utils/attach";
+import { copyText } from "@/utils/clipboard";
+import { extractToolHistoryReply } from "../utils/tool-history";
 import { useStreamingText } from "@/hooks/use-streaming-text";
 import { useDialogueCharactersContext } from "../contexts/DialogueCharactersContext";
 import {
@@ -124,6 +131,10 @@ interface MessageProps {
   characterOverride?: DialogueCharacter;
   onOpenLink?: (url: string) => void;
   onSelectChoice?: (text: string) => void;
+  /** 编辑一条已发送的用户消息，保存后从该消息重新生成 */
+  onEditMessage?: (messageId: number, text: string) => void;
+  /** 生成中禁止编辑，避免与当前流式回复并发 */
+  editDisabled?: boolean;
 }
 
 function MemoryBadge({ count }: { count?: number }) {
@@ -146,10 +157,14 @@ export default function Message({
   characterOverride,
   onOpenLink,
   onSelectChoice,
+  onEditMessage,
+  editDisabled = false,
 }: MessageProps) {
   const dialogueCharacters = useDialogueCharactersContext();
   const interactionSnapshot = useInteractionSnapshot();
-  const messageText = item.role === "ai" ? item.lines.join("\n") : "";
+  const rawMessageText = item.role === "ai" ? item.lines.join("\n") : "";
+  const messageText =
+    item.role === "ai" ? extractToolHistoryReply(rawMessageText) : "";
   const itemStreaming = item.role === "ai" && Boolean(item.streaming);
   const hasInteraction =
     item.role === "ai" &&
@@ -181,11 +196,17 @@ export default function Message({
     onSelectChoice,
   ]);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
   // 思考过程默认折叠：需要时用户点开「思考过程」即可，避免回复被推理文本撑长
   const [reasoningExpanded, setReasoningExpanded] = useState(false);
   const [narrationExpanded, setNarrationExpanded] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const copiedTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (editDisabled) setEditing(false);
+  }, [editDisabled]);
   const markdownComponents = useMemo<Components>(
     () => ({
       ...MARKDOWN_COMPONENTS,
@@ -245,7 +266,7 @@ export default function Message({
       <div className="flex justify-center animate-fade-up">
         <div className="w-fit max-w-[80%]">
           <div
-            className={`rounded-xl bg-(--dlg-surface)/60 px-5 py-3 text-center text-[13px] italic leading-loose tracking-wide text-(--dlg-text-muted) ring-1 ring-(--dlg-border) ${canCollapse && !narrationExpanded
+            className={`rounded-xl px-5 py-2 text-center text-[13px] italic leading-loose tracking-wide text-(--dlg-text-muted) ${canCollapse && !narrationExpanded
               ? "max-h-32 overflow-hidden"
               : ""
               }`}
@@ -287,20 +308,36 @@ export default function Message({
 
   if (item.role === "user") {
     const copy = async () => {
-      await navigator.clipboard?.writeText(item.text);
-      setCopied(true);
+      const ok = await copyText(item.text);
+      setCopied(ok);
+      setCopyFailed(!ok);
       if (copiedTimerRef.current !== null) {
         window.clearTimeout(copiedTimerRef.current);
       }
-      copiedTimerRef.current = window.setTimeout(() => setCopied(false), 1400);
+      copiedTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        setCopyFailed(false);
+      }, 1600);
+    };
+    const canEdit = item.id > 0 && Boolean(onEditMessage) && !editDisabled;
+    const startEditing = () => {
+      setDraft(item.text);
+      setEditing(true);
+    };
+    const cancelEditing = () => {
+      setEditing(false);
+      setDraft(item.text);
+    };
+    const saveEditing = () => {
+      const value = draft.trim();
+      if (!value || value === item.text.trim() || !onEditMessage) return;
+      onEditMessage(item.id, value);
+      setEditing(false);
     };
 
     return (
       <div className="group flex justify-end animate-fade-up">
-        <div className="relative max-w-[95%] text-right">
-          <div className="mb-2 text-[10px] uppercase tracking-[0.25em] text-(--dlg-text-faint)">
-            你
-          </div>
+        <div className="relative max-w-[80%] text-left">
           {item.attachments && item.attachments.length > 0 && (
             <div className="mb-2 flex flex-wrap justify-end gap-2">
               {item.attachments.map((attachment, index) =>
@@ -327,19 +364,83 @@ export default function Message({
               )}
             </div>
           )}
-          {item.text && (
-            <p className="text-[16px] font-light leading-relaxed text-(--dlg-text)">
-              {item.text}
-            </p>
+          {editing ? (
+            <div className="rounded-2xl rounded-br-md border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-3 py-2 shadow-[var(--dlg-bubble-user-shadow)]">
+              <textarea
+                autoFocus
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Enter" &&
+                    !event.shiftKey &&
+                    !event.nativeEvent.isComposing
+                  ) {
+                    event.preventDefault();
+                    saveEditing();
+                  }
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    cancelEditing();
+                  }
+                }}
+                rows={Math.min(6, Math.max(2, draft.split("\n").length))}
+                placeholder="编辑消息…"
+                className="block w-full resize-none bg-transparent text-[15px] font-light leading-[1.85] text-(--dlg-text) outline-none placeholder:text-(--dlg-text-faint)"
+              />
+              <div className="mt-1 flex items-center justify-between gap-3">
+                <span className="text-[10.5px] leading-tight text-(--dlg-text-faint)">
+                  保存后会删除其后的回复并重新生成
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={cancelEditing}
+                    className="cursor-pointer rounded-md px-2 py-1 text-[11px] text-(--dlg-text-muted) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={saveEditing}
+                    disabled={!draft.trim() || draft.trim() === item.text.trim()}
+                    className="cursor-pointer rounded-md bg-(--color-accent) px-2.5 py-1 text-[11px] font-medium text-(--dlg-send-fg) transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    保存并重新生成
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            item.text && (
+              <div className="rounded-2xl rounded-br-md border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] text-(--dlg-text) shadow-[var(--dlg-bubble-user-shadow)]">
+                <p className="whitespace-pre-wrap">{item.text}</p>
+              </div>
+            )
           )}
-          <DialogueIconButton
-            icon={Copy}
-            label={copied ? "已复制" : "复制消息"}
-            active={copied}
-            onClick={() => void copy()}
-            size="sm"
-            className="absolute -left-10 top-1/2 -translate-y-1/2 border border-(--dlg-border) bg-(--dlg-surface) opacity-0 backdrop-blur-md group-hover:opacity-100 group-focus-within:opacity-100"
-          />
+          {!editing && (
+            <div className="absolute -left-10 top-1/2 flex -translate-y-1/2 flex-col gap-1 opacity-0 backdrop-blur-md transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+              <DialogueIconButton
+                icon={copied ? Check : Copy}
+                label={
+                  copyFailed ? "复制失败" : copied ? "已复制" : "复制消息"
+                }
+                active={copied}
+                onClick={() => void copy()}
+                size="sm"
+                className="border border-(--dlg-border) bg-(--dlg-surface)"
+              />
+              {canEdit && (
+                <DialogueIconButton
+                  icon={Pencil}
+                  label="编辑消息"
+                  onClick={startEditing}
+                  size="sm"
+                  className="border border-(--dlg-border) bg-(--dlg-surface)"
+                />
+              )}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -362,14 +463,15 @@ export default function Message({
     emotion: "",
     avatarUrl: item.speakerAvatarUrl,
   };
-  // 同一条消息里若重复出现同一个 tool_call_id，只渲染一次（审批卡片重复的直接原因）
+  // 去重：后端会在后续消息里重复带上同一轮的工具记录，且每次重试的 tool_call_id
+  // 都不同。只按 id 去重会渲染出多张一模一样的卡片，所以按「工具名 + 参数」归并，
+  // 保留最后一条（最新状态）。同一条消息里出现两次相同调用，本来就是同一次调用。
   const toolList = (() => {
-    const seen = new Set<string>();
-    return (item.tools ?? []).filter((tool) => {
-      if (seen.has(tool.id)) return false;
-      seen.add(tool.id);
-      return true;
-    });
+    const byKey = new Map<string, ToolRecord>();
+    for (const tool of item.tools ?? []) {
+      byKey.set(`${tool.name}\u0000${tool.args}`, tool);
+    }
+    return Array.from(byKey.values());
   })();
   const chipTools = toolList.filter(
     (tool) =>
@@ -394,33 +496,51 @@ export default function Message({
         {(character.avatar || character.name).slice(0, 1)}
       </span>
     );
-  const visibleLines = item.lines.length > 0
-    ? item.lines
-    : item.streaming
-      ? [""]
-      : [];
+  const isToolHistoryEcho =
+    item.role === "ai" && messageText !== rawMessageText;
+  const visibleLines = isToolHistoryEcho
+    ? messageText
+        .split(/\n+/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+    : item.lines.length > 0
+      ? item.lines
+      : item.streaming
+        ? [""]
+        : [];
 
   return (
     <div className="animate-fade-up">
-      <div className="space-y-4">
+      <div className="space-y-2">
         {!item.imageUrl && visibleLines.map((line, index) => {
           const isFirstBubble = index === 0;
+          // 工具日志与正文分开渲染：判据见 utils/split-tool-process
+          const { reply, process: processLines } = splitToolProcess(line);
+          const showBubble =
+            reply.length > 0 ||
+            (item.streaming && index === visibleLines.length - 1);
           return (
             <div
               key={`${item.id}-${index}`}
               className="flex items-start gap-3"
             >
-              {avatarNode}
+              {isFirstBubble ? (
+                avatarNode
+              ) : (
+                <span className="size-8 shrink-0" aria-hidden="true" />
+              )}
               <div className="min-w-0 flex-1 space-y-2">
-                <div className="flex min-h-8 items-center gap-3">
-                  <span
-                    className="text-[11px] uppercase tracking-[0.3em]"
-                    style={{ color: character.color }}
-                  >
-                    {character.name}
-                  </span>
-                  {isFirstBubble && <MemoryBadge count={item.memoryUsed} />}
-                </div>
+                {isFirstBubble && (
+                  <div className="flex min-h-8 items-center gap-3">
+                    <span
+                      className="text-[11px] font-medium tracking-[0.12em]"
+                      style={{ color: character.color }}
+                    >
+                      {character.name}
+                    </span>
+                    <MemoryBadge count={item.memoryUsed} />
+                  </div>
+                )}
                 {isFirstBubble && item.reasoning && (
                   <ReasoningBlock
                     messageId={String(item.id)}
@@ -429,18 +549,25 @@ export default function Message({
                     onToggle={() => setReasoningExpanded((value) => !value)}
                   />
                 )}
-                <div
-                  className="markdown-body w-fit max-w-[85%] rounded-2xl rounded-tl-sm border border-(--dlg-border) bg-(--dlg-surface-strong) px-4 py-3 text-sm font-light leading-[1.9] text-(--dlg-text)"
-                >
-                  <StreamingMarkdown
-                    text={line}
-                    streaming={item.streaming}
-                    components={markdownComponents}
-                  />
-                  {!line && item.streaming && (
-                    <span className="inline-block h-4 w-0.5 animate-pulse bg-current" />
-                  )}
-                </div>
+                {processLines.length > 0 && (
+                  <ToolProcessBlock lines={processLines} />
+                )}
+                {showBubble && (
+                  <div
+                    className={`markdown-body w-fit max-w-[85%] rounded-2xl border border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)] ${
+                      isFirstBubble ? "rounded-tl-md" : ""
+                    }`}
+                  >
+                    <StreamingMarkdown
+                      text={reply}
+                      streaming={item.streaming}
+                      components={markdownComponents}
+                    />
+                    {!reply && item.streaming && (
+                      <span className="inline-block h-4 w-0.5 animate-pulse bg-current" />
+                    )}
+                  </div>
+                )}
                 {isFirstBubble && chipTools.length > 0 && (
                   <ToolChips tools={chipTools} />
                 )}
@@ -448,6 +575,25 @@ export default function Message({
             </div>
           );
         })}
+        {/* 纯工具轮（没有正文）也要显示工具执行记录，否则实时流里看不到，
+            刷新后历史消息合并了正文才出现。 */}
+        {!item.imageUrl && visibleLines.length === 0 && chipTools.length > 0 && (
+          <div className="flex items-start gap-3">
+            {avatarNode}
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="flex min-h-8 items-center gap-3">
+                <span
+                  className="text-[11px] font-medium tracking-[0.12em]"
+                  style={{ color: character.color }}
+                >
+                  {character.name}
+                </span>
+                <MemoryBadge count={item.memoryUsed} />
+              </div>
+              <ToolChips tools={chipTools} />
+            </div>
+          </div>
+        )}
         {item.imageUrl && (
           <div className="flex items-start gap-3">
             {avatarNode}

@@ -167,6 +167,37 @@ describe("browser_search execution", () => {
     });
   });
 
+  it("returns the loaded page text together with open_webpage", async () => {
+    registerBrowserCallbacks({
+      sidebar() {},
+      async evalJs(script) {
+        expect(script).toContain("document.body");
+        return JSON.stringify({
+          ok: true,
+          data: {
+            url: "https://example.com/weather",
+            title: "天气",
+            description: "页面描述",
+            text: "PAGE_TEXT_WITH_DATA",
+          },
+        });
+      },
+    });
+
+    const result = await executeBrowserTool({
+      tool_call_id: "call-open-read",
+      name: "open_webpage",
+      arguments: JSON.stringify({ url: "https://example.com/weather" }),
+    });
+
+    const payload = JSON.parse(result.content);
+    expect(payload.ok).toBe(true);
+    expect(payload.data.page).toMatchObject({
+      title: "天气",
+      text: "PAGE_TEXT_WITH_DATA",
+    });
+  });
+
   it("opens the platform search URL instead of clicking a dynamic search button", async () => {
     const openedUrls: string[] = [];
     registerBrowserCallbacks({

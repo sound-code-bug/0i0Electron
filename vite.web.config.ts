@@ -13,6 +13,11 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     port: 5174,
+    // 编辑器原子写入会留下 `*.tmpdir/`，被 watcher 当成源码目录会 EBUSY 崩掉进程。
+    // 与 vite.e2e.config.ts 保持一致，只忽略临时目录和构建产物。
+    watch: {
+      ignored: [/\.tmpdir/, '**/node_modules/**', '**/dist/**', '**/dist-electron/**'],
+    },
   },
   plugins: [
     react(),

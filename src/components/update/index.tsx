@@ -36,30 +36,50 @@ type Phase =
 
 /** 自动检查间隔（毫秒） */
 const AUTO_CHECK_INTERVAL = 60 * 60 * 1000
+/** 检查失败后的重试间隔：联网恢复或后台修好版本后能尽快提示 */
+const RETRY_CHECK_INTERVAL = 5 * 60 * 1000
 
 interface UpdateEndpoints {
   apiBase: string
   attachBase: string
 }
 
+/** 网页/开发环境把 /Api 补成同源绝对地址，主进程的 net.fetch 才能请求。 */
+function toAbsoluteUrl(base: string): string {
+  if (/^https?:\/\//i.test(base)) return base
+  if (typeof window !== 'undefined' && /^https?:$/.test(window.location.protocol)) {
+    return `${window.location.origin}${base.startsWith('/') ? '' : '/'}${base}`
+  }
+  return base
+}
+
+/** 附件域名只需站点根地址：install_url 本身以 /attach/ 开头。 */
+function normalizeAttachBase(value: string): string {
+  return value.replace(/\/+$/, '').replace(/\/(?:api\/v1|api|Api)$/i, '')
+}
+
 /**
  * 解析更新接口端点。
- * - 显式环境变量优先（VITE_UPDATE_API_BASE / VITE_UPDATE_ATTACH_BASE）。
- * - 本地开发：VITE_API_BASE_URL 为完整地址（如 http://localhost:8077/Api）。
- * - 开发：走本机 haokaApi（与后台版本管理同源），保证能查到刚发布的版本。
+ * - 优先使用 VITE_UPDATE_API_BASE（打包后由 resolveApiBaseURL 还原为正式域名），
+ *   否则跟随接口 baseURL，保证“检查更新”与业务接口指向同一套后端。
+ * - 开发/网页环境走同源 /Api，交给 vite 代理或 Nginx 转发。
+ * - 不再回退到 localhost:8077：后台版本发布在正式服务器上时，
+ *   本地客户端会永远查不到新版本，表现就是“后台上传了但客户端不提示更新”。
  */
 function resolveUpdateEndpoints(): UpdateEndpoints {
   const configured = getRequestConfig().baseURL
-  const attachEnv = import.meta.env.VITE_ATTACH_BASE_URL
-  const updateApi = import.meta.env.VITE_UPDATE_API_BASE
-  const updateAttach = import.meta.env.VITE_UPDATE_ATTACH_BASE
-  if (updateApi && updateAttach) {
-    return { apiBase: resolveApiBaseURL(updateApi), attachBase: updateAttach }
-  }
-  if (configured.startsWith('http')) {
-    return { apiBase: configured, attachBase: attachEnv || new URL(configured).origin }
-  }
-  return { apiBase: 'http://localhost:8077/api/v1', attachBase: 'http://localhost:8077' }
+  const updateApi = import.meta.env.VITE_UPDATE_API_BASE?.trim()
+  const updateAttach = import.meta.env.VITE_UPDATE_ATTACH_BASE?.trim()
+  const attachEnv = import.meta.env.VITE_ATTACH_BASE_URL?.trim()
+
+  const apiBase = toAbsoluteUrl(resolveApiBaseURL(updateApi || configured))
+  const attachBase = normalizeAttachBase(
+    updateAttach ||
+      attachEnv ||
+      (/^https?:\/\//i.test(apiBase) ? new URL(apiBase).origin : ''),
+  )
+
+  return { apiBase, attachBase }
 }
 
 /** 手动触发检查的结果（供设置页做 toast 反馈） */
@@ -95,6 +115,8 @@ export default function Update() {
   const infoRef = useRef<VersionInfo | undefined>(undefined)
   const filePathRef = useRef<string | undefined>(undefined)
   const endpointsRef = useRef<UpdateEndpoints>(resolveUpdateEndpoints())
+  /** 已提示过的自动检查错误，避免每小时重复打扰 */
+  const autoErrorRef = useRef('')
 
   const setPhase = useCallback((next: Phase) => {
     phaseRef.current = next
@@ -164,16 +186,24 @@ export default function Update() {
         const res = (await window.ipcRenderer.invoke(
           'update:check',
           endpointsRef.current,
-        )) as VersionInfo & { error?: string }
+        )) as VersionInfo
         if (res?.error) {
           if (manual) {
             setError(res.error)
             setPhase('error')
           } else {
+            // 网络异常不打扰用户；服务端/版本数据异常需要让用户知道，
+            // 否则表现就是“后台上传了新版本，客户端毫无反应”。
+            console.warn('[update] 自动检查更新失败：', res.error)
             setPhase('idle')
+            if (res.code !== 'network' && autoErrorRef.current !== res.error) {
+              autoErrorRef.current = res.error
+              message(res.error, 'warning')
+            }
           }
           return { update: false, version: res?.version ?? '', error: res.error }
         }
+        autoErrorRef.current = ''
         if (!res?.update) {
           setInfo({ ...res, version: res?.version ?? '' })
           setPhase(manual ? 'no-update' : 'idle')
@@ -191,6 +221,7 @@ export default function Update() {
           setError(messageText)
           setPhase('error')
         } else {
+          console.warn('[update] 自动检查更新异常：', messageText)
           setPhase('idle')
         }
         return { update: false, version: '', error: messageText }
@@ -247,16 +278,30 @@ export default function Update() {
     }
   }, [setPhase])
 
-  // 注册手动触发 + 启动自动检查 + 每小时轮询
+  // 注册手动触发 + 启动自动检查；失败后 5 分钟重试，成功则每小时检查一次
   useEffect(() => {
     triggerCheck = checkUpdate
-    void checkUpdate(false)
-    const timer = window.setInterval(() => {
-      void checkUpdate(false)
-    }, AUTO_CHECK_INTERVAL)
+    let cancelled = false
+    let timer: number | undefined
+
+    const schedule = (delay: number) => {
+      timer = window.setTimeout(async () => {
+        if (cancelled) return
+        const outcome = await checkUpdate(false)
+        if (cancelled) return
+        schedule(outcome?.error ? RETRY_CHECK_INTERVAL : AUTO_CHECK_INTERVAL)
+      }, delay)
+    }
+
+    void checkUpdate(false).then((outcome) => {
+      if (cancelled) return
+      schedule(outcome?.error ? RETRY_CHECK_INTERVAL : AUTO_CHECK_INTERVAL)
+    })
+
     return () => {
+      cancelled = true
       triggerCheck = null
-      window.clearInterval(timer)
+      if (timer) window.clearTimeout(timer)
     }
   }, [checkUpdate])
 

@@ -122,6 +122,55 @@ describe('local memory index', () => {
     expect(old?.content).toContain('OLD_BODY_SHOULD_NOT_BE_INJECTED')
   })
 
+  it('caps the injected index and note bodies for large vaults', async () => {
+    const root = await createRoot()
+    for (let index = 1; index <= 130; index += 1) {
+      const label = String(index).padStart(3, '0')
+      await writeNote(
+        root,
+        `note-${label}.md`,
+        `笔记 ${label}`,
+        '压测',
+        index === 130 ? 'X'.repeat(5000) : `BODY-${label}`,
+        '2026-10-01T08:00:00.000Z',
+      )
+    }
+
+    const context = await buildMemoryContext(root, 3)
+    expect(context.recentNotes).toHaveLength(3)
+    expect(context.prompt).toContain('索引共 130 条')
+    expect(context.prompt).toContain('只列出最近 120 条')
+    expect(context.prompt).toContain('笔记 130')
+    expect(context.prompt).not.toContain('笔记 001')
+    expect(context.prompt).toContain('（正文已截断）')
+    expect(context.prompt.length).toBeLessThanOrEqual(16_100)
+  })
+
+  it('keeps fixture-tagged test memories out of the injected context', async () => {
+    const root = await createRoot()
+    await writeNote(
+      root,
+      'fixture.md',
+      '测试记忆 0001 · 雨后的蓝色街道',
+      'fixture、测试、偏好',
+      'FIXTURE_BODY_SHOULD_NOT_BE_INJECTED',
+      '2026-10-01T08:00:00.000Z',
+    )
+    await writeNote(
+      root,
+      'real.md',
+      '真实记忆',
+      '偏好',
+      'REAL_BODY',
+      '2026-10-02T08:00:00.000Z',
+    )
+
+    const context = await buildMemoryContext(root, 3)
+    expect(context.prompt).toContain('真实记忆')
+    expect(context.prompt).not.toContain('测试记忆 0001')
+    expect(context.prompt).not.toContain('FIXTURE_BODY_SHOULD_NOT_BE_INJECTED')
+  })
+
   it('keeps an updated note to a single index row', async () => {
     const root = await createRoot()
     await writeNote(

@@ -183,7 +183,7 @@ export const BROWSER_TOOLS = [
     function: {
       name: 'open_desktop_browser',
       description:
-        '打开由 0i0 管理的 AI 专用桌面 Edge 浏览器，并切换后续 browser_snapshot、browser_read、browser_click、browser_type、browser_eval 和导航工具到该窗口。用户要求操作桌面浏览器、真实浏览器窗口或希望看到浏览器操作过程时使用。该模式使用独立 Edge 配置目录，不会接管用户当前已经打开的普通 Edge 标签，也不能保证已有网站登录状态；首次使用可能需要在专用窗口中登录。',
+        '打开由 0i0 管理的 AI 专用桌面浏览器（优先 Chrome，其次 Edge），并切换后续 browser_snapshot、browser_read、browser_click、browser_type、browser_eval 和导航工具到该窗口。用户要求操作桌面浏览器、真实浏览器窗口或希望看到浏览器操作过程时使用。该模式使用独立浏览器配置目录，不会接管用户当前已经打开的普通浏览器标签，也不能保证已有网站登录状态；首次使用可能需要在专用窗口中登录。',
       parameters: {
         type: 'object',
         properties: {
@@ -201,7 +201,7 @@ export const BROWSER_TOOLS = [
     function: {
       name: 'open_webpage',
       description:
-        '在侧边栏浏览器中打开一个明确的网页地址或本地文件（所有浏览器操作的前置步骤）。当用户指定具体站点或平台并要求在站内寻找内容时，必须先用本工具打开对应站点首页，再调用 browser_snapshot、browser_type、browser_click、browser_read 完成站内搜索，禁止把站内任务降级为 browser_search。用户给出明确 URL 或本地文件路径时也使用本工具。参数 url 支持 http://、https:// 和本机文件路径；打开后可用 browser_snapshot → browser_click/browser_type → browser_read 等工具链操作页面。必须实际调用工具，不能只用文字声称已打开。',
+        '在侧边栏浏览器中打开一个明确的网页地址或本地文件（所有浏览器操作的前置步骤）。当用户指定具体站点或平台并要求在站内寻找内容时，必须先用本工具打开对应站点首页，再调用 browser_snapshot、browser_type、browser_click、browser_read 完成站内搜索，禁止把站内任务降级为 browser_search。用户给出明确 URL 或本地文件路径时也使用本工具。参数 url 支持 http://、https:// 和本机文件路径；打开后可用 browser_snapshot → browser_click/browser_type → browser_read 等工具链操作页面。打开后会返回页面标题与正文（截断），通常可直接据此回答，不需要再单独调用 browser_read。必须实际调用工具，不能只用文字声称已打开。',
       parameters: {
         type: 'object',
         properties: {
@@ -219,7 +219,7 @@ export const BROWSER_TOOLS = [
     function: {
       name: 'browser_search',
       description:
-        '打开搜索结果页。只要问题涉及最新信息、实时数据、新闻、价格、政策、产品文档、教程、事实核验，或你无法确定且可以通过外部资料查证，即使用户没有明确说“搜索”，也应主动调用本工具。用户没有指定站点时执行全网搜索；用户指定小红书、知乎、百度、哔哩哔哩等具体站点时，必须把站点地址或域名传入 site_url 执行站内搜索，不要调用 open_webpage 后再手工点搜索框。执行后必须继续用 browser_snapshot / browser_read 阅读真实结果，再基于结果回答；不能只回复搜索结果或编造网页内容。',
+        '打开搜索结果页。只要问题涉及最新信息、实时数据、新闻、价格、政策、产品文档、教程、事实核验，或你无法确定且可以通过外部资料查证，即使用户没有明确说“搜索”，也应主动调用本工具。用户没有指定站点时执行全网搜索；用户指定小红书、知乎、百度、哔哩哔哩等具体站点时，必须把站点地址或域名传入 site_url 执行站内搜索，不要调用 open_webpage 后再手工点搜索框。工具结果会附带回搜索结果页的正文（截断），通常可直接据此回答，不要为了确认反复搜索；只有正文缺失或需要打开某条具体结果时才继续调用 browser_read / open_webpage。不能只回复搜索结果或编造网页内容。',
       parameters: {
         type: 'object',
         properties: {
@@ -515,6 +515,50 @@ function buildSearchUrl(query: string): string {
   return `https://www.bing.com/search?q=${encodeURIComponent(query)}`
 }
 
+/** 解析 readScript 的返回；页面正文为空时返回 null。 */
+function parsePageReadResult(raw: unknown): Record<string, unknown> | null {
+  let value: unknown = raw
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      return null
+    }
+  }
+  if (!value || typeof value !== 'object') return null
+  const row = value as Record<string, unknown>
+  const data = row.data
+  if (row.ok !== true || !data || typeof data !== 'object') return null
+  const page = data as Record<string, unknown>
+  const text = typeof page.text === 'string' ? page.text.trim() : ''
+  if (!text) return null
+  return {
+    title: typeof page.title === 'string' ? page.title : '',
+    url: typeof page.url === 'string' ? page.url : '',
+    description: typeof page.description === 'string' ? page.description : '',
+    text,
+  }
+}
+
+/**
+ * 打开/搜索后顺手读取当前页面正文。
+ *
+ * 之前 open_webpage / browser_search 只回一句「已打开」，模型必须再花一整轮
+ * 调 browser_read 才能拿到数据：每次搜索/打开都要多等 10～20 秒模型往返。
+ * 这里在工具内部等页面加载完并返回正文，把两轮合并成一轮。
+ */
+async function readPageAfterNavigation(): Promise<Record<string, unknown> | null> {
+  const cb = browserCallbacks
+  if (!cb) return null
+  try {
+    const raw = await cb.evalJs(readScript(), { waitForIdle: true })
+    return parsePageReadResult(raw)
+  } catch {
+    // 页面加载超时或 webview 尚未就绪：交给模型决定是否再调 browser_read。
+    return null
+  }
+}
+
 const SITE_ALIASES: Record<string, string> = {
   小红书: 'https://www.xiaohongshu.com',
   知乎: 'https://www.zhihu.com',
@@ -719,9 +763,18 @@ export async function executeBrowserTool(call: {
         }
         try {
           await browserCallbacks.sidebar(url)
+          const page = await readPageAfterNavigation()
           result = {
             ok: true,
-            data: { mode: 'sidebar', url, message: '已在侧边栏浏览器中打开：' + url },
+            data: {
+              mode: 'sidebar',
+              url,
+              message: '已在侧边栏浏览器中打开：' + url,
+              ...(page ? { page } : {}),
+              hint: page
+                ? '页面正文已包含在 page.text，可直接据此回答，通常不需要再调用 browser_read。'
+                : '正文尚未读取成功，如需页面内容请调用 browser_read。',
+            },
           }
         } finally {
           finishBrowserAgentLease(lease.generation, '已打开网页')
@@ -778,7 +831,8 @@ export async function executeBrowserTool(call: {
               }
               break
             }
-            await new Promise((resolve) => setTimeout(resolve, 180))
+            await new Promise((resolve) => setTimeout(resolve, 500))
+            const page = await readPageAfterNavigation()
             result = {
               ok: true,
               data: {
@@ -786,11 +840,16 @@ export async function executeBrowserTool(call: {
                 query,
                 site_url: siteUrl,
                 message: `已在 ${siteUrl} 内搜索：${query}`,
+                ...(page ? { page } : {}),
+                hint: page
+                  ? '搜索结果正文已包含在 page.text，可直接据此回答，通常不需要再调用 browser_read。'
+                  : '搜索结果正文尚未读取成功，可调用 browser_read。',
               },
             }
             break
           }
 
+          const page = await readPageAfterNavigation()
           result = {
             ok: true,
             data: {
@@ -801,6 +860,10 @@ export async function executeBrowserTool(call: {
               message: siteUrl
                 ? `已在站内搜索：${query}`
                 : `已在侧边栏浏览器中搜索：${query}`,
+              ...(page ? { page } : {}),
+              hint: page
+                ? '搜索结果正文已包含在 page.text，可直接据此回答；需要打开某条结果时再调用 open_webpage/browser_click。'
+                : '搜索结果正文尚未读取成功，可调用 browser_read。',
             },
           }
         } finally {

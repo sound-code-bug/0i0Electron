@@ -201,6 +201,43 @@ describe("dialogue tool activity", () => {
     expect(html).toContain("正在执行命令…");
   });
 
+  it("renders the generation timeline instead of a single generating label", () => {
+    const now = Date.now();
+    const html = renderToStaticMarkup(
+      <Thinking
+        character={character}
+        startedAt={now}
+        stages={[
+          {
+            key: "understand",
+            label: "理解消息",
+            status: "done",
+            durationMs: 420,
+          },
+          {
+            key: "memory",
+            label: "回忆长期记忆",
+            status: "done",
+            detail: "3 条",
+          },
+          {
+            key: "think",
+            label: "思考中",
+            status: "active",
+            startedAt: now,
+          },
+        ]}
+      />,
+    );
+
+    expect(html).toContain("理解消息");
+    expect(html).toContain("回忆长期记忆");
+    expect(html).toContain("3 条");
+    expect(html).toContain("0.4s");
+    expect(html).toContain("思考中");
+    expect(html).not.toContain("正在生成…");
+  });
+
   it("collapses completed local tool records like the reasoning block", () => {
     const html = renderToStaticMarkup(
       <ToolChips
@@ -238,6 +275,64 @@ describe("dialogue tool activity", () => {
 
     expect(html).toContain('aria-expanded="true"');
     expect(html).toContain("执行命令：Get-Process");
+  });
+
+  it("shows a tool row with its target inside the process timeline", () => {
+    const html = renderToStaticMarkup(
+      <Thinking
+        character={character}
+        stages={[
+          {
+            key: "understand",
+            label: "理解消息",
+            status: "done",
+            durationMs: 300,
+          },
+          {
+            key: "tool:call-search",
+            label: "联网搜索：杭州天气",
+            status: "active",
+            startedAt: Date.now(),
+          },
+        ]}
+      />,
+    );
+
+    expect(html).toContain("理解消息");
+    expect(html).toContain("联网搜索：杭州天气");
+  });
+
+  it("offers to reveal reasoning from the think row", () => {
+    const html = renderToStaticMarkup(
+      <Thinking
+        character={character}
+        reasoning="先查一下天气，再判断要不要带伞。"
+        stages={[
+          {
+            key: "think",
+            label: "正在思考…",
+            status: "active",
+            startedAt: Date.now(),
+          },
+        ]}
+      />,
+    );
+
+    expect(html).toContain("查看思考");
+    expect(html).toContain("思考过程");
+  });
+
+  it("expands reasoning by default when thinking mode is on", () => {
+    const html = renderToStaticMarkup(
+      <Thinking
+        character={character}
+        reasoning="REASONING_TEXT_SHOULD_BE_VISIBLE"
+        reasoningAutoExpand
+      />,
+    );
+
+    expect(html).toContain("REASONING_TEXT_SHOULD_BE_VISIBLE");
+    expect(html).toContain("收起思考过程");
   });
 
   it("keeps the approval card visible while waiting for the user", () => {

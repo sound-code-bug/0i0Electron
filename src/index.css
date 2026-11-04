@@ -57,13 +57,27 @@
     min-width: 320px;
     min-height: 100%;
     background: var(--color-bg-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--color-accent) 24%, transparent);
   }
 
   body {
     min-width: 320px;
     min-height: 100vh;
     margin: 0;
-    background: var(--color-bg-primary);
+    background-color: var(--color-bg-primary);
+    /* 顶部一层极淡的强调色光晕：空白区域不再是死平的一片底色 */
+    background-image: radial-gradient(
+      1100px 460px at 50% -14%,
+      color-mix(in srgb, var(--color-accent) 7%, transparent),
+      transparent 72%
+    );
+    background-attachment: fixed;
     color: var(--color-text-primary);
     font-family:
       "Microsoft YaHei",
@@ -317,6 +331,43 @@
 
 .style-pop-out {
   animation: style-pop-out 0.15s ease-in forwards;
+}
+
+/* 首页画布：极淡的坐标网格，居中淡出。
+ * 让空白区域有“工作台”的纵深感，但线条不抢内容。 */
+.home-grid {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(
+      to right,
+      color-mix(in srgb, var(--color-text-primary) 6%, transparent) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--color-text-primary) 6%, transparent) 1px,
+      transparent 1px
+    );
+  background-size: 72px 72px;
+  background-position: center;
+  -webkit-mask-image: radial-gradient(
+    ellipse 58% 52% at 50% 44%,
+    #000 0%,
+    transparent 78%
+  );
+  mask-image: radial-gradient(
+    ellipse 58% 52% at 50% 44%,
+    #000 0%,
+    transparent 78%
+  );
+  opacity: 0.75;
+}
+
+.dark .home-grid {
+  opacity: 0.5;
 }
 
 /* 设置 - 字体大小（实时生效，作用于 html 根节点） */

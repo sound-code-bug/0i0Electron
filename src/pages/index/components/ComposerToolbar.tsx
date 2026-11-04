@@ -44,6 +44,12 @@ interface ComposerToolbarProps {
   onPrimaryAction: () => void;
 }
 
+/**
+ * 首页输入框工具栏。
+ *
+ * 顺序与对话页保持一致：左侧「附件 → 语音 → ＋」，清空在右侧紧邻发送。
+ * 首页特有的能力（选择角色/剧情、表情、字数）保留，不因为统一而砍掉。
+ */
 export default function ComposerToolbar({
   plusTriggerRef,
   emojiTriggerRef,
@@ -66,7 +72,7 @@ export default function ComposerToolbar({
 }: ComposerToolbarProps) {
   return (
     <div className="flex items-center justify-between gap-2 px-2 py-1.5">
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
         {/* 已选中的创作：以标签的形式显示在输入框内 */}
         {picked.map((item) => {
           const Icon = KIND_ICON[item.category] ?? User;
@@ -101,27 +107,6 @@ export default function ComposerToolbar({
           />
           <button
             type="button"
-            ref={plusTriggerRef}
-            onClick={onTogglePlus}
-            aria-label="选择角色 / 剧情 / 技能"
-            aria-haspopup="menu"
-            aria-expanded={plusOpen}
-            title="选择角色 / 剧情 / 技能"
-            className={`flex size-7 cursor-pointer items-center justify-center rounded-lg transition-colors ${
-              plusOpen
-                ? "bg-(--color-surface-muted) text-(--color-text-primary)"
-                : "text-(--color-text-secondary) hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
-            }`}
-          >
-            <Plus
-              className={`size-3.5 transition-transform duration-200 ${
-                plusOpen ? "rotate-45" : ""
-              }`}
-              strokeWidth={1.8}
-            />
-          </button>
-          <button
-            type="button"
             onClick={() => fileInputRef.current?.click()}
             aria-label="添加附件"
             title="添加附件"
@@ -149,6 +134,27 @@ export default function ComposerToolbar({
           </button>
           <button
             type="button"
+            ref={plusTriggerRef}
+            onClick={onTogglePlus}
+            aria-label="选择角色 / 剧情 / 技能"
+            aria-haspopup="menu"
+            aria-expanded={plusOpen}
+            title="选择角色 / 剧情 / 技能"
+            className={`flex size-7 cursor-pointer items-center justify-center rounded-lg transition-colors ${
+              plusOpen
+                ? "bg-(--color-surface-muted) text-(--color-text-primary)"
+                : "text-(--color-text-secondary) hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
+            }`}
+          >
+            <Plus
+              className={`size-3.5 transition-transform duration-200 ${
+                plusOpen ? "rotate-45" : ""
+              }`}
+              strokeWidth={1.8}
+            />
+          </button>
+          <button
+            type="button"
             ref={emojiTriggerRef}
             onClick={onToggleEmoji}
             aria-label="选择表情"
@@ -163,30 +169,30 @@ export default function ComposerToolbar({
           >
             <Smile className="size-3.5" strokeWidth={1.8} />
           </button>
-          <button
-            type="button"
-            onClick={onClear}
-            disabled={!canClear}
-            aria-label="清空内容"
-            title="清空内容"
-            className="flex size-7 cursor-pointer items-center justify-center rounded-lg text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary) disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
-          >
-            <Trash2 className="size-3.5" strokeWidth={1.8} />
-          </button>
         </div>
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
-        <span className="hidden text-[10px] tabular-nums text-(--color-text-secondary) sm:block">
+        <span className="hidden text-[10px] tabular-nums text-(--color-text-muted) sm:block">
           {listening ? "正在聆听…" : `${textLength} 字`}
         </span>
         <button
           type="button"
+          onClick={onClear}
+          disabled={!canClear}
+          aria-label="清空内容"
+          title="清空内容"
+          className="flex size-7 cursor-pointer items-center justify-center rounded-lg text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary) disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
+        >
+          <Trash2 className="size-3.5" strokeWidth={1.8} />
+        </button>
+        <button
+          type="button"
           data-slot="home-send-button"
-          className={`relative flex size-7 cursor-pointer items-center justify-center rounded-lg transition-all ${
+          className={`relative flex size-8 cursor-pointer items-center justify-center rounded-[10px] transition-all ${
             listening
               ? "scale-105 bg-(--color-accent) text-white shadow-[0_0_0_4px_color-mix(in_srgb,var(--color-accent)_22%,transparent)]"
-              : "bg-(--color-accent) text-white hover:bg-(--color-accent-hover) disabled:cursor-not-allowed disabled:opacity-30"
+              : "bg-(--color-accent) text-white shadow-[0_1px_2px_rgba(16,24,40,0.18),0_6px_16px_-8px_color-mix(in_srgb,var(--color-accent)_60%,transparent)] hover:bg-(--color-accent-hover) hover:-translate-y-px disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:translate-y-0 disabled:hover:bg-(--color-accent)"
           }`}
           disabled={!listening && !canSend}
           onClick={onPrimaryAction}

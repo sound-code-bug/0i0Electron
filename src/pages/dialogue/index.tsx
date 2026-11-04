@@ -6,6 +6,7 @@ import BrowserSidebar, {
 } from "@/components/browser-sidebar";
 import type { ComposerAttachment } from "@/components/composer/attachments";
 import { message } from "@/components/ui/message";
+import { useConfirm } from "@/components/ui/use-confirm";
 import { getClientToken } from "@/services/api";
 import { ackBatchProactive } from "@/services/api/client-proactive";
 import {
@@ -24,8 +25,11 @@ import CharacterIdentitySidebar from "./components/CharacterIdentitySidebar";
 import ConversationSidebar from "./components/ConversationSidebar";
 import DialogueComposer from "./components/DialogueComposer";
 import DialogueHeader from "./components/DialogueHeader";
+import AmbientDecor from "./components/AmbientDecor";
 import DynamicBackground from "./components/DynamicBackground";
+import LiveToolTrace from "./components/LiveToolTrace";
 import MessageTimeline from "./components/MessageTimeline";
+import QueuedMessages from "./components/QueuedMessages";
 import StoryChoices from "./components/StoryChoices";
 import { DialogueCharactersProvider } from "./contexts/DialogueCharactersContext";
 import { DialogueIdentityProvider } from "./contexts/DialogueIdentityContext";
@@ -67,6 +71,7 @@ export default function Dialogue() {
   // 思考模式默认关闭：只开流式对话时不做思考，也不显示思考过程
   const [thinkingMode, setThinkingMode] = useState(false);
   const terminalApprovalMode = useTerminalApprovalMode();
+  const confirmDialog = useConfirm();
   const cameraSession = useCameraSession();
   const [browserOpen, setBrowserOpen] = useState(false);
   // AI 使用浏览器工具时只后台挂载 webview，不自动把侧边栏弹出来。
@@ -330,6 +335,21 @@ export default function Dialogue() {
     storyChoicesKeyRef.current = key;
     setShowHints(true);
   }, [active]);
+
+  // 仅开发环境：把工具实时状态挂到 window 上，方便自动化采样，
+  // 不参与任何业务逻辑，生产构建会被 import.meta.env.DEV 去掉。
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    (window as unknown as Record<string, unknown>).__dlgDebug = {
+      sending: isSending,
+      thinking: Boolean(thinking),
+      tools: thinkingTools.map((tool) => ({
+        name: tool.name,
+        status: tool.status,
+        label: tool.label,
+      })),
+    };
+  });
   const roleplayCharacter = useMemo<DialogueCharacter | undefined>(() => {
     if (active?.type !== "roleplay") return undefined;
     const fallback = characters[active.charId];
@@ -389,11 +409,17 @@ export default function Dialogue() {
 
   const {
     send,
+    editMessage,
     stop,
     isSending,
     thinking,
     thinkingReasoning,
     thinkingTools,
+    thinkingStages,
+    thinkingStartedAt,
+    queuedMessages,
+    removeQueuedMessage,
+    clearQueuedMessages,
     followSignal,
   } = useDialogueChat({
     activeId,
@@ -489,6 +515,8 @@ export default function Dialogue() {
             mood={active?.type === "story" ? active.scene.mood : "calm"}
           />
 
+          <AmbientDecor />
+
           <ConversationSidebar
             conversations={conversations}
             activeId={activeId}
@@ -523,47 +551,26 @@ export default function Dialogue() {
           />
 
           <main
-            className={`relative z-10 h-full min-w-0 flex-1 transition-[padding] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              leftOpen ? "min-[900px]:pl-[280px]" : ""
+            className={`relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden transition-[margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              leftOpen ? "min-[900px]:ml-[280px]" : ""
             }`}
           >
             <DialogueHeader
               leftOpen={leftOpen}
-              streamMode={streamMode}
-              thinkingMode={thinkingMode}
-              cameraSessionActive={cameraSession.status === "active"}
-              terminalApprovalMode={terminalApprovalMode}
-              browserOpen={browserOpen}
+              title={responderName || active?.title || "对话"}
               roleplayCharacter={roleplayCharacter}
               fallbackAvatar={characters[speaking]?.avatar}
+              browserOpen={browserOpen}
               onToggleLeft={() => setLeftOpen((value) => !value)}
-              onToggleStreamMode={() => setStreamMode((value) => !value)}
-              onToggleThinkingMode={() => setThinkingMode((value) => !value)}
-              onToggleCameraSession={() => void toggleCameraSession()}
-              onTerminalApprovalModeChange={(mode) => {
-                if (
-                  mode === "full" &&
-                  terminalApprovalMode !== "full" &&
-                  !window.confirm(
-                    "完全访问会让 AI 在本机直接执行终端命令，不再逐条询问。确定开启吗？",
-                  )
-                ) {
-                  return;
-                }
-                setTerminalApprovalMode(mode);
-              }}
-              onToggleBrowser={() => {
-                setBrowserOpen((value) => !value);
-              }}
               onToggleRight={() => setRightOpen((value) => !value)}
+              onToggleBrowser={() => setBrowserOpen((value) => !value)}
               onOpenMemory={() => {
                 const agentId = active?.agentId;
-                navigate(
-                  agentId ? `/memory?agent=${agentId}` : "/memory",
-                );
+                navigate(agentId ? `/memory?agent=${agentId}` : "/memory");
               }}
             />
 
+            <div className="relative min-h-0 flex-1">
             <MessageTimeline
               // 未开启思考模式时不展示任何推理内容（包括历史里遗留的 reasoning）
               messages={visibleMessages}
@@ -572,6 +579,8 @@ export default function Dialogue() {
               thinking={thinking}
               thinkingReasoning={thinkingReasoning}
               thinkingTools={thinkingTools}
+              thinkingStages={thinkingStages}
+              thinkingStartedAt={thinkingStartedAt}
               streamMode={streamMode}
               followSignal={followSignal}
               roleplayCharacter={roleplayCharacter}
@@ -583,10 +592,21 @@ export default function Dialogue() {
               onLoadOlder={loadOlderMessages}
               onOpenLink={openLinkInSidebar}
               onSelectChoice={(text) => void send(text)}
+              onEditMessage={editMessage}
+              editDisabled={isSending}
+              thinkingMode={thinkingMode}
             />
+            </div>
 
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30">
-              <div className="pointer-events-auto mx-auto w-full max-w-[820px] px-6 pb-6">
+            <div className="relative z-30 shrink-0">
+              <div className="mx-auto w-full max-w-[780px] px-6 pb-5 pt-3">
+                <QueuedMessages
+                  items={queuedMessages}
+                  onRemove={removeQueuedMessage}
+                  onClear={clearQueuedMessages}
+                />
+                {/* 工具执行过程：只要还在跑就一直显示在输入框上方 */}
+                <LiveToolTrace tools={thinkingTools} />
                 {active?.type === "story" &&
                   !isWechatConversation &&
                   showHints &&
@@ -614,6 +634,27 @@ export default function Dialogue() {
                   onToggleProactive={(enabled) =>
                     void proactiveSchedule.toggle(enabled)
                   }
+                  streamMode={streamMode}
+                  thinkingMode={thinkingMode}
+                  cameraSessionActive={cameraSession.status === "active"}
+                  terminalApprovalMode={terminalApprovalMode}
+                  onToggleStreamMode={() => setStreamMode((value) => !value)}
+                  onToggleThinkingMode={() => setThinkingMode((value) => !value)}
+                  onToggleCameraSession={() => void toggleCameraSession()}
+                  onTerminalApprovalModeChange={async (mode) => {
+                    if (mode === "full" && terminalApprovalMode !== "full") {
+                      const ok = await confirmDialog.confirm({
+                        title: "开启完全访问？",
+                        description:
+                          "开启后 AI 会在本机直接执行终端命令，不再逐条询问。只在你信任当前对话时开启。",
+                        status: "warning",
+                        confirmText: "开启完全访问",
+                        cancelText: "取消",
+                      });
+                      if (!ok) return;
+                    }
+                    setTerminalApprovalMode(mode);
+                  }}
                 />
               </div>
             </div>
@@ -633,6 +674,8 @@ export default function Dialogue() {
               }
             }}
           />
+
+          {confirmDialog.dialog}
         </div>
       </DialogueCharactersProvider>
     </DialogueIdentityProvider>

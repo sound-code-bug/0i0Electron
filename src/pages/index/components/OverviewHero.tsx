@@ -73,6 +73,8 @@ export default function OverviewHero({
       ref={homeRef}
       className="relative flex min-h-full flex-1 flex-col items-center justify-center overflow-hidden px-6 max-[640px]:min-h-[calc(100vh-92px)] max-[640px]:px-0 max-[640px]:py-8 "
     >
+      <div className="home-grid" aria-hidden />
+
       <div
         ref={glowRef}
         aria-hidden
@@ -87,7 +89,7 @@ export default function OverviewHero({
         <HomeIntro />
 
         <div
-          className={`relative w-full overflow-hidden rounded-2xl border bg-(--color-bg-secondary) shadow-[0_1px_2px_rgba(0,0,0,0.03),0_8px_24px_-12px_rgba(0,0,0,0.08)] transition-[border-color,box-shadow] duration-[250ms] ${
+          className={`relative w-full overflow-hidden rounded-[20px] border bg-(--color-bg-secondary) shadow-[0_0_0_0.5px_rgba(15,23,42,0.04),0_1px_2px_rgba(15,23,42,0.04),0_4px_10px_rgba(15,23,42,0.03),0_22px_52px_-26px_rgba(15,23,42,0.28)] transition-[border-color,box-shadow] duration-[250ms] ${
             dragging
               ? "border-(--color-accent) shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_12%,transparent),0_16px_40px_-16px_color-mix(in_srgb,var(--color-accent)_35%,transparent)]"
               : "border-(--color-border) focus-within:border-(--color-accent) focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_12%,transparent),0_16px_40px_-16px_color-mix(in_srgb,var(--color-accent)_35%,transparent)]"

@@ -1,5 +1,6 @@
 import {
   Component,
+  Fragment,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -16,11 +17,10 @@ import {
   type DialogueCharacterId,
   type DialogueMessage,
 } from "../data";
-import { shouldReduceMotion } from "@/utils/motion";
 import DialogueIconButton from "./DialogueIconButton";
 import Message from "./Message";
 import Thinking from "./Thinking";
-import type { ToolRecord } from "../types";
+import type { ProcessStage, ToolRecord } from "../types";
 import { useDialogueCharactersContext } from "../contexts/DialogueCharactersContext";
 import TimeSeparator from "./TimeSeparator";
 import {
@@ -155,6 +155,10 @@ interface MessageTimelineProps {
   thinking: DialogueCharacterId | null;
   thinkingReasoning?: string;
   thinkingTools?: ToolRecord[];
+  /** 生成过程时间线（准备 / 思考 / 组织回复 / 工具 / 检查内容） */
+  thinkingStages?: ProcessStage[];
+  /** 本轮开始时间，用于显示总耗时 */
+  thinkingStartedAt?: number | null;
   streamMode: boolean;
   followSignal: number;
   roleplayCharacter?: DialogueCharacter;
@@ -164,6 +168,11 @@ interface MessageTimelineProps {
   onLoadOlder?: () => Promise<boolean>;
   onOpenLink?: (url: string) => void;
   onSelectChoice?: (text: string) => void;
+  /** 编辑一条已发送的用户消息 */
+  onEditMessage?: (messageId: number, text: string) => void;
+  editDisabled?: boolean;
+  /** 思考模式：开启时推理内容默认展开 */
+  thinkingMode?: boolean;
 }
 
 export function shouldShowThinkingPanel(
@@ -187,6 +196,8 @@ export default function MessageTimeline({
   thinking,
   thinkingReasoning = "",
   thinkingTools = [],
+  thinkingStages = [],
+  thinkingStartedAt = null,
   streamMode,
   followSignal,
   roleplayCharacter,
@@ -196,9 +207,13 @@ export default function MessageTimeline({
   onLoadOlder,
   onOpenLink,
   onSelectChoice,
+  onEditMessage,
+  editDisabled = false,
+  thinkingMode = false,
 }: MessageTimelineProps) {
   const dialogueCharacters = useDialogueCharactersContext();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const loadingOlderRef = useRef(false);
   const lastScrollTopRef = useRef(0);
   const pendingPrependRef = useRef<{
@@ -211,6 +226,50 @@ export default function MessageTimeline({
     () => mergeAdjacentToolMessages(messages),
     [messages],
   );
+  /**
+   * 工具轮在实时流里是「每条轮次一个空正文消息 + 工具记录」，
+   * 而历史接口会把它们合并到最终那条回复上。两边渲染不一致，
+   * 用户就会觉得「一边多个头像、刷新后顺序变了」。
+   * 这里在渲染层统一成历史接口的形态：工具记录挂到紧随其后的正文消息上。
+   */
+  const displayMessages = useMemo(() => {
+    const result: DialogueMessage[] = [];
+    let carried: AiMessage | null = null;
+    for (const message of visibleMessages) {
+      if (
+        message.role === "ai" &&
+        message.lines.join("").trim() === "" &&
+        (message.tools?.length ?? 0) > 0
+      ) {
+        if (carried) {
+          const previous: AiMessage = carried;
+          carried = {
+            ...previous,
+            tools: [...(previous.tools ?? []), ...(message.tools ?? [])],
+          };
+        } else {
+          carried = message;
+        }
+        continue;
+      }
+      if (carried) {
+        if (message.role === "ai") {
+          result.push({
+            ...message,
+            tools: [...(carried.tools ?? []), ...(message.tools ?? [])],
+          });
+        } else {
+          result.push(carried);
+          result.push(message);
+        }
+        carried = null;
+        continue;
+      }
+      result.push(message);
+    }
+    if (carried) result.push(carried);
+    return result;
+  }, [visibleMessages]);
   /**
    * 是否已有正在流式输出的正文。
    * 正文一旦开始就由消息气泡承载，实时面板只负责「等待首字 / 思考中」，
@@ -232,11 +291,70 @@ export default function MessageTimeline({
     [thinkingReasoning, visibleMessages],
   );
   // 已被消息气泡接管的工具不再进入底部面板，避免同一 tool_call_id 被渲染两份。
-  const showThinking = shouldShowThinkingPanel(
-    thinking,
-    hasStreamingContent,
-    unrepresentedThinkingTools,
+  const hasResolvedStages = thinkingStages.some(
+    (stage) =>
+      stage.key.split(":")[0] === "think" ||
+      stage.status === "done" ||
+      stage.status === "error",
   );
+  // 首包前的占位计划延迟出现：后端通常 100~300ms 就下发真实 stages，
+  // 立刻显示占位会让「正在理解你的消息…」闪一下就被替换掉。
+  const [thinkingReady, setThinkingReady] = useState(false);
+  const thinkingCharacterRef = useRef<DialogueCharacterId | null>(null);
+  useEffect(() => {
+    if (!thinking) {
+      thinkingCharacterRef.current = null;
+      setThinkingReady(false);
+      return;
+    }
+    const isNewCharacter = thinkingCharacterRef.current !== thinking;
+    thinkingCharacterRef.current = thinking;
+    if (hasResolvedStages) {
+      setThinkingReady(true);
+      return;
+    }
+    if (!isNewCharacter) return;
+    setThinkingReady(false);
+    const timer = window.setTimeout(() => setThinkingReady(true), 500);
+    return () => window.clearTimeout(timer);
+  }, [thinking, hasResolvedStages]);
+  const showThinking =
+    thinkingReady &&
+    shouldShowThinkingPanel(
+      thinking,
+      hasStreamingContent,
+      unrepresentedThinkingTools,
+    );
+  // 纯工具卡片消息（没有正文）把过程面板渲染在它上面：
+  // 先看到「角色名 + 到哪一步了」，再看到需要操作的卡片，顺序才符合阅读习惯。
+  const lastMessage = displayMessages[displayMessages.length - 1];
+  const lastIsToolCardOnly =
+    lastMessage?.role === "ai" &&
+    (lastMessage.tools?.length ?? 0) > 0 &&
+    lastMessage.lines.join("").trim() === "";
+  const thinkingNode =
+    showThinking && thinking ? (
+      <Thinking
+        character={
+          roleplayCharacter ??
+          dialogueCharacters.byId[thinking] ??
+          characters[thinking] ?? {
+            id: thinking,
+            name: "角色",
+            avatar: "角",
+            color: "#64748B",
+            tagline: "",
+            status: "",
+            emotion: "",
+          }
+        }
+        reasoning={unrepresentedThinkingReasoning}
+        tools={unrepresentedThinkingTools}
+        stages={thinkingStages}
+        startedAt={thinkingStartedAt}
+        reasoningAutoExpand={thinkingMode}
+      />
+    ) : null;
 
   const scrollToBottom = (behavior: ScrollBehavior = "smooth") => {
     const container = scrollRef.current;
@@ -246,7 +364,24 @@ export default function MessageTimeline({
 
   useEffect(() => {
     setIsNearBottom(true);
-    scrollToBottom(shouldReduceMotion() ? "auto" : "smooth");
+    // 发送是强制跟随：新消息、思考面板、输入区高度变化都可能延后改变滚动高度，
+    // 只在 180ms 补一次会停在半路，所以在一段时间内多次补滚。
+    let frame = 0;
+    const scroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        scrollToBottom("auto");
+        frame = requestAnimationFrame(() => scrollToBottom("auto"));
+      });
+    };
+    scroll();
+    const timers = [80, 200, 420, 800].map((delay) =>
+      window.setTimeout(() => scrollToBottom("auto"), delay),
+    );
+    return () => {
+      cancelAnimationFrame(frame);
+      timers.forEach((timer) => window.clearTimeout(timer));
+    };
   }, [followSignal]);
 
   useEffect(() => {
@@ -262,8 +397,30 @@ export default function MessageTimeline({
 
   useEffect(() => {
     if (!isNearBottom) return;
-    scrollToBottom(shouldReduceMotion() ? "auto" : "smooth");
-  }, [messages, thinking, unrepresentedThinkingTools, isNearBottom]);
+    // 流式内容/思考面板变化时直接置底；smooth 会被连续更新不断打断。
+    scrollToBottom("auto");
+  }, [
+    messages,
+    thinking,
+    unrepresentedThinkingTools,
+    thinkingStages,
+    thinkingReasoning,
+    isNearBottom,
+  ]);
+
+  // 输入区/队列面板高度变化会改变滚动容器可视高度；贴底时同步补一次。
+  // 同时监听内容本身：流式文字、图片加载都会长高，不跟着补就会停在半路。
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container || typeof ResizeObserver === "undefined") return;
+    const keepBottom = () => {
+      if (isNearBottom) container.scrollTop = container.scrollHeight;
+    };
+    const observer = new ResizeObserver(keepBottom);
+    observer.observe(container);
+    if (contentRef.current) observer.observe(contentRef.current);
+    return () => observer.disconnect();
+  }, [isNearBottom]);
 
   useLayoutEffect(() => {
     const pending = pendingPrependRef.current;
@@ -359,33 +516,43 @@ export default function MessageTimeline({
         className="dialogue-timeline scrollbar-hide h-full overflow-y-auto"
       >
         <div
-          className="mx-auto max-w-[780px] space-y-10 px-6"
+          ref={contentRef}
+          className="mx-auto max-w-[780px] space-y-6 px-6"
           role="log"
           aria-label="对话消息"
         >
-          {visibleMessages.map((item, index) => {
+          {displayMessages.map((item, index) => {
             const previous = visibleMessages[index - 1]
             const showTime = shouldShowMessageTimeSeparator(
               previous?.timestamp,
               item.timestamp,
             )
+            const insertThinking =
+              Boolean(thinkingNode) &&
+              lastIsToolCardOnly &&
+              index === displayMessages.length - 1
             return (
-              <div key={item.id}>
-                {showTime && item.timestamp ? (
-                  <TimeSeparator time={formatTimeSeparator(item.timestamp)} />
-                ) : null}
-                <MessageErrorBoundary>
-                  <Message
-                    item={item}
-                    agentId={item.role === "ai" ? item.agentId ?? agentId : undefined}
-                    isLatest={index === visibleMessages.length - 1}
-                    streamMode={streamMode}
-                    characterOverride={roleplayCharacter}
-                    onOpenLink={onOpenLink}
-                    onSelectChoice={onSelectChoice}
-                  />
-                </MessageErrorBoundary>
-              </div>
+              <Fragment key={item.id}>
+                {insertThinking ? thinkingNode : null}
+                <div>
+                  {showTime && item.timestamp ? (
+                    <TimeSeparator time={formatTimeSeparator(item.timestamp)} />
+                  ) : null}
+                  <MessageErrorBoundary>
+                    <Message
+                      item={item}
+                      agentId={item.role === "ai" ? item.agentId ?? agentId : undefined}
+                      isLatest={index === displayMessages.length - 1}
+                      streamMode={streamMode}
+                      characterOverride={roleplayCharacter}
+                      onOpenLink={onOpenLink}
+                      onSelectChoice={onSelectChoice}
+                      onEditMessage={onEditMessage}
+                      editDisabled={editDisabled}
+                    />
+                  </MessageErrorBoundary>
+                </div>
+              </Fragment>
             )
           })}
           {historyLoading && messages.length === 0 && (
@@ -396,25 +563,7 @@ export default function MessageTimeline({
               />
             </div>
           )}
-          {showThinking && thinking && (
-            <Thinking
-              character={
-                roleplayCharacter ??
-                dialogueCharacters.byId[thinking] ??
-                characters[thinking] ?? {
-                  id: thinking,
-                  name: "角色",
-                  avatar: "角",
-                  color: "#64748B",
-                  tagline: "",
-                  status: "",
-                  emotion: "",
-                }
-              }
-              reasoning={unrepresentedThinkingReasoning}
-              tools={unrepresentedThinkingTools}
-            />
-          )}
+          {thinkingNode && !lastIsToolCardOnly && thinkingNode}
         </div>
       </div>
 
@@ -433,3 +582,4 @@ export default function MessageTimeline({
     </>
   );
 }
+

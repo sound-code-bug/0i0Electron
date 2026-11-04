@@ -20,6 +20,7 @@ import { getClientToken } from '@/services/api'
 import { executeAgentTool, hasAgentTools } from '@/services/agent-tools'
 import { getClientRuntimeContext } from '@/services/client-context'
 import { loadWechatSelection } from '@/services/wechat-selection'
+import { splitWechatReply } from '@/services/wechat-reply'
 import { sendMessageNotification } from '@/services/notification'
 import { getActiveConversationUuid } from '@/components/ProactivePollPump'
 import {
@@ -151,6 +152,19 @@ async function streamChatWithFallback(
     }
   }
 
+  /** 会话失效时先建一个新会话，再用它的 uuid 重试 */
+  const startFresh = async (
+    preferredAgentId: number | undefined,
+    reason: string,
+  ) => {
+    console.warn('[wechat-routing] 会话/角色失效，改用新会话重试:', {
+      reason,
+      preferredAgentId,
+    })
+    const started = await createWechatConversation(preferredAgentId)
+    return attempt(started.uuid, started.agentId)
+  }
+
   try {
     return await attempt(conversationUuid, agentId)
   } catch (err) {
@@ -159,29 +173,18 @@ async function streamChatWithFallback(
     const agentError = Boolean(agentId) && isAgentError(msg)
     if (!convError && !agentError) throw err
 
-    // 第一次降级：去掉真正失效的参数
-    const secondUuid = convError ? undefined : conversationUuid
-    const secondAgent = agentError ? undefined : agentId
-    console.warn('[wechat-routing] 对话请求降级重试:', {
-      uuid: conversationUuid,
-      agentId,
-      error: msg,
-      nextUuid: secondUuid,
-      nextAgentId: secondAgent,
-    })
+    // 注意：uuid 是 /client/chat 的必填参数。旧实现「去掉 uuid 再重试」会被后端
+    // 校验拦截并 302 到 HTML 首页，前端只会看到「非流式响应」这种无意义报错；
+    // 所以这里必须先建出新会话再重试。
     try {
-      return await attempt(secondUuid, secondAgent)
+      return await startFresh(agentError ? undefined : agentId, msg)
     } catch (err2) {
       const msg2 = (err2 as Error).message || ''
-      const convError2 = Boolean(secondUuid) && isConversationError(msg2)
-      const agentError2 = Boolean(secondAgent) && isAgentError(msg2)
-      if (!convError2 && !agentError2) throw err2
-
-      // 第二次降级：两者都失效 → 全新会话 + 默认 Agent
-      console.warn('[wechat-routing] 使用全新对话与默认 Agent 重试:', {
-        error: msg2,
-      })
-      return await attempt(undefined, undefined)
+      // 新会话仍失败：多半是所选角色本身不可用，换默认角色再建一次。
+      if (isAgentError(msg2) || isConversationError(msg2)) {
+        return await startFresh(undefined, msg2)
+      }
+      throw err2
     }
   }
 }
@@ -321,6 +324,8 @@ export default function WechatMessageRouter() {
         // 浏览器），前端执行 executeAgentTool 后携带 tool_results 回传续传轮，
         // 与 App 内 runTurn 行为一致；无工具调用的轮次单轮即结束。
         let fullReply = ''
+        // 后端分段回复会递增 message_index；记录下来用于在正文里补段落分隔
+        let currentMessageIndex = -1
         let sseErrorMsg = ''
         let currentUuid: string | undefined = conversationUuid // 降级/新建会话后以最新为准
         let pendingMessage = msg.text
@@ -345,6 +350,8 @@ export default function WechatMessageRouter() {
         }
 
         for (;;) {
+          // 新一轮请求的 message_index 从 0 重新开始，重置后正文才会补段落分隔
+          currentMessageIndex = -1
           // 流式对话（带降级重试：失效 uuid / Agent 自动清除后重试）
           // 微信路由始终允许在已有对话中切换角色，避免微信角色选择对已有会话失效
           connectTimer = setTimeout(() => {
@@ -435,6 +442,15 @@ export default function WechatMessageRouter() {
               }
               // 捕获 chunk 事件，收集文本
               if (event === 'chunk' && payload.content) {
+                const chunkIndex =
+                  typeof payload.message_index === 'number'
+                    ? payload.message_index
+                    : 0
+                // 分段回复换段时补一个空行：微信侧按空行拆成多个气泡发送。
+                if (chunkIndex !== currentMessageIndex) {
+                  currentMessageIndex = chunkIndex
+                  if (fullReply.trim()) fullReply += '\n\n'
+                }
                 fullReply += String(payload.content)
               }
               // 收集模型发起的本地工具调用（awaiting_tools 后由本地执行器处理）
@@ -547,18 +563,27 @@ export default function WechatMessageRouter() {
           }
         }
 
-        // 发送 AI 回复
+        // 发送 AI 回复：按段落拆成多条微信消息，读起来是连续的几个气泡
         if (fullReply.trim()) {
-          const sendRes = await gw.sendMessage(
-            msg.from,
-            fullReply.trim(),
-            msg.context_token,
-          )
-          if (!sendRes?.success) {
-            console.warn('[wechat-routing] AI 回复发送微信失败:', {
-              from: msg.from,
-              error: sendRes?.error,
-            })
+          const parts = splitWechatReply(fullReply)
+          for (let index = 0; index < parts.length; index += 1) {
+            const sendRes = await gw.sendMessage(
+              msg.from,
+              parts[index],
+              msg.context_token,
+            )
+            if (!sendRes?.success) {
+              console.warn('[wechat-routing] AI 回复发送微信失败:', {
+                from: msg.from,
+                index,
+                error: sendRes?.error,
+              })
+              break
+            }
+            // 相邻气泡之间留一点间隔，保证微信侧顺序稳定
+            if (index < parts.length - 1) {
+              await new Promise((resolve) => setTimeout(resolve, 320))
+            }
           }
         }
 

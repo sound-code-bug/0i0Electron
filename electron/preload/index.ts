@@ -241,7 +241,10 @@ function useLoading() {
   oStyle.id = 'app-loading-style'
   oStyle.innerHTML = styleContent
   oDiv.className = 'app-loading-wrap'
-  if (document.documentElement.classList.contains('dark')) {
+  // preload 可能在 documentElement 就绪前执行（例如首帧导航、dev server 冷启动），
+  // 这里必须容错：一旦抛异常，后面所有 contextBridge 暴露的 IPC 都不会挂上，
+  // 表现为浏览器工具 / 终端全部启动超时。
+  if (document.documentElement?.classList.contains('dark')) {
     oDiv.classList.add('dark')
   }
   oLoader.className = className

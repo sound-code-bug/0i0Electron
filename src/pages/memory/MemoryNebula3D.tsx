@@ -40,6 +40,8 @@ interface StarLayout {
   label: string
   x: number
   y: number
+  /** 波动前的基准深度：让记忆像海水里的光点一样垂直起伏 */
+  baseY: number
   z: number
   radius: number
   color: string
@@ -91,82 +93,14 @@ const STAR_COLORS: Record<number, string> = {
   5: '#fb7185',
 }
 
-const ORB_LABELS: Record<number, string> = {
-  1: '普通记忆',
-  2: '普通记忆',
-  3: '一般记忆',
-  4: '重要记忆',
-  5: '核心记忆',
-}
-
-function orbRadiusForCount(count: number): number {
-  return 0.06 + Math.min(0.5, Math.sqrt(Math.max(1, count)) * 0.0125)
-}
-
-function buildMultiOrbGeometry(
-  stars: NebulaStar[],
-): Map<number, { center: { x: number; y: number; z: number }; radius: number; count: number }> {
-  const counts = new Map<number, number>()
-  for (const star of stars) {
-    const layer = orbLayer(star.importance)
-    counts.set(layer, (counts.get(layer) ?? 0) + 1)
-  }
-
-  const radii = new Map<number, number>()
-  for (const [layer, count] of counts) {
-    radii.set(layer, orbRadiusForCount(count))
-  }
-  const coreRadius = radii.get(5) ?? 0.08
-  const gap = 0.08 + Math.min(0.08, Math.sqrt(stars.length) * 0.001)
-  const generalRadius = radii.get(3) ?? 0.08
-  const importantRadius = radii.get(4) ?? 0.08
-  const normalRadius = radii.get(1) ?? 0.08
-  const leftX = -(
-    coreRadius +
-    Math.max(generalRadius, importantRadius) +
-    gap
-  )
-  const normalX = coreRadius + normalRadius + gap
-
-  const geometry = new Map<
-    number,
-    { center: { x: number; y: number; z: number }; radius: number; count: number }
-  >()
-  geometry.set(5, {
-    center: { x: 0, y: 0, z: 0 },
-    radius: radii.get(5) ?? 0.08,
-    count: counts.get(5) ?? 0,
-  })
-  geometry.set(1, {
-    center: { x: normalX, y: 0, z: 0.04 },
-    radius: normalRadius,
-    count: counts.get(1) ?? 0,
-  })
-  geometry.set(4, {
-    center: {
-      x: leftX,
-      y: importantRadius + gap * 0.5,
-      z: -0.08,
-    },
-    radius: importantRadius,
-    count: counts.get(4) ?? 0,
-  })
-  geometry.set(3, {
-    center: {
-      x: leftX,
-      y: -(generalRadius + gap * 0.5),
-      z: 0.08,
-    },
-    radius: generalRadius,
-    count: counts.get(3) ?? 0,
-  })
-  return geometry
-}
-
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5))
 const CAMERA_DISTANCE = 3.55
 const MIN_ZOOM = 0.62
 const MAX_ZOOM = 4.6
+/** 记忆海的横向半径（世界坐标，投影时会再按画布缩放） */
+const SEA_RADIUS = 1.28
+/** 记忆海的纵深：给「海」留出上下的厚度，又不至于变成一团球 */
+const SEA_DEPTH = 0.55
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -230,6 +164,7 @@ function layoutStars(stars: NebulaStar[], mode: NebulaViewMode): StarLayout[] {
         label: shortLabel(star.label),
         x: Math.cos(theta) * ringRadius * radius,
         y: vertical * radius,
+        baseY: vertical * radius,
         z: Math.sin(theta) * ringRadius * radius,
         radius: 1.2,
         color: starColor(importance),
@@ -244,56 +179,39 @@ function layoutStars(stars: NebulaStar[], mode: NebulaViewMode): StarLayout[] {
     })
   }
 
-  const groups = new Map<number, NebulaStar[]>()
-  const geometry = buildMultiOrbGeometry(stars)
+  // 记忆海：在一个扁球体积里随机分布（中间密、边缘疏）。
+  // 重要度只决定颜色与大小，整片海看起来是有深度的水体，而不是一颗球。
+  const ordered = stars
+    .map((star) => ({ star, sort: random() }))
+    .sort((left, right) => left.sort - right.sort)
+    .map(({ star }) => star)
 
-  for (const star of stars) {
-    const layer = orbLayer(star.importance)
-    const group = groups.get(layer)
-    if (group) group.push(star)
-    else groups.set(layer, [star])
-  }
-
-  const layout: StarLayout[] = []
-  for (const [layer, group] of groups) {
-    const layerRotation = random() * Math.PI * 2
-    const orb = geometry.get(layer)
-    const orbCenter = orb?.center ?? { x: 0, y: 0, z: 0 }
-    const orbRadius = orb?.radius ?? orbRadiusForCount(group.length)
-
-    group.forEach((star, index) => {
-      // Fibonacci 球面分布：少量点时不会挤在一条环上，数量增多后也会自然铺满球壳。
-      const vertical = 1 - (2 * (index + 0.5)) / group.length
-      const ringRadius = Math.sqrt(Math.max(0, 1 - vertical * vertical))
-      const theta = index * GOLDEN_ANGLE + layerRotation
-
-      // 轻微径向扰动打散过于规则的分层边缘。
-      const shell = orbRadius * Math.cbrt(random())
-      const x = orbCenter.x + Math.cos(theta) * ringRadius * shell
-      const y = orbCenter.y + vertical * shell
-      const z = orbCenter.z + Math.sin(theta) * ringRadius * shell
-
-      layout.push({
-        id: star.id,
-        importance: Math.min(5, Math.max(1, Math.round(star.importance))),
-        label: shortLabel(star.label),
-        x,
-        y,
-        z,
-        radius: 1.2,
-        color: starColor(layer),
-        phase: random() * Math.PI * 2,
-        layer,
-        layerIndex: index,
-        revealAt:
-          (index / Math.max(1, group.length)) * 1200 + random() * 130,
-        observationCount: star.observationCount ?? 1,
-        connections: star.connections ?? [],
-      })
-    })
-  }
-
-  return layout
+  return ordered.map((star, index) => {
+    const importance = Math.min(5, Math.max(1, Math.round(star.importance)))
+    const vertical = random() * 2 - 1
+    const theta = random() * Math.PI * 2
+    const ringRadius = Math.sqrt(Math.max(0, 1 - vertical * vertical))
+    const radial = Math.cbrt(random()) * SEA_RADIUS
+    const y = vertical * SEA_DEPTH
+    return {
+      id: star.id,
+      importance,
+      label: shortLabel(star.label),
+      x: Math.cos(theta) * ringRadius * radial,
+      y,
+      baseY: y,
+      z: Math.sin(theta) * ringRadius * radial,
+      radius: 1.2,
+      color: starColor(importance),
+      phase: random() * Math.PI * 2,
+      layer: orbLayer(importance),
+      layerIndex: index,
+      revealAt:
+        (index / Math.max(1, ordered.length)) * 1400 + random() * 120,
+      observationCount: star.observationCount ?? 1,
+      connections: star.connections ?? [],
+    }
+  })
 }
 
 function buildOrbs(stars: StarLayout[], mode: NebulaViewMode): OrbLayout[] {
@@ -312,35 +230,20 @@ function buildOrbs(stars: StarLayout[], mode: NebulaViewMode): OrbLayout[] {
       : []
   }
 
-  const groups = new Map<number, StarLayout[]>()
-  for (const star of stars) {
-    const group = groups.get(star.layer)
-    if (group) group.push(star)
-    else groups.set(star.layer, [star])
-  }
-
-  return [...groups.entries()]
-    .map(([layer, group]) => {
-      const center = {
-        x: group.reduce((sum, star) => sum + star.x, 0) / group.length,
-        y: group.reduce((sum, star) => sum + star.y, 0) / group.length,
-        z: group.reduce((sum, star) => sum + star.z, 0) / group.length,
-      }
-      return {
-        layer,
-        label: ORB_LABELS[layer] ?? '记忆',
-        color: starColor(layer),
-        count: group.length,
-        center,
-        radius: Math.max(
-          0.08,
-          ...group.map((star) =>
-            Math.hypot(star.x - center.x, star.y - center.y, star.z - center.z),
+  return stars.length
+    ? [
+        {
+          layer: 0,
+          label: '记忆海',
+          color: '#38bdf8',
+          count: stars.length,
+          center: { x: 0, y: 0, z: 0 },
+          radius: Math.max(
+            ...stars.map((star) => Math.hypot(star.x, star.y, star.z)),
           ),
-        ),
-      }
-    })
-    .sort((left, right) => left.layer - right.layer)
+        },
+      ]
+    : []
 }
 
 /** 关系边只连接真实关联、球内少量星链和相邻重要度球体之间的桥。 */
@@ -402,6 +305,44 @@ function buildEdges(stars: StarLayout[]): StarEdge[] {
       }
     }
     addEdge(source, target, 'hierarchy')
+  }
+
+  // 稀疏数据时给每颗星补一条「最近邻」连线：整张图读起来是一张星座网，
+  // 而不是一撮互不相干的亮点。数量多时只处理孤立点，避免边数爆炸。
+  const degree = new Map<number, number>()
+  for (const edge of edges) {
+    degree.set(edge.a, (degree.get(edge.a) ?? 0) + 1)
+    degree.set(edge.b, (degree.get(edge.b) ?? 0) + 1)
+  }
+  const connectNearest = (index: number) => {
+    const star = stars[index]
+    let nearest = -1
+    let nearestDistance = Number.POSITIVE_INFINITY
+    for (let other = 0; other < stars.length; other += 1) {
+      if (other === index) continue
+      const candidate = stars[other]
+      const distance = Math.hypot(
+        star.x - candidate.x,
+        star.y - candidate.y,
+        star.z - candidate.z,
+      )
+      if (distance < nearestDistance) {
+        nearestDistance = distance
+        nearest = other
+      }
+    }
+    if (nearest < 0) return
+    addEdge(index, nearest, 'peer')
+    degree.set(index, (degree.get(index) ?? 0) + 1)
+    degree.set(nearest, (degree.get(nearest) ?? 0) + 1)
+  }
+
+  if (stars.length <= 160) {
+    stars.forEach((_star, index) => connectNearest(index))
+  } else {
+    stars.forEach((_star, index) => {
+      if ((degree.get(index) ?? 0) === 0) connectNearest(index)
+    })
   }
 
   return edges
@@ -489,6 +430,45 @@ function buildMist(stars: StarLayout[]): MistParticle[] {
   return particles
 }
 
+/** 把 CSS 颜色（#rgb / #rrggbb / rgb() / rgba()）转成 RGB 三元组 */
+function parseColorToRgb(value: string): [number, number, number] | null {
+  const raw = String(value ?? '').trim()
+  const hex = raw.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i)
+  if (hex) {
+    const digits =
+      hex[1].length === 3
+        ? hex[1]
+            .split('')
+            .map((char) => char + char)
+            .join('')
+        : hex[1]
+    const numeric = Number.parseInt(digits, 16)
+    return [(numeric >> 16) & 255, (numeric >> 8) & 255, numeric & 255]
+  }
+  const rgb = raw.match(/^rgba?\(([^)]+)\)$/i)
+  if (rgb) {
+    const parts = rgb[1]
+      .split(/[,/\s]+/)
+      .map((part) => Number.parseFloat(part))
+      .filter((part) => Number.isFinite(part))
+    if (parts.length >= 3) {
+      return [parts[0], parts[1], parts[2]]
+    }
+  }
+  return null
+}
+
+/** 当前主题的品牌强调色（跟随 --color-accent），用于星云辉光与连线 */
+function themeAccentRgb(theme: 'dark' | 'light'): [number, number, number] {
+  const fallback: [number, number, number] =
+    theme === 'dark' ? [34, 197, 94] : [22, 163, 74]
+  if (typeof document === 'undefined') return fallback
+  const raw = getComputedStyle(document.documentElement)
+    .getPropertyValue('--color-accent')
+    .trim()
+  return parseColorToRgb(raw) ?? fallback
+}
+
 function buildBackground(
   width: number,
   height: number,
@@ -502,7 +482,15 @@ function buildBackground(
   if (!ctx) return canvas
   ctx.scale(dpr, dpr)
 
-  ctx.fillStyle = theme === 'dark' ? '#050506' : '#ffffff'
+  // 画布底色跟随应用主题 token，而不是写死黑白：浅色皮肤下不再是一块突兀的黑。
+  const tokenBackground =
+    typeof document !== 'undefined'
+      ? getComputedStyle(document.documentElement)
+          .getPropertyValue('--color-bg-primary')
+          .trim()
+      : ''
+  ctx.fillStyle =
+    tokenBackground || (theme === 'dark' ? '#07080c' : '#f7f9fc')
   ctx.fillRect(0, 0, width, height)
 
   const random = mulberry32(theme === 'dark' ? 21073 : 31073)
@@ -534,14 +522,47 @@ function buildBackground(
   }
 
   ctx.globalAlpha = 1
-  if (theme === 'dark') {
-    const haze = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, maxRadius * 0.72)
-    haze.addColorStop(0, 'rgba(20,184,166,0.07)')
-    haze.addColorStop(0.5, 'rgba(56,189,248,0.025)')
-    haze.addColorStop(1, 'rgba(0,0,0,0)')
-    ctx.fillStyle = haze
-    ctx.fillRect(0, 0, width, height)
-  }
+
+  // 记忆星云：颜色取自当前主题的 --color-accent，
+  // 换主题 / 换强调色时画布会一起变，而不是写死一组绿色。
+  const accent = themeAccentRgb(theme)
+  const accentRgb = `${accent[0]},${accent[1]},${accent[2]}`
+  const coreGlow = ctx.createRadialGradient(
+    centerX,
+    centerY,
+    0,
+    centerX,
+    centerY,
+    maxRadius * 0.85,
+  )
+  coreGlow.addColorStop(
+    0,
+    `rgba(${accentRgb},${theme === 'dark' ? 0.16 : 0.1})`,
+  )
+  coreGlow.addColorStop(
+    0.42,
+    `rgba(${accentRgb},${theme === 'dark' ? 0.07 : 0.045})`,
+  )
+  coreGlow.addColorStop(1, `rgba(${accentRgb},0)`)
+  ctx.fillStyle = coreGlow
+  ctx.fillRect(0, 0, width, height)
+
+  // 边缘压暗，让中心星群浮起来；浅色只做极轻的收边。
+  const vignette = ctx.createRadialGradient(
+    centerX,
+    centerY,
+    maxRadius * 0.3,
+    centerX,
+    centerY,
+    maxRadius * 1.05,
+  )
+  vignette.addColorStop(0, 'rgba(0,0,0,0)')
+  vignette.addColorStop(
+    1,
+    theme === 'dark' ? 'rgba(3,7,6,0.62)' : 'rgba(15,23,42,0.06)',
+  )
+  ctx.fillStyle = vignette
+  ctx.fillRect(0, 0, width, height)
 
   return canvas
 }
@@ -640,6 +661,7 @@ export default function MemoryNebula3D({
   hoveredConnectionRef.current = hoveredConnection
   const themeRef = useRef(theme)
   themeRef.current = theme
+  const accentRef = useRef('#22c55e')
 
   const maturityTarget = Math.min(1, Math.pow(stars.length / 28, 0.55))
 
@@ -662,6 +684,10 @@ export default function MemoryNebula3D({
   }, [rebuildBackground])
 
   useEffect(() => {
+    const [red, green, blue] = themeAccentRgb(theme)
+    accentRef.current = `#${[red, green, blue]
+      .map((value) => value.toString(16).padStart(2, '0'))
+      .join('')}`
     rebuildBackground()
   }, [theme, rebuildBackground])
 
@@ -776,6 +802,7 @@ export default function MemoryNebula3D({
       }
 
       const worldScale = Math.min(width, height) * 0.31 * view.zoom * growth
+
       for (const orb of orbsRef.current) {
         const center = project(
           orb.center.x,
@@ -833,6 +860,10 @@ export default function MemoryNebula3D({
       ctx.globalAlpha = 1
       ctx.globalCompositeOperation = 'source-over'
 
+      // 整片海在缓慢呼吸：每个记忆点围绕自己的基准深度上下浮动。
+      for (const star of layoutRef.current) {
+        star.y = star.baseY + Math.sin(time * 0.00055 + star.phase) * 0.045
+      }
       const projected = projectLayout(width, height, growth)
       const selected = selectedRef.current
       const hover = hoveredRef.current
@@ -913,31 +944,33 @@ export default function MemoryNebula3D({
         const depthFade = 0.38 + ((depth + 1) / 2) * 0.62
         const zoomBoost = clamp(0.62 + (view.zoom - 1) * 0.3, 0.62, 1)
         ctx.beginPath()
-        ctx.strokeStyle = edge.kind === 'peer' ? left.star.color : '#67e8f9'
+        ctx.strokeStyle =
+          edge.kind === 'peer' ? left.star.color : accentRef.current
         ctx.globalAlpha =
           (active
             ? sameSelectedEdge
               ? 0.78
               : 0.55
             : edge.kind === 'relation'
-              ? 0.34
+              ? 0.5
               : edge.kind === 'hierarchy'
-                ? 0.14
-                : 0.1) *
+                ? 0.26
+                : 0.3) *
           reveal *
           depthFade *
           zoomBoost *
-          brightnessFactor
+          brightnessFactor *
+          (dark ? 1 : 1.7)
         ctx.lineWidth =
           (active
             ? sameSelectedEdge
               ? 1.6
               : 1.35
             : edge.kind === 'relation'
-              ? 0.95
+              ? 1.15
               : edge.kind === 'hierarchy'
-                ? 0.68
-                : 0.62) / Math.max(1, view.zoom * 0.78)
+                ? 0.85
+                : 0.7) / Math.max(1, view.zoom * 0.78)
 
         const midX = (left.x + right.x) / 2
         const midY = (left.y + right.y) / 2
@@ -966,7 +999,7 @@ export default function MemoryNebula3D({
             reveal *
             depthFade *
             brightnessFactor
-          ctx.fillStyle = '#cffafe'
+          ctx.fillStyle = accentRef.current
           ctx.beginPath()
           ctx.arc(pulseX, pulseY, 1, 0, Math.PI * 2)
           ctx.fill()
@@ -986,23 +1019,37 @@ export default function MemoryNebula3D({
         const isHovered = hover === star.id
         const depthFade = 0.46 + ((point.depth + 1) / 2) * 0.54
         const starRadius =
-          star.radius * point.scale * pulse * easedReveal * (isHovered ? 1.5 : 1)
+          star.radius *
+          (1.4 + star.importance * 0.4) *
+          point.scale *
+          pulse *
+          easedReveal *
+          (isHovered ? 1.5 : 1)
 
         ctx.globalCompositeOperation = 'source-over'
         ctx.globalAlpha =
-          ((star.layer <= 2 ? 0.16 : 0.3) + depthFade * 0.4) * easedReveal
+          ((star.layer <= 2 ? 0.16 : 0.3) + depthFade * 0.4) *
+          easedReveal *
+          (dark ? 1 : 1.45)
         ctx.fillStyle = star.color
         ctx.beginPath()
         ctx.arc(point.x, point.y, Math.max(0.8, starRadius), 0, Math.PI * 2)
         ctx.fill()
 
-        // 亮星常驻一圈柔光（以前只有 hover / 选中才亮，一堆纯色点看着像噪点）
-        if (star.layer >= 4) {
+        // 每颗星都带一圈柔光，层级越低越淡；hover / 选中时再额外点亮。
+        if (stars.length <= 900) {
           const halo =
-            star.layer >= 5 ? glowSprites.core : glowSprites.important
+            star.layer >= 5
+              ? glowSprites.core
+              : star.layer >= 4
+                ? glowSprites.important
+                : glowSprites.normal
           const haloSize = starRadius * 10
           ctx.globalCompositeOperation = 'lighter'
-          ctx.globalAlpha = 0.18 * depthFade * easedReveal
+          ctx.globalAlpha =
+            (star.layer >= 4 ? 0.18 : star.layer >= 3 ? 0.1 : 0.05) *
+            depthFade *
+            easedReveal
           ctx.drawImage(
             halo,
             point.x - haloSize / 2,
@@ -1087,18 +1134,48 @@ export default function MemoryNebula3D({
       }
 
       // 记忆内容默认隐藏，只在用户悬浮或选中节点时显示。
-      const labelCandidates = projected
-        .filter(
-          (point) =>
-            (selected === point.star.id || hover === point.star.id) &&
-            (point.depth > -0.25 || selected === point.star.id),
-        )
-        .sort((left, right) => right.depth - left.depth)
-      const labels = labelCandidates.slice(0, 2)
+      const labels = (() => {
+        const focused = projected
+          .filter(
+            (point) =>
+              (selected === point.star.id || hover === point.star.id) &&
+              (point.depth > -0.25 || selected === point.star.id),
+          )
+          .sort((left, right) => right.depth - left.depth)
+          .slice(0, 2)
+        // 海面上漂浮的内容标签：取最靠前的几颗，并保持间距，避免文字叠在一起。
+        const ambient = projected
+          .filter(
+            (point) =>
+              point.depth > 0.58 &&
+              !focused.some((item) => item.star.id === point.star.id),
+          )
+          .sort((left, right) => right.depth - left.depth)
+
+        const chosen: typeof projected = []
+        const tryAdd = (point: (typeof projected)[number]) => {
+          if (chosen.length >= 4) return
+          if (
+            chosen.some(
+              (item) =>
+                Math.abs(item.x - point.x) < 190 &&
+                Math.abs(item.y - point.y) < 36,
+            )
+          ) {
+            return
+          }
+          chosen.push(point)
+        }
+        focused.forEach(tryAdd)
+        ambient.forEach(tryAdd)
+        return chosen
+      })()
 
       ctx.font = '11px "Segoe UI", "Microsoft YaHei", sans-serif'
       ctx.textBaseline = 'middle'
       for (const point of labels) {
+        const focused = selected === point.star.id || hover === point.star.id
+        ctx.globalAlpha = focused ? 0.95 : 0.4
         const text = point.star.label
         const textWidth = Math.min(176, ctx.measureText(text).width)
         const pillWidth = textWidth + 16
@@ -1115,9 +1192,12 @@ export default function MemoryNebula3D({
         ctx.fillStyle = dark ? '#e2e8f0' : '#0f172a'
         ctx.fillText(text, x + 8, y + pillHeight / 2, textWidth)
       }
+      ctx.globalAlpha = 1
 
       // 每个球始终保留分类名称，放大后仍能分辨四类记忆。
       ctx.font = '600 11px "Segoe UI", "Microsoft YaHei", sans-serif'
+      // 记忆海不挂球体标签，数量已经在左上角标题里；单球模式才保留分类胶囊。
+      if (mode === 'single') {
       for (const orb of orbsRef.current) {
         const center = project(
           orb.center.x,
@@ -1159,6 +1239,7 @@ export default function MemoryNebula3D({
         ctx.stroke()
         ctx.fillStyle = orb.color
         ctx.fillText(text, x + 8, y + 10.5)
+      }
       }
 
       frame = requestAnimationFrame(render)

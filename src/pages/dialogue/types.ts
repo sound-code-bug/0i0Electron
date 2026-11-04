@@ -18,6 +18,21 @@ export interface ToolRecord {
   result?: string
 }
 
+/** 生成过程的单个阶段（准备 / 思考 / 组织回复 / 工具 / 检查内容） */
+export type ProcessStageStatus = 'pending' | 'active' | 'done' | 'error'
+
+export interface ProcessStage {
+  key: string
+  label: string
+  /** 次要说明，如记忆条数、工具目标 */
+  detail?: string
+  status: ProcessStageStatus
+  /** 阶段耗时（毫秒）；后端准备阶段带真实耗时 */
+  durationMs?: number
+  /** 前端记录的开始时间，进行中的阶段据此显示实时秒数 */
+  startedAt?: number
+}
+
 /** 回复版本（重新生成时保留的历史版本） */
 export interface MessageVersion {
   id: string

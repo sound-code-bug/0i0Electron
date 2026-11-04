@@ -545,7 +545,9 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
       } else {
         const drives = await availableDesktopDrives(allowedCDriveRoots)
         roots = [
-          ...allowedCDriveRoots,
+          // C 盘从用户主目录开始搜索，覆盖桌面/文档/项目等所有用户文件；
+          // Windows、Program Files、AppData 等系统目录仍由路径策略排除。
+          app.getPath('home'),
           ...drives
             .filter((drive) => drive.drive !== 'C:')
             .map((drive) => drive.path),
@@ -699,6 +701,19 @@ ipcMain.handle('terminal:tool', async (_, name: string, args: Record<string, any
     : VITE_DEV_SERVER_URL
       ? process.env.APP_ROOT!
       : path.dirname(app.getPath('exe'))
+
+  if (args.cwd) {
+    // 显式指定的工作目录也遵守「系统目录不可用」边界；默认应用目录不校验，
+    // 否则打包后位于 AppData 的安装目录会被误拦。
+    try {
+      await assertResolvedDesktopPathAllowed(cwd)
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  }
 
   try {
     const cwdStat = await fs.stat(cwd)

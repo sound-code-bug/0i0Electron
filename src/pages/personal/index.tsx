@@ -22,7 +22,6 @@ import {
   MessageCircle,
   MessagesSquare,
   Palette,
-  Pencil,
   Settings,
   ShieldCheck,
   Share2,
@@ -256,6 +255,7 @@ export default function Personal() {
     null,
   );
   const [usageStats, setUsageStats] = useState<UsageStats | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const [usageHistory, setUsageHistory] = useState<UsageHistoryItem[]>([]);
   const [myAgents, setMyAgents] = useState<MyAgent[]>([]);
   const [myCreatedSkills, setMyCreatedSkills] = useState<CreatedSkill[]>([]);
@@ -429,17 +429,18 @@ export default function Personal() {
   ];
 
   return (
-    <div className="min-h-full w-full bg-(--color-bg-primary) text-(--color-text-primary) h-screen">
-      <div className="flex w-full h-full flex-col gap-5 px-4 py-6 sm:px-6 lg:flex-row lg:items-stretch lg:gap-6 lg:px-8 lg:py-8">
-        {/* ═════════ 左：资料卡（撑满整列高度） ═════════ */}
-        <aside className="flex flex-col rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-5 lg:w-[320px] lg:shrink-0">
+    <div className="min-h-full w-full bg-(--color-bg-primary) text-(--color-text-primary)">
+      <div className="flex w-full flex-col gap-4 px-4 py-5 sm:px-6 lg:flex-row lg:items-start lg:gap-6 lg:px-8 lg:py-6">
+        {/* ═════════ 左：资料卡（跟随滚动，不强行撑满） ═════════ */}
+        <aside className="flex flex-col self-start rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-5 lg:sticky lg:top-0 lg:w-[300px] lg:shrink-0">
           <div className="flex items-center gap-3.5">
             <div className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-(--color-surface-muted)">
-              {userInfo.avatar ? (
+              {userInfo.avatar && !avatarFailed ? (
                 <img
                   className="size-full object-cover"
                   src={userInfo.avatar}
                   alt=""
+                  onError={() => setAvatarFailed(true)}
                 />
               ) : (
                 <UserRound className="size-6 text-(--color-text-secondary)" />
@@ -495,18 +496,20 @@ export default function Personal() {
                 {MEMBER_LEVEL_LABELS[level] ?? "普通会员"}
               </span>
             </div>
-            <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-(--color-surface-muted)">
-              <div
-                className="h-full rounded-full bg-(--color-accent)"
-                style={{
-                  width: `${Math.min(100, Math.max(8, (level / 4) * 100))}%`,
-                }}
-              />
-            </div>
-            <p className="mt-2 text-[11px] text-(--color-text-secondary)">
-              有效期至 {personalProfile?.expire_at || "长期有效"} · 积分有效期至{" "}
-              {personalProfile?.points_expire_at || "长期有效"}
-            </p>
+            <dl className="mt-2.5 space-y-1.5 text-[11px]">
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-(--color-text-secondary)">会员到期</dt>
+                <dd className="truncate font-medium text-(--color-text-primary)">
+                  {personalProfile?.expire_at || "长期有效"}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-(--color-text-secondary)">积分到期</dt>
+                <dd className="truncate font-medium text-(--color-text-primary)">
+                  {personalProfile?.points_expire_at || "长期有效"}
+                </dd>
+              </div>
+            </dl>
           </div>
 
           {/* 兴趣标签 */}
@@ -535,10 +538,11 @@ export default function Personal() {
           <div className="mt-auto space-y-2 pt-5">
             <button
               type="button"
+              onClick={() => navigate("/recharge")}
               className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-(--color-accent)/12 py-2 text-[12.5px] font-medium text-(--color-accent-text) transition-colors hover:bg-(--color-accent)/20"
             >
-              <Pencil className="size-3.5" />
-              编辑资料
+              <Wallet className="size-3.5" />
+              积分充值
             </button>
             <button
               type="button"
@@ -557,7 +561,7 @@ export default function Personal() {
           <div
             role="tablist"
             aria-label="个人中心"
-            className="scrollbar-none flex items-center gap-1 overflow-x-auto rounded-xl border border-(--color-border) bg-(--color-bg-secondary) p-1 py-1"
+            className="scrollbar-none sticky top-0 z-10 flex items-center gap-1 overflow-x-auto rounded-xl border border-(--color-border) bg-(--color-bg-secondary)/95 p-1 backdrop-blur-md"
           >
             {MAIN_TABS.map(({ key, label, icon: Icon }) => {
               const active = mainTab === key;
@@ -572,7 +576,7 @@ export default function Personal() {
                     flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-[12.5px] transition-all sm:flex-1 sm:px-3
                     ${
                       active
-                        ? "bg-(--color-accent)/12 font-medium text-(--color-accent-text)"
+                        ? "bg-(--color-accent)/12 font-medium text-(--color-accent-text) shadow-sm ring-1 ring-(--color-accent)/25"
                         : "text-(--color-text-secondary) hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
                     }`}
                 >
@@ -747,28 +751,28 @@ function OverviewPanel({
       label: "创作作品",
       value: overview?.total_agents ?? 0,
       unit: "个",
-      delta: "累计",
+      meta: "累计发布",
       icon: Palette,
     },
     {
       label: "被使用",
       value: overview?.total_messages ?? 0,
       unit: "次",
-      delta: "累计",
+      meta: "累计调用",
       icon: TrendingUp,
     },
     {
       label: "收藏",
-      value: 0,
+      value: favorites.length,
       unit: "个",
-      delta: "暂无",
+      meta: "收藏的角色",
       icon: Heart,
     },
     {
       label: "对话",
       value: overview?.conversation_count ?? 0,
       unit: "条",
-      delta: "累计",
+      meta: "累计会话",
       icon: MessagesSquare,
     },
   ];
@@ -786,22 +790,24 @@ function OverviewPanel({
             key={k.label}
             className="rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-4"
           >
-            <div className="flex items-center justify-between">
-              <span className="text-[12px] text-(--color-text-secondary)">
+            <div className="flex items-start justify-between gap-2">
+              <span className="text-[11.5px] text-(--color-text-secondary)">
                 {k.label}
               </span>
-              <k.icon className="size-4 text-(--color-accent-text)" />
+              <span className="grid size-7 place-items-center rounded-lg bg-(--color-accent)/10 text-(--color-accent-text)">
+                <k.icon className="size-3.5" />
+              </span>
             </div>
-            <div className="mt-2.5 flex items-baseline gap-1.5">
-              <span className="text-[22px] font-semibold leading-none tabular-nums">
+            <div className="mt-2 flex items-baseline gap-1.5">
+              <span className="text-[24px] font-semibold leading-none tabular-nums text-(--color-text-primary)">
                 {formatNumber(k.value)}
               </span>
-              <span className="text-[11.5px] text-(--color-text-secondary)">
+              <span className="text-[11px] text-(--color-text-secondary)">
                 {k.unit}
               </span>
             </div>
-            <p className="mt-1.5 text-[11px] text-(--color-accent-text)">
-              近 7 天 {k.delta}
+            <p className="mt-2 text-[10.5px] text-(--color-text-secondary)">
+              {k.meta}
             </p>
           </div>
         ))}
@@ -818,20 +824,27 @@ function OverviewPanel({
             </span>
           }
         >
-          <div className="flex h-32 items-end gap-2">
+          <div className="flex h-44 items-end gap-2">
             {usageSeries.map((d) => (
               <div
                 key={d.label}
                 className="flex h-full flex-1 flex-col items-center gap-1.5"
               >
-                <span className="text-[10.5px] tabular-nums text-(--color-text-secondary)">
-                  {d.value}
+                <span className="h-3 text-[10.5px] tabular-nums text-(--color-text-secondary)">
+                  {d.value > 0 ? d.value : ''}
                 </span>
                 <div className="flex w-full flex-1 items-end">
                   <div
-                    className="w-full rounded-t-md bg-(--color-accent)/35 transition-colors hover:bg-(--color-accent)/60"
+                    className={`w-full rounded-t-md transition-colors ${
+                      d.value > 0
+                        ? 'bg-(--color-accent)/35 hover:bg-(--color-accent)/60'
+                        : 'bg-(--color-border)'
+                    }`}
                     style={{
-                      height: `${Math.max(6, (d.value / maxUsage) * 100)}%`,
+                      height:
+                        d.value > 0
+                          ? `${Math.max(8, (d.value / maxUsage) * 100)}%`
+                          : '2px',
                     }}
                   />
                 </div>
@@ -873,6 +886,9 @@ function OverviewPanel({
                 </p>
               </div>
             </div>
+            <p className="mt-2.5 text-[10.5px] leading-4 text-(--color-text-secondary)">
+              积分用于对话与图片生成，按实际消耗扣减
+            </p>
           </PanelCard>
 
           <PanelCard title="角色使用排行">
@@ -925,37 +941,46 @@ function OverviewPanel({
             </button>
           }
         >
-          <ul className="divide-y divide-(--color-border)">
-            {activities.map((a) => (
-              <li key={a.id}>
-                <button
-                  type="button"
-                  onClick={() => onNavigate(a.route)}
-                  className="group flex w-full items-start gap-3 py-2.5 text-left"
-                >
-                  <span className="mt-1.5 flex size-2 shrink-0 items-center justify-center">
-                    {!a.read && (
-                      <span className="size-2 rounded-full bg-(--color-accent)" />
-                    )}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-2">
-                      <span className="truncate text-[12.5px] font-medium">
-                        {a.title}
+          {activities.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-8 text-center">
+              <Bell className="size-5 text-(--color-text-secondary)/50" />
+              <p className="mt-2 text-[11.5px] text-(--color-text-secondary)">
+                暂无新动态，去角色广场看看？
+              </p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-(--color-border)">
+              {activities.map((a) => (
+                <li key={a.id}>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(a.route)}
+                    className="group flex w-full items-start gap-3 py-2.5 text-left"
+                  >
+                    <span className="mt-1.5 flex size-2 shrink-0 items-center justify-center">
+                      {!a.read && (
+                        <span className="size-2 rounded-full bg-(--color-accent)" />
+                      )}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-2">
+                        <span className="truncate text-[12.5px] font-medium">
+                          {a.title}
+                        </span>
+                        <span className="shrink-0 text-[11px] text-(--color-text-secondary)">
+                          {a.time}
+                        </span>
                       </span>
-                      <span className="shrink-0 text-[11px] text-(--color-text-secondary)">
-                        {a.time}
+                      <span className="mt-0.5 block truncate text-[11.5px] text-(--color-text-secondary)">
+                        {a.desc}
                       </span>
                     </span>
-                    <span className="mt-0.5 block truncate text-[11.5px] text-(--color-text-secondary)">
-                      {a.desc}
-                    </span>
-                  </span>
-                  <ChevronRight className="mt-0.5 size-3.5 shrink-0 text-(--color-text-secondary)/50 transition-transform group-hover:translate-x-0.5" />
-                </button>
-              </li>
-            ))}
-          </ul>
+                    <ChevronRight className="mt-0.5 size-3.5 shrink-0 text-(--color-text-secondary)/50 transition-transform group-hover:translate-x-0.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </PanelCard>
 
         <PanelCard

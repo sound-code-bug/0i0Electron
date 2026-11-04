@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
+  ChevronDown,
   Loader2,
-  Moon,
+  MoreHorizontal,
   RefreshCw,
   Sparkles,
-  Sun,
   Trash2,
   X,
 } from 'lucide-react'
@@ -20,6 +20,7 @@ import { getAgents, type Agent } from '@/services/api/client-characters'
 import { message } from '@/components/ui/message'
 import type { LocalMemoryNote, MemoryRelation } from '@/types/memory-notes'
 import { attachUrl } from '@/utils/attach'
+import { useTheme } from '@/contexts/ThemeContext'
 import MemoryNebula, {
   type NebulaConnection,
   type NebulaStar,
@@ -47,15 +48,7 @@ export function importanceColor(importance: number): string {
   return '#38bdf8'
 }
 
-const IMPORTANCE_LEGEND: Array<{ color: string; label: string }> = [
-  { color: '#38bdf8', label: '普通' },
-  { color: '#a78bfa', label: '一般' },
-  { color: '#f59e0b', label: '重要' },
-  { color: '#fb7185', label: '核心' },
-]
-
 type MemorySource = 'cloud' | 'local'
-
 type MemoryNode = AgentMemoryItem & {
   source: MemorySource
   notePath?: string
@@ -142,6 +135,19 @@ function formatTime(value: string | null): string {
   ).padStart(2, '0')}`
 }
 
+/** 时间线里一行记忆的标题：优先笔记标题，其次分类名（正文单独作为摘要展示） */
+function memoryTitle(memory: MemoryNode): string {
+  const title = memory.noteTitle?.trim()
+  if (title) return title.length > 36 ? `${title.slice(0, 36)}…` : title
+  return categoryLabel(memory.category)
+}
+
+function memoryExcerpt(memory: MemoryNode, limit = 90): string {
+  const text = memory.content.replace(/\s+/g, ' ').trim()
+  if (!text) return ''
+  return text.length > limit ? `${text.slice(0, limit)}…` : text
+}
+
 interface AgentEntry {
   id: number
   name: string
@@ -152,9 +158,48 @@ interface AgentEntry {
 /** StrictMode 会把 effect 跑两次，后端对并发有「请勿重复提交」保护 */
 let memoryRequest: Promise<Awaited<ReturnType<typeof getAgentMemories>>> | null = null
 
+const MEMORY_PAGE_SIZE = 500
+/** 记忆海最多渲染的数量：再多就只影响性能，不再增加信息量 */
+const MEMORY_MAX_TOTAL = 6000
+
+/**
+ * 拉全量记忆。
+ *
+ * 之前只取第一页 500 条，角色记忆上千时「记忆海」里其实少了一大半；
+ * 这里按 total 继续翻页，直到取完或达到上限，保证页面上是 agent 记住的全部内容。
+ */
+async function fetchAllAgentMemories() {
+  const first = await getAgentMemories({ page: 1, pageSize: MEMORY_PAGE_SIZE })
+  if (first?.status !== 200 || !first.data) return first
+
+  const items = [...(first.data.items ?? [])]
+  const total = Math.min(
+    Math.max(Number(first.data.total ?? items.length), items.length),
+    MEMORY_MAX_TOTAL,
+  )
+  const pages = Math.ceil(total / MEMORY_PAGE_SIZE)
+
+  for (let page = 2; page <= pages; page += 1) {
+    const next = await getAgentMemories({
+      page,
+      pageSize: MEMORY_PAGE_SIZE,
+    })
+    if (next?.status !== 200) break
+    const batch = next.data?.items ?? []
+    if (batch.length === 0) break
+    items.push(...batch)
+    if (items.length >= MEMORY_MAX_TOTAL) break
+  }
+
+  return {
+    ...first,
+    data: { ...first.data, items: items.slice(0, MEMORY_MAX_TOTAL), total: items.length },
+  }
+}
+
 function loadAgentMemoriesOnce() {
   if (!memoryRequest) {
-    memoryRequest = getAgentMemories({ pageSize: 500 }).catch((error) => {
+    memoryRequest = fetchAllAgentMemories().catch((error) => {
       memoryRequest = null
       throw error
     })
@@ -173,11 +218,19 @@ export default function MemoryPage() {
   const [error, setError] = useState('')
   const [activeAgentId, setActiveAgentId] = useState<number>(initialAgentId)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [chainOpen, setChainOpen] = useState(false)
+  // 换一颗星时收起记忆链，卡片默认保持精简。
+  useEffect(() => {
+    setChainOpen(false)
+  }, [selectedId])
   const [deleting, setDeleting] = useState(false)
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
   const [localAvailable, setLocalAvailable] = useState(false)
-  const [starTheme, setStarTheme] = useState<'dark' | 'light'>('dark')
-  const [viewMode, setViewMode] = useState<NebulaViewMode>('multi')
+  const { theme: appTheme } = useTheme()
+  // 星图皮肤跟随应用主题：浅色界面里不再出现一块突兀的黑色画布。
+  const starTheme = appTheme === 'dark' ? 'dark' : 'light'
+  const viewMode: NebulaViewMode = 'multi'
+  const [moreOpen, setMoreOpen] = useState(false)
   const [selectedConnection, setSelectedConnection] =
     useState<NebulaConnection | null>(null)
   const [refreshingLocal, setRefreshingLocal] = useState(false)
@@ -357,6 +410,83 @@ export default function MemoryPage() {
     return connections
   }, [memories])
 
+  /**
+   * 记忆线 = 点击的那条连线所在的「关系链路」。
+   * 连线本身只有两个端点，这里沿 relations 做一次无向 BFS，
+   * 把两端之间的途经节点也展开，按时间排序后就是这条线的时间线。
+   */
+  const lineTimeline = useMemo(() => {
+    if (!selectedConnection) return []
+    const byId = new Map(activeMemories.map((memory) => [memory.id, memory]))
+    const start = byId.get(selectedConnection.fromId)
+    const end = byId.get(selectedConnection.toId)
+    if (!start || !end) {
+      return [start, end].filter((memory): memory is MemoryNode => Boolean(memory))
+    }
+
+    const adjacency = new Map<string, string[]>()
+    const link = (from: string, to: string) => {
+      const list = adjacency.get(from) ?? []
+      list.push(to)
+      adjacency.set(from, list)
+    }
+    for (const [from, targets] of localConnections) {
+      for (const to of targets) {
+        link(from, to)
+        link(to, from)
+      }
+    }
+
+    const parent = new Map<string, string | null>([[start.id, null]])
+    const queue: string[] = [start.id]
+    while (queue.length > 0) {
+      const currentId = queue.shift() as string
+      if (currentId === end.id) break
+      for (const nextId of adjacency.get(currentId) ?? []) {
+        if (parent.has(nextId)) continue
+        parent.set(nextId, currentId)
+        queue.push(nextId)
+      }
+    }
+
+    const path: string[] = []
+    let cursor: string | null = end.id
+    while (cursor) {
+      path.unshift(cursor)
+      cursor = parent.get(cursor) ?? null
+    }
+    const ids = path.length > 1 ? path : [start.id, end.id]
+    return ids
+      .map((id) => byId.get(id))
+      .filter((memory): memory is MemoryNode => Boolean(memory))
+      .sort((left, right) =>
+        (left.createdAt ?? '').localeCompare(right.createdAt ?? ''),
+      )
+  }, [activeMemories, localConnections, selectedConnection])
+
+  /** 顶部概览用的页面级统计：关联线、来源占比、时间跨度 */
+  const pageStats = useMemo(() => {
+    const ids = new Set(activeMemories.map((memory) => memory.id))
+    let edges = 0
+    for (const [from, targets] of localConnections) {
+      if (!ids.has(from)) continue
+      for (const to of targets) {
+        if (ids.has(to) && from < to) edges += 1
+      }
+    }
+    const times = activeMemories
+      .map((memory) => memory.createdAt)
+      .filter((value): value is string => Boolean(value))
+      .sort()
+    return {
+      edges,
+      local: activeMemories.filter((memory) => memory.source === 'local').length,
+      cloud: activeMemories.filter((memory) => memory.source === 'cloud').length,
+      first: times[0] ?? '',
+      last: times[times.length - 1] ?? '',
+    }
+  }, [activeMemories, localConnections])
+
   const selectedChain = useMemo(() => {
     if (!selectedId) return []
     const byId = new Map(memories.map((memory) => [memory.id, memory]))
@@ -534,15 +664,19 @@ export default function MemoryPage() {
       </aside>
 
       <main className="relative min-w-0 flex-1">
-        <div className="pointer-events-none absolute left-5 top-4 z-10 flex flex-col gap-2 rounded-2xl border border-(--color-border) bg-(--color-bg-primary)/75 px-3 py-2 backdrop-blur-md">
+        <div
+          className={`pointer-events-none absolute left-5 top-4 z-10 flex flex-col gap-2 rounded-2xl border border-(--color-border) bg-(--color-bg-primary)/75 px-3 py-2 backdrop-blur-md ${
+            selectedConnection ? 'max-w-[calc(100%-26rem)]' : ''
+          }`}
+        >
           <div>
             <h1 className="text-[15px] font-medium">{activeEntry?.name ?? '记忆星图'}</h1>
             <p className="mt-0.5 text-[11px] text-(--color-text-secondary)">
-              {activeMemories.length} 个节点 · 点击记忆查看完整记忆链
+              {activeMemories.length} 条记忆漂浮在这片海里 · 点光点看内容
             </p>
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-1.5">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
             {(
               [
                 ['all', '全部'],
@@ -564,28 +698,6 @@ export default function MemoryPage() {
               </button>
             ))}
 
-            <div className="ml-1 flex items-center rounded-full border border-(--color-border) p-0.5">
-              {(
-                [
-                  ['single', '单球'],
-                  ['multi', '多球'],
-                ] as Array<[NebulaViewMode, string]>
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => setViewMode(value)}
-                  className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] transition-colors ${
-                    viewMode === value
-                      ? 'bg-(--color-accent)/14 text-(--color-accent)'
-                      : 'text-(--color-text-secondary) hover:text-(--color-text-primary)'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
             {localAvailable && (
               <button
                 type="button"
@@ -600,56 +712,83 @@ export default function MemoryPage() {
               </button>
             )}
 
-            {localAvailable && (
+            <div className="relative ml-1">
               <button
                 type="button"
-                onClick={() => void window.memoryNotes?.openVault()}
-                title="用文件管理器打开本地记忆库（可直接用 Obsidian 打开该文件夹）"
-                className="ml-1 cursor-pointer rounded-full border border-(--color-border) px-2.5 py-1 text-[11px] text-(--color-text-secondary) transition-colors hover:text-(--color-text-primary)"
+                onClick={() => setMoreOpen((open) => !open)}
+                aria-expanded={moreOpen}
+                title="更多选项"
+                className={`flex size-7 cursor-pointer items-center justify-center rounded-full border transition-colors ${
+                  moreOpen
+                    ? 'border-(--color-accent)/50 text-(--color-accent)'
+                    : 'border-(--color-border) text-(--color-text-secondary) hover:text-(--color-text-primary)'
+                }`}
               >
-                打开记忆库
+                <MoreHorizontal className="size-4" />
               </button>
-            )}
 
-            {localAvailable && (
-              <button
-                type="button"
-                onClick={() => {
-                  void window.ipcRenderer
-                    .invoke('soul:open-root')
-                    .then((result) => {
-                      if (!result?.ok) {
-                        message.error(result?.error || '打开灵魂目录失败')
-                      }
-                    })
-                }}
-                title="打开 SOUL.md 所在目录；修改后下一条消息生效"
-                className="ml-1 cursor-pointer rounded-full border border-(--color-border) px-2.5 py-1 text-[11px] text-(--color-text-secondary) transition-colors hover:text-(--color-text-primary)"
-              >
-                打开灵魂目录
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setStarTheme(starTheme === 'dark' ? 'light' : 'dark')}
-              title={starTheme === 'dark' ? '切换到纯白星图' : '切换到纯黑星图'}
-              className="ml-1 flex size-6 cursor-pointer items-center justify-center rounded-full border border-(--color-border) text-(--color-text-secondary) transition-colors hover:text-(--color-text-primary)"
-            >
-              {starTheme === 'dark' ? <Sun className="size-3" /> : <Moon className="size-3" />}
-            </button>
+              {moreOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-30"
+                    onClick={() => setMoreOpen(false)}
+                  />
+                  <div className="absolute right-0 top-9 z-40 w-48 overflow-hidden rounded-xl border border-(--color-border) bg-(--color-bg-secondary) p-1 shadow-xl">
+                    {localAvailable && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreOpen(false)
+                          void window.memoryNotes?.openVault()
+                        }}
+                        className="flex w-full cursor-pointer items-center rounded-lg px-2 py-1.5 text-left text-[11px] text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)"
+                      >
+                        打开记忆库
+                      </button>
+                    )}
+                    {localAvailable && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreOpen(false)
+                          void window.ipcRenderer
+                            .invoke('soul:open-root')
+                            .then((result) => {
+                              if (!result?.ok) {
+                                message.error(
+                                  result?.error || '打开灵魂目录失败',
+                                )
+                              }
+                            })
+                        }}
+                        className="flex w-full cursor-pointer items-center rounded-lg px-2 py-1.5 text-left text-[11px] text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)"
+                      >
+                        打开灵魂目录
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
           </div>
 
-          <div className="pointer-events-none flex flex-wrap items-center gap-3 text-[10px] text-(--color-text-secondary)">
-            {IMPORTANCE_LEGEND.map((item) => (
-              <span key={item.label} className="inline-flex items-center gap-1">
-                <span
-                  className="size-1.5 rounded-full"
-                  style={{ background: item.color, boxShadow: `0 0 6px ${item.color}` }}
-                />
-                {item.label}
+          <div className="pointer-events-none flex flex-wrap items-center gap-1.5 text-[10px] text-(--color-text-secondary)">
+            {pageStats.edges > 0 && (
+              <span className="rounded-full bg-(--color-bg-secondary)/70 px-2 py-0.5">
+                关联 {pageStats.edges}
               </span>
-            ))}
+            )}
+            <span className="rounded-full bg-(--color-bg-secondary)/70 px-2 py-0.5">
+              本地 {pageStats.local}
+            </span>
+            <span className="rounded-full bg-(--color-bg-secondary)/70 px-2 py-0.5">
+              框架 {pageStats.cloud}
+            </span>
+            {pageStats.first && pageStats.last && (
+              <span className="rounded-full bg-(--color-bg-secondary)/70 px-2 py-0.5 tabular-nums">
+                {pageStats.first.slice(0, 10)} → {pageStats.last.slice(0, 10)}
+              </span>
+            )}
           </div>
         </div>
 
@@ -732,16 +871,24 @@ export default function MemoryPage() {
 
             {selectedChain.length > 1 && (
               <div className="mb-3 overflow-hidden rounded-xl border border-(--color-border) bg-(--color-bg-primary)/45">
-                <div className="flex items-center justify-between px-3 py-2">
+                <button
+                  type="button"
+                  onClick={() => setChainOpen((open) => !open)}
+                  aria-expanded={chainOpen}
+                  className="flex w-full cursor-pointer items-center justify-between px-3 py-2 transition-colors hover:bg-(--color-sidebar-hover)"
+                >
                   <span className="text-[11px] font-medium text-(--color-text-primary)">
-                    整条记忆链 · 上级 → 当前 → 后续
+                    记忆链 · {selectedChain.length} 段
                   </span>
-                  <span className="text-[10px] text-(--color-text-secondary)">
-                    {selectedChain.length} 段
-                  </span>
-                </div>
-                <div className="max-h-44 overflow-y-auto border-t border-(--color-border)">
-                  {selectedChain.map((memory, index) => (
+                  <ChevronDown
+                    className={`size-3.5 text-(--color-text-secondary) transition-transform ${
+                      chainOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+                {chainOpen && (
+                  <div className="max-h-44 overflow-y-auto border-t border-(--color-border)">
+                    {selectedChain.map((memory, index) => (
                     <button
                       key={memory.id}
                       type="button"
@@ -786,8 +933,9 @@ export default function MemoryPage() {
                         </span>
                       </span>
                     </button>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -827,56 +975,111 @@ export default function MemoryPage() {
           </div>
         )}
 
-        {selectedRelation?.from && selectedRelation.to && (
-          <div className="absolute bottom-5 left-5 z-20 w-[min(430px,calc(100%-2.5rem))] rounded-2xl border border-(--color-border) bg-(--color-bg-secondary)/95 p-4 shadow-xl backdrop-blur-md">
-            <div className="mb-3 flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[13px] font-medium text-(--color-text-primary)">
-                  记忆关联
-                </p>
-                <p className="mt-0.5 text-[10px] text-(--color-text-secondary)">
-                  点击连线查看它连接的两条记忆
-                </p>
+        {selectedConnection && (selectedRelation?.from || selectedRelation?.to) && (
+          <aside className="absolute right-4 top-4 bottom-4 z-20 flex w-[min(372px,calc(100%-2rem))] flex-col overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary)/95 shadow-2xl backdrop-blur-md">
+            <div className="shrink-0 border-b border-(--color-border) px-4 py-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[13px] font-medium text-(--color-text-primary)">
+                    记忆线
+                  </p>
+                  <p className="mt-0.5 truncate text-[10px] text-(--color-text-secondary)">
+                    {selectedRelation?.from
+                      ? memoryTitle(selectedRelation.from)
+                      : '—'}
+                    <span className="mx-1 opacity-60">↔</span>
+                    {selectedRelation?.to ? memoryTitle(selectedRelation.to) : '—'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedConnection(null)}
+                  title="关闭"
+                  className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-(--color-text-secondary) hover:bg-(--color-sidebar-hover)"
+                >
+                  <X className="size-3.5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedConnection(null)}
-                title="关闭"
-                className="flex size-6 cursor-pointer items-center justify-center rounded-md text-(--color-text-secondary) hover:bg-(--color-sidebar-hover)"
-              >
-                <X className="size-3.5" />
-              </button>
+
+              <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-(--color-text-secondary)">
+                <span className="rounded-full bg-(--color-bg-primary)/60 px-2 py-0.5">
+                  {lineTimeline.length} 个节点
+                </span>
+                {lineTimeline.length > 1 &&
+                  lineTimeline[0].createdAt &&
+                  lineTimeline[lineTimeline.length - 1].createdAt && (
+                    <span className="rounded-full bg-(--color-bg-primary)/60 px-2 py-0.5 tabular-nums">
+                      {formatTime(lineTimeline[0].createdAt)} →{' '}
+                      {formatTime(lineTimeline[lineTimeline.length - 1].createdAt)}
+                    </span>
+                  )}
+                {lineTimeline.some((memory) => (memory.observations?.length ?? 0) > 0) && (
+                  <span className="rounded-full bg-(--color-bg-primary)/60 px-2 py-0.5">
+                    {lineTimeline.reduce(
+                      (total, memory) => total + (memory.observations?.length ?? 0),
+                      0,
+                    )}{' '}
+                    条观察
+                  </span>
+                )}
+              </div>
             </div>
 
-            {[selectedRelation.from, selectedRelation.to].map((memory, index) => (
-              <button
-                key={`${memory.id}-${index}`}
-                type="button"
-                onClick={() => {
-                  setSelectedConnection(null)
-                  setSelectedId(memory.id)
-                }}
-                className="mb-1.5 flex w-full cursor-pointer items-start gap-2 rounded-xl border border-(--color-border) bg-(--color-bg-primary)/55 px-3 py-2 text-left transition-colors last:mb-0 hover:bg-(--color-sidebar-hover)"
-              >
-                <span
-                  className="mt-1.5 size-2 shrink-0 rounded-full"
-                  style={{
-                    background: importanceColor(memory.importance),
-                    boxShadow: `0 0 7px ${importanceColor(memory.importance)}`,
-                  }}
-                />
-                <span className="min-w-0">
-                  <span className="block truncate text-[12px] font-medium text-(--color-text-primary)">
-                    {memory.noteTitle || categoryLabel(memory.category)}
-                  </span>
-                  <span className="mt-0.5 block text-[11px] leading-relaxed text-(--color-text-secondary)">
-                    {memory.content.slice(0, 130)}
-                    {memory.content.length > 130 ? '…' : ''}
-                  </span>
-                </span>
-              </button>
-            ))}
-          </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+              {lineTimeline.length === 0 ? (
+                <p className="text-[11px] leading-relaxed text-(--color-text-secondary)">
+                  这条线暂时没有可展开的点滴。
+                </p>
+              ) : (
+                <ol className="relative ml-1 space-y-3 border-l border-(--color-border) pl-4">
+                  {lineTimeline.map((memory) => {
+                    const color = importanceColor(memory.importance)
+                    return (
+                      <li key={memory.id} className="relative">
+                        <span
+                          className="absolute -left-[21px] top-1.5 size-2 rounded-full"
+                          style={{ background: color, boxShadow: `0 0 6px ${color}` }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedConnection(null)
+                            setSelectedId(memory.id)
+                          }}
+                          className="w-full cursor-pointer rounded-lg px-1 py-0.5 text-left transition-colors hover:bg-(--color-sidebar-hover)"
+                        >
+                          <span className="flex items-baseline justify-between gap-2">
+                            <span className="min-w-0 truncate text-[11px] font-medium text-(--color-text-primary)">
+                              {memoryTitle(memory)}
+                            </span>
+                            <span className="shrink-0 text-[10px] tabular-nums text-(--color-text-secondary)">
+                              {formatTime(memory.createdAt)}
+                            </span>
+                          </span>
+                          <span className="mt-0.5 block text-[11px] leading-relaxed text-(--color-text-secondary)">
+                            {memoryExcerpt(memory)}
+                          </span>
+                          {(memory.observations ?? []).slice(0, 3).map((observation, index) => (
+                            <span
+                              key={index}
+                              className="mt-0.5 flex gap-1.5 text-[10px] leading-relaxed text-(--color-text-secondary)"
+                            >
+                              <span className="mt-1.5 size-0.5 shrink-0 rounded-full bg-current opacity-60" />
+                              <span className="line-clamp-2">{observation}</span>
+                            </span>
+                          ))}
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ol>
+              )}
+            </div>
+
+            <div className="shrink-0 border-t border-(--color-border) px-4 py-2 text-[10px] text-(--color-text-secondary)">
+              点任意节点可查看它自己的完整记忆链
+            </div>
+          </aside>
         )}
       </main>
     </div>

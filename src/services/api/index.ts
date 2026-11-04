@@ -124,6 +124,10 @@ onUnauthorized(clearClientRefreshToken)
 export async function clientFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
   const doFetch = (): Promise<Response> => {
     const headers = new Headers(init.headers)
+    // 显式声明 JSON：Laravel 只有 expectJson 时才把校验/鉴权错误回成 JSON，
+    // 否则会 302 到 HTML 页面，fetch 跟随重定向后拿到 200 HTML，
+    // 流式接口就会报「返回了非流式响应」这种看不出原因的错误。
+    if (!headers.has('Accept')) headers.set('Accept', 'application/json')
     const token = getToken()
     if (token) {
       headers.set('Authorization', `Bearer ${token}`)

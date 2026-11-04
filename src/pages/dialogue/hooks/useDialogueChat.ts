@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -29,7 +30,7 @@ import type {
   DialogueCharacterId,
   DialogueConversation,
 } from "../data";
-import { buildOutgoingMessage } from "../utils/composer";
+import { buildOutgoingMessage, splitAttachmentMarkers } from "../utils/composer";
 import {
   applyStoryState,
   buildStoryMessages,
@@ -38,7 +39,15 @@ import {
   toDialogueReplyLines,
 } from "../utils/dialogue-data";
 import { toRunningRecord } from "../utils/sse-reducer";
-import type { ToolRecord } from "../types";
+import { extractToolHistoryReply } from "../utils/tool-history";
+import {
+  applyStageEvent,
+  createPreviewStages,
+  describeToolActivity,
+  stageKeyForRound,
+  stagesFromStart,
+} from "../utils/process-stage";
+import type { ProcessStage, ToolRecord } from "../types";
 import {
   MAX_IDENTICAL_TOOL_CALLS,
   MAX_TOOL_ROUNDS,
@@ -56,6 +65,24 @@ import {
   getCameraSessionSnapshot,
 } from "@/services/camera-session";
 import { loadLocalMemoryContext } from "@/services/local-memory-context";
+
+interface QueuedDialogueMessage {
+  id: string;
+  conversationId: string;
+  text: string;
+  attachments: ComposerAttachment[];
+  skillIds: number[];
+  contextBindings: HomeContextBinding[];
+  createdAt: number;
+}
+
+/** 队列面板只需要展示这些字段，附件只给数量。 */
+export interface QueuedMessagePreview {
+  id: string;
+  text: string;
+  createdAt: number;
+  attachmentCount: number;
+}
 
 interface UseDialogueChatOptions {
   activeId: string;
@@ -91,19 +118,82 @@ export function useDialogueChat({
   >(null);
   const [thinkingReasoning, setThinkingReasoning] = useState("");
   const [thinkingTools, setThinkingTools] = useState<ToolRecord[]>([]);
+  // 生成过程时间线：准备阶段 → 思考 → 组织回复 → 工具 → 检查内容
+  const [thinkingStages, setThinkingStages] = useState<ProcessStage[]>([]);
+  const [thinkingStartedAt, setThinkingStartedAt] = useState<number | null>(null);
   const [isSending, setIsSending] = useState(false);
+  const [queuedMessages, setQueuedMessages] = useState<QueuedMessagePreview[]>([]);
   const [followSignal, setFollowSignal] = useState(0);
   const optimisticMessageIdRef = useRef(-1);
   // 防重入：AI 回复生成期间拦截重复发送，避免并发 SSE 连接
   const isSendingRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const activeIdRef = useRef(activeId);
+  const queuedRef = useRef<QueuedDialogueMessage[]>([]);
+  const drainingRef = useRef(false);
+  const sendRef = useRef<
+    | ((
+        textArg?: string,
+        attachments?: ComposerAttachment[],
+        skillIds?: number[],
+        contextBindings?: HomeContextBinding[],
+        options?: { editMessageId?: number; fromQueue?: boolean },
+      ) => Promise<void>)
+    | null
+  >(null);
   const activeAgentId = active?.agentId;
   const soulKey = agentSoulKey(activeAgentId, agentName);
 
+  const syncQueuedView = useCallback(() => {
+    setQueuedMessages(
+      queuedRef.current
+        .filter((entry) => entry.conversationId === activeIdRef.current)
+        .map((entry) => ({
+          id: entry.id,
+          text: entry.text,
+          createdAt: entry.createdAt,
+          attachmentCount: entry.attachments.length,
+        })),
+    );
+  }, []);
+
+  /** 生成结束/停止后，自动发送当前会话排队中的下一条。 */
+  const drainQueue = useCallback(() => {
+    if (drainingRef.current || isSendingRef.current) return;
+    const index = queuedRef.current.findIndex(
+      (entry) => entry.conversationId === activeIdRef.current,
+    );
+    if (index < 0) return;
+    const [next] = queuedRef.current.splice(index, 1);
+    syncQueuedView();
+    if (!next) return;
+    drainingRef.current = true;
+    window.setTimeout(() => {
+      drainingRef.current = false;
+      void sendRef.current?.(
+        next.text,
+        next.attachments,
+        next.skillIds,
+        next.contextBindings,
+        { fromQueue: true },
+      );
+    }, 0);
+  }, [syncQueuedView]);
+
   useEffect(() => {
     activeIdRef.current = activeId;
-  }, [activeId]);
+    // 新会话在首条消息生成期间还没有 uuid：拿到 uuid 后把队列条目归到该会话，
+    // 否则它们会一直挂在空 key 上，既看不到也不会继续发送。
+    if (activeId) {
+      queuedRef.current = queuedRef.current.map((entry) =>
+        entry.conversationId === ""
+          ? { ...entry, conversationId: activeId }
+          : entry,
+      );
+    }
+    syncQueuedView();
+    if (!isSendingRef.current) drainQueue();
+  }, [activeId, drainQueue, syncQueuedView]);
 
   useEffect(() => {
     const handleProactive = (event: Event) => {
@@ -163,7 +253,9 @@ export function useDialogueChat({
     attachments: ComposerAttachment[] = [],
     skillIds: number[] = [],
     contextBindings: HomeContextBinding[] = [],
+    options: { editMessageId?: number; fromQueue?: boolean } = {},
   ) => {
+    const editMessageId = options.editMessageId;
     // 非图片附件已在输入框内上传完成，这里只传文件 ID；图片走 images 字段。
     const attachmentNames = attachments
       .filter((item) => !item.isImage)
@@ -171,6 +263,8 @@ export function useDialogueChat({
       .join("、");
     const fileIds = collectAttachmentFileIds(attachments);
     const text = buildOutgoingMessage(textArg ?? "", attachmentNames);
+    // 正文里的附件标记只发给后端，气泡里用纯文本 + attachments 字段展示，避免重复。
+    const displayText = splitAttachmentMarkers(text).text;
     if (!text && attachments.length === 0) return;
 
     if (!getClientToken()) {
@@ -179,7 +273,20 @@ export function useDialogueChat({
     }
 
     if (isSendingRef.current) {
-      message.warning("正在生成回复，请稍候");
+      // 生成中：普通消息进入队列，等当前回复结束后按顺序自动发送。
+      // 编辑请求与队列自身的续发不能被再次排队。
+      if (options.editMessageId || options.fromQueue) return;
+      const entry: QueuedDialogueMessage = {
+        id: `queued-${Date.now()}-${queuedRef.current.length}`,
+        conversationId: activeIdRef.current,
+        text: textArg ?? "",
+        attachments,
+        skillIds,
+        contextBindings,
+        createdAt: Date.now(),
+      };
+      queuedRef.current = [...queuedRef.current, entry];
+      syncQueuedView();
       return;
     }
     isSendingRef.current = true;
@@ -241,41 +348,62 @@ export function useDialogueChat({
     }
 
     setConversations((current) =>
-      current.map((conversation) =>
-        conversation.id === conversationId
-          ? {
-              ...conversation,
-              messages: [
-                ...conversation.messages,
-                {
-                  id: optimisticMessageIdRef.current--,
-                  role: "user",
-                  text,
-                  timestamp: Date.now(),
-                  attachments: attachments.length
-                    ? attachments.map((item) => ({
-                        name: item.name,
-                        url: item.previewUrl,
-                        isImage: item.isImage,
-                      }))
-                    : undefined,
-                },
-              ],
-              last:
-                text ||
-                (attachments.some((item) => item.isImage)
-                  ? "[图片]"
-                  : "[附件]"),
-              time: "刚刚",
-            }
-          : conversation,
-      ),
+      current.map((conversation) => {
+        if (conversation.id !== conversationId) return conversation;
+        if (editMessageId) {
+          // 编辑：替换目标用户消息，并丢弃它之后的所有回复（后端同样会删除）。
+          const index = conversation.messages.findIndex(
+            (item) => item.id === editMessageId && item.role === "user",
+          );
+          if (index < 0) return conversation;
+          const messages = conversation.messages.slice(0, index + 1);
+          const target = messages[index];
+          if (target.role === "user") {
+            messages[index] = {
+              ...target,
+              text: displayText,
+              timestamp: Date.now(),
+            };
+          }
+          return {
+            ...conversation,
+            messages,
+            last: displayText || conversation.last,
+            time: "刚刚",
+          };
+        }
+        return {
+          ...conversation,
+          messages: [
+            ...conversation.messages,
+            {
+              id: optimisticMessageIdRef.current--,
+              role: "user",
+              text: displayText,
+              timestamp: Date.now(),
+              attachments: attachments.length
+                ? attachments.map((item) => ({
+                    name: item.name,
+                    url: item.previewUrl,
+                    isImage: item.isImage,
+                  }))
+                : undefined,
+            },
+          ],
+          last:
+            displayText ||
+            (attachments.some((item) => item.isImage) ? "[图片]" : "[附件]"),
+          time: "刚刚",
+        };
+      }),
     );
     setFollowSignal((value) => value + 1);
     setThinking(speaking);
     setThinkingConversationId(conversationId);
     setThinkingReasoning("");
     setThinkingTools([]);
+    setThinkingStages(createPreviewStages());
+    setThinkingStartedAt(Date.now());
 
     const conversationMessageBaseId = Date.now() + 1;
     let streamingMessageId = conversationMessageBaseId;
@@ -369,6 +497,9 @@ export function useDialogueChat({
         const pendingCameraImages: string[] = [];
 
         let finalReplyText = "";
+        // 本地记忆上下文与工具轮无关：一次发送只读一次，避免每个工具轮都
+        // 重新扫描整个记忆库（笔记多的时候这一步本身就要几百毫秒）。
+        const clientMemoryContext = await loadLocalMemoryContext();
         for (let round = 0; round <= MAX_TOOL_ROUNDS + 1; round += 1) {
           // 每次请求使用独立气泡，保留工具轮次里的文字、思考和工具状态，
           // 不能复用并清空上一条消息，否则中间内容会全部消失。
@@ -396,21 +527,29 @@ export function useDialogueChat({
           const roundThinkingTools: ToolRecord[] = [];
           setThinkingReasoning("");
           setThinkingTools([]);
-          let awaitingTools = false;
+          // 只有本轮的第一轮才显示占位计划；工具续轮沿用上一轮的过程行等 start 替换，
+          // 否则每一轮都会先闪一下「理解消息 / 整理上下文 / 组织回复」。
+          if (round === 0) {
+            setThinkingStages(createPreviewStages());
+            setThinkingStartedAt(Date.now());
+          }
           let memoryUsed = 0;
 
           const commitAssistantText = (streaming: boolean) => {
             if (storyMode) return;
-            const text = visibleAssistantText || assistantText;
+            // 模型若复述工具日志，只把「本轮答复：」之后的台词放进气泡。
+            const text = extractToolHistoryReply(
+              visibleAssistantText || assistantText,
+            );
             // 不再因为「只有推理文本」就创建气泡（推理过程不展示）
             if (!text && roundTools.length === 0) {
               return;
             }
-            // 思考过程：只有用户打开思考模式才有内容，
+            // 思考过程：推理始终记录到消息上（是否展示由页面按思考模式决定），
             // 流式期间交给实时面板展示，收尾时才挂到气泡上，
             // 避免同一段推理在面板和气泡里各出现一次。
             const messageReasoning =
-              !streaming && thinkingMode && assistantReasoning
+              !streaming && assistantReasoning
                 ? assistantReasoning
                 : undefined;
             setConversations((current) =>
@@ -487,11 +626,11 @@ export function useDialogueChat({
               }
             });
 
-          const clientMemoryContext = await loadLocalMemoryContext();
           const { stream, response } = await streamChat(
             {
               conversationUuid: conversationId,
               message: text,
+              ...(round === 0 && editMessageId ? { editMessageId } : {}),
               stream: streamMode,
               splitReply: true,
               images:
@@ -527,6 +666,25 @@ export function useDialogueChat({
             await parseSSEStream(
               stream,
               (event, payload) => {
+                if (event === "start") {
+                  // 首包到达：把后端的准备阶段合并进已有时间线。
+                  // 首轮会把占位计划收尾；工具轮只追加本轮「思考」行，不重置整条列表。
+                  setThinkingStages((current) =>
+                    stagesFromStart(payload, Date.now(), round, current),
+                  );
+                }
+                if (event === "stage") {
+                  const rawKey = String(payload.key ?? "");
+                  const key = rawKey
+                    ? stageKeyForRound(rawKey, round)
+                    : rawKey;
+                  setThinkingStages((current) =>
+                    applyStageEvent(
+                      current,
+                      key === rawKey ? payload : { ...payload, key },
+                    ),
+                  );
+                }
                 if (event.startsWith("story_") || event === "story") {
                   setThinking(null);
                   setThinkingConversationId(null);
@@ -702,18 +860,31 @@ export function useDialogueChat({
                 if (event === "chunk" && typeof payload.content === "string") {
                   assistantText += payload.content;
                   queueAssistantText(payload.content);
+                  // 兜底：老版本后端没有 stage 事件时，第一段正文也应当把时间线切到「组织回复」。
+                  const replyKey = stageKeyForRound("reply", round);
+                  setThinkingStages((current) =>
+                    current.some(
+                      (stage) =>
+                        stage.key === replyKey && stage.status === "active",
+                    )
+                      ? current
+                      : applyStageEvent(current, {
+                          key: replyKey,
+                          label: "正在组织回复…",
+                          status: "active",
+                        }),
+                  );
                 }
                 if (
                   event === "reasoning" &&
                   typeof payload.content === "string"
                 ) {
-                  // 始终保留原始推理文本用于工具续传（DeepSeek 等要求回传）；
-                  // 只有打开思考模式时才把它累计用于展示。
+                  // 始终保留原始推理文本用于工具续传（DeepSeek 等要求回传），
+                  // 同时累计给过程面板：是否展开由面板自己决定，
+                  // 关闭思考模式时不会主动请求推理，但模型自带推理仍可查看。
                   assistantReasoning += payload.content;
-                  if (thinkingMode) {
-                    accumulatedReasoning += payload.content;
-                    setThinkingReasoning(accumulatedReasoning);
-                  }
+                  accumulatedReasoning += payload.content;
+                  setThinkingReasoning(accumulatedReasoning);
                 }
                 if (event === "tool_call") {
                   const toolCall = {
@@ -734,10 +905,16 @@ export function useDialogueChat({
                     roundTools.push(record);
                     roundThinkingTools.push({ ...record });
                     setThinkingTools([...roundThinkingTools]);
+                    // 工具是过程时间线里的一行，带具体目标（搜索词 / 命令 / 文件名）。
+                    setThinkingStages((current) =>
+                      applyStageEvent(current, {
+                        key: `tool:${record.id || record.name}`,
+                        label:
+                          record.label ?? describeToolActivity(record.name),
+                        status: "active",
+                      }),
+                    );
                   }
-                }
-                if (event === "awaiting_tools") {
-                  awaitingTools = true;
                 }
                 if (event === "error") {
                   streamError = String(payload.message ?? "流式对话失败");
@@ -771,9 +948,11 @@ export function useDialogueChat({
               throw new Error(payload.info);
             }
             const data = payload.data ?? {};
-            assistantText = String(data.content ?? "");
+            assistantText = extractToolHistoryReply(
+              String(data.content ?? ""),
+            );
             assistantReasoning = String(data.reasoning_content ?? "");
-            if (thinkingMode && assistantReasoning) {
+            if (assistantReasoning) {
               accumulatedReasoning = assistantReasoning;
               setThinkingReasoning(accumulatedReasoning);
             }
@@ -812,7 +991,6 @@ export function useDialogueChat({
                 );
               }
             }
-            awaitingTools = Boolean(data.awaiting_tools);
             for (const call of data.tool_calls ?? []) {
               const toolCall = {
                 tool_call_id: String(call.tool_call_id ?? ""),
@@ -838,15 +1016,17 @@ export function useDialogueChat({
             throw new Error(streamError);
           }
 
-          if (!awaitingTools || pendingToolCalls.length === 0) {
-            finalReplyText = assistantText.trim();
+          // 只看有没有实际工具调用。即使 awaiting_tools 事件在弱网/代理下丢失，
+          // 也不能把已经收到的 tool_call 丢掉——否则服务端会留下永远不完成的工具轮。
+          if (pendingToolCalls.length === 0) {
+            finalReplyText = extractToolHistoryReply(assistantText).trim();
             commitAssistantText(false);
             setThinking(null);
             setThinkingConversationId(null);
             break;
           }
           if (forceFinal) {
-            finalReplyText = assistantText.trim();
+            finalReplyText = extractToolHistoryReply(assistantText).trim();
             commitAssistantText(false);
             break;
           }
@@ -899,6 +1079,16 @@ export function useDialogueChat({
               }
             }
             setThinkingTools([...roundThinkingTools]);
+            setThinkingStages((current) =>
+              exhaustedResults.reduce(
+                (stages, result) =>
+                  applyStageEvent(stages, {
+                    key: `tool:${result.tool_call_id || result.name}`,
+                    status: "error",
+                  }),
+                current,
+              ),
+            );
             commitAssistantText(false);
             forceFinal = true;
             continue;
@@ -937,6 +1127,12 @@ export function useDialogueChat({
                 };
               }
               setThinkingTools([...roundThinkingTools]);
+              setThinkingStages((current) =>
+                applyStageEvent(current, {
+                  key: `tool:${repeated.tool_call_id || repeated.name}`,
+                  status: "error",
+                }),
+              );
               commitAssistantText(false);
               continue;
             }
@@ -974,6 +1170,12 @@ export function useDialogueChat({
               };
             }
             setThinkingTools([...roundThinkingTools]);
+            setThinkingStages((current) =>
+              applyStageEvent(current, {
+                key: `tool:${result.tool_call_id || result.name}`,
+                status: "done",
+              }),
+            );
             commitAssistantText(false);
           }
           toolRoundReasoning = assistantReasoning;
@@ -1000,6 +1202,8 @@ export function useDialogueChat({
         setThinkingConversationId(null);
         setThinkingReasoning("");
         setThinkingTools([]);
+        setThinkingStages([]);
+        setThinkingStartedAt(null);
         const response = await getConversations(1, 200);
         mergeServerConversations(response.data?.data ?? []);
         // 仅当用户仍停留在本次发送的会话时才切回，避免把已切换会话的用户拉回旧会话
@@ -1014,20 +1218,44 @@ export function useDialogueChat({
           return;
         }
         message.error(error instanceof Error ? error.message : "消息发送失败");
+        if (editMessageId) {
+          // 编辑请求失败时本地已经截断了旧回复；用服务端数据还原到真实状态。
+          void getConversations(1, 200)
+            .then((res) => mergeServerConversations(res.data?.data ?? []))
+            .catch(() => undefined);
+        }
       } finally {
+        // 这次发送可能已经被 stop() 或下一次发送接管：abortRef 不再指向自己时，
+        // 清理会把新流的生成态一起关掉（并放开 isSending，导致两条流并发）。
         // 不依赖成功/失败分支各自清理，保证任何退出路径都不会遗留生成态。
+        if (abortRef.current !== abortController) return;
         stopConversationStreaming();
         setThinking(null);
         setThinkingConversationId(null);
         setThinkingReasoning("");
         setThinkingTools([]);
+        setThinkingStages([]);
+        setThinkingStartedAt(null);
         isSendingRef.current = false;
         setIsSending(false);
-        if (abortRef.current === abortController) {
-          abortRef.current = null;
-        }
+        abortRef.current = null;
+        // 当前回复结束后，自动续发排队中的下一条。
+        drainQueue();
       }
     })();
+  };
+
+  // 让队列续发始终使用最新一次渲染的 send 闭包（activeId/工具集等）。
+  sendRef.current = send;
+
+  /**
+   * 编辑一条已发送的用户消息：更新内容、删除其后的回复并重新生成。
+   * 复用 send() 的完整流程，避免两套流式逻辑出现差异。
+   */
+  const editMessage = (messageId: number, text: string) => {
+    const value = text.trim();
+    if (!value) return;
+    void send(value, [], [], [], { editMessageId: messageId });
   };
 
   const stop = () => {
@@ -1036,16 +1264,57 @@ export function useDialogueChat({
     void window.terminalTools?.cancel?.();
     isSendingRef.current = false;
     setIsSending(false);
+    // 中止是「立即生效」：不等被中止的请求自己走完 finally，
+    // 否则气泡会一直转圈，而且旧流的 finally 会和新一次发送抢状态。
+    const stoppedId = activeIdRef.current;
+    if (stoppedId) {
+      setConversations((current) =>
+        current.map((conversation) =>
+          conversation.id === stoppedId
+            ? {
+                ...conversation,
+                messages: endDialogueStreaming(conversation.messages),
+              }
+            : conversation,
+        ),
+      );
+    }
+    setThinking(null);
+    setThinkingConversationId(null);
+    setThinkingReasoning("");
+    setThinkingTools([]);
+    setThinkingStages([]);
+    setThinkingStartedAt(null);
+    // 停止当前生成后，队列里的下一条继续发送；不想继续可在队列面板移除。
+    drainQueue();
+  };
+
+  const removeQueuedMessage = (id: string) => {
+    queuedRef.current = queuedRef.current.filter((entry) => entry.id !== id);
+    syncQueuedView();
+  };
+
+  const clearQueuedMessages = () => {
+    queuedRef.current = queuedRef.current.filter(
+      (entry) => entry.conversationId !== activeIdRef.current,
+    );
+    syncQueuedView();
   };
 
   return {
     send,
+    editMessage,
     stop,
     isSending,
+    queuedMessages,
+    removeQueuedMessage,
+    clearQueuedMessages,
     // 生成态绑定到发起它的会话，切换会话时自动隐藏，避免旧会话动画残留。
     thinking: thinkingConversationId === activeId ? thinking : null,
     thinkingReasoning,
     thinkingTools,
+    thinkingStages,
+    thinkingStartedAt,
     followSignal,
   };
 }

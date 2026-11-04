@@ -12,6 +12,10 @@ interface VersionInfo {
   file_name?: string
   /** 安装包大小（字节） */
   file_size?: number
+  /** 检查更新失败原因（network=网络异常，server=服务端异常，package=版本记录/安装包不一致） */
+  code?: 'network' | 'package' | 'server'
+  /** 检查更新失败的说明 */
+  error?: string
 }
 
 interface ErrorType {

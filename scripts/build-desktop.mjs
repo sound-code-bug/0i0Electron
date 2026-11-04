@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { applyWindowsResources } from './apply-windows-resources.mjs'
+import { resolveVersion } from './version.mjs'
 
 const projectRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const packageJson = JSON.parse(
@@ -110,13 +111,45 @@ async function buildWindowsInstaller() {
 }
 
 async function main() {
-  const requestedArgs = process.argv.slice(2)
-  if (process.platform === 'win32' && requestedArgs.length === 0) {
+  // 版本参数由本脚本消费，不再透传给 electron-builder：
+  //   --bump patch|minor|major  先递增 package.json 版本再打包
+  //   --version x.y.z           直接指定本次版本
+  //   --print-version           只输出最终版本号（供 CI / 上传脚本使用）
+  const rawArgs = process.argv.slice(2)
+  let bump = ''
+  let explicitVersion = ''
+  let printOnly = false
+  const builderArgs = []
+
+  for (let index = 0; index < rawArgs.length; index += 1) {
+    const arg = rawArgs[index]
+    if (arg === '--bump') bump = rawArgs[++index] ?? ''
+    else if (arg.startsWith('--bump=')) bump = arg.slice('--bump='.length)
+    else if (arg === '--version') explicitVersion = rawArgs[++index] ?? ''
+    else if (arg.startsWith('--version=')) explicitVersion = arg.slice('--version='.length)
+    else if (arg === '--print-version') printOnly = true
+    else builderArgs.push(arg)
+  }
+
+  const { previous, version, reason } = await resolveVersion({
+    explicitVersion,
+    bump,
+    dryRun: printOnly,
+  })
+  packageJson.version = version
+  console.log(`[build-desktop] version ${previous} -> ${version} (${reason})`)
+
+  if (printOnly) {
+    console.log(version)
+    return
+  }
+
+  if (process.platform === 'win32' && builderArgs.length === 0) {
     await buildWindowsInstaller()
     return
   }
 
-  await runElectronBuilder(requestedArgs)
+  await runElectronBuilder(builderArgs)
 
   if (process.platform === 'win32') {
     await ensureSkillDirectory(

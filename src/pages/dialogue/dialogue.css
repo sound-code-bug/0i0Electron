@@ -21,6 +21,22 @@
   animation: dialogue-fade-up 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* 过程时间线的新行：向下追加时轻微上移淡入，避免整块内容瞬间替换 */
+@keyframes dialogue-stage-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-stage-in {
+  animation: dialogue-stage-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 .dialogue-root .drop {
   background: linear-gradient(
     to bottom,
@@ -85,6 +101,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-up,
+  .animate-stage-in,
   .typewriter-caret,
   .dialogue-image-progress,
   .dialogue-image-shimmer {
@@ -92,41 +109,80 @@
   }
 }
 
-/* 时间线上下留白：随视口高度自适应，避免小屏可用空间不足 */
+/* ============ 背景点缀 ============ */
+/* 点阵：1px 圆点，四周用蒙版淡出，只在中间区域若隐若现 */
+.ambient-grid {
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    rgba(24, 24, 27, 0.16) 1px,
+    transparent 0
+  );
+  background-size: 22px 22px;
+  opacity: 0.45;
+  -webkit-mask-image: radial-gradient(
+    ellipse 65% 55% at 50% 42%,
+    #000 0%,
+    transparent 78%
+  );
+  mask-image: radial-gradient(
+    ellipse 65% 55% at 50% 42%,
+    #000 0%,
+    transparent 78%
+  );
+}
+
+.dark .ambient-grid {
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    rgba(255, 255, 255, 0.11) 1px,
+    transparent 0
+  );
+  opacity: 0.34;
+}
+
+/* 柔光：两团大半径模糊色块，颜色取主题强调色，透明度压得很低 */
+.ambient-blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(90px);
+}
+
+.ambient-blob--a {
+  left: -160px;
+  top: -200px;
+  width: 520px;
+  height: 520px;
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+
+.ambient-blob--b {
+  right: -140px;
+  bottom: -220px;
+  width: 460px;
+  height: 460px;
+  background: color-mix(in srgb, var(--color-accent) 9%, transparent);
+  opacity: 0.85;
+}
+
+/* 时间线留白：顶栏与输入区现在都是文档流里的行，不再压在消息上，
+   所以上下只需要呼吸感，不用再用 30vh 去猜悬浮输入区的高度 */
 .dialogue-timeline {
-  padding-top: clamp(2rem, 12vh, 20vh);
-  padding-bottom: clamp(7rem, 30vh, 34vh);
+  padding-top: clamp(0.75rem, 2vh, 1.5rem);
+  padding-bottom: 2rem;
 }
 
+/* 回到底部按钮：锚在消息区容器内，输入区上一档 */
 .dialogue-scroll-bottom-btn {
-  bottom: clamp(5.5rem, 26vh, 28vh);
-}
-
-/* 移动端：消息滑到悬浮工具栏下方时渐隐，避免文字与按钮叠在一起 */
-@media (max-width: 899px) {
-  .dialogue-timeline {
-    -webkit-mask-image: linear-gradient(
-      to bottom,
-      transparent 0,
-      transparent 44px,
-      #000 92px
-    );
-    mask-image: linear-gradient(
-      to bottom,
-      transparent 0,
-      transparent 44px,
-      #000 92px
-    );
-  }
+  bottom: 1rem;
 }
 
 @media (max-height: 620px) {
   .dialogue-timeline {
-    padding-top: 1.5rem;
-    padding-bottom: 6.5rem;
+    padding-top: 0.5rem;
+    padding-bottom: 1.25rem;
   }
 
   .dialogue-scroll-bottom-btn {
-    bottom: 6rem;
+    bottom: 0.75rem;
   }
 }

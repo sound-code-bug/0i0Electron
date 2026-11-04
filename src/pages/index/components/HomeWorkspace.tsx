@@ -411,6 +411,29 @@ export default function HomeWorkspace() {
     });
   }, []);
 
+  // 整窗拖放：文件丢在程序任意位置都能收进来，不再只认输入框那一小块。
+  // 输入框自己处理过的 drop 会 preventDefault，这里跳过以免重复添加。
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const hasFiles = (event: globalThis.DragEvent) =>
+      Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    const onDragOver = (event: globalThis.DragEvent) => {
+      if (hasFiles(event)) event.preventDefault();
+    };
+    const onDrop = (event: globalThis.DragEvent) => {
+      if (!hasFiles(event)) return;
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      addFiles(Array.from(event.dataTransfer?.files ?? []));
+    };
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, [addFiles]);
+
   const removeAttachment = useCallback((id: string) => {
     setAttachments((current) => {
       const target = current.find((item) => item.id === id);

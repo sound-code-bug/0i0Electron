@@ -22,6 +22,28 @@ let activePage: Page | null = null
 
 function browserExecutable(): string {
   const candidates = [
+    // 优先 Chrome，其次 Edge；两者都是 Chromium 内核，可走同一套 CDP。
+    path.join(
+      process.env.PROGRAMFILES || 'C:\\Program Files',
+      'Google',
+      'Chrome',
+      'Application',
+      'chrome.exe',
+    ),
+    path.join(
+      process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)',
+      'Google',
+      'Chrome',
+      'Application',
+      'chrome.exe',
+    ),
+    path.join(
+      process.env.LOCALAPPDATA || '',
+      'Google',
+      'Chrome',
+      'Application',
+      'chrome.exe',
+    ),
     path.join(
       process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)',
       'Microsoft',
@@ -64,14 +86,14 @@ async function waitForEndpoint(): Promise<void> {
     if (await endpointReady()) return
     await new Promise((resolve) => setTimeout(resolve, 250))
   }
-  throw new Error('AI 桌面浏览器启动超时，请确认 Microsoft Edge 已安装')
+  throw new Error('AI 桌面浏览器启动超时，请确认已安装 Chrome 或 Microsoft Edge')
 }
 
 async function launchDedicatedEdge(): Promise<void> {
   if (await endpointReady()) return
 
   const executable = browserExecutable()
-  if (!executable) throw new Error('未找到 Microsoft Edge，请先安装 Edge')
+  if (!executable) throw new Error('未找到 Chrome 或 Microsoft Edge，请先安装其中一个')
 
   const profileDir = path.join(app.getPath('userData'), 'ai-browser-profile')
   await fs.mkdir(profileDir, { recursive: true })

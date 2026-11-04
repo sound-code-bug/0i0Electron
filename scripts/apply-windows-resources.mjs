@@ -80,7 +80,10 @@ export async function applyWindowsResources(exePath, iconPath) {
 }
 
 const exePath = process.argv[2]
-if (exePath) {
+const isDirectRun =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+if (isDirectRun && exePath) {
   const iconPath =
     process.argv[3] || path.join(projectRoot, 'build', 'icon.ico')
   await applyWindowsResources(path.resolve(exePath), path.resolve(iconPath))
