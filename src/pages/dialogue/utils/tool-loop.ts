@@ -1,6 +1,12 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
 
-export const MAX_TOOL_ROUNDS = 50
+/**
+ * 一次用户消息最多连续执行多少轮工具。
+ *
+ * 50 轮太长了：一旦工具结果回传失败，模型会不停重试同一个动作，
+ * 用户要等两三分钟才停。12 轮足够完成正常的多步任务。
+ */
+export const MAX_TOOL_ROUNDS = 12
 export const MAX_IDENTICAL_TOOL_CALLS = 2
 
 interface ToolCallLike {

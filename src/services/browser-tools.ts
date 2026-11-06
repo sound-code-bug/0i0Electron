@@ -312,6 +312,31 @@ export const BROWSER_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'browser_wait_for',
+      description:
+        '在当前页面反复检查一个 JS 条件，直到条件成立或超时。用于等待必须由用户本人完成的操作：登录、扫码、验证码、授权弹窗。'
+        + '调用后会一直等到用户完成操作再返回，用户不需要再发消息叫醒你；条件成立后你应当直接继续下一步。'
+        + '不要在条件明显不会成立时滥用；超时返回 satisfied=false 时把情况告诉用户。',
+      parameters: {
+        type: 'object',
+        properties: {
+          script: {
+            type: 'string',
+            description:
+              '返回布尔值的 JS 表达式，例如 document.querySelector(".login-form")===null 或 !!document.cookie.includes("SESSDATA")',
+          },
+          timeout_seconds: {
+            type: 'number',
+            description: '最长等待秒数，默认 120，最大 600',
+          },
+        },
+        required: ['script'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'browser_back',
       description: '浏览器后退一页。',
       parameters: { type: 'object' },
@@ -348,6 +373,24 @@ const EXTERNAL_BROWSER_ACTIONS: Record<string, string> = {
   browser_back: 'back',
   browser_forward: 'forward',
   browser_reload: 'reload',
+  open_webpage: 'open',
+}
+
+/**
+ * 侧边浏览器是否真的打开着。
+ *
+ * 用户没打开侧边栏时，对话框仍然会注册 sidebar 回调（后台挂载），
+ * 但那不是"用户在用它"。默认走桌面浏览器（browser use），
+ * 只有用户主动展开侧边栏时才用侧边面板。
+ */
+let sidebarActive = false
+
+export function setBrowserSidebarActive(active: boolean): void {
+  sidebarActive = active
+}
+
+export function isBrowserSidebarActive(): boolean {
+  return sidebarActive
 }
 
 export function resetBrowserToolTarget(): void {
@@ -476,8 +519,7 @@ async function evalInBrowser(
   label: string,
   script: string,
   options?: BrowserEvalOptions,
-): Promise<unknown> {
-  const cb = browserCallbacks
+): Promise<unknown> {  const cb = browserCallbacks
   if (!cb) {
     return { ok: false, error: '侧边栏浏览器尚未就绪' }
   }
@@ -697,6 +739,97 @@ function siteSearchScript(query: string): string {
 /**
  * 执行单个浏览器工具并构造回传结构（失败不抛错，交由模型判断下一步）。
  */
+/** 等待页面条件时的轮询间隔：登录/扫码通常几秒内完成，2.5 秒够用又不吵 */
+const WAIT_POLL_MS = 2500
+
+type BrowserEvalResult = { ok?: boolean; data?: unknown; error?: string }
+
+/**
+ * 只读地取一次页面状态。
+ *
+ * 等待期间用户正在页面上操作（输账号、扫码），这里刻意不走 agent 租约，
+ * 否则会和用户抢控制权，导致「等待中」直接失败。
+ */
+async function evaluateOnce(script: string): Promise<BrowserEvalResult> {
+  const externalApi =
+    typeof window !== 'undefined' ? window.externalBrowser : undefined
+  if (browserTarget === 'desktop' && externalApi) {
+    const res = (await externalApi.execute('eval', { script })) as
+      | BrowserEvalResult
+      | null
+    return res ?? { ok: false, error: '浏览器没有返回结果' }
+  }
+
+  const cb = browserCallbacks
+  if (!cb) return { ok: false, error: '侧边栏浏览器尚未就绪' }
+
+  const raw = await cb.evalJs(evalScript(script), { waitForIdle: false })
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw) as BrowserEvalResult
+    } catch {
+      return { ok: true, data: raw }
+    }
+  }
+  return (raw ?? { ok: false }) as BrowserEvalResult
+}
+
+/**
+ * 等一个页面条件成立（登录完成、扫码成功、弹窗关闭）。
+ *
+ * 模型调用后会一直挂在这里，用户完成操作的那一刻条件成立，
+ * 工具返回 satisfied=true，模型接着往下做——不需要用户再发消息。
+ */
+async function waitForBrowserCondition(
+  args: Record<string, unknown>,
+): Promise<unknown> {
+  const script = typeof args.script === 'string' ? args.script.trim() : ''
+  if (!script) {
+    return { ok: false, error: '缺少 script 参数' }
+  }
+
+  const timeoutSeconds = Math.min(
+    600,
+    Math.max(10, Number(args.timeout_seconds) || 120),
+  )
+  const startedAt = Date.now()
+  let last: BrowserEvalResult | null = null
+  let lastError = ''
+
+  while (Date.now() - startedAt < timeoutSeconds * 1000) {
+    try {
+      const res = await evaluateOnce(script)
+      last = res
+      if (res.ok && res.data) {
+        return {
+          ok: true,
+          data: {
+            satisfied: true,
+            waited_seconds: Math.round((Date.now() - startedAt) / 1000),
+            value: res.data,
+            hint: '条件已成立，可以继续下一步，不要再说“等你登录”。',
+          },
+        }
+      }
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error)
+    }
+    await new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS))
+  }
+
+  return {
+    ok: true,
+    data: {
+      satisfied: false,
+      timed_out: true,
+      waited_seconds: Math.round((Date.now() - startedAt) / 1000),
+      last,
+      last_error: lastError,
+      hint: '等待超时，把现状告诉用户，不要继续假装已经登录。',
+    },
+  }
+}
+
 export async function executeBrowserTool(call: {
   tool_call_id: string
   name: string
@@ -710,6 +843,10 @@ export async function executeBrowserTool(call: {
       typeof window !== 'undefined'
         ? window.externalBrowser
         : undefined
+
+    // 目标选择：侧边栏开着 → 侧边栏；没开 → 桌面浏览器（browser use）。
+    // 只有客户端不支持桌面浏览器时才退回侧边栏。
+    browserTarget = sidebarActive || !externalApi ? 'sidebar' : 'desktop'
 
     if (call.name === 'open_desktop_browser') {
       const rawUrl = typeof args.url === 'string' ? args.url : ''
@@ -725,6 +862,10 @@ export async function executeBrowserTool(call: {
         if (externalResult?.ok === true) browserTarget = 'desktop'
         result = externalResult
       }
+    } else if (call.name === 'browser_wait_for') {
+      // 等用户完成登录/扫码/验证码：一直轮询，直到条件成立或超时。
+      // 这期间不需要用户再发消息，条件成立后模型会直接继续下一步。
+      result = await waitForBrowserCondition(args)
     } else if (
       browserTarget === 'desktop' &&
       externalApi &&
@@ -790,10 +931,6 @@ export async function executeBrowserTool(call: {
           break
         }
         const cb = browserCallbacks
-        if (!isBrowserAvailable() || !cb?.sidebar) {
-          result = { ok: false, error: '当前页面不支持侧边栏浏览器，无法搜索网页' }
-          break
-        }
 
         const siteUrl = rawSiteUrl ? normalizeSiteUrl(rawSiteUrl) : ''
         if (rawSiteUrl && !/^https?:\/\//i.test(siteUrl)) {
@@ -802,6 +939,30 @@ export async function executeBrowserTool(call: {
         }
         const directSiteSearchUrl = siteUrl ? buildSiteSearchUrl(siteUrl, query) : ''
         const url = directSiteSearchUrl || (siteUrl ? siteUrl : buildSearchUrl(query))
+
+        // 没开侧边栏时用桌面浏览器执行搜索
+        if (browserTarget === 'desktop' && externalApi) {
+          const opened = (await externalApi.execute('open', { url })) as
+            | Record<string, unknown>
+            | null
+          result =
+            opened?.ok === true
+              ? {
+                  ok: true,
+                  data: {
+                    mode: 'desktop',
+                    url,
+                    message: '已在桌面浏览器中打开搜索结果：' + url,
+                    hint: '需要正文时调用 browser_read。',
+                  },
+                }
+              : (opened ?? { ok: false, error: '桌面浏览器未能打开搜索结果' })
+          break
+        }
+        if (!isBrowserAvailable() || !cb?.sidebar) {
+          result = { ok: false, error: '当前页面不支持侧边栏浏览器，无法搜索网页' }
+          break
+        }
         const lease = acquireBrowserAgentLease(siteUrl ? '站内搜索' : '搜索网页')
         if (!lease.ok) {
           result = controlError(lease.error)
@@ -953,9 +1114,15 @@ export async function executeBrowserTool(call: {
   }
 }
 
+/** 把脚本压成一句话，放进工具卡片标题里 */
+function summarizeScript(script: string): string {
+  const text = script.replace(/\s+/g, ' ').trim()
+  if (!text) return '（空脚本）'
+  return text.length > 60 ? text.slice(0, 60) + '…' : text
+}
+
 /** 工具执行中展示给用户的中文说明 */
-export function describeBrowserTool(name: string, rawArgs: string): string {
-  const args = parseArgs(rawArgs)
+export function describeBrowserTool(name: string, rawArgs: string): string {  const args = parseArgs(rawArgs)
   switch (name) {
     case 'open_webpage':
       return '打开网页：' + String(args.url ?? '')
@@ -972,7 +1139,9 @@ export function describeBrowserTool(name: string, rawArgs: string): string {
     case 'browser_type':
       return args.submit === true ? '输入并提交文本' : '输入文本'
     case 'browser_eval':
-      return '执行脚本'
+      return '执行脚本：' + summarizeScript(String(args.script ?? ''))
+    case 'browser_wait_for':
+      return '等待页面条件：' + summarizeScript(String(args.script ?? ''))
     case 'browser_back':
       return '后退一页'
     case 'browser_forward':

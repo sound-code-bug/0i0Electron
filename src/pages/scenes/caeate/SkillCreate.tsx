@@ -124,6 +124,26 @@ export function SkillCreate({
   return (
     <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_288px]">
       <div className="space-y-9">
+        {/* ── 调用名 ── */}
+        <section>
+          <SectionTitle>调用名</SectionTitle>
+          <div className="mt-4">
+            <Label>
+              英文调用名
+              <span className="ml-1.5 font-normal text-(--color-text-secondary)">
+                程序按这个名字引用，改名不受中文名称影响
+              </span>
+            </Label>
+            <Input
+              value={form.callName}
+              onChange={(v) => patch({ callName: v })}
+              placeholder="persona-diary"
+              max={40}
+            />
+            <Hint>只允许小写字母、数字和连字符，例如 persona-diary；留空会自动生成。</Hint>
+          </div>
+        </section>
+
         {/* ── 导入方式（编辑模式隐藏） ── */}
         {!editing && (
           <section>

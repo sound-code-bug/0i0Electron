@@ -1,0 +1,1 @@
+import{Vn as e,wt as t,zn as n}from"./index-B1ZTkdus.js";var r=t();function i(){let{id:t}=e(),i=t&&/^\d+$/.test(t)?t:``;return(0,r.jsx)(n,{to:i?`/dialogue?agent=${encodeURIComponent(i)}`:`/dialogue`,replace:!0})}export{i as default};

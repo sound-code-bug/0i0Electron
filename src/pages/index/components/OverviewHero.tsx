@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode, type RefObject } from "react";
 import Editor from "@/components/editor/Editor";
 import ComposerAttachments, {
   ComposerDropOverlay,
@@ -68,6 +68,28 @@ export default function OverviewHero({
     onFilesDropped(Array.from(event.dataTransfer.files));
   };
 
+  /**
+   * 粘贴文件：与对话框一致，从资源管理器复制的文件、截图都能直接进来。
+   * 没有文件时直接返回，普通文本粘贴不受影响。
+   */
+  const handlePaste = (event: ClipboardEvent<HTMLDivElement>) => {
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+
+    const files: File[] = Array.from(clipboard.files ?? []);
+    if (files.length === 0) {
+      for (const item of Array.from(clipboard.items ?? [])) {
+        if (item.kind !== "file") continue;
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    if (files.length === 0) return;
+
+    event.preventDefault();
+    onFilesDropped(files);
+  };
+
   return (
     <section
       ref={homeRef}
@@ -99,6 +121,7 @@ export default function OverviewHero({
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
+          onPaste={handlePaste}
         >
           {attachments.length > 0 && (
             <ComposerAttachments

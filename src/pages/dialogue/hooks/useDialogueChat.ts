@@ -19,7 +19,7 @@ import {
 import {
   executeAgentTool,
 } from "@/services/agent-tools";
-import { getDialogueToolDefs } from "@/services/dialogue-toolset";
+import { getDialogueToolDefs, markToolGroupUsed } from "@/services/dialogue-toolset";
 import { syncClientReplyToWechat } from "@/services/wechat-sync";
 import {
   collectAttachmentFileIds,
@@ -124,6 +124,12 @@ export function useDialogueChat({
   const [isSending, setIsSending] = useState(false);
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessagePreview[]>([]);
   const [followSignal, setFollowSignal] = useState(0);
+  /** 服务端虚拟生命快照：关系阶段 / 心情 / 可用性（只用于展示） */
+  const [personaSnapshot, setPersonaSnapshot] = useState<{
+    stage?: string;
+    mood?: string;
+    availability?: string;
+  } | null>(null);
   const optimisticMessageIdRef = useRef(-1);
   // 防重入：AI 回复生成期间拦截重复发送，避免并发 SSE 连接
   const isSendingRef = useRef(false);
@@ -487,10 +493,12 @@ export function useDialogueChat({
       try {
         const requestTools = storyMode
           ? []
-          : getDialogueToolDefs(activeAgentId);
+          : getDialogueToolDefs(activeAgentId, text);
         let toolResults: ToolResultPayload[] = [];
         let toolRoundReasoning = "";
         let forceFinal = false;
+        /** 连续多少轮工具结果全部失败（用于提前收尾，避免模型不停重试） */
+        let failedToolRounds = 0;
         const toolAttempts = new Map<string, number>();
         let lastToolSignature = "";
         // 摄像头等客户端工具产生的图片，在下一次模型请求中作为多模态输入发送。
@@ -807,10 +815,40 @@ export function useDialogueChat({
                   );
                 }
                 if (event === "done") {
+                  // 服务端在 done 里带回了完整正文。弱网时尾部 chunk 可能丢失，
+                  // 这时以服务端正文为准校正气泡，避免留下半截回复。
+                  if (typeof payload.content === "string" && payload.content.trim()) {
+                    const serverText = extractToolHistoryReply(payload.content);
+                    if (serverText.length > assistantText.length) {
+                      assistantText = serverText;
+                      visibleAssistantText = serverText;
+                      pendingAssistantText = "";
+                      commitAssistantText(false);
+                    }
+                  }
                   const used = Number(payload.memory_used ?? 0);
                   if (used > 0) {
                     memoryUsed = used;
                     applyMemoryUsage(used);
+                  }
+                  // 服务端返回的虚拟生命快照：只展示，不影响本地状态
+                  const persona = payload.persona;
+                  if (persona && typeof persona === "object") {
+                    const snapshot = persona as Record<string, unknown>;
+                    setPersonaSnapshot({
+                      stage:
+                        typeof snapshot.stage === "string"
+                          ? snapshot.stage
+                          : undefined,
+                      mood:
+                        typeof snapshot.mood === "string"
+                          ? snapshot.mood
+                          : undefined,
+                      availability:
+                        typeof snapshot.availability === "string"
+                          ? snapshot.availability
+                          : undefined,
+                    });
                   }
                 }
                 if (event === "choices" && Array.isArray(payload.choices)) {
@@ -892,6 +930,9 @@ export function useDialogueChat({
                     name: String(payload.name ?? ""),
                     arguments: String(payload.arguments ?? "{}"),
                   };
+                  // 用过的工具组在本次会话里保持可用：
+                  // 否则「打开它」「再试一次」这类追问会丢掉桌面/终端工具。
+                  markToolGroupUsed(toolCall.name);
                   // 同一次调用可能被重复下发（重试 / 事件重放）：按 id 去重，
                   // 否则同一个审批卡片会在气泡里渲染两三遍。
                   if (
@@ -1181,6 +1222,23 @@ export function useDialogueChat({
           toolRoundReasoning = assistantReasoning;
           // 每轮只回传当前 pending tool_calls 的结果；历史轮次由后端按消息 ID 读取。
           toolResults = results;
+
+          // 连续多轮工具全部失败时不要再让模型换参数重试：
+          // 典型场景是结果始终没回传，模型会一直重试同一个动作。
+          const allFailed =
+            results.length > 0 &&
+            results.every((item) => {
+              try {
+                const parsed = JSON.parse(item.content) as { ok?: unknown };
+                return parsed?.ok === false;
+              } catch {
+                return true;
+              }
+            });
+          failedToolRounds = allFailed ? failedToolRounds + 1 : 0;
+          if (failedToolRounds >= 3) {
+            forceFinal = true;
+          }
           commitAssistantText(false);
         }
 
@@ -1309,6 +1367,8 @@ export function useDialogueChat({
     queuedMessages,
     removeQueuedMessage,
     clearQueuedMessages,
+    /** 服务端虚拟生命快照（关系阶段/心情），用于页头展示 */
+    personaSnapshot,
     // 生成态绑定到发起它的会话，切换会话时自动隐藏，避免旧会话动画残留。
     thinking: thinkingConversationId === activeId ? thinking : null,
     thinkingReasoning,

@@ -63,9 +63,8 @@ export default function CharacterIdentitySidebar({
 
   return (
     <div
-      className={`absolute bottom-0 right-0 top-0 z-40 ${
-        visible ? "pointer-events-auto" : "pointer-events-none"
-      }`}
+      className={`absolute bottom-0 right-0 top-0 z-40 ${visible ? "pointer-events-auto" : "pointer-events-none"
+        }`}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >
@@ -74,9 +73,8 @@ export default function CharacterIdentitySidebar({
       <aside
         aria-label="角色与用户身份"
         aria-hidden={!visible}
-        className={`flex h-full w-[300px] flex-col border-l border-(--dlg-border) bg-(--dlg-panel) backdrop-blur-2xl transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          visible ? "translate-x-0 opacity-100" : "translate-x-full opacity-0"
-        }`}
+        className={`flex h-full w-[300px] flex-col overflow-y-auto overscroll-contain border-l border-(--dlg-border) bg-(--dlg-panel) backdrop-blur-2xl transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${visible ? "translate-x-0 opacity-100" : "translate-x-full opacity-0"
+          }`}
       >
         <div className="border-b border-(--dlg-border-soft) p-4">
           <div className="mb-3 flex items-center justify-between">
@@ -143,15 +141,15 @@ export default function CharacterIdentitySidebar({
                 roleplayCharacter && members.length === 1
                   ? roleplayCharacter
                   : loadedCharacters[memberId] ||
-                    characters[memberId] || {
-                      id: memberId,
-                      name: "角色",
-                      avatar: "角",
-                      color: "#64748B",
-                      tagline: "",
-                      status: "",
-                      emotion: "",
-                    };
+                  characters[memberId] || {
+                    id: memberId,
+                    name: "角色",
+                    avatar: "角",
+                    color: "#64748B",
+                    tagline: "",
+                    status: "",
+                    emotion: "",
+                  };
               const characterAvatarUrl =
                 roleplayCharacter && members.length === 1
                   ? roleplayCharacter.avatarUrl
@@ -162,11 +160,10 @@ export default function CharacterIdentitySidebar({
                   type="button"
                   key={memberId}
                   onClick={() => onSpeakingChange(memberId)}
-                  className={`flex w-full items-center gap-3 rounded-xl border p-2.5 text-left transition ${
-                    isSpeaking
-                      ? "bg-(--dlg-surface)"
-                      : "bg-transparent hover:bg-(--dlg-surface)"
-                  }`}
+                  className={`flex w-full items-center gap-3 rounded-xl border p-2.5 text-left transition ${isSpeaking
+                    ? "bg-(--dlg-surface)"
+                    : "bg-transparent hover:bg-(--dlg-surface)"
+                    }`}
                   style={{
                     borderColor: isSpeaking
                       ? `${character.color}50`
@@ -215,88 +212,90 @@ export default function CharacterIdentitySidebar({
             })}
           </div>
 
-          {!isStory && personaState && (
-            <div className="mt-4 rounded-xl border border-(--dlg-border-soft) bg-(--dlg-surface) p-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-(--dlg-text)">
-                  <Sparkles className="size-3.5 text-(--color-accent)" />
-                  关系记忆
-                </div>
-                <span className="text-[9px] text-(--dlg-text-faint)">
-                  记忆库 · {personaState.version > 0
-                    ? `v${personaState.version}`
-                    : '初始状态'}
-                </span>
-              </div>
-              <div className="mt-2 flex items-center justify-between text-[10px]">
-                <span className="rounded-full bg-(--color-accent)/10 px-2 py-0.5 text-(--color-accent)">
-                  {personaState.stage}
-                </span>
-                <span className="text-(--dlg-text-muted)">
-                  心情 · {personaState.mood}
-                </span>
-              </div>
-              <div className="mt-3 space-y-2">
-                {[
-                  ["熟悉度", personaState.familiarity],
-                  ["信任度", personaState.trust],
-                ].map(([label, value]) => (
-                  <div key={String(label)}>
-                    <div className="mb-1 flex items-center justify-between text-[9px] text-(--dlg-text-muted)">
-                      <span>{label}</span>
-                      <span>{value}%</span>
-                    </div>
-                    <div className="h-1 overflow-hidden rounded-full bg-(--dlg-surface-strong)">
-                      <div
-                        className="h-full rounded-full bg-(--color-accent)"
-                        style={{ width: `${Math.max(0, Math.min(100, Number(value)))}%` }}
-                      />
-                    </div>
+          <div>
+            {!isStory && personaState && (
+              <div className="mt-4 rounded-xl border border-(--dlg-border-soft) bg-(--dlg-surface) p-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-(--dlg-text)">
+                    <Sparkles className="size-3.5 text-(--color-accent)" />
+                    关系记忆
                   </div>
-                ))}
-              </div>
-              {personaState.recent_reflection && (
-                <div className="mt-3 flex gap-1.5 text-[10px] leading-relaxed text-(--dlg-text-muted)">
-                  <Heart className="mt-0.5 size-3 shrink-0 text-(--color-accent)/70" />
-                  <span>{personaState.recent_reflection}</span>
+                  <span className="text-[9px] text-(--dlg-text-faint)">
+                    记忆库 · {personaState.version > 0
+                      ? `v${personaState.version}`
+                      : '初始状态'}
+                  </span>
                 </div>
-              )}
-              {personaState.traits.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1">
-                  {personaState.traits.map((trait) => (
-                    <span
-                      key={trait}
-                      className="rounded-full bg-(--dlg-surface-strong) px-1.5 py-0.5 text-[9px] text-(--dlg-text-muted)"
-                    >
-                      {trait}
-                    </span>
+                <div className="mt-2 flex items-center justify-between text-[10px]">
+                  <span className="rounded-full bg-(--color-accent)/10 px-2 py-0.5 text-(--color-accent)">
+                    {personaState.stage}
+                  </span>
+                  <span className="text-(--dlg-text-muted)">
+                    心情 · {personaState.mood}
+                  </span>
+                </div>
+                <div className="mt-3 space-y-2">
+                  {[
+                    ["熟悉度", personaState.familiarity],
+                    ["信任度", personaState.trust],
+                  ].map(([label, value]) => (
+                    <div key={String(label)}>
+                      <div className="mb-1 flex items-center justify-between text-[9px] text-(--dlg-text-muted)">
+                        <span>{label}</span>
+                        <span>{value}%</span>
+                      </div>
+                      <div className="h-1 overflow-hidden rounded-full bg-(--dlg-surface-strong)">
+                        <div
+                          className="h-full rounded-full bg-(--color-accent)"
+                          style={{ width: `${Math.max(0, Math.min(100, Number(value)))}%` }}
+                        />
+                      </div>
+                    </div>
                   ))}
                 </div>
-              )}
-            </div>
-          )}
-
-          {!isStory && Number.isFinite(activeAgentId) && activeAgentId > 0 && (
-            <AgentSystemPermissions agentId={activeAgentId} />
-          )}
-
-          {isStory && (
-            <div className="mt-4 border-t border-(--dlg-border-soft) pt-4">
-              <div className="mb-1.5 flex items-center justify-between text-[10px] text-(--dlg-text-muted)">
-                <span>剧情进度</span>
-                <span>{sceneProgress}%</span>
+                {personaState.recent_reflection && (
+                  <div className="mt-3 flex gap-1.5 text-[10px] leading-relaxed text-(--dlg-text-muted)">
+                    <Heart className="mt-0.5 size-3 shrink-0 text-(--color-accent)/70" />
+                    <span>{personaState.recent_reflection}</span>
+                  </div>
+                )}
+                {personaState.traits.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {personaState.traits.map((trait) => (
+                      <span
+                        key={trait}
+                        className="rounded-full bg-(--dlg-surface-strong) px-1.5 py-0.5 text-[9px] text-(--dlg-text-muted)"
+                      >
+                        {trait}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
-              <div className="h-1 overflow-hidden rounded-full bg-(--dlg-surface)">
-                <div
-                  className="h-full rounded-full bg-(--color-accent)"
-                  style={{ width: `${sceneProgress}%` }}
-                />
+            )}
+
+            {!isStory && Number.isFinite(activeAgentId) && activeAgentId > 0 && (
+              <AgentSystemPermissions agentId={activeAgentId} />
+            )}
+
+            {isStory && (
+              <div className="mt-4 border-t border-(--dlg-border-soft) pt-4">
+                <div className="mb-1.5 flex items-center justify-between text-[10px] text-(--dlg-text-muted)">
+                  <span>剧情进度</span>
+                  <span>{sceneProgress}%</span>
+                </div>
+                <div className="h-1 overflow-hidden rounded-full bg-(--dlg-surface)">
+                  <div
+                    className="h-full rounded-full bg-(--color-accent)"
+                    style={{ width: `${sceneProgress}%` }}
+                  />
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
-        <div className="scrollbar-hide flex-1 overflow-y-auto">
+        <div>
           <div className="border-b border-(--dlg-border-soft) p-4">
             <div className="mb-3 flex items-center justify-between">
               <span className="text-[11px] uppercase tracking-[0.2em] text-(--dlg-text-muted)">
@@ -308,22 +307,20 @@ export default function CharacterIdentitySidebar({
               <button
                 type="button"
                 onClick={() => setIdentityTab("global")}
-                className={`flex-1 rounded-md py-1.5 text-[11px] transition ${
-                  identityTab === "global"
-                    ? "bg-(--dlg-surface-strong) text-(--dlg-text)"
-                    : "text-(--dlg-text-muted) hover:text-(--dlg-text-mid)"
-                }`}
+                className={`flex-1 rounded-md py-1.5 text-[11px] transition ${identityTab === "global"
+                  ? "bg-(--dlg-surface-strong) text-(--dlg-text)"
+                  : "text-(--dlg-text-muted) hover:text-(--dlg-text-mid)"
+                  }`}
               >
                 全局
               </button>
               <button
                 type="button"
                 onClick={() => setIdentityTab("current")}
-                className={`flex-1 rounded-md py-1.5 text-[11px] transition ${
-                  identityTab === "current"
-                    ? "bg-(--dlg-surface-strong) text-(--dlg-text)"
-                    : "text-(--dlg-text-muted) hover:text-(--dlg-text-mid)"
-                }`}
+                className={`flex-1 rounded-md py-1.5 text-[11px] transition ${identityTab === "current"
+                  ? "bg-(--dlg-surface-strong) text-(--dlg-text)"
+                  : "text-(--dlg-text-muted) hover:text-(--dlg-text-mid)"
+                  }`}
               >
                 当前会话
               </button>

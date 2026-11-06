@@ -278,6 +278,10 @@ export interface InstalledSkill {
 export interface CreatedSkill {
   skill_id: number
   name: string
+  display_name?: string
+  call_name?: string
+  /** scripts/ 下的可执行脚本，创建/更新时写进本地技能目录 */
+  scripts?: Array<{ path: string; content: string; runtime?: string }>
   created_by_agent_id?: number | null
   category?: string
   remark?: string
@@ -592,6 +596,11 @@ export function createSkill(data: {
       allowedTools: response.data.allowed_tools || data.allowed_tools,
       tags: response.data.tags || data.tags,
       source: response.data.source || 'custom',
+      // 技能脚本：写进本地 skills 目录，run_skill_script 才能执行
+      resources: (response.data.scripts ?? []).map((script) => ({
+        path: script.path,
+        content: script.content,
+      })),
     })
     return {
       ...response,
@@ -633,6 +642,10 @@ export function updateMyCreatedSkill(
         allowedTools: response.data.allowed_tools || data.allowed_tools,
         tags: response.data.tags || data.tags,
         source: response.data.source || 'custom',
+        resources: (response.data.scripts ?? []).map((script) => ({
+          path: script.path,
+          content: script.content,
+        })),
       })
       return {
         ...response,

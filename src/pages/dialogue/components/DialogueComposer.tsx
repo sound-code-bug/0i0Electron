@@ -21,6 +21,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
 } from "react";
@@ -303,6 +304,32 @@ export default function DialogueComposer({
     addFiles(files);
   };
 
+  /**
+   * 粘贴文件：从资源管理器复制的文件、截图工具生成的图片都走这里。
+   *
+   * 普通文本粘贴不受影响——没有文件时直接返回，交给浏览器默认行为。
+   * Windows 上复制文件时有效数据在 clipboardData.files；
+   * 少数场景（部分截图工具）只在 items 里给 file，所以两处都取。
+   */
+  const handlePaste = (event: ClipboardEvent<HTMLElement>) => {
+    if (disabled) return;
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+
+    const files: File[] = Array.from(clipboard.files ?? []);
+    if (files.length === 0) {
+      for (const item of Array.from(clipboard.items ?? [])) {
+        if (item.kind !== "file") continue;
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    if (files.length === 0) return;
+
+    event.preventDefault();
+    addFiles(files);
+  };
+
   // 拖拽整窗生效：文件拖到程序任意位置都算「拖进当前对话」，
   // 不再要求精确落在输入框上。window 级监听避免嵌套元素反复触发 dragleave。
   useEffect(() => {
@@ -421,6 +448,8 @@ export default function DialogueComposer({
 
       <div
         onFocusCapture={() => setFocused(true)}
+        // 挂在容器上而不是 textarea：焦点落在「+」等按钮时粘贴文件也要生效
+        onPaste={handlePaste}
         onBlurCapture={(event) => {
           if (
             event.relatedTarget instanceof Node &&

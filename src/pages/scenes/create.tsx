@@ -248,7 +248,8 @@ export default function SceneCreate() {
       );
       setForm({
         ...INITIAL_FORM,
-        name: src.name ?? "",
+        name: (src.display_name as string) ?? src.name ?? "",
+        callName: (src.call_name as string) ?? "",
         description: src.description ?? "",
         avatar: src.avatar ?? "",
         cover: src.cover ?? src.image ?? "",
@@ -420,8 +421,14 @@ export default function SceneCreate() {
     };
     try {
       if (isSkill) {
+        // 技能用两个名字：name 是中文展示名，callName 是程序引用的英文名
+        const callName =
+          form.callName.trim() ||
+          `skill-${Date.now().toString(36)}`;
         const skillPayload = {
-          name: payload.name,
+          name: callName,
+          display_name: form.name.trim(),
+          call_name: callName,
           description: payload.description,
           icon: payload.cover,
           category: payload.skillCategory,

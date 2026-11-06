@@ -69,6 +69,7 @@ contextBridge.exposeInMainWorld('skillTools', {
   deleteLocal: (skillId: number) =>
     ipcRenderer.invoke('skill:delete-local', skillId),
   getRoot: () => ipcRenderer.invoke('skill:get-root'),
+  run: (request: unknown) => ipcRenderer.invoke('skill:run', request),
 })
 
 contextBridge.exposeInMainWorld('fileTools', {

@@ -11,7 +11,7 @@ import {
   UserRound,
   Users,
 } from "lucide-react";
-import { formatCount, type Skill } from "@/services/skill-catalog";
+import { formatCount, skillCallName, skillLabel, type Skill } from "@/services/skill-catalog";
 import {
   getMySkills,
   installSkill,
@@ -152,7 +152,7 @@ export function SkillCard({
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-1.5">
               <h3 className="truncate text-[15.5px] font-bold tracking-tight text-(--color-text-primary)">
-                {skill.name}
+                {skillLabel(skill)}
               </h3>
               {official && (
                 <BadgeCheck
@@ -161,6 +161,10 @@ export function SkillCard({
                 />
               )}
             </div>
+            {/* 调用名单独一行：改中文名时它不会变，程序按它引用 */}
+            <p className="mt-0.5 truncate font-mono text-[10px] text-(--color-text-secondary)/80">
+              {skillCallName(skill)}
+            </p>
 
             <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[10px] text-(--color-text-secondary)">
               <UserRound className="size-3 shrink-0" />

@@ -1,5 +1,6 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
 import { executeDesktopTool } from '@/services/desktop-tools'
+import { executeSkillScript } from '@/services/skill-runtime'
 import {
   BROWSER_TOOL_NAMES,
   executeBrowserTool,
@@ -187,6 +188,10 @@ export async function executeAgentTool(call: {
 
   if (BROWSER_TOOL_NAMES.has(call.name)) {
     return executeBrowserToolWithRetry(call, context?.signal)
+  }
+
+  if (call.name === 'run_skill_script') {
+    return executeSkillScript(call)
   }
   if (VOICE_TOOL_NAMES.has(call.name)) {
     return executeVoiceTool(call, context?.signal)

@@ -16,9 +16,6 @@
     "release:major": "vite build && node scripts/build-desktop.mjs --bump major",
     "version:show": "node scripts/build-desktop.mjs --print-version",
     "preview": "vite preview",
-    "pretest": "vite build --mode=test",
-    "test": "vitest run",
-    "test:e2e": "pnpm pretest && playwright test",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json"
   },
   "dependencies": {

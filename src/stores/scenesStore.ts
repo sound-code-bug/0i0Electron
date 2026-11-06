@@ -5,6 +5,10 @@ import { create } from "zustand";
 export interface SceneItem {
   id: number;
   name: string;
+  /** 技能的中文展示名 */
+  display_name?: string;
+  /** 技能的英文调用名 */
+  call_name?: string;
   categoryName?: string;
   description: string;
   avatar?: string;

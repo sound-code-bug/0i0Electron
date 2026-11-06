@@ -164,6 +164,22 @@ function isInterruptedTool(tool: ToolRecord): boolean {
   }
 }
 
+/**
+ * 被中断的两种含义不一样：
+ * - superseded：你发了新消息，这一条没等到结果，但操作可能已经生效
+ * - 其它（页面重载 / 流断开）：执行确实中断了
+ */
+function interruptedKind(tool: ToolRecord): 'superseded' | 'aborted' | null {
+  if (!tool.result) return null
+  try {
+    const result = JSON.parse(tool.result) as { interrupted?: unknown; reason?: unknown }
+    if (result.interrupted !== true) return null
+    return result.reason === 'superseded' ? 'superseded' : 'aborted'
+  } catch {
+    return null
+  }
+}
+
 function summarizeTools(tools: ToolRecord[]): string {
   const counts = new Map<string, number>()
   tools.forEach((tool) => {
@@ -200,27 +216,39 @@ export const ToolChips = memo(function ToolChips({
     const clickable = tool.name === 'open_webpage' && !!onOpenToolLink
     const rowClass =
       'flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] text-(--color-text-secondary)'
-    const statusIcon = tool.status === 'running' ? (
-      <Loader2 className="size-3 shrink-0 animate-spin text-(--color-accent)" />
-    ) : tool.status === 'error' ? (
-      <X className="size-3 shrink-0 text-red-500" />
-    ) : (
-      <Check className="size-3 shrink-0 text-(--color-accent)" />
-    )
+    const interrupted = interruptedKind(tool)
+    const title =
+      interrupted === 'superseded'
+        ? '你开始了新一轮对话，这一条没等到结果；操作可能已经生效'
+        : interrupted === 'aborted'
+          ? '页面重载或对话结束后，工具执行已中断'
+          : clickable
+            ? '点击在侧边栏打开'
+            : tool.label || tool.name
     const content = (
       <>
-        {statusIcon}
+        {tool.status === 'running' ? (
+          <Loader2 className="size-3 shrink-0 animate-spin text-(--color-accent)" />
+        ) : tool.status === 'error' ? (
+          <X
+            className={`size-3 shrink-0 ${
+              interrupted === 'superseded' ? 'text-amber-500' : 'text-red-500'
+            }`}
+          />
+        ) : (
+          <Check className="size-3 shrink-0 text-(--color-accent)" />
+        )}
         {clickable ? (
           <ExternalLink className="size-3 shrink-0 opacity-70" />
         ) : (
           <Wrench className="size-3 shrink-0 opacity-60" />
         )}
-        <span
-          className="min-w-0 flex-1 truncate text-left"
-          title={isInterruptedTool(tool) ? '页面重载或对话结束后，工具执行已中断' : undefined}
-        >
+        <span className="min-w-0 flex-1 truncate text-left">
           {tool.label || tool.name}
-          {isInterruptedTool(tool) && (
+          {interrupted === 'superseded' && (
+            <span className="ml-1 text-amber-600">（已取消）</span>
+          )}
+          {interrupted === 'aborted' && (
             <span className="ml-1 text-red-500">（已中断）</span>
           )}
         </span>
@@ -232,7 +260,7 @@ export const ToolChips = memo(function ToolChips({
         <button
           key={tool.id}
           type="button"
-          title="点击在侧边栏打开"
+          title={title}
           onClick={() => onOpenToolLink?.(tool)}
           className={`${rowClass} cursor-pointer transition-colors hover:bg-(--color-bg-secondary) hover:text-(--color-text-primary)`}
         >
@@ -242,7 +270,7 @@ export const ToolChips = memo(function ToolChips({
     }
 
     return (
-      <div key={tool.id} className={rowClass}>
+      <div key={tool.id} className={rowClass} title={title}>
         {content}
       </div>
     )

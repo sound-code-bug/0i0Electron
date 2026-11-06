@@ -6,7 +6,9 @@ import {
   FileText,
   X,
 } from "lucide-react";
+import { useState } from "react";
 import type { ComposerAttachment } from "./attachments";
+import ImagePreviewDialog from "./ImagePreviewDialog";
 
 const FILE_ICONS = [
   {
@@ -44,9 +46,13 @@ export default function ComposerAttachments({
   onRemove,
   className = "",
 }: ComposerAttachmentsProps) {
+  // 点缩略图看大图：96px 的缩略图看不清截图内容
+  const [preview, setPreview] = useState<{ src: string; name: string } | null>(null);
+
   if (items.length === 0) return null;
 
   return (
+    <>
     <div className={`flex flex-wrap items-start gap-3 pb-2 ${className}`}>
       {items.map((item) => {
         const { Icon, tone } = fileIcon(item.name);
@@ -64,12 +70,22 @@ export default function ComposerAttachments({
               className="size-full overflow-hidden rounded-2xl bg-(--color-surface-muted)"
             >
               {item.isImage && item.previewUrl ? (
-                <img
-                  src={item.previewUrl}
-                  alt={item.name}
-                  draggable={false}
-                  className="size-full object-cover"
-                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPreview({ src: item.previewUrl as string, name: item.name })
+                  }
+                  aria-label={`放大预览 ${item.name}`}
+                  title="点击放大预览"
+                  className="block size-full cursor-zoom-in p-0 outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/50"
+                >
+                  <img
+                    src={item.previewUrl}
+                    alt={item.name}
+                    draggable={false}
+                    className="size-full object-cover"
+                  />
+                </button>
               ) : state === "uploading" ? (
                 <div className="flex size-full items-center justify-center bg-[#8d8d8d]">
                   <span
@@ -132,6 +148,16 @@ export default function ComposerAttachments({
         );
       })}
     </div>
+
+    {preview && (
+      <ImagePreviewDialog
+        src={preview.src}
+        alt={preview.name}
+        fileName={preview.name}
+        onClose={() => setPreview(null)}
+      />
+    )}
+    </>
   );
 }
 

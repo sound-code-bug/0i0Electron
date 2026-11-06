@@ -39,6 +39,8 @@ export interface CreateForm {
   skillCategory: string;
   version: string;
   triggers: string[];
+  /** 英文调用名：程序按这个名字引用；中文名用 name 字段 */
+  callName: string;
 }
 
 export const INITIAL_FORM: CreateForm = {
@@ -60,6 +62,7 @@ export const INITIAL_FORM: CreateForm = {
   skillCategory: "",
   version: "v1.0",
   triggers: [],
+  callName: "",
 };
 
 export const LIMITS = {
@@ -73,6 +76,7 @@ export const LIMITS = {
   narration: 10000,
   openingLines: 500,
   prompt: 2000,
+  callName: 40,
 };
 
 /** 三个创建组件共用的 props */

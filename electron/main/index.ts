@@ -38,6 +38,7 @@ import {
   writeLocalSkill,
   type LocalSkillPayload,
 } from './skill-storage'
+import { runSkillScript, type SkillRuntime } from './skill-runner'
 import {
   listSouls,
   loadSoul,
@@ -651,6 +652,91 @@ ipcMain.handle(
     try {
       const saved = await writeLocalSkill(localSkillRoot(), payload)
       return { ok: true, data: saved }
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  },
+)
+
+/**
+ * 执行技能目录里的脚本（Agent Skills 的 scripts/ 约定）。
+ *
+ * 只允许执行该技能目录内的相对路径；runtime 按扩展名推断，
+ * 调用方也能显式指定。注入项需要宿主能力，这里默认不提供。
+ */
+ipcMain.handle(
+  'skill:run',
+  async (
+    _,
+    raw: {
+      skillId?: number
+      skillName?: string
+      entrypoint?: string
+      runtime?: SkillRuntime
+      args?: unknown[]
+      timeoutMs?: number
+    },
+  ) => {
+    try {
+      const entrypoint = String(raw?.entrypoint ?? '').trim()
+      if (!entrypoint) {
+        return { ok: false, error: '缺少 entrypoint' }
+      }
+
+      const root = localSkillRoot()
+      const dirs = await fs
+        .readdir(root, { withFileTypes: true })
+        .then((entries) =>
+          entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name),
+        )
+        .catch(() => [] as string[])
+
+      const id = Math.max(0, Math.trunc(Number(raw?.skillId) || 0))
+      const slug = String(raw?.skillName ?? '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+
+      let directory = id
+        ? dirs.find((name) => name.startsWith(`${id}-`))
+        : undefined
+      if (!directory && slug) {
+        directory = dirs.find(
+          (name) => name === slug || name.endsWith(`-${slug}`),
+        )
+      }
+      if (!directory) {
+        return {
+          ok: false,
+          error: '没有找到本地技能目录，请先在客户端安装该技能',
+        }
+      }
+
+      const runtime: SkillRuntime =
+        raw?.runtime ??
+        (entrypoint.endsWith('.py')
+          ? 'python'
+          : entrypoint.endsWith('.ps1')
+            ? 'powershell'
+            : /\.(sh|bat|cmd)$/.test(entrypoint)
+              ? 'shell'
+              : 'node')
+
+      const result = await runSkillScript({
+        skillDir: path.join(root, directory),
+        entrypoint,
+        runtime,
+        capabilities: [],
+        args: Array.isArray(raw?.args) ? raw.args.map(String) : [],
+        timeoutMs:
+          Number(raw?.timeoutMs) > 0 ? Number(raw?.timeoutMs) : undefined,
+        extraEnv: { SKILL_NAME: directory },
+      })
+
+      return { ok: result.ok, data: result }
     } catch (error) {
       return {
         ok: false,

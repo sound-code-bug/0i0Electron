@@ -19,12 +19,14 @@ import {
 import type { ToolRecord } from "../types";
 import DialogueIconButton from "./DialogueIconButton";
 import ImageMessage from "./ImageMessage";
+import ImagePreviewDialog from "@/components/composer/ImagePreviewDialog";
 import { ToolChips } from "./MessageBubble";
 import InteractionCard from "./InteractionCard";
 import FallbackChoiceCard from "./FallbackChoiceCard";
 import ReasoningBlock from "./ReasoningBlock";
 import ToolProcessBlock from "./ToolProcessBlock";
 import { splitToolProcess } from "../utils/split-tool-process";
+import { parseSelfReport } from "@/services/persona/self-report";
 import { normalizeMarkdownSource, SAFE_REHYPE_PLUGINS } from "@/utils/markdown";
 import { attachUrl } from "@/utils/attach";
 import { copyText } from "@/utils/clipboard";
@@ -203,6 +205,8 @@ export default function Message({
   const [reasoningExpanded, setReasoningExpanded] = useState(false);
   const [narrationExpanded, setNarrationExpanded] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  /** 点开的大图（Markdown 正文里的图片） */
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
   const copiedTimerRef = useRef<number | null>(null);
   useEffect(() => {
     if (editDisabled) setEditing(false);
@@ -226,6 +230,27 @@ export default function Message({
           >
             {children}
           </a>
+        );
+      },
+      // Markdown 里的图片（模型生成的链接、用户贴的地址）也可以点开看大图
+      img: ({ src, alt }) => {
+        const url = typeof src === "string" ? attachUrl(src) : "";
+        if (!url) return null;
+        return (
+          <button
+            type="button"
+            onClick={() => setPreviewImage(url)}
+            aria-label="放大预览图片"
+            title="点击放大预览"
+            className="my-2 block max-w-full cursor-zoom-in overflow-hidden rounded-xl border border-(--dlg-border) bg-(--dlg-surface-strong) p-0 outline-none transition focus-visible:ring-2 focus-visible:ring-(--color-accent)/35"
+          >
+            <img
+              src={url}
+              alt={alt ?? "图片"}
+              loading="lazy"
+              className="max-h-[420px] w-auto max-w-full object-contain"
+            />
+          </button>
         );
       },
     }),
@@ -419,7 +444,8 @@ export default function Message({
             )
           )}
           {!editing && (
-            <div className="absolute -left-10 top-1/2 flex -translate-y-1/2 flex-col gap-1 opacity-0 backdrop-blur-md transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+            // 操作按钮放在气泡下方（右侧对齐），不再压在左侧外边距上
+            <div className="absolute right-0 top-full z-10 mt-1 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
               <DialogueIconButton
                 icon={copied ? Check : Copy}
                 label={
@@ -498,6 +524,11 @@ export default function Message({
     );
   const isToolHistoryEcho =
     item.role === "ai" && messageText !== rawMessageText;
+  // 正在等用户登录/扫码：无论如何都要在聊天里出一个气泡，
+  // 不能只靠工具卡片——用户根本不知道要自己去操作。
+  const waitingForUser = toolList.find(
+    (tool) => tool.name === "browser_wait_for" && tool.status === "running",
+  );
   const visibleLines = isToolHistoryEcho
     ? messageText
         .split(/\n+/)
@@ -510,12 +541,17 @@ export default function Message({
         : [];
 
   return (
-    <div className="animate-fade-up">
+    <>
+      <div className="animate-fade-up">
       <div className="space-y-2">
         {!item.imageUrl && visibleLines.map((line, index) => {
           const isFirstBubble = index === 0;
           // 工具日志与正文分开渲染：判据见 utils/split-tool-process
-          const { reply, process: processLines } = splitToolProcess(line);
+          const { reply: rawReply, process: processLines } = splitToolProcess(line);
+          // 自评标签只给引擎用，不展示（流式时连未闭合的尾巴一起切掉）
+          const { clean: reply } = parseSelfReport(rawReply, {
+            streaming: item.streaming,
+          });
           const showBubble =
             reply.length > 0 ||
             (item.streaming && index === visibleLines.length - 1);
@@ -552,29 +588,54 @@ export default function Message({
                 {processLines.length > 0 && (
                   <ToolProcessBlock lines={processLines} />
                 )}
+                {/* 工具执行记录放在气泡上方：先看做了什么，再看说了什么 */}
+                {isFirstBubble && chipTools.length > 0 && (
+                  <ToolChips tools={chipTools} />
+                )}
                 {showBubble && (
                   <div
                     className={`markdown-body w-fit max-w-[85%] rounded-2xl border border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)] ${
                       isFirstBubble ? "rounded-tl-md" : ""
                     }`}
                   >
-                    <StreamingMarkdown
-                      text={reply}
-                      streaming={item.streaming}
-                      components={markdownComponents}
-                    />
+                    {reply && (
+                      <StreamingMarkdown
+                        text={reply}
+                        streaming={item.streaming}
+                        components={markdownComponents}
+                      />
+                    )}
                     {!reply && item.streaming && (
                       <span className="inline-block h-4 w-0.5 animate-pulse bg-current" />
                     )}
                   </div>
                 )}
-                {isFirstBubble && chipTools.length > 0 && (
-                  <ToolChips tools={chipTools} />
-                )}
               </div>
             </div>
           );
         })}
+        {/* 等待用户操作时给一条明确的对话气泡，避免只剩一个转圈的工具卡片 */}
+        {!item.imageUrl && waitingForUser && (
+          <div className="flex items-start gap-3">
+            {avatarNode}
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="flex min-h-8 items-center gap-3">
+                <span
+                  className="text-[11px] font-medium tracking-[0.12em]"
+                  style={{ color: character.color }}
+                >
+                  {character.name}
+                </span>
+              </div>
+              <div className="w-fit max-w-[85%] rounded-2xl rounded-tl-md border border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
+                <p>需要你在浏览器里登录一下，我就在这儿等着。</p>
+                <p className="mt-1 text-[12px] font-normal text-(--dlg-text-muted)">
+                  登录好了我会自己继续，你不用特意叫我。
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
         {/* 纯工具轮（没有正文）也要显示工具执行记录，否则实时流里看不到，
             刷新后历史消息合并了正文才出现。 */}
         {!item.imageUrl && visibleLines.length === 0 && chipTools.length > 0 && (
@@ -624,6 +685,15 @@ export default function Message({
           />
         )}
       </div>
-    </div>
+      </div>
+
+      {previewImage && (
+        <ImagePreviewDialog
+          src={previewImage}
+          alt="图片预览"
+          onClose={() => setPreviewImage(null)}
+        />
+      )}
+    </>
   );
 }

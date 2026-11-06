@@ -7,6 +7,8 @@ interface DialogueHeaderProps {
   leftOpen: boolean;
   /** 顶栏中央显示的会话名（纯展示） */
   title: string;
+  /** 服务端虚拟生命快照：关系阶段 / 心情（纯展示） */
+  persona?: { stage?: string; mood?: string; availability?: string } | null;
   roleplayCharacter?: DialogueCharacter;
   /** 角色头像缺失时的兜底文字 */
   fallbackAvatar?: string;
@@ -24,6 +26,7 @@ interface DialogueHeaderProps {
 export default function DialogueHeader({
   leftOpen,
   title,
+  persona,
   roleplayCharacter,
   fallbackAvatar,
   browserOpen,
@@ -42,13 +45,19 @@ export default function DialogueHeader({
         size="md"
       />
 
-      <div className="flex min-w-0 flex-1 items-center justify-center px-2">
+      <div className="flex min-w-0 flex-1 flex-col items-center justify-center px-2">
         <span
           title={title}
-          className="truncate text-[13px] font-medium tracking-wide text-(--dlg-text)"
+          className="max-w-full truncate text-[13px] font-medium tracking-wide text-(--dlg-text)"
         >
           {title}
         </span>
+        {persona && (persona.stage || persona.mood) && (
+          <span className="max-w-full truncate text-[10px] leading-tight text-(--dlg-text-muted)">
+            {[persona.stage, persona.mood].filter(Boolean).join(" · ")}
+            {persona.availability === "asleep" ? " · 睡着了" : ""}
+          </span>
+        )}
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">

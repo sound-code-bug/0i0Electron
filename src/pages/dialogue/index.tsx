@@ -15,6 +15,7 @@ import {
   type Conversation,
 } from "@/services/api/client-chat";
 import { registerBrowserCallbacks } from "@/services/agent-tools";
+import { setBrowserSidebarActive } from "@/services/browser-tools";
 import { takeHomeEntry } from "@/services/home-entry";
 import {
   startCameraSession,
@@ -209,8 +210,7 @@ export default function Dialogue() {
   }, [navigate, pendingAgentId, pendingAgentsId]);
 
   useEffect(() => {
-    registerBrowserCallbacks({
-      async sidebar(url: string) {
+    registerBrowserCallbacks({      async sidebar(url: string) {
         // 不自动展开：后台挂载 webview 完成搜索/读取，用户需要时再手动打开侧边栏。
         setBrowserBackground(true);
         const control = await waitForBrowserControl();
@@ -224,6 +224,7 @@ export default function Dialogue() {
 
     return () => {
       registerBrowserCallbacks(null);
+      setBrowserSidebarActive(false);
       const waiters = browserControlWaitersRef.current;
       browserControlWaitersRef.current = [];
       for (const waiter of waiters) {
@@ -232,6 +233,11 @@ export default function Dialogue() {
       }
     };
   }, [waitForBrowserControl]);
+
+  // 侧边栏开着才走侧边面板；关着时浏览器工具默认用桌面浏览器（browser use）。
+  useEffect(() => {
+    setBrowserSidebarActive(browserOpen);
+  }, [browserOpen]);
 
   useEffect(() => {
     if (!getClientToken()) return;
@@ -421,6 +427,7 @@ export default function Dialogue() {
     removeQueuedMessage,
     clearQueuedMessages,
     followSignal,
+    personaSnapshot,
   } = useDialogueChat({
     activeId,
     active,
@@ -558,6 +565,7 @@ export default function Dialogue() {
             <DialogueHeader
               leftOpen={leftOpen}
               title={responderName || active?.title || "对话"}
+              persona={personaSnapshot}
               roleplayCharacter={roleplayCharacter}
               fallbackAvatar={characters[speaking]?.avatar}
               browserOpen={browserOpen}

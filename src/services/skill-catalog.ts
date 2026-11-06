@@ -1,6 +1,10 @@
 export interface Skill {
   id: number
   name: string
+  /** 中文展示名：界面优先显示这个 */
+  display_name?: string
+  /** 英文调用名：程序引用、写进 SKILL.md 的名字 */
+  call_name?: string
   category?: string
   description?: string
   owner?: string
@@ -10,6 +14,16 @@ export interface Skill {
   version?: string
   installed_count?: number
   rating?: number
+}
+
+/** 界面上该显示的名字：优先中文名，没有就退回调用名 */
+export function skillLabel(skill: Pick<Skill, 'name' | 'display_name' | 'call_name'>): string {
+  return skill.display_name?.trim() || skill.call_name?.trim() || skill.name
+}
+
+/** 程序该用的名字：优先调用名，没有就退回 name */
+export function skillCallName(skill: Pick<Skill, 'name' | 'call_name'>): string {
+  return skill.call_name?.trim() || skill.name
 }
 
 export function formatCount(value: number) {
