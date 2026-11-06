@@ -44,6 +44,42 @@ export const SKILL_SCRIPT_TOOL = {
 
 export const SKILL_SCRIPT_TOOL_NAME = 'run_skill_script'
 
+/**
+ * 每轮对话前自动读取身份状态（identity 技能的 inject）。
+ *
+ * 用户不需要说「查一下你的身份」——她自己带着这套状态开口。
+ * 读取失败不阻塞对话，只是这一轮没有身份块。
+ */
+let identityCache: { at: number; block: string } | null = null
+
+export async function loadIdentityContext(): Promise<string> {
+  const api = typeof window === 'undefined' ? undefined : window.skillTools
+  if (!api?.run) return ''
+
+  const now = Date.now()
+  if (identityCache && now - identityCache.at < 60_000) return identityCache.block
+
+  try {
+    const result = await api.run({
+      skillName: 'identity',
+      entrypoint: 'scripts/identity.mjs',
+      args: ['inject'],
+      timeoutMs: 8000,
+    })
+    if (!result.ok || !result.data) return ''
+    const parsed = JSON.parse(result.data.stdout) as { ok?: boolean; block?: string }
+    // 即使还没积累内容也返回一个标记：后端要据此下发"该怎么记"的规则
+    const block =
+      parsed?.ok && parsed.block
+        ? parsed.block.trim()
+        : '（还没有积累的记忆或 traits，这是刚开始的状态）'
+    identityCache = { at: now, block }
+    return block
+  } catch {
+    return ''
+  }
+}
+
 function parseArgs(raw: string): Record<string, unknown> {
   if (!raw) return {}
   try {

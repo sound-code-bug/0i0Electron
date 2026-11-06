@@ -65,6 +65,7 @@ import {
   getCameraSessionSnapshot,
 } from "@/services/camera-session";
 import { loadLocalMemoryContext } from "@/services/local-memory-context";
+import { loadIdentityContext } from "@/services/skill-runtime";
 
 interface QueuedDialogueMessage {
   id: string;
@@ -508,6 +509,8 @@ export function useDialogueChat({
         // 本地记忆上下文与工具轮无关：一次发送只读一次，避免每个工具轮都
         // 重新扫描整个记忆库（笔记多的时候这一步本身就要几百毫秒）。
         const clientMemoryContext = await loadLocalMemoryContext();
+        // 身份状态：每轮自动带上，不需要用户提醒
+        const identityContext = await loadIdentityContext();
         for (let round = 0; round <= MAX_TOOL_ROUNDS + 1; round += 1) {
           // 每次请求使用独立气泡，保留工具轮次里的文字、思考和工具状态，
           // 不能复用并清空上一条消息，否则中间内容会全部消失。
@@ -666,6 +669,7 @@ export function useDialogueChat({
               clientContext: getClientRuntimeContext(),
               clientSoul: clientSoul || undefined,
               clientMemoryContext: clientMemoryContext || undefined,
+              identityContext: identityContext || undefined,
             },
             abortController.signal,
           );

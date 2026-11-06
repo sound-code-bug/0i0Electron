@@ -39,6 +39,7 @@ import {
   type LocalSkillPayload,
 } from './skill-storage'
 import { runSkillScript, type SkillRuntime } from './skill-runner'
+import { runWebTool } from './web-tools'
 import {
   listSouls,
   loadSoul,
@@ -757,6 +758,20 @@ ipcMain.handle('skill:delete-local', async (_, skillId: number) => {
     }
   }
 })
+
+ipcMain.handle(
+  'web:tool',
+  async (_, name: string, args: Record<string, unknown> = {}) => {
+    try {
+      return await runWebTool(name, args)
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  },
+)
 
 ipcMain.handle('terminal:cancel', async () => {
   const processes = [...activeTerminalProcesses]

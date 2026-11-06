@@ -192,6 +192,8 @@ export interface ChatRequest {
   clientSoul?: string;
   /** 本地记忆索引全文与最近三条正文，由 Electron 主进程按需构建 */
   clientMemoryContext?: string;
+  /** 身份状态（记忆/心情/traits），由客户端调用 identity 技能生成 */
+  identityContext?: string;
 }
 
 /** 本地工具调用结果（回传给后端继续工具循环） */

@@ -219,7 +219,11 @@ export const BROWSER_TOOLS = [
     function: {
       name: 'browser_search',
       description:
-        '打开搜索结果页。只要问题涉及最新信息、实时数据、新闻、价格、政策、产品文档、教程、事实核验，或你无法确定且可以通过外部资料查证，即使用户没有明确说“搜索”，也应主动调用本工具。用户没有指定站点时执行全网搜索；用户指定小红书、知乎、百度、哔哩哔哩等具体站点时，必须把站点地址或域名传入 site_url 执行站内搜索，不要调用 open_webpage 后再手工点搜索框。工具结果会附带回搜索结果页的正文（截断），通常可直接据此回答，不要为了确认反复搜索；只有正文缺失或需要打开某条具体结果时才继续调用 browser_read / open_webpage。不能只回复搜索结果或编造网页内容。',
+        '搜索网页。只要问题涉及最新信息、实时数据、新闻、价格、政策、产品文档、教程、事实核验，或你无法确定且可以通过外部资料查证，即使用户没有明确说“搜索”，也应主动调用。'
+        + '全网搜索在后台完成并直接返回标题、链接和摘要，不会在用户电脑上打开浏览器。'
+        + '用户指定小红书、知乎、百度、哔哩哔哩等站点时传 site_url 做站内搜索（这一步会打开页面，因为需要站点会话）。'
+        + '拿到结果后，需要某条结果的正文就对它的链接调用 browser_read（传 url），不要为了看内容先打开浏览器。'
+        + '不能只回复搜索结果或编造网页内容。',
       parameters: {
         type: 'object',
         properties: {
@@ -252,8 +256,17 @@ export const BROWSER_TOOLS = [
     function: {
       name: 'browser_read',
       description:
-        '读取当前浏览器页面的内容：标题、URL、meta 描述与正文文本（截断）。用于了解页面里有什么，例如搜索结果、文章内容、表单字段。',
-      parameters: { type: 'object' },
+        '读取网页正文，返回标题、URL 与文本。传 url 时在后台直接抓取（不会在用户电脑上打开浏览器）；'
+        + '不传 url 则读取当前浏览器页面。只想知道某个链接里写了什么时，用这个，不要用 open_webpage 先打开。',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: {
+            type: 'string',
+            description: '要读取的网页地址（可选）；不传则读当前页面',
+          },
+        },
+      },
     },
   },
   {
@@ -932,6 +945,27 @@ export async function executeBrowserTool(call: {
         }
         const cb = browserCallbacks
 
+        // 先走无头搜索：搜完把结果直接给模型，不在用户屏幕上开浏览器。
+        // 只有无头失败（断网/被拦）才退回可见浏览器。
+        if (!rawSiteUrl) {
+          const webApi = typeof window === 'undefined' ? undefined : window.webTools
+          if (webApi?.tool) {
+            try {
+              const headless = (await webApi.tool('web_search', { query })) as {
+                ok?: boolean
+                data?: unknown
+                error?: string
+              }
+              if (headless?.ok) {
+                result = { ok: true, ...(headless.data as object) }
+                break
+              }
+            } catch {
+              /* 无头失败，继续走浏览器 */
+            }
+          }
+        }
+
         const siteUrl = rawSiteUrl ? normalizeSiteUrl(rawSiteUrl) : ''
         if (rawSiteUrl && !/^https?:\/\//i.test(siteUrl)) {
           result = { ok: false, error: 'site_url 必须是有效的 http:// 或 https:// 站点地址' }
@@ -1039,11 +1073,19 @@ export async function executeBrowserTool(call: {
         })
         break
 
-      case 'browser_read':
+      case 'browser_read': {
+        // 给了 url 就直接无头抓取：读网页不该在用户屏幕上开浏览器
+        const url = typeof args.url === 'string' ? args.url.trim() : ''
+        const headless = await readHeadless(url)
+        if (headless) {
+          result = headless
+          break
+        }
         result = await evalInBrowser('阅读页面内容', readScript(), {
           waitForIdle: true,
         })
         break
+      }
 
       case 'browser_click': {
         const target = {
@@ -1114,8 +1156,33 @@ export async function executeBrowserTool(call: {
   }
 }
 
-/** 把脚本压成一句话，放进工具卡片标题里 */
-function summarizeScript(script: string): string {
+/**
+ * 无头读取网页：走主进程 fetch，不打开任何窗口。
+ *
+ * 没给 url 时返回 null，让调用方走"读当前页面"的老路——
+ * 因为当前页面地址只有页面自己知道。
+ */
+async function readHeadless(url: string): Promise<Record<string, unknown> | null> {
+  if (!url) return null
+  const api = typeof window === 'undefined' ? undefined : window.webTools
+  if (!api?.tool) return null
+  try {
+    const response = (await api.tool('web_fetch', { url })) as {
+      ok?: boolean
+      data?: Record<string, unknown>
+      error?: string
+    }
+    if (response?.ok) return { ok: true, ...(response.data ?? {}) }
+    return { ok: false, error: response?.error ?? '网页抓取失败' }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
+/** 把脚本压成一句话，放进工具卡片标题里 */function summarizeScript(script: string): string {
   const text = script.replace(/\s+/g, ' ').trim()
   if (!text) return '（空脚本）'
   return text.length > 60 ? text.slice(0, 60) + '…' : text

@@ -72,6 +72,11 @@ contextBridge.exposeInMainWorld('skillTools', {
   run: (request: unknown) => ipcRenderer.invoke('skill:run', request),
 })
 
+contextBridge.exposeInMainWorld('webTools', {
+  tool: (name: string, args: unknown) =>
+    ipcRenderer.invoke('web:tool', name, args),
+})
+
 contextBridge.exposeInMainWorld('fileTools', {
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
 })
