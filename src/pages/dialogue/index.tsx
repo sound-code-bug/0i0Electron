@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { Coins } from "lucide-react";
 
 import BrowserSidebar, {
   type BrowserControlApi,
@@ -303,6 +304,17 @@ export default function Dialogue() {
   const isWechatConversation = Boolean(activeId && wechatUuids.has(activeId));
   const isGroup = active?.type === "group";
   const isStory = active?.type === "story";
+  // 最近一条回复后的剩余积分，用于低余额提示
+  const latestRemainingPoints = (() => {
+    const list = active?.messages ?? [];
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const message = list[i];
+      const value =
+        message?.role === "ai" ? message.remainingPoints : undefined;
+      if (typeof value === "number") return value;
+    }
+    return null;
+  })();
   const proactiveSchedule = useProactiveSchedule(activeId);
   useAgentMemory(active?.agentName, active?.agentId);
 
@@ -680,6 +692,17 @@ export default function Dialogue() {
                 />
                 {/* 工具执行过程：只要还在跑就一直显示在输入框上方 */}
                 <LiveToolTrace tools={thinkingTools} />
+                {latestRemainingPoints !== null &&
+                  latestRemainingPoints <= 30 && (
+                    <button
+                      type="button"
+                      onClick={() => navigate("/recharge")}
+                      className="mb-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
+                    >
+                      <Coins className="size-3.5" />
+                      积分即将耗尽（剩余 {latestRemainingPoints}）· 去充值
+                    </button>
+                  )}
                 {active?.type === "story" &&
                   !isWechatConversation &&
                   showHints &&
