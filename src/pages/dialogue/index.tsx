@@ -12,6 +12,7 @@ import { ackBatchProactive } from "@/services/api/client-proactive";
 import {
   getConversations,
   startConversation,
+  updateConversationVirtualLife,
   type Conversation,
 } from "@/services/api/client-chat";
 import { registerBrowserCallbacks } from "@/services/agent-tools";
@@ -57,9 +58,6 @@ import {
   setActiveConversationUuid,
 } from "@/components/ProactivePollPump";
 import { useNotificationStore } from "@/stores/notificationStore";
-
-/** 虚拟生命开关的本地存储键（对话页与发送逻辑共用） */
-export const LIFE_TOGGLE_KEY = "0i0.dialogue.life-enabled";
 import "./dialogue.css";
 
 export default function Dialogue() {
@@ -80,11 +78,8 @@ export default function Dialogue() {
   const [browserOpen, setBrowserOpen] = useState(false);
   // 顶栏图标点击后请求侧边栏切到「功能配置」
   const [configTabNonce, setConfigTabNonce] = useState(0);
-  // 虚拟生命开关：默认开启，关掉后不注入情绪/关系/身份，也不带自主生活
-  const [lifeEnabled, setLifeEnabled] = useState(() => {
-    if (typeof window === "undefined") return true;
-    return window.localStorage.getItem(LIFE_TOGGLE_KEY) !== "0";
-  });
+  // 虚拟生命开关：每个会话独立，默认关闭
+  const [lifeEnabled, setLifeEnabled] = useState(false);
   // AI 使用浏览器工具时只后台挂载 webview，不自动把侧边栏弹出来。
   const [browserBackground, setBrowserBackground] = useState(false);
   const [browserUrl, setBrowserUrl] = useState("");
@@ -249,12 +244,6 @@ export default function Dialogue() {
     setBrowserSidebarActive(browserOpen);
   }, [browserOpen]);
 
-  // 虚拟生命开关落盘，发送逻辑每轮读取
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    window.localStorage.setItem(LIFE_TOGGLE_KEY, lifeEnabled ? "1" : "0");
-  }, [lifeEnabled]);
-
   useEffect(() => {
     if (!getClientToken()) return;
     let active = true;
@@ -316,6 +305,35 @@ export default function Dialogue() {
   const isStory = active?.type === "story";
   const proactiveSchedule = useProactiveSchedule(activeId);
   useAgentMemory(active?.agentName, active?.agentId);
+
+  // 虚拟生命按会话独立：切换会话时同步该会话的开关
+  useEffect(() => {
+    setLifeEnabled(Boolean(active?.virtualLifeEnabled));
+  }, [active?.id, active?.virtualLifeEnabled]);
+
+  const toggleLife = async () => {
+    const next = !lifeEnabled;
+    setLifeEnabled(next);
+    if (!active?.id) return;
+    try {
+      const response = await updateConversationVirtualLife(active.id, next);
+      if (response.status !== 200) {
+        throw new Error(response.info || "保存虚拟生命设置失败");
+      }
+      setConversations((current) =>
+        current.map((conversation) =>
+          conversation.id === active.id
+            ? { ...conversation, virtualLifeEnabled: next }
+            : conversation,
+        ),
+      );
+    } catch (error) {
+      setLifeEnabled(!next);
+      message.error(
+        error instanceof Error ? error.message : "保存虚拟生命设置失败",
+      );
+    }
+  };
 
   // 通知点击后通过 ?uuid= 打开对应角色会话；记录当前视图，
   // 只有窗口聚焦且会话匹配时才把主动消息视为已读。
@@ -456,6 +474,7 @@ export default function Dialogue() {
     agentName: active?.agentName,
     streamMode,
     thinkingMode,
+    lifeEnabled,
   });
   const persona = useDialoguePersona(
     activeId,
@@ -584,7 +603,7 @@ export default function Dialogue() {
             roleplayCharacter={roleplayCharacter}
             personaState={persona.persona}
             lifeEnabled={lifeEnabled}
-            onToggleLife={() => setLifeEnabled((value) => !value)}
+            onToggleLife={() => void toggleLife()}
             requestedTab="config"
             requestedTabNonce={configTabNonce}
             conversationUuid={active?.id}

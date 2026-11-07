@@ -101,6 +101,8 @@ interface UseDialogueChatOptions {
   streamMode: boolean;
   /** 思考模式：默认关闭，只有用户主动打开才会请求推理并展示思考过程 */
   thinkingMode: boolean;
+  /** 当前会话是否开启虚拟生命（按会话独立） */
+  lifeEnabled: boolean;
 }
 
 export function useDialogueChat({
@@ -115,6 +117,7 @@ export function useDialogueChat({
   agentName,
   streamMode,
   thinkingMode,
+  lifeEnabled,
 }: UseDialogueChatOptions) {
   const [thinking, setThinking] = useState<DialogueCharacterId | null>(null);
   const [thinkingConversationId, setThinkingConversationId] = useState<
@@ -135,6 +138,9 @@ export function useDialogueChat({
     availability?: string;
   } | null>(null);
   const optimisticMessageIdRef = useRef(-1);
+  /** 当前会话的虚拟生命开关，发送/排队时始终读取最新值 */
+  const lifeEnabledRef = useRef(lifeEnabled);
+  lifeEnabledRef.current = lifeEnabled;
   // 防重入：AI 回复生成期间拦截重复发送，避免并发 SSE 连接
   const isSendingRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -520,13 +526,10 @@ export function useDialogueChat({
         // 本地记忆上下文与工具轮无关：一次发送只读一次，避免每个工具轮都
         // 重新扫描整个记忆库（笔记多的时候这一步本身就要几百毫秒）。
         const clientMemoryContext = await loadLocalMemoryContext(text);
-        // 对话页的虚拟生命开关：关掉时不带身份状态，也不让后端注入情绪/关系
-        const lifeEnabled =
-          typeof window === "undefined"
-            ? true
-            : window.localStorage.getItem("0i0.dialogue.life-enabled") !== "0";
+        // 虚拟生命开关按会话独立配置
+        const lifeEnabledNow = lifeEnabledRef.current;
         // 身份状态：每轮自动带上，不需要用户提醒
-        const identityContext = lifeEnabled ? await loadIdentityContext() : "";
+        const identityContext = lifeEnabledNow ? await loadIdentityContext() : "";
         for (let round = 0; round <= MAX_TOOL_ROUNDS + 1; round += 1) {
           // 每次请求使用独立气泡，保留工具轮次里的文字、思考和工具状态，
           // 不能复用并清空上一条消息，否则中间内容会全部消失。
@@ -690,7 +693,7 @@ export function useDialogueChat({
               clientSoul: clientSoul || undefined,
               clientMemoryContext: clientMemoryContext || undefined,
               identityContext: identityContext || undefined,
-              virtualLifeEnabled: lifeEnabled,
+              virtualLifeEnabled: lifeEnabledNow,
             },
             abortController.signal,
           );

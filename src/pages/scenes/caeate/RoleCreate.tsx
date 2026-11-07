@@ -23,6 +23,36 @@ export function RoleCreate({ form, patch, example }: CreateFieldsProps) {
       <CategoryField form={form} patch={patch} example={example} />
 
       <section>
+        <Label>性别</Label>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {[
+            { value: "male", label: "男" },
+            { value: "female", label: "女" },
+            { value: "other", label: "其他" },
+          ].map((option) => {
+            const active = form.gender === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() =>
+                  patch({ gender: active ? "" : option.value })
+                }
+                className={`rounded-lg border px-3 py-1.5 text-[12px] transition-colors ${
+                  active
+                    ? "border-(--color-accent)/40 bg-(--color-accent)/10 text-(--color-accent-text)"
+                    : "border-(--color-border) text-(--color-text-secondary) hover:text-(--color-text-primary)"
+                }`}
+              >
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
+        <Hint>仅用于详情展示，可留空</Hint>
+      </section>
+
+      <section>
         <SectionTitle>角色设定</SectionTitle>
         <div className="mt-4 space-y-5">
           <div>

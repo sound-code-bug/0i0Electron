@@ -324,7 +324,12 @@ export function SkillCreate({
         {/* ── 自定义模式：完整表单 ── */}
         {!isImportMode && (
           <>
-            <BasicInfo form={form} patch={patch} example={example} />
+            <BasicInfo
+              form={form}
+              patch={patch}
+              example={example}
+              showCover={false}
+            />
 
             <section>
               <SectionTitle>技能属性</SectionTitle>
@@ -540,7 +545,6 @@ export function SkillCreate({
         <SkillPreview
           name={form.name}
           description={form.description}
-          image={form.cover}
           skillType={skillType}
           skillCategory={skillCategory}
           version={version}
@@ -585,7 +589,6 @@ function ParsedRow({ label, value }: { label: string; value?: string }) {
 function SkillPreview({
   name,
   description,
-  image,
   skillType,
   skillCategory,
   version,
@@ -596,7 +599,6 @@ function SkillPreview({
 }: {
   name: string;
   description: string;
-  image: string;
   skillType: string;
   skillCategory: string;
   version: string;
@@ -610,26 +612,21 @@ function SkillPreview({
 
   return (
     <div className="overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary)/60">
-      <div className="relative h-20 bg-gradient-to-br from-(--color-accent)/12 via-(--color-accent)/4 to-transparent">
-        <div className="absolute -bottom-5 left-4 flex size-12 items-center justify-center overflow-hidden rounded-xl border border-(--color-border) bg-(--color-bg-secondary) shadow-sm">
-          {image ? (
-            <img src={image} alt="" className="size-full object-cover" />
-          ) : (
-            <Swords className="size-4 text-(--color-text-secondary)" />
-          )}
+      <div className="px-4 pb-4 pt-4">
+        <div className="flex items-center gap-2">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-(--color-accent)/10">
+            <Swords className="size-3.5 text-(--color-accent)" />
+          </span>
+          <p
+            className={`truncate text-[13.5px] font-semibold ${
+              hasName
+                ? "text-(--color-text-primary)"
+                : "text-(--color-text-secondary)"
+            }`}
+          >
+            {name.trim() || "未命名技能"}
+          </p>
         </div>
-      </div>
-
-      <div className="px-4 pb-4 pt-7">
-        <p
-          className={`truncate text-[13.5px] font-semibold ${
-            hasName
-              ? "text-(--color-text-primary)"
-              : "text-(--color-text-secondary)"
-          }`}
-        >
-          {name.trim() || "未命名技能"}
-        </p>
 
         <p className="mt-2 flex flex-wrap items-center gap-1.5">
           <span

@@ -5,8 +5,11 @@ import {
   ArrowLeft,
   BookOpen,
   Check,
-  ChevronDown,
+  CheckCircle2,
+  ChevronRight,
+  Circle,
   Loader2,
+  Lightbulb,
   MessageSquare,
   RotateCcw,
   Send,
@@ -16,15 +19,16 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { animate, createTimeline } from "animejs";
+import type { LucideIcon } from "lucide-react";
+import { createTimeline } from "animejs";
 
 import { Button } from "@/components/ui/button";
 import { useScenesStore, type SceneItem } from "@/stores/scenesStore";
 import {
   createAgent,
   createSkill,
-  getAgents,
   getMyAgentDetail,
+  getMyAgents,
   getMyCreatedSkillDetail,
   testAgentConfig,
   updateMyAgent,
@@ -42,23 +46,28 @@ import type { CreateForm, CreateType } from "./caeate/CreateShared";
    类型 & 常量
    ───────────────────────────────────────────── */
 
-const TYPE_TABS = [
+const TYPE_TABS: {
+  type: CreateType;
+  label: string;
+  icon: LucideIcon;
+  hint: string;
+}[] = [
   {
-    type: "role" as const,
+    type: "role",
     label: "角色",
-    icon: <User className="size-3.5" />,
+    icon: User,
     hint: "可对话的 AI 人格",
   },
   {
-    type: "plot" as const,
+    type: "plot",
     label: "剧情",
-    icon: <BookOpen className="size-3.5" />,
+    icon: BookOpen,
     hint: "带世界观的互动故事",
   },
   {
-    type: "skill" as const,
+    type: "skill",
     label: "技能",
-    icon: <Swords className="size-3.5" />,
+    icon: Swords,
     hint: "可复用的能力模块",
   },
 ];
@@ -93,6 +102,24 @@ const EXAMPLES: Record<CreateType, Partial<CreateForm>> = {
   },
 };
 
+const CREATE_TIPS: Record<CreateType, string[]> = {
+  role: [
+    "名称控制在 2–6 个字，方便记忆",
+    "身份写清来历与处境，比堆形容词更有效",
+    "性格描述说话方式与边界，而不是标签",
+  ],
+  plot: [
+    "世界观交代时代、地点与冲突",
+    "用户设定决定代入感，写清「你是谁」",
+    "旁白负责开场气氛，开场白负责第一句话",
+  ],
+  skill: [
+    "调用名使用英文，避免与其他技能冲突",
+    "触发词写用户可能说到的词",
+    "技能说明写执行步骤，不要写世界观",
+  ],
+};
+
 /* ─────────────────────────────────────────────
    页面
    ───────────────────────────────────────────── */
@@ -115,9 +142,8 @@ export default function SceneCreate() {
   const [form, setForm] = useState<CreateForm>(INITIAL_FORM);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
   const [participantAgents, setParticipantAgents] = useState<
-    Array<{ id: number; name: string }>
+    Array<{ id: number; name: string; avatar?: string }>
   >([]);
 
   const [testOpen, setTestOpen] = useState(false);
@@ -126,7 +152,7 @@ export default function SceneCreate() {
   const rootRef = useRef<HTMLDivElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
   const maskRef = useRef<HTMLDivElement>(null);
-  /** 真正的滚动容器（ScrollArea 的 viewport），供滚动监听与滚动锁共用 */
+  /** 真正的滚动容器（ScrollArea 的 viewport），用于打开抽屉时锁滚动 */
   const scrollerRef = useRef<HTMLElement | Window | null>(null);
 
   const isRole = type === "role";
@@ -134,32 +160,34 @@ export default function SceneCreate() {
   const isSkill = type === "skill";
   const showTest = isRole || isPlot;
   const example = EXAMPLES[type];
-  const activeHint = TYPE_TABS.find((t) => t.type === type)?.hint;
+  const typeLabel = isRole ? "角色" : isPlot ? "剧情" : "技能";
 
   /** 更新表单字段 */
   const patch = (next: Partial<CreateForm>) =>
     setForm((current) => ({ ...current, ...next }));
 
   useEffect(() => {
-    void getAgents({ category: 1, page: 1, pageSize: 100 })
+    // 剧情只能选择用户自己创建的角色
+    void getMyAgents({ page: 1, pageSize: 200 })
       .then((response) => {
         setParticipantAgents(
-          (response.data?.data ?? []).map((agent) => ({
-            id: agent.id,
-            name: agent.name,
-          })),
+          (response.data?.data ?? [])
+            .filter((agent) => agent.category === 1)
+            .map((agent) => ({
+              id: agent.id,
+              name: agent.name,
+              avatar: agent.avatar,
+            })),
         );
       })
       .catch(() => {});
   }, []);
 
-  /* ── 滚动 ── */
+  /* ── 找到真正的滚动容器，抽屉打开时锁滚动 ── */
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
 
-    // 页面滚动发生在 ScrollArea 的 viewport 上，window 不会滚动，
-    // 因此需要向上找到真正的滚动容器再监听。
     let scroller: HTMLElement | Window = window;
     for (
       let node = el.parentElement;
@@ -173,18 +201,6 @@ export default function SceneCreate() {
       }
     }
     scrollerRef.current = scroller;
-
-    const onScroll = () => {
-      const y =
-        scroller instanceof Window
-          ? window.scrollY
-          : (scroller as HTMLElement).scrollTop;
-      setScrolled(y > 4);
-    };
-
-    onScroll();
-    scroller.addEventListener("scroll", onScroll, { passive: true });
-    return () => scroller.removeEventListener("scroll", onScroll);
   }, []);
 
   /* ── 抽屉进场 ── */
@@ -215,10 +231,8 @@ export default function SceneCreate() {
   /* ── 锁定滚动 ── */
   useEffect(() => {
     if (!testMounted) return;
-    // 页面滚动在 ScrollArea 的 viewport 上，锁 body 没用，要锁真正的滚动容器
     const scroller = scrollerRef.current;
-    const target =
-      scroller instanceof HTMLElement ? scroller : document.body;
+    const target = scroller instanceof HTMLElement ? scroller : document.body;
     const prev = target.style.overflow;
     target.style.overflow = "hidden";
     return () => {
@@ -237,7 +251,7 @@ export default function SceneCreate() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [testOpen]);
 
-  /* ── 回填 ── */
+  /* ── 编辑回填 ── */
   useEffect(() => {
     if (editingId == null) return;
     let cancelled = false;
@@ -251,6 +265,7 @@ export default function SceneCreate() {
         name: (src.display_name as string) ?? src.name ?? "",
         callName: (src.call_name as string) ?? "",
         description: src.description ?? "",
+        gender: src.gender ?? "",
         avatar: src.avatar ?? "",
         cover: src.cover ?? src.image ?? "",
         identity: src.identity ?? "",
@@ -286,6 +301,7 @@ export default function SceneCreate() {
           name: agent.name,
           categoryName: agent.category_name ?? "",
           description: agent.description ?? "",
+          gender: agent.gender ?? "",
           avatar: agent.avatar ? attachUrl(agent.avatar) : undefined,
           cover: agent.cover ? attachUrl(agent.cover) : undefined,
           image:
@@ -303,6 +319,7 @@ export default function SceneCreate() {
           openingLines: agent.opening_lines,
           tags: agent.category_name ? [agent.category_name] : [],
           participantAgentIds: agent.participant_agent_ids,
+          participantAgents: agent.participant_agents,
           prompt: agent.system_prompt,
         };
         setItems([
@@ -311,6 +328,22 @@ export default function SceneCreate() {
             .getState()
             .items.filter((current) => current.id !== item.id),
         ]);
+        // 兼容历史剧情里引用的非本人角色，编辑时仍能显示为已选
+        if (agent.participant_agents?.length) {
+          setParticipantAgents((current) => {
+            const known = new Set(current.map((participant) => participant.id));
+            return [
+              ...current,
+              ...agent.participant_agents!
+                .filter((participant) => !known.has(participant.id))
+                .map((participant) => ({
+                  id: participant.id,
+                  name: participant.name,
+                  avatar: participant.avatar,
+                })),
+            ];
+          });
+        }
         syncForm(item);
         return;
       }
@@ -335,6 +368,9 @@ export default function SceneCreate() {
         triggers: skill.tags ?? [],
         prompt: skill.body ?? "",
         importSource: "custom",
+        skillOrigin:
+          skill.origin ?? (skill.created_by_agent_id ? "agent" : "user"),
+        canSubmit: skill.can_submit ?? false,
       };
       setItems([
         item,
@@ -353,18 +389,16 @@ export default function SceneCreate() {
 
   const goBack = () => navigate("/scenes");
 
-  /* ── 打开抽屉 ── */
+  /* ── 打开 / 关闭测试抽屉 ── */
   const openTest = () => {
     setTestOpen(true);
     setTestMounted(true);
   };
 
-  /* ── 关闭抽屉 ── */
   const closeTest = () => {
     const drawer = drawerRef.current;
     const mask = maskRef.current;
 
-    // 先解锁交互
     setTestOpen(false);
 
     if (!drawer || !mask) {
@@ -384,11 +418,9 @@ export default function SceneCreate() {
     });
     tl.add(mask, { opacity: [1, 0], duration: 220 }, "-=180");
 
-    // 兜底
     window.setTimeout(() => setTestMounted(false), 600);
   };
 
-  /* ── 一键填充示例 ── */
   const applyExample = () => patch(example);
 
   /* ── 提交 ── */
@@ -399,6 +431,7 @@ export default function SceneCreate() {
       name: form.name.trim(),
       categoryName: form.categoryName.trim(),
       description: form.description.trim(),
+      gender: isRole ? form.gender || undefined : undefined,
       avatar: form.avatar || undefined,
       cover: form.cover || undefined,
       category: (isRole ? 1 : isPlot ? 2 : 3) as 1 | 2 | 3,
@@ -421,10 +454,8 @@ export default function SceneCreate() {
     };
     try {
       if (isSkill) {
-        // 技能用两个名字：name 是中文展示名，callName 是程序引用的英文名
         const callName =
-          form.callName.trim() ||
-          `skill-${Date.now().toString(36)}`;
+          form.callName.trim() || `skill-${Date.now().toString(36)}`;
         const skillPayload = {
           name: callName,
           display_name: form.name.trim(),
@@ -438,26 +469,38 @@ export default function SceneCreate() {
         };
         if (isEditing && editingId != null) {
           await updateMyCreatedSkill(editingId, skillPayload);
+          const isAgentSkill =
+            useScenesStore
+              .getState()
+              .items.find((item) => item.id === editingId)?.skillOrigin ===
+            "agent";
           updateItem(editingId, {
             ...payload,
-            auditStatus: 0,
+            auditStatus: isAgentSkill ? 1 : -2,
+            skillOrigin: isAgentSkill ? "agent" : "user",
+            canSubmit: !isAgentSkill,
           } as any);
         } else {
           const result = await createSkill(skillPayload);
           if (result.data.local_save_error) {
-            message.warning(`Skill 已创建，但本地副本保存失败：${result.data.local_save_error}`);
+            message.warning(
+              `Skill 已创建，但本地副本保存失败：${result.data.local_save_error}`,
+            );
           }
           addItem({
             ...payload,
             id: result.data.skill_id,
             useCount: 0,
-            auditStatus: 0,
+            auditStatus: -2,
+            skillOrigin: "user",
+            canSubmit: true,
           } as any);
         }
       } else {
         const agentPayload = {
           name: payload.name,
           description: payload.description,
+          gender: payload.gender,
           avatar: payload.avatar,
           icon: payload.cover,
           category: payload.category,
@@ -507,142 +550,206 @@ export default function SceneCreate() {
       ref={rootRef}
       className="relative min-h-full bg-(--color-bg-primary) text-(--color-text-primary)"
     >
-      {/* ═════════ 背景图 ═════════ */}
-      <BackgroundDecor type={type} />
+      {/* 顶部柔光 */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-64 bg-[radial-gradient(ellipse_at_top,color-mix(in_srgb,var(--color-accent)_9%,transparent),transparent_70%)]" />
 
-      {/* ═════════ 顶部栏 ═════════ */}
-      <header
-        className={`sticky top-0 z-20 border-b transition-all duration-300 ${
-          scrolled
-            ? "border-(--color-border) bg-(--color-bg-primary)/85 backdrop-blur-xl"
-            : "border-transparent bg-transparent"
-        }`}
-      >
-        <div
-          className={`mx-auto flex h-14 items-center gap-3 px-6 ${
-            isSkill ? "max-w-5xl" : "max-w-3xl"
-          }`}
-        >
+      {/* ═════════ 顶栏 ═════════ */}
+      <header className="sticky top-0 z-20 border-b border-(--color-border)/60 bg-(--color-bg-primary)/80 backdrop-blur-xl">
+        <div className="mx-auto flex h-16 max-w-6xl items-center gap-3 px-5 sm:px-8">
           <button
             type="button"
             onClick={goBack}
             title="返回我的创作"
-            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-(--color-text-secondary) transition-all hover:bg-(--color-surface-muted) hover:text-(--color-text-primary) active:scale-95"
+            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
           >
             <ArrowLeft className="size-4" />
           </button>
 
+          <div className="h-7 w-px shrink-0 bg-(--color-border)" />
+
           <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1 text-[10.5px] text-(--color-text-secondary)">
+              <button
+                type="button"
+                onClick={goBack}
+                className="transition-colors hover:text-(--color-text-primary)"
+              >
+                我的创作
+              </button>
+              <ChevronRight className="size-3 opacity-60" />
+              <span>{typeLabel}</span>
+            </div>
             <h1 className="truncate text-[14px] font-semibold leading-tight">
-              {isEditing ? "编辑" : "创建"}
-              {isRole ? "角色" : isPlot ? "剧情" : "技能"}
+              {isEditing ? "编辑" : "新建"}
+              {typeLabel}
             </h1>
-            <p className="truncate text-[10.5px] text-(--color-text-secondary)">
-              {activeHint}
-            </p>
           </div>
 
-          <Button
-            size="sm"
-            className={`relative gap-1.5 overflow-hidden bg-(--color-accent-strong) text-(--color-accent-fg) transition-all hover:bg-(--color-accent-hover) ${
-              submitted
-                ? "bg-emerald-700 hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-500"
-                : ""
-            }`}
-            onClick={handleSubmit}
-            disabled={submitting || !form.name.trim()}
-          >
-            {submitting && !submitted && (
-              <Loader2 className="size-3.5 animate-spin" />
+          <div className="flex shrink-0 items-center gap-2">
+            {showTest && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={openTest}
+              >
+                <Sparkles className="size-3.5" />
+                <span className="hidden sm:inline">测试一下</span>
+              </Button>
             )}
-            {submitted && (
-              <Check className="size-3.5 animate-[popIn_0.3s_ease]" />
-            )}
-            <span>{submitted ? "已提交" : isEditing ? "保存" : "提交"}</span>
-          </Button>
+            <Button
+              size="sm"
+              className={`gap-1.5 bg-(--color-accent-strong) text-(--color-accent-fg) hover:bg-(--color-accent-hover) ${
+                submitted ? "bg-emerald-600 hover:bg-emerald-600" : ""
+              }`}
+              onClick={handleSubmit}
+              disabled={submitting || !form.name.trim()}
+            >
+              {submitting && !submitted && (
+                <Loader2 className="size-3.5 animate-spin" />
+              )}
+              {submitted && <Check className="size-3.5" />}
+              <span>{submitted ? "已提交" : isEditing ? "保存" : "提交"}</span>
+            </Button>
+          </div>
         </div>
       </header>
 
-      {/* ═════════ 主表单 ═════════ */}
+      {/* ═════════ 主体 ═════════ */}
       <main
-        className={`relative mx-auto px-6 pt-8 ${
-          isSkill ? "max-w-5xl" : "max-w-3xl"
-        } ${showTest ? "pb-40" : "pb-16"}`}
+        className={`relative mx-auto grid max-w-6xl gap-8 px-5 pb-20 pt-8 sm:px-8 ${
+          isSkill
+            ? "lg:max-w-5xl lg:grid-cols-1"
+            : "lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-10"
+        }`}
       >
-        {/* 类型 pill */}
-        <div className="mb-8 flex flex-wrap items-center gap-2">
-          {TYPE_TABS.map(({ type: t, label, icon }) => {
-            const active = type === t;
-            return (
+        <div className="min-w-0">
+          {/* 类型选择 */}
+          <div className="mb-3 flex items-end justify-between gap-3">
+            <div>
+              <h2 className="text-[13px] font-semibold">创作类型</h2>
+              <p className="mt-0.5 text-[11.5px] text-(--color-text-secondary)">
+                选择内容类型，下面的字段会随之切换
+              </p>
+            </div>
+            {!isEditing && (
               <button
-                key={t}
                 type="button"
-                onClick={() => setType(t)}
-                disabled={isEditing}
-                className={`relative flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-50 ${
-                  active
-                    ? "bg-(--color-accent)/15 font-medium text-(--color-accent-text)"
-                    : "text-(--color-text-secondary) hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
-                }`}
+                onClick={applyExample}
+                className="flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
               >
-                <span
-                  className={`transition-transform duration-200 ${
-                    active ? "scale-110" : "scale-100"
+                <Wand2 className="size-3" />
+                填入示例
+              </button>
+            )}
+          </div>
+
+          <div className="mb-8 grid grid-cols-3 gap-2.5">
+            {TYPE_TABS.map(({ type: t, label, icon: Icon, hint }) => {
+              const active = type === t;
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setType(t)}
+                  disabled={isEditing}
+                  className={`group relative flex flex-col items-start rounded-xl border p-3 text-left transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
+                    active
+                      ? "border-(--color-accent)/50 bg-(--color-accent)/8"
+                      : "border-(--color-border) hover:border-(--color-accent)/30 hover:bg-(--color-surface-muted)/50"
                   }`}
                 >
-                  {icon}
-                </span>
-                {label}
+                  <span
+                    className={`flex size-7 items-center justify-center rounded-lg ${
+                      active
+                        ? "bg-(--color-accent)/15 text-(--color-accent-text)"
+                        : "bg-(--color-surface-muted) text-(--color-text-secondary)"
+                    }`}
+                  >
+                    <Icon className="size-3.5" />
+                  </span>
+                  <span
+                    className={`mt-2 text-[12.5px] font-medium ${
+                      active ? "text-(--color-accent-text)" : ""
+                    }`}
+                  >
+                    {label}
+                  </span>
+                  <span className="mt-0.5 text-[10.5px] leading-tight text-(--color-text-secondary)">
+                    {hint}
+                  </span>
+                  {active && (
+                    <Check className="absolute right-2.5 top-2.5 size-3.5 text-(--color-accent)" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 表单 */}
+          <div className="rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary)/30 p-5 sm:p-7">
+            <div key={type} className="animate-[fadeSlide_0.3s_ease]">
+              {isRole && (
+                <RoleCreate form={form} patch={patch} example={example} />
+              )}
+              {isPlot && (
+                <PlotCreate
+                  form={form}
+                  patch={patch}
+                  example={example}
+                  participants={participantAgents}
+                />
+              )}
+              {isSkill && (
+                <SkillCreate
+                  form={form}
+                  patch={patch}
+                  example={example}
+                  editing={isEditing}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* 右侧预览（技能页由 SkillCreate 自带侧栏，避免三栏拥挤） */}
+        {!isSkill && (
+          <aside className="hidden lg:block">
+          <div className="sticky top-24 space-y-3">
+            <PreviewPanel type={type} form={form} />
+
+            <div className="rounded-2xl border border-dashed border-(--color-border) p-4">
+              <div className="flex items-center gap-1.5 text-[11.5px] font-medium">
+                <Lightbulb className="size-3.5 text-(--color-accent)" />
+                写作提示
+              </div>
+              <ul className="mt-2 space-y-1.5">
+                {CREATE_TIPS[type].map((tip) => (
+                  <li
+                    key={tip}
+                    className="flex gap-1.5 text-[10.5px] leading-relaxed text-(--color-text-secondary)"
+                  >
+                    <span className="mt-[5px] size-1 shrink-0 rounded-full bg-(--color-text-secondary)/40" />
+                    {tip}
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {showTest && (
+              <button
+                type="button"
+                onClick={openTest}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-(--color-border) bg-(--color-bg-secondary)/40 py-2.5 text-[11.5px] text-(--color-text-secondary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-text-primary)"
+              >
+                <Sparkles className="size-3.5" />
+                用当前设定试聊一段
               </button>
-            );
-          })}
-
-          {/* 一键填充示例 */}
-          {!isEditing && (
-            <button
-              type="button"
-              onClick={applyExample}
-              className="ml-auto flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
-            >
-              <Wand2 className="size-3" />
-              填入示例
-            </button>
-          )}
-        </div>
-
-        {/* 内容 */}
-        <div key={type} className="animate-[fadeSlide_0.3s_ease]">
-          {isRole && <RoleCreate form={form} patch={patch} example={example} />}
-          {isPlot && (
-            <PlotCreate
-              form={form}
-              patch={patch}
-              example={example}
-              participants={participantAgents}
-            />
-          )}
-          {isSkill && (
-            <SkillCreate
-              form={form}
-              patch={patch}
-              example={example}
-              editing={isEditing}
-            />
-          )}
-        </div>
-      </main>
-
-      {/* ═════════ 悬浮测试入口 ═════════
-          页面外层有 PageTransition 的 transform（会成为 fixed 的包含块），
-          用 portal 挂到 body 才能相对视口定位。 */}
-      {showTest &&
-        !testMounted &&
-        createPortal(
-          <div className="pointer-events-none fixed inset-x-0 bottom-6 z-40 flex justify-center">
-            <FloatingTestButton onClick={openTest} />
-          </div>,
-          document.body,
+            )}
+          </div>
+          </aside>
         )}
+      </main>
 
       {/* ═════════ 测试抽屉 ═════════ */}
       {showTest &&
@@ -706,135 +813,129 @@ export default function SceneCreate() {
           25%      { transform: translateX(-2px); }
           75%      { transform: translateX(2px); }
         }
-        @keyframes floaty {
-          0%, 100% { transform: translateY(0); }
-          50%      { transform: translateY(-8px); }
-        }
-        @keyframes drift {
-          0%   { transform: translate(0, 0) rotate(0deg); opacity: 0; }
-          20%  { opacity: 0.6; }
-          80%  { opacity: 0.4; }
-          100% { transform: translate(30px, -40px) rotate(15deg); opacity: 0; }
-        }
       `}</style>
     </div>
   );
 }
 
 /* ─────────────────────────────────────────────
-   背景装饰（渐变 + 粒子 + 网格）
+   右侧实时预览
    ───────────────────────────────────────────── */
 
-function BackgroundDecor({ type }: { type: CreateType }) {
-  /** 每种类型一套色相 */
-  const hue = type === "role" ? 200 : type === "plot" ? 280 : 30;
+function PreviewPanel({
+  type,
+  form,
+}: {
+  type: CreateType;
+  form: CreateForm;
+}) {
+  const isSkill = type === "skill";
+  const cover = form.cover || form.avatar;
+  const name = form.name.trim() || "未命名";
+  const typeLabel = type === "role" ? "角色" : type === "plot" ? "剧情" : "技能";
+  const category = form.categoryName.trim() || typeLabel;
+
+  const checks = isSkill
+    ? [
+        {
+          label: "名称与调用名",
+          ok: Boolean(form.name.trim() && form.callName.trim()),
+        },
+        { label: "描述", ok: Boolean(form.description.trim()) },
+        { label: "技能说明", ok: Boolean(form.prompt.trim()) },
+        { label: "触发词", ok: form.triggers.length > 0 },
+      ]
+    : [
+        { label: "名称", ok: Boolean(form.name.trim()) },
+        { label: "描述", ok: Boolean(form.description.trim()) },
+        {
+          label: type === "role" ? "身份与性格" : "世界观与用户设定",
+          ok:
+            type === "role"
+              ? Boolean(form.identity.trim() && form.personality.trim())
+              : Boolean(form.storySetting.trim() && form.userSetting.trim()),
+        },
+        {
+          label: "旁白或开场白",
+          ok: Boolean(form.narration.trim() || form.openingLinesText.trim()),
+        },
+      ];
+  const done = checks.filter((item) => item.ok).length;
 
   return (
-    <div className="pointer-events-none fixed inset-0 overflow-hidden">
-      {/* 顶部渐变光晕 */}
-      <div
-        className="absolute -top-40 left-1/2 h-[600px] w-[900px] -translate-x-1/2 rounded-full blur-[120px] transition-all duration-1000"
-        style={{
-          background: `radial-gradient(circle, hsla(${hue}, 70%, 55%, 0.18), transparent 70%)`,
-        }}
-      />
+    <div className="overflow-hidden rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary)/40">
+      <div className="flex items-center justify-between border-b border-(--color-border)/60 px-4 py-2.5">
+        <span className="text-[11.5px] font-medium">实时预览</span>
+        <span className="text-[10.5px] tabular-nums text-(--color-text-secondary)">
+          {done}/{checks.length}
+        </span>
+      </div>
 
-      {/* 底部渐变光晕 */}
-      <div
-        className="absolute -bottom-40 right-0 h-[500px] w-[700px] rounded-full blur-[140px] transition-all duration-1000"
-        style={{
-          background: `radial-gradient(circle, hsla(${hue + 40}, 70%, 50%, 0.10), transparent 70%)`,
-        }}
-      />
+      {isSkill ? (
+        <div className="flex flex-col items-center justify-center border-b border-(--color-border)/60 bg-(--color-surface-muted)/40 px-4 py-7">
+          <div className="flex size-12 items-center justify-center rounded-2xl bg-(--color-bg-primary) text-(--color-text-secondary)">
+            <Swords className="size-5" />
+          </div>
+          <p className="mt-3 max-w-full truncate text-[13.5px] font-semibold">
+            {name}
+          </p>
+          <p className="mt-0.5 text-[10.5px] text-(--color-text-secondary)">
+            {category}
+          </p>
+        </div>
+      ) : (
+        <div className="relative aspect-[4/5] overflow-hidden bg-(--color-surface-muted)">
+          {cover ? (
+            <img
+              src={attachUrl(cover)}
+              alt={name}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center">
+              {type === "role" ? (
+                <User className="size-8 text-(--color-text-secondary)/40" />
+              ) : (
+                <BookOpen className="size-8 text-(--color-text-secondary)/40" />
+              )}
+            </div>
+          )}
+          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-3.5">
+            <p className="truncate text-[13.5px] font-semibold text-white">
+              {name}
+            </p>
+            <p className="mt-0.5 truncate text-[10.5px] text-white/70">
+              {category}
+            </p>
+          </div>
+        </div>
+      )}
 
-      {/* 网格 */}
-      <div
-        className="absolute inset-0 opacity-[0.03]"
-        style={{
-          backgroundImage: `linear-gradient(hsl(${hue}, 50%, 60%) 1px, transparent 1px),
-                            linear-gradient(90deg, hsl(${hue}, 50%, 60%) 1px, transparent 1px)`,
-          backgroundSize: "48px 48px",
-          maskImage:
-            "radial-gradient(ellipse at 50% 0%, black 20%, transparent 70%)",
-          WebkitMaskImage:
-            "radial-gradient(ellipse at 50% 0%, black 20%, transparent 70%)",
-        }}
-      />
+      <p className="line-clamp-3 px-4 pt-3 text-[11.5px] leading-relaxed text-(--color-text-secondary)">
+        {form.description.trim() || "还没有描述"}
+      </p>
 
-      {/* 漂浮粒子 */}
-      {[
-        { top: "12%", left: "8%", size: 4, delay: 0, hue: 200 },
-        { top: "22%", left: "85%", size: 3, delay: 2, hue: 280 },
-        { top: "55%", left: "5%", size: 5, delay: 4, hue: 30 },
-        { top: "70%", left: "92%", size: 3, delay: 1, hue: 200 },
-        { top: "40%", left: "50%", size: 2, delay: 3, hue: 280 },
-      ].map((p, i) => (
-        <span
-          key={i}
-          className="absolute rounded-full"
-          style={{
-            top: p.top,
-            left: p.left,
-            width: p.size,
-            height: p.size,
-            background: `hsl(${p.hue}, 80%, 70%)`,
-            opacity: 0.5,
-            filter: "blur(0.5px)",
-            animation: `floaty 6s ease-in-out ${p.delay}s infinite, drift 14s linear ${p.delay}s infinite`,
-          }}
-        />
-      ))}
+      <div className="mt-3 space-y-2 border-t border-(--color-border)/60 px-4 py-3">
+        {checks.map((item) => (
+          <div key={item.label} className="flex items-center gap-2 text-[11px]">
+            {item.ok ? (
+              <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
+            ) : (
+              <Circle className="size-3.5 shrink-0 text-(--color-text-secondary)/35" />
+            )}
+            <span
+              className={
+                item.ok
+                  ? "text-(--color-text-primary)"
+                  : "text-(--color-text-secondary)"
+              }
+            >
+              {item.label}
+            </span>
+          </div>
+        ))}
+      </div>
     </div>
-  );
-}
-
-/* ─────────────────────────────────────────────
-   悬浮按钮
-   ───────────────────────────────────────────── */
-
-function FloatingTestButton({ onClick }: { onClick: () => void }) {
-  const btnRef = useRef<HTMLButtonElement>(null);
-  const glowRef = useRef<HTMLSpanElement>(null);
-
-  useEffect(() => {
-    if (btnRef.current) {
-      animate(btnRef.current, {
-        opacity: [0, 1],
-        translateY: [16, 0],
-        scale: [0.9, 1],
-        duration: 560,
-        ease: "outElastic(1, 0.65)",
-      });
-    }
-    if (glowRef.current) {
-      animate(glowRef.current, {
-        scale: [1, 1.7],
-        opacity: [0.55, 0],
-        duration: 1700,
-        loop: true,
-        ease: "outQuad",
-      });
-    }
-  }, []);
-
-  return (
-    <button
-      ref={btnRef}
-      type="button"
-      onClick={onClick}
-      style={{ opacity: 0 }}
-      className="pointer-events-auto group flex items-center gap-2 rounded-full border border-(--color-border) bg-(--color-bg-secondary)/90 px-4 py-2.5 text-[12.5px] shadow-[0_8px_32px_rgba(0,0,0,0.14)] backdrop-blur-xl transition-colors hover:border-(--color-accent)/40 dark:shadow-[0_8px_32px_rgba(0,0,0,0.4)]"
-    >
-      <span className="relative flex size-4 items-center justify-center">
-        <span
-          ref={glowRef}
-          className="absolute inset-0 rounded-full bg-(--color-accent)/30"
-        />
-        <Sparkles className="relative size-3.5 text-(--color-accent)" />
-      </span>
-      <span className="font-medium">测试一下</span>
-      <ChevronDown className="size-3.5 rotate-180 text-(--color-text-secondary) transition-transform duration-200 group-hover:-translate-y-0.5" />
-    </button>
   );
 }
 
@@ -896,7 +997,9 @@ function TestPanel({
     setLoading(true);
     try {
       const history = messages
-        .filter((message) => message.role === "user" || message.role === "assistant")
+        .filter(
+          (message) => message.role === "user" || message.role === "assistant",
+        )
         .map((message) => ({
           role: message.role as "user" | "assistant",
           content: message.content,
@@ -916,7 +1019,11 @@ function TestPanel({
       }
       setMessages((c) => [
         ...c,
-        { id: `a-${Date.now()}`, role: "assistant", content: response.data.reply },
+        {
+          id: `a-${Date.now()}`,
+          role: "assistant",
+          content: response.data.reply,
+        },
       ]);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "测试对话失败");
@@ -959,7 +1066,7 @@ function TestPanel({
           <button
             type="button"
             onClick={onClose}
-            className="flex size-7 items-center justify-center rounded-md text-(--color-text-secondary) transition-all hover:bg-(--color-surface-muted) hover:text-(--color-text-primary) hover:rotate-90 active:scale-95"
+            className="flex size-7 items-center justify-center rounded-md text-(--color-text-secondary) transition-all hover:rotate-90 hover:bg-(--color-surface-muted) hover:text-(--color-text-primary) active:scale-95"
           >
             <X className="size-3.5" />
           </button>
@@ -1029,7 +1136,7 @@ function TestPanel({
             type="button"
             onClick={handleSend}
             disabled={!input.trim() || !canSend}
-            className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-(--color-accent-strong) text-(--color-accent-fg) transition-all hover:opacity-90 hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
+            className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-(--color-accent-strong) text-(--color-accent-fg) transition-all hover:scale-105 hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
           >
             {loading ? (
               <Loader2 className="size-4 animate-spin" />

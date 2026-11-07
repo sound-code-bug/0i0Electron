@@ -19,6 +19,13 @@ export default function PromptPanel({ generation }: Props) {
     setNegative,
     ratio,
     setRatio,
+    quality,
+    setQuality,
+    tiers,
+    unitPrice,
+    totalPrice,
+    availablePoints,
+    minTier,
     style,
     setStyle,
     count,
@@ -273,6 +280,59 @@ export default function PromptPanel({ generation }: Props) {
         </div>
 
         <div>
+          <div className="mb-2 flex items-baseline justify-between">
+            <label className="text-[12.5px] font-medium">画质</label>
+            <span className="text-[10.5px] text-(--color-text-secondary)">
+              价格按张计算
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {tiers.length === 0 && (
+              <div className="col-span-3 rounded-lg border border-dashed border-(--color-border) px-3 py-2.5 text-center text-[11px] text-(--color-text-secondary)">
+                价格加载中…
+              </div>
+            )}
+            {tiers.map((item) => {
+              const active = quality === item.key
+              const disabled = item.available === false
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => setQuality(item.key)}
+                  title={
+                    disabled
+                      ? `当前模型最低支持 ${minTier.toUpperCase()}，无法生成 ${item.label}`
+                      : `${item.label} 画质`
+                  }
+                  className={`rounded-lg border px-2 py-2 text-center transition-all ${
+                    disabled
+                      ? 'cursor-not-allowed border-(--color-border) opacity-40'
+                      : active
+                        ? 'border-(--color-accent)/40 bg-(--color-accent)/10'
+                        : 'border-(--color-border) hover:border-(--color-accent)/30'
+                  }`}
+                >
+                  <span
+                    className={`block text-[12.5px] font-medium ${
+                      active && !disabled
+                        ? 'text-(--color-accent-text)'
+                        : 'text-(--color-text-primary)'
+                    }`}
+                  >
+                    {item.label}
+                  </span>
+                  <span className="mt-0.5 block text-[10px] tabular-nums text-(--color-text-secondary)">
+                    {item.unit > 0 ? `${item.unit} 积分/张` : '免费'}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        <div>
           <label className="mb-2 block text-[12.5px] font-medium">风格</label>
           <div className="flex flex-wrap gap-2">
             {STYLES.map((item) => {
@@ -317,6 +377,29 @@ export default function PromptPanel({ generation }: Props) {
       </div>
 
       <div className="sticky bottom-0 z-10 shrink-0 border-t border-(--color-border) bg-(--color-bg-secondary) p-4 md:static md:bg-transparent">
+        <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
+          <span className="text-(--color-text-secondary)">
+            预计消耗
+            <b
+              className={`ml-1 tabular-nums ${
+                tiers.length > 0 && totalPrice > availablePoints
+                  ? 'text-red-500 dark:text-red-400'
+                  : 'text-(--color-accent-text)'
+              }`}
+            >
+              {totalPrice}
+            </b>
+            积分
+          </span>
+          <span className="text-(--color-text-secondary)">
+            {tiers.length === 0
+              ? '价格加载中…'
+              : unitPrice > 0
+                ? `${unitPrice} 积分/张 × ${count} 张`
+                : '当前模型免费'}
+            {tiers.length > 0 && availablePoints > 0 && ` · 余额 ${availablePoints}`}
+          </span>
+        </div>
         <Button
           className="h-11 w-full gap-2 bg-(--color-accent-strong) text-(--color-accent-fg) transition-all hover:opacity-90 active:scale-[0.98]"
           onClick={() => void generate()}

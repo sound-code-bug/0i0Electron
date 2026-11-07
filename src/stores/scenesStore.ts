@@ -11,6 +11,8 @@ export interface SceneItem {
   call_name?: string;
   categoryName?: string;
   description: string;
+  /** 角色性别：male / female / other，空字符串表示未设置 */
+  gender?: string;
   avatar?: string;
   cover?: string;
   image?: string;
@@ -18,6 +20,8 @@ export interface SceneItem {
   category: 1 | 2 | 3;
   useCount: number;
   auditStatus?: number;
+  /** 审核驳回原因 */
+  auditReason?: string;
   /* 编辑表单字段 */
   identity?: string;
   personality?: string;
@@ -27,6 +31,8 @@ export interface SceneItem {
   openingLines?: string[];
   tags?: string[];
   participantAgentIds?: number[];
+  /** 剧情参与角色的简要信息 */
+  participantAgents?: Array<{ id: number; name: string; avatar?: string }>;
   prompt?: string;
   /* 技能专属字段（category = 3） */
   /** 主动 / 被动 / 终极 */
@@ -36,6 +42,10 @@ export interface SceneItem {
   triggers?: string[];
   /** 技能来源：导入 md / 导入压缩包 / 自定义填写 */
   importSource?: "md" | "zip" | "custom";
+  /** 技能创建来源：user = 用户创建，agent = Agent 自行创建 */
+  skillOrigin?: "user" | "agent";
+  /** 是否允许点击「上传」提交审核（草稿 / 已驳回） */
+  canSubmit?: boolean;
 }
 
 export const LABEL: Record<number, string> = { 1: "角色", 2: "剧情", 3: "技能" };

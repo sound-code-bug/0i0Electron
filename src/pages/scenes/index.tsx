@@ -9,19 +9,25 @@ import {
   Search,
   Swords,
   Trash2,
+  Upload,
   User,
 } from "lucide-react";
 
 import { LABEL, useScenesStore, type SceneItem } from "@/stores/scenesStore";
 import {
+  cancelMyCreatedAgent,
+  cancelMyCreatedSkill,
   deleteMyAgent,
   getMyCreatedSkills,
   getMyAgents,
+  submitMyCreatedAgent,
+  submitMyCreatedSkill,
   type CreatedSkill,
   type MyAgent,
 } from "@/services/api/client-characters";
 import { message } from "@/components/ui/message";
 import { attachUrl } from "@/utils/attach";
+import SceneDetailModal from "./components/SceneDetailModal";
 
 /* ───────── 类型 ───────── */
 
@@ -36,12 +42,21 @@ const TABS: { key: CategoryKey; label: string; icon: React.ReactNode }[] = [
 
 const PAGE_SIZE = 12;
 
+/** 技能来源筛选 */
+type SkillOrigin = "user" | "agent";
+
+const SKILL_ORIGINS: { key: SkillOrigin; label: string }[] = [
+  { key: "user", label: "我创建" },
+  { key: "agent", label: "Agent 创建" },
+];
+
 function toSceneItem(agent: MyAgent): SceneItem {
   return {
     id: agent.id,
     name: agent.name,
     categoryName: agent.category_name ?? "",
     description: agent.description ?? "",
+    gender: agent.gender ?? "",
     avatar: agent.avatar ? attachUrl(agent.avatar) : undefined,
     cover: agent.cover ? attachUrl(agent.cover) : undefined,
     image:
@@ -51,14 +66,21 @@ function toSceneItem(agent: MyAgent): SceneItem {
     category: (agent.category === 2 ? 2 : agent.category === 3 ? 3 : 1),
     useCount: 0,
     auditStatus: agent.audit_status,
+    auditReason: agent.audit_reason ?? "",
     identity: agent.identity,
     personality: agent.personality,
     storySetting: agent.story_setting,
     userSetting: agent.user_setting,
     narration: agent.narration,
     openingLines: agent.opening_lines,
-    tags: agent.category_name ? [agent.category_name] : [],
+    tags:
+      agent.tags?.length
+        ? agent.tags
+        : agent.category_name
+          ? [agent.category_name]
+          : [],
     participantAgentIds: agent.participant_agent_ids,
+    participantAgents: agent.participant_agents,
     prompt: agent.system_prompt,
   };
 }
@@ -69,15 +91,23 @@ function toSkillSceneItem(skill: CreatedSkill): SceneItem {
     name: skill.name,
     categoryName: skill.category ?? "",
     description: skill.description ?? skill.remark ?? "",
-    image: skill.icon ? attachUrl(skill.icon) : undefined,
+    // Skill 没有封面，列表用统一占位图，不展示 icon 作为封面
+    image: undefined,
     category: 3,
     useCount: skill.installed_count ?? 0,
     auditStatus: skill.audit_status,
+    auditReason: skill.audit_reason ?? "",
     skillCategory: skill.category ?? "",
     version: skill.version,
     triggers: skill.tags ?? [],
     prompt: skill.body ?? "",
     importSource: "custom",
+    skillOrigin: skill.origin ?? (skill.created_by_agent_id ? "agent" : "user"),
+    canSubmit:
+      skill.can_submit ??
+      ((skill.origin ?? (skill.created_by_agent_id ? "agent" : "user")) ===
+        "user" &&
+        (skill.audit_status === -2 || skill.audit_status === -1)),
   };
 }
 
@@ -87,6 +117,13 @@ export default function Scenes() {
   const navigate = useNavigate();
 
   const [category, setCategory] = useState<CategoryKey>("all");
+  // 默认只加载用户自己创建的技能；Agent 创建的技能切到对应筛选才显示
+  const [skillOrigin, setSkillOrigin] = useState<SkillOrigin>("user");
+  const [detailItem, setDetailItem] = useState<SceneItem | null>(null);
+  /** 自己创建的角色 id → 头像/名称，用于详情里补全参与角色 */
+  const roleDirectoryRef = useRef(
+    new Map<number, { id: number; name: string; avatar?: string }>(),
+  );
   const [keyword, setKeyword] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -98,13 +135,50 @@ export default function Scenes() {
 
   const items = useScenesStore((s) => s.items);
   const setItems = useScenesStore((s) => s.setItems);
+  const updateItem = useScenesStore((s) => s.updateItem);
 
   /* 首屏只取第一页，后续滚动追加 */
+  useEffect(() => {
+    // 详情需要显示参与角色的头像与名称：先缓存一份自己创建的角色
+    void getMyAgents({ page: 1, pageSize: 200 })
+      .then((response) => {
+        const map = new Map<
+          number,
+          { id: number; name: string; avatar?: string }
+        >();
+        (response.data?.data ?? [])
+          .filter((agent) => agent.category === 1)
+          .forEach((agent) => {
+            map.set(agent.id, {
+              id: agent.id,
+              name: agent.name,
+              avatar: agent.avatar,
+            });
+          });
+        roleDirectoryRef.current = map;
+
+        setDetailItem((current) => {
+          if (!current || current.category !== 2) return current;
+          const ids = current.participantAgentIds ?? [];
+          if (ids.length === 0) return current;
+          const byId = new Map(
+            (current.participantAgents ?? []).map((item) => [item.id, item]),
+          );
+          ids.forEach((id) => {
+            const found = map.get(id);
+            if (found && !byId.has(id)) byId.set(id, found);
+          });
+          return { ...current, participantAgents: Array.from(byId.values()) };
+        });
+      })
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     let active = true;
     void Promise.all([
       getMyAgents({ page: 1, pageSize: PAGE_SIZE }).catch(() => null),
-      getMyCreatedSkills({ page: 1, pageSize: PAGE_SIZE }).catch(() => null),
+      getMyCreatedSkills({ page: 1, pageSize: PAGE_SIZE, origin: "user" }).catch(() => null),
     ])
       .then(([agentResponse, skillResponse]) => {
         if (!active) return;
@@ -157,6 +231,7 @@ export default function Scenes() {
         const response = await getMyCreatedSkills({
           page: nextPage,
           pageSize: PAGE_SIZE,
+          origin: skillOrigin,
         });
         const rows = response.data?.data ?? [];
         const current = useScenesStore.getState().items;
@@ -174,6 +249,36 @@ export default function Scenes() {
       }
     } finally {
       setLoadingMore(false);
+    }
+  };
+
+  /* 技能来源切换：服务端按 origin 重新取第一页，替换列表中的技能 */
+  const changeSkillOrigin = async (origin: SkillOrigin) => {
+    if (origin === skillOrigin) return;
+    setSkillOrigin(origin);
+    try {
+      const response = await getMyCreatedSkills({
+        page: 1,
+        pageSize: PAGE_SIZE,
+        origin,
+      });
+      const rows = response?.data?.data ?? [];
+      const current = useScenesStore
+        .getState()
+        .items.filter((item) => item.category !== 3);
+      setItems([...current, ...rows.map(toSkillSceneItem)]);
+      setSkillPage(1);
+      setSkillHasMore(PAGE_SIZE < (response?.data?.total ?? rows.length));
+    } catch {
+      message.error("技能加载失败，请稍后重试");
+    }
+  };
+
+  /* 切回「全部 / 角色 / 剧情」时，技能恢复为用户创建，避免 Agent 技能混进全部 */
+  const changeCategory = (key: CategoryKey) => {
+    setCategory(key);
+    if (key !== "skill" && skillOrigin === "agent") {
+      void changeSkillOrigin("user");
     }
   };
 
@@ -198,8 +303,121 @@ export default function Scenes() {
     message.success("删除成功");
   };
 
+  /* 用户主动上传 Skill：上传后才进入审核 */
+  const submitSkill = async (id: number) => {
+    try {
+      const response = await submitMyCreatedSkill(id);
+      if (response.status !== 200) {
+        throw new Error(response.info || "提交失败");
+      }
+      updateItem(id, { auditStatus: 0, canSubmit: false });
+      message.success("已提交审核");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "提交失败");
+    }
+  };
+
+  /* 打开详情：剧情用自己创建的角色补全参与角色头像与名称 */
+  const openDetail = (item: SceneItem) => {
+    let next = item;
+    if (item.category === 2) {
+      const ids = item.participantAgentIds ?? [];
+      if (ids.length > 0) {
+        const byId = new Map(
+          (item.participantAgents ?? []).map((participant) => [
+            participant.id,
+            participant,
+          ]),
+        );
+        ids.forEach((id) => {
+          const found = roleDirectoryRef.current.get(id);
+          if (found && !byId.has(id)) byId.set(id, found);
+        });
+        next = { ...item, participantAgents: Array.from(byId.values()) };
+      }
+    }
+    setDetailItem(next);
+  };
+
+  /* 提交审核：被驳回的创作重新提交、草稿技能上传 */
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const submitReview = async (item: SceneItem) => {
+    if (reviewBusy) return;
+    setReviewBusy(true);
+    try {
+      const response =
+        item.category === 3
+          ? await submitMyCreatedSkill(item.id)
+          : await submitMyCreatedAgent(item.id);
+      if (response.status !== 200) {
+        throw new Error(response.info || "提交失败");
+      }
+      updateItem(item.id, {
+        auditStatus: 0,
+        auditReason: "",
+        canSubmit: false,
+      });
+      setDetailItem((current) =>
+        current && current.id === item.id
+          ? {
+              ...current,
+              auditStatus: 0,
+              auditReason: "",
+              canSubmit: false,
+            }
+          : current,
+      );
+      message.success("已提交审核");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "提交失败");
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+
+  /* 取消审核：退回未提交状态 */
+  const cancelReview = async (item: SceneItem) => {
+    if (reviewBusy) return;
+    setReviewBusy(true);
+    try {
+      const response =
+        item.category === 3
+          ? await cancelMyCreatedSkill(item.id)
+          : await cancelMyCreatedAgent(item.id);
+      if (response.status !== 200) {
+        throw new Error(response.info || "取消审核失败");
+      }
+      updateItem(item.id, {
+        auditStatus: -2,
+        auditReason: "",
+        canSubmit: true,
+      });
+      setDetailItem((current) =>
+        current && current.id === item.id
+          ? {
+              ...current,
+              auditStatus: -2,
+              auditReason: "",
+              canSubmit: true,
+            }
+          : current,
+      );
+      message.success("已取消审核");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "取消审核失败");
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+
   const visible = useMemo(() => {
     let list = items;
+    // 「我创建」模式下任何 tab 都不展示 Agent 创建的技能
+    if (skillOrigin === "user") {
+      list = list.filter(
+        (i) => !(i.category === 3 && i.skillOrigin === "agent"),
+      );
+    }
     if (category !== "all") {
       const map = { role: 1, plot: 2, skill: 3 } as const;
       list = list.filter((i) => i.category === map[category]);
@@ -259,7 +477,7 @@ export default function Scenes() {
                 <button
                   key={key}
                   type="button"
-                  onClick={() => setCategory(key)}
+                  onClick={() => changeCategory(key)}
                   className={
                     "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[12.5px] transition-colors " +
                     (active
@@ -284,6 +502,27 @@ export default function Scenes() {
             })}
           </nav>
 
+          {/* 技能来源：区分用户创建与 Agent 自行创建 */}
+          {category === "skill" && (
+            <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-(--color-border) p-0.5">
+              {SKILL_ORIGINS.map(({ key, label }) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => void changeSkillOrigin(key)}
+                  className={
+                    "h-6 shrink-0 rounded-full px-2.5 text-[11.5px] transition-colors " +
+                    (skillOrigin === key
+                      ? "bg-(--color-surface-muted) font-medium text-(--color-text-primary)"
+                      : "text-(--color-text-secondary) hover:text-(--color-text-primary)")
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* 搜索 */}
           <div className="relative w-full sm:w-48">
             <Search className="pointer-events-none absolute left-0 top-1/2 size-3.5 -translate-y-1/2 text-(--color-text-secondary)" />
@@ -306,9 +545,10 @@ export default function Scenes() {
               <Card
                 key={item.id}
                 item={item}
-                onClick={() => navigate(`/chat/new?agent=${item.id}`)}
+                onClick={() => openDetail(item)}
                 onEdit={() => goEdit(item.id)}
                 onDelete={() => void remove(item.id)}
+                onUpload={() => void submitSkill(item.id)}
               />
             ))}
           </div>
@@ -322,6 +562,18 @@ export default function Scenes() {
           </div>
         )}
       </div>
+
+      <SceneDetailModal
+        item={detailItem}
+        submitting={reviewBusy}
+        onSubmit={(item) => void submitReview(item)}
+        onCancel={(item) => void cancelReview(item)}
+        onClose={() => setDetailItem(null)}
+        onStartChat={(item) => {
+          setDetailItem(null);
+          navigate(`/chat/new?agent=${item.id}`);
+        }}
+      />
     </div>
   );
 }
@@ -333,19 +585,26 @@ function Card({
   onClick,
   onEdit,
   onDelete,
+  onUpload,
 }: {
   item: SceneItem;
   onClick: () => void;
   onEdit: () => void;
   onDelete: () => void;
+  onUpload: () => void;
 }) {
   const hue = item.name ? (item.name.charCodeAt(0) * 7) % 360 : 200;
-  const auditStatus =
-    item.auditStatus === 1
-      ? { label: "已通过", className: "bg-emerald-500/85 text-white" }
-      : item.auditStatus === -1
-        ? { label: "已拒绝", className: "bg-red-500/85 text-white" }
-        : { label: "待审核", className: "bg-amber-500/85 text-white" };
+  // Agent 自行创建的技能免审核，用「Agent 创建」标识代替审核状态
+  const isAgentSkill = item.category === 3 && item.skillOrigin === "agent";
+  const auditStatus = isAgentSkill
+    ? { label: "Agent 创建", className: "bg-blue-500/85 text-white" }
+    : item.auditStatus === -2
+      ? { label: "未上传", className: "bg-slate-500/85 text-white" }
+      : item.auditStatus === 1
+        ? { label: "已通过", className: "bg-emerald-500/85 text-white" }
+        : item.auditStatus === -1
+          ? { label: "已拒绝", className: "bg-red-500/85 text-white" }
+          : { label: "待审核", className: "bg-amber-500/85 text-white" };
 
   return (
     <div onClick={onClick} className="group cursor-pointer">
@@ -365,10 +624,13 @@ function Card({
               background: `linear-gradient(160deg, color-mix(in srgb, hsl(${hue} 45% 60%) 20%, var(--color-surface-muted)), color-mix(in srgb, hsl(${(hue + 40) % 360} 50% 60%) 12%, var(--color-surface-muted)))`,
             }}
           >
-            <ImageIcon className="size-6 text-(--color-text-secondary)" />
+            {item.category === 3 ? (
+              <Swords className="size-6 text-(--color-text-secondary)" />
+            ) : (
+              <ImageIcon className="size-6 text-(--color-text-secondary)" />
+            )}
           </div>
         )}
-
         {/* 分类标签 */}
         <span className="absolute left-2.5 top-2.5 rounded-md bg-black/35 px-1.5 py-0.5 text-[10.5px] font-medium text-white/90">
           {item.categoryName || LABEL[item.category]}
@@ -382,6 +644,11 @@ function Card({
 
         {/* hover 操作浮层 */}
         <div className="absolute inset-0 flex items-end justify-end gap-1 bg-gradient-to-t from-black/70 via-black/0 to-black/0 p-3 opacity-0 transition-opacity duration-300 group-hover:opacity-100">
+          {item.canSubmit && (
+            <IconBtn title="上传审核" onClick={onUpload}>
+              <Upload className="size-3.5" />
+            </IconBtn>
+          )}
           <IconBtn title="编辑" onClick={onEdit}>
             <Pencil className="size-3.5" />
           </IconBtn>

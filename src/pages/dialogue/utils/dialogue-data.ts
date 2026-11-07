@@ -423,6 +423,7 @@ export function toDialogueConversation(
       time: item.last_message_at ?? "",
       unread: item.unread_count ?? 0,
       messages: [],
+      virtualLifeEnabled: Boolean(item.virtual_life_enabled),
     };
   }
 
@@ -449,6 +450,7 @@ export function toDialogueConversation(
         choices: toChoicesFromStoryState(item.story_state),
       },
       messages: [],
+      virtualLifeEnabled: Boolean(item.virtual_life_enabled),
     };
 
     return applyStoryState(conversation, item.story_state);
@@ -475,6 +477,7 @@ export function toDialogueConversation(
     time: item.last_message_at ?? "",
     unread: item.unread_count ?? 0,
     messages: [],
+    virtualLifeEnabled: Boolean(item.virtual_life_enabled),
   };
 }
 

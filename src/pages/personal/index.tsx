@@ -250,12 +250,14 @@ function toWorkItem(
 }
 
 function toSkillWorkItem(skill: CreatedSkill): WorkItem {
+  const isAgentSkill = skill.origin === "agent" || Boolean(skill.created_by_agent_id);
   return {
     id: "skill-" + skill.skill_id,
     type: "skill",
     name: skill.name,
     useCount: skill.installed_count ?? 0,
-    tags: skill.tags ?? [],
+    // Agent 自行创建的技能单独打标，和个人创建的技能区分开
+    tags: [...(skill.tags ?? []), ...(isAgentSkill ? ["Agent 创建"] : [])],
   };
 }
 

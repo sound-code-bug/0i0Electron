@@ -23,6 +23,8 @@ export interface CreateForm {
   name: string;
   categoryName: string;
   description: string;
+  /** 角色性别：male / female / other */
+  gender: string;
   avatar: string;
   cover: string;
   identity: string;
@@ -47,6 +49,7 @@ export const INITIAL_FORM: CreateForm = {
   name: "",
   categoryName: "",
   description: "",
+  gender: "",
   avatar: "",
   cover: "",
   identity: "",
@@ -93,7 +96,8 @@ export interface CreateFieldsProps {
 
 export function SectionTitle({ children }: { children: ReactNode }) {
   return (
-    <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.14em] text-(--color-text-secondary)">
+    <h2 className="flex items-center gap-2 text-[13.5px] font-semibold tracking-tight text-(--color-text-primary)">
+      <span className="h-3 w-[2px] rounded-full bg-(--color-accent)/70" />
       {children}
     </h2>
   );
@@ -107,7 +111,7 @@ export function Label({
   required?: boolean;
 }) {
   return (
-    <label className="mb-2 block text-[12.5px] font-medium text-(--color-text-primary)">
+    <label className="mb-1.5 block text-[12px] font-medium text-(--color-text-secondary)">
       {children}
       {required && <span className="ml-1 text-red-500 dark:text-red-400">*</span>}
     </label>
@@ -156,9 +160,9 @@ export function Input({
   return (
     <div className="relative">
       <div
-        className={`relative rounded-xl border bg-(--color-bg-secondary) transition-all duration-200 ${
+        className={`relative rounded-xl border bg-(--color-bg-primary) transition-all duration-200 ${
           focused
-            ? "border-(--color-accent) shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_18%,transparent)]"
+            ? "border-(--color-accent)/60 shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_12%,transparent)]"
             : "border-(--color-border)"
         }`}
       >
@@ -225,7 +229,8 @@ export function BasicInfo({
   patch,
   example,
   showAvatar = false,
-}: CreateFieldsProps & { showAvatar?: boolean }) {
+  showCover = true,
+}: CreateFieldsProps & { showAvatar?: boolean; showCover?: boolean }) {
   return (
     <section>
       <SectionTitle>基础信息</SectionTitle>
@@ -241,11 +246,13 @@ export function BasicInfo({
             />
           )}
 
-          <ImageUpload
-            value={form.cover}
-            onChange={(path) => patch({ cover: path })}
-            label="封面"
-          />
+          {showCover && (
+            <ImageUpload
+              value={form.cover}
+              onChange={(path) => patch({ cover: path })}
+              label="封面"
+            />
+          )}
 
           <div className="min-w-0 flex-1">
             <Label required>名称</Label>

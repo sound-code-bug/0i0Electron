@@ -4,10 +4,14 @@ import {
   deleteClientImageLog,
   generateClientImage,
   getClientImageLogs,
+  getClientImageOptions,
+  type ClientImageOptions,
+  type ImageQuality,
 } from '@/services/api/client-chat'
 import { attachUrl } from '@/utils/attach'
 import {
   createEmptyRefs,
+  QUALITY_SCALE,
   RATIOS,
   REF_TYPES,
   STYLES,
@@ -25,12 +29,35 @@ export function useImageGeneration() {
   const [count, setCount] = useState(1)
   const [generating, setGenerating] = useState(false)
 
+  const [quality, setQuality] = useState<ImageQuality>('1k')
+  const [imageOptions, setImageOptions] = useState<ClientImageOptions | null>(null)
+
   const [current, setCurrent] = useState<GeneratedImage | null>(null)
   const [history, setHistory] = useState<GeneratedImage[]>([])
   const [previewOpen, setPreviewOpen] = useState(false)
   const [editSource, setEditSource] = useState<GeneratedImage | null>(null)
 
   const [refs, setRefs] = useState<Record<RefKey, RefSlot>>(createEmptyRefs)
+
+  const loadImageOptions = async () => {
+    try {
+      const response = await getClientImageOptions()
+      if (response.status !== 200 || !response.data) return
+      setImageOptions(response.data)
+      setQuality((prev) => {
+        const tiers = response.data.tiers ?? []
+        const current = tiers.find((item) => item.key === prev)
+        if (current?.available !== false) return prev
+        return tiers.find((item) => item.available !== false)?.key ?? prev
+      })
+    } catch {
+      // 价格信息获取失败不阻塞生成，按 0 展示。
+    }
+  }
+
+  useEffect(() => {
+    void loadImageOptions()
+  }, [])
 
   useEffect(() => {
     void getClientImageLogs(20)
@@ -63,10 +90,11 @@ export function useImageGeneration() {
     setGenerating(true)
     try {
       const size = RATIOS.find((item) => item.value === ratio)
+      const scale = QUALITY_SCALE[quality]
       const response = await generateClientImage({
         prompt: prompt.trim(),
         negative_prompt: negative.trim() || undefined,
-        size: size ? `${size.w}x${size.h}` : undefined,
+        size: size ? `${size.w * scale}x${size.h * scale}` : undefined,
         n: count,
         style,
         images: editSource ? [editSource.url] : undefined,
@@ -103,6 +131,8 @@ export function useImageGeneration() {
       setCurrent(generatedImages[0] ?? null)
       setHistory((items) => [...generatedImages, ...items].slice(0, 20))
       setEditSource(null)
+      // 生成后刷新余额与价格（部分模型会按实际输出档位结算）
+      void loadImageOptions()
     } catch (error) {
       message.error(error instanceof Error ? error.message : '图片生成失败')
     } finally {
@@ -195,6 +225,15 @@ export function useImageGeneration() {
     setRefs((prev) => ({ ...prev, [key]: { ...prev[key], weight } }))
   }
 
+  const tiers = imageOptions?.tiers ?? []
+  const selectedTier = tiers.find((item) => item.key === quality)
+  /** 当前画质每张消耗积分 */
+  const unitPrice = selectedTier?.unit ?? 0
+  /** 本次预计消耗积分（单价 × 张数） */
+  const totalPrice = unitPrice * count
+  const availablePoints = imageOptions?.available_points ?? 0
+  const minTier = imageOptions?.min_tier ?? '1k'
+
   return {
     prompt,
     setPrompt,
@@ -202,6 +241,13 @@ export function useImageGeneration() {
     setNegative,
     ratio,
     setRatio,
+    quality,
+    setQuality,
+    tiers,
+    unitPrice,
+    totalPrice,
+    availablePoints,
+    minTier,
     style,
     setStyle,
     count,

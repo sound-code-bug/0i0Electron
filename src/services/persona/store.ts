@@ -12,9 +12,8 @@ import type { PersonaEvent, PersonaState } from './types'
 /**
  * 人格状态的本地持久化。
  *
- * 存 localStorage 而不是另开 IPC：这个项目本来就是这么做的
- * （`digital-life:conversation-uuid`、`digital-life:react-settings`），
- * Electron 的 profile 会保留，关掉程序再开还在。
+ * 存 localStorage 而不是另开 IPC：Electron 的 profile 会保留，
+ * 关掉程序再开还在。
  *
  * 一个角色一个 key：`persona:<soulKey>`，和 SOUL.md 的目录名对齐，
  * 这样人格文本和状态永远不会错位。

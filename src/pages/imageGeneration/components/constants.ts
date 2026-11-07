@@ -28,6 +28,13 @@ export const REF_TYPES = [
 export type ImageRatio = (typeof RATIOS)[number]['value']
 export type ImageStyle = (typeof STYLES)[number]['value']
 
+/** 画质档位对应的尺寸倍率：1K 基准 ×1，2K ×2，4K ×4 */
+export const QUALITY_SCALE: Record<'1k' | '2k' | '4k', number> = {
+  '1k': 1,
+  '2k': 2,
+  '4k': 4,
+}
+
 export const createEmptyRefs = (): Record<RefKey, RefSlot> => ({
   face: { weight: 0.9 },
   character: { weight: 0.8 },

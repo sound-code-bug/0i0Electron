@@ -7,7 +7,6 @@ import {
   Lightbulb,
   Mic,
   Paperclip,
-  Plus,
   Check,
   ShieldCheck,
   Square,
@@ -34,7 +33,6 @@ import {
   type ComposerAttachment,
 } from "@/components/composer/attachments";
 import { useSpeechInput } from "@/hooks/useSpeechInput";
-import { getMySkills, type InstalledSkill } from "@/services/api/client-characters";
 import { appendInputText, getComposerPlaceholder } from "../utils/composer";
 import { useDialogueIdentity } from "../contexts/DialogueIdentityContext";
 import DialogueIconButton from "./DialogueIconButton";
@@ -81,11 +79,7 @@ interface DialogueComposerProps {
   disabled?: boolean;
   sending?: boolean;
   onShowHintsChange: (visible: boolean) => void;
-  onSend: (
-    text: string,
-    attachments: ComposerAttachment[],
-    skillIds: number[],
-  ) => void;
+  onSend: (text: string, attachments: ComposerAttachment[]) => void;
   onStop: () => void;
   proactiveEnabled?: boolean;
   proactiveLoading?: boolean;
@@ -123,33 +117,15 @@ export default function DialogueComposer({
   const [focused, setFocused] = useState(false);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
-  const [skillMenuOpen, setSkillMenuOpen] = useState(false);
-  const [installedSkills, setInstalledSkills] = useState<InstalledSkill[]>([]);
-  const [selectedSkillIds, setSelectedSkillIds] = useState<number[]>([]);
   const [approvalOpen, setApprovalOpen] = useState(false);
   const approvalRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const skillMenuRef = useRef<HTMLDivElement>(null);
   const dragDepthRef = useRef(0);
   const attachmentsRef = useRef<ComposerAttachment[]>([]);
   /** 已发送的附件仍被气泡引用，保留到页面卸载时统一回收 */
   const sentAttachmentsRef = useRef<ComposerAttachment[]>([]);
   const identity = useDialogueIdentity();
-
-  const refreshInstalledSkills = useCallback(async () => {
-    try {
-      const response = await getMySkills();
-      const enabled = (response.data?.data ?? []).filter(
-        (skill) => skill.is_enabled,
-      );
-      setInstalledSkills(enabled);
-      return enabled;
-    } catch {
-      setInstalledSkills([]);
-      return [];
-    }
-  }, []);
 
   useEffect(() => {
     attachmentsRef.current = attachments;
@@ -179,10 +155,6 @@ export default function DialogueComposer({
     textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`;
   }, [input]);
 
-  useEffect(() => {
-    void refreshInstalledSkills();
-  }, [refreshInstalledSkills]);
-
   // 点外面 / Esc 关闭弹出层
   useEffect(() => {
     if (!approvalOpen) return;
@@ -203,54 +175,6 @@ export default function DialogueComposer({
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [approvalOpen]);
-
-  useEffect(() => {
-    const handleSkillsChanged = (event: Event) => {
-      const detail = (event as CustomEvent<{
-        enabled?: boolean
-        skillId?: number
-      }>).detail
-      void refreshInstalledSkills().then((skills) => {
-        if (
-          detail?.enabled &&
-          detail.skillId &&
-          skills.some((skill) => skill.skill_id === detail.skillId)
-        ) {
-          setSelectedSkillIds((current) =>
-            current.includes(detail.skillId!)
-              ? current
-              : [...current, detail.skillId!],
-          )
-        }
-      })
-    }
-
-    window.addEventListener('skills-changed', handleSkillsChanged)
-    return () => {
-      window.removeEventListener('skills-changed', handleSkillsChanged)
-    }
-  }, [refreshInstalledSkills]);
-
-  useEffect(() => {
-    if (!skillMenuOpen) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      if (
-        skillMenuRef.current &&
-        !skillMenuRef.current.contains(event.target as Node)
-      ) {
-        setSkillMenuOpen(false);
-      }
-    };
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") setSkillMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [skillMenuOpen]);
 
   const addFiles = useCallback((files: File[]) => {
     if (files.length === 0) return;
@@ -388,7 +312,7 @@ export default function DialogueComposer({
       message.warning("有附件上传失败，请移除后重试");
       return;
     }
-    onSend(text, attachments, selectedSkillIds);
+    onSend(text, attachments);
     sentAttachmentsRef.current.push(...attachments);
     setInput("");
     // 已发送的附件仍被乐观消息引用，这里只清空列表，预览地址随页面卸载回收。
@@ -418,13 +342,6 @@ export default function DialogueComposer({
       return;
     }
     submit();
-  };
-  const toggleSkill = (skillId: number) => {
-    setSelectedSkillIds((current) =>
-      current.includes(skillId)
-        ? current.filter((id) => id !== skillId)
-        : [...current, skillId],
-    );
   };
 
   const approvalOption =
@@ -511,7 +428,7 @@ export default function DialogueComposer({
 
           <div className="toolbar flex items-center justify-between px-3 pb-2.5">
             <div className="flex min-w-0 flex-1 items-center gap-1">
-              {/* 高频动作在左：附件优先，其次语音，再是工具 */}
+              {/* 高频动作在左：附件优先，其次语音 */}
               <DialogueIconButton
                 icon={Paperclip}
                 label="添加附件"
@@ -525,60 +442,6 @@ export default function DialogueComposer({
                 onClick={toggleVoiceInput}
                 size="sm"
               />
-              <div ref={skillMenuRef} className="relative">
-                <DialogueIconButton
-                  icon={Plus}
-                  label="选择 Skill"
-                  active={selectedSkillIds.length > 0}
-                  onClick={() => setSkillMenuOpen((value) => !value)}
-                  size="sm"
-                />
-                {skillMenuOpen && (
-                  <div className="absolute bottom-10 left-0 z-50 w-64 overflow-hidden rounded-xl border border-(--dlg-border) bg-(--dlg-panel) p-1 shadow-xl backdrop-blur-2xl">
-                    <div className="px-2.5 py-2 text-[10px] uppercase tracking-[0.16em] text-(--dlg-text-muted)">
-                      已安装 Skill
-                    </div>
-                    <div className="max-h-56 overflow-y-auto">
-                      {installedSkills.length === 0 ? (
-                        <p className="px-3 py-5 text-center text-xs text-(--dlg-text-muted)">
-                          暂无已启用 Skill
-                        </p>
-                      ) : (
-                        installedSkills.map((skill) => {
-                          const selected = selectedSkillIds.includes(skill.skill_id);
-                          return (
-                            <button
-                              key={skill.skill_id}
-                              type="button"
-                              onClick={() => toggleSkill(skill.skill_id)}
-                              className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-(--dlg-hover)"
-                            >
-                              <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border border-(--dlg-border)">
-                                {selected && <Check className="size-3" />}
-                              </span>
-                              <span className="min-w-0">
-                                <span className="block truncate text-xs text-(--dlg-text)">
-                                  {skill.name}
-                                </span>
-                                <span className="mt-0.5 block line-clamp-2 text-[10px] text-(--dlg-text-muted)">
-                                  {skill.remark || "暂无说明"}
-                                </span>
-                              </span>
-                            </button>
-                          );
-                        })
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedSkillIds([])}
-                      className="mt-1 w-full rounded-lg px-2.5 py-2 text-left text-[10px] text-(--dlg-text-muted) hover:bg-(--dlg-hover)"
-                    >
-                      清除选择，使用自动匹配
-                    </button>
-                  </div>
-                )}
-              </div>
 
               <ModeChip
                 icon={Camera}

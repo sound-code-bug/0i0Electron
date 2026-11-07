@@ -169,6 +169,8 @@ export interface MyAgent {
   name: string
   category_name?: string
   description?: string
+  /** 性别：male / female / other，空字符串表示未设置 */
+  gender?: string
   avatar?: string
   cover?: string
   /** 分类：1=角色，2=剧情 */
@@ -181,6 +183,8 @@ export interface MyAgent {
   user_setting?: string
   narration?: string
   participant_agent_ids?: number[]
+  /** 参与角色的简要信息（剧情类） */
+  participant_agents?: Array<{ id: number; name: string; avatar?: string }>
   opening_lines?: string[]
   system_prompt?: string
   temperature?: number
@@ -221,6 +225,20 @@ export function getMyAgentDetail(
     repeatable: true,
     skipErrorToast: true,
   })
+}
+
+/** 被驳回的创作重新提交审核 */
+export function submitMyCreatedAgent(
+  id: number | string,
+): Promise<ApiResp<MyAgent>> {
+  return post(`/client/agents/${id}/submit`)
+}
+
+/** 取消审核，退回未提交状态 */
+export function cancelMyCreatedAgent(
+  id: number | string,
+): Promise<ApiResp<MyAgent>> {
+  return post(`/client/agents/${id}/cancel-submit`)
 }
 
 /** 专家/角色详情 */
@@ -283,6 +301,14 @@ export interface CreatedSkill {
   /** scripts/ 下的可执行脚本，创建/更新时写进本地技能目录 */
   scripts?: Array<{ path: string; content: string; runtime?: string }>
   created_by_agent_id?: number | null
+  /** 来源：agent = Agent 自行创建，user = 用户创建 */
+  origin?: 'user' | 'agent'
+  /** 是否需要后台审核（Agent 创建免审核） */
+  needs_audit?: boolean
+  /** 审核驳回原因 */
+  audit_reason?: string
+  /** 是否允许点击「上传」提交审核（草稿 / 已驳回） */
+  can_submit?: boolean
   category?: string
   remark?: string
   description?: string
@@ -331,8 +357,7 @@ export function getMyCreatedSkills(
 }
 
 /** 我创建的技能详情（包含待审核内容） */
-export function getMyCreatedSkillDetail(
-  id: number | string,
+export function getMyCreatedSkillDetail(  id: number | string,
 ): Promise<ApiResp<CreatedSkill>> {
   return get(`/client/skills/created/${id}`, undefined, {
     repeatable: true,
@@ -407,6 +432,8 @@ export function createAgent(data: {
   user_setting?: string
   narration?: string
   participant_agent_ids?: number[]
+  /** 参与角色的简要信息（剧情类） */
+  participant_agents?: Array<{ id: number; name: string; avatar?: string }>
   opening_lines?: string[]
   prompt?: string
   temperature?: number
@@ -662,6 +689,20 @@ export function updateMyCreatedSkill(
 export interface DeleteCreatedSkillResult {
   deleted: boolean
   local_delete_error?: string
+}
+
+/** 用户主动上传 Skill：上传后才进入审核流程 */
+export function submitMyCreatedSkill(
+  id: number | string,
+): Promise<ApiResp<CreatedSkill>> {
+  return post<ApiResp<CreatedSkill>>(`/client/skills/${id}/submit`)
+}
+
+/** 取消 Skill 审核，退回未上传状态 */
+export function cancelMyCreatedSkill(
+  id: number | string,
+): Promise<ApiResp<CreatedSkill>> {
+  return post<ApiResp<CreatedSkill>>(`/client/skills/${id}/cancel-submit`)
 }
 
 /** 删除我创建的技能，同时移除安装目录中的本地副本。 */

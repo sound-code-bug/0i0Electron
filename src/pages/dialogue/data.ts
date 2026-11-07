@@ -37,6 +37,8 @@ interface DialogueConversationBase {
   time: string;
   unread: number;
   messages: DialogueMessage[];
+  /** 该会话是否开启虚拟生命（每个会话独立） */
+  virtualLifeEnabled?: boolean;
 }
 
 export interface RoleplayConversation extends DialogueConversationBase {

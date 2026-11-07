@@ -94,6 +94,8 @@ export interface Conversation {
   last_message_content?: string;
   /** 微信式未读数：最后已读之后的对方消息数（进入会话即清零） */
   unread_count: number;
+  /** 该会话是否开启虚拟生命（每个会话独立配置） */
+  virtual_life_enabled?: boolean | number;
   /** 会话类型：1=普通对话 2=群聊 */
   conv_type?: number;
   /** 群聊/剧情成员：兼容后端返回成员 ID 或成员对象 */
@@ -289,7 +291,43 @@ export interface ImageGenerateResponse {
     image_urls?: string[];
     revised_prompt?: string | null;
     text_model?: string;
+    /** 实际结算的档位（1k / 2k / 4k） */
+    size_tier?: "1k" | "2k" | "4k";
+    /** 实际单价（积分/张） */
+    points_unit?: number;
+    /** 本次实际扣除积分 */
+    points_consumed?: number;
+    /** 扣费后的总积分 */
+    remaining_points?: number | null;
   };
+}
+
+/** 图片画质档位 */
+export type ImageQuality = "1k" | "2k" | "4k";
+
+export interface ImageQualityTier {
+  key: ImageQuality;
+  label: string;
+  /** 每张消耗积分 */
+  unit: number;
+  /** 当前模型是否支持该档位 */
+  available: boolean;
+}
+
+export interface ClientImageOptions {
+  model: {
+    id: number;
+    name: string;
+    identifier: string;
+  };
+  min_tier: ImageQuality;
+  tiers: ImageQualityTier[];
+  available_points: number;
+}
+
+/** 图片生成选项：默认模型、1K/2K/4K 单价与可用积分 */
+export function getClientImageOptions(): Promise<ApiResp<ClientImageOptions>> {
+  return get("/client/image/options", {}, { skipErrorToast: true, repeatable: true });
 }
 
 export interface UploadedChatFile {
@@ -733,6 +771,14 @@ export function resetConversationIdentity(
   uuid: string,
 ): Promise<ApiResp<null>> {
   return del(`/client/conversations/${uuid}/identity`);
+}
+
+/** 保存单个会话的虚拟生命开关 */
+export function updateConversationVirtualLife(
+  uuid: string,
+  enabled: boolean,
+): Promise<ApiResp<{ virtual_life_enabled: number }>> {
+  return put(`/client/conversations/${uuid}/virtual-life`, { enabled });
 }
 
 /** 对话列表（keyword 按标题 / 消息内容模糊搜索） */
