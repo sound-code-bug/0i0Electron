@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
-import { Menu, Settings, X } from 'lucide-react'
+import { Menu, X } from 'lucide-react'
 import SettingsMenu from './components/SettingsMenu'
 import SystemPanel from './components/SystemPanel'
 import AccountPanel from './components/AccountPanel'
@@ -92,27 +92,19 @@ export default function SettingsDialog({
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm transition-opacity duration-300 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
 
-        <Dialog.Popup className="fixed left-1/2 top-1/2 z-50 flex w-[92vw] max-w-270 -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl border border-(--color-border) bg-(--color-bg-secondary) shadow-xl outline-none transition-all duration-300 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
+        <Dialog.Popup className="fixed left-1/2 top-1/2 z-50 flex w-[94vw] max-w-[920px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) shadow-[0_32px_80px_-32px_rgba(0,0,0,0.55)] outline-none transition-all duration-200 data-[starting-style]:scale-[0.98] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.98] data-[ending-style]:opacity-0">
           {/* 头部 */}
-          <div className="flex shrink-0 items-center justify-between border-b border-(--color-border) px-5 py-4">
-            <div className="flex items-center gap-2.5">
-              <span className="flex size-9 items-center justify-center rounded-xl bg-(--color-accent)/10 text-(--color-accent)">
-                <Settings className="size-4.5" />
-              </span>
-              <div>
-                <h2 className="text-base font-semibold text-(--color-text-primary)">系统设置</h2>
-                <p className="text-[11px] text-(--color-text-secondary)">配置账户、通用与数据选项，修改实时保存</p>
-              </div>
-            </div>
-            <Dialog.Close className="flex size-8 cursor-pointer items-center justify-center rounded-full text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)">
+          <div className="flex shrink-0 items-center justify-between px-5 py-3.5">
+            <h2 className="text-[15px] font-semibold text-(--color-text-primary)">设置</h2>
+            <Dialog.Close className="flex size-8 cursor-pointer items-center justify-center rounded-lg text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)">
               <X className="size-4" />
             </Dialog.Close>
           </div>
 
           {/* 双栏主体：左侧菜单 / 右侧内容 */}
-          <div className="relative flex min-h-0 h-[min(620px,80vh)]">
-            {/* 桌面端左侧菜单（固定 240px） */}
-            <aside className="hidden w-60 shrink-0 overflow-y-auto border-r border-(--color-border) bg-(--color-bg-primary) md:block">
+          <div className="relative flex min-h-0 h-[min(640px,82vh)] border-t border-(--color-border)">
+            {/* 桌面端左侧菜单 */}
+            <aside className="hidden w-52 shrink-0 overflow-y-auto border-r border-(--color-border) bg-(--color-bg-primary)/50 md:block">
               <SettingsMenu activeKey={activeKey} onSelect={handleSelect} />
             </aside>
 
@@ -149,13 +141,15 @@ export default function SettingsDialog({
             )}
 
             {/* 右侧内容区：自适应剩余宽度 */}
-            <div className="min-w-0 flex-1 overflow-y-auto p-6">
-              {syncError && (
-                <div className="mb-4 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-[11px] leading-relaxed text-amber-700">
-                  {syncError}，当前设置已保存在本机。
-                </div>
-              )}
-              {buildPanels({ settings, update, notify, reset, syncError })[activeKey]}
+            <div className="min-w-0 flex-1 overflow-y-auto">
+              <div className="mx-auto w-full max-w-[620px] px-6 py-6 md:px-8">
+                {syncError && (
+                  <div className="mb-4 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-[11px] leading-relaxed text-amber-700">
+                    {syncError}，当前设置已保存在本机。
+                  </div>
+                )}
+                {buildPanels({ settings, update, notify, reset, syncError })[activeKey]}
+              </div>
             </div>
 
 
@@ -165,3 +159,4 @@ export default function SettingsDialog({
     </Dialog.Root>
   )
 }
+

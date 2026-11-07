@@ -9,7 +9,7 @@ export default function SegmentedOptions<T extends string | number>({
   onChange: (value: T) => void
 }) {
   return (
-    <div className="flex shrink-0 rounded-lg bg-(--color-sidebar-hover) p-0.5">
+    <div className="flex shrink-0 rounded-lg border border-(--color-border) bg-(--color-bg-primary) p-0.5">
       {options.map((opt) => {
         const active = opt.value === value
         return (
@@ -17,7 +17,7 @@ export default function SegmentedOptions<T extends string | number>({
             key={String(opt.value)}
             type="button"
             onClick={() => onChange(opt.value)}
-            className={`cursor-pointer rounded-md px-2.5 py-1 text-xs transition-colors ${
+            className={`cursor-pointer rounded-[7px] px-2.5 py-1 text-[12px] transition-colors ${
               active
                 ? 'bg-(--color-bg-secondary) text-(--color-text-primary) shadow-sm'
                 : 'text-(--color-text-secondary) hover:text-(--color-text-primary)'

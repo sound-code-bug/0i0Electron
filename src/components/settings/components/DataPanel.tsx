@@ -154,7 +154,7 @@ export default function DataPanel({ settings, notify, reset }: SettingsPanelProp
   }
 
   return (
-    <SettingsPanel icon={<Database className="size-5" />} title="数据管理" desc="导出设置，清理缓存与对话历史">
+    <SettingsPanel icon={<Database className="size-5" />} title="数据" desc="导出设置，清理缓存与对话历史">
       <SettingGroup title="数据导出">
         <ClickableRow
           icon={<HardDrive className="size-4" />}
@@ -212,3 +212,4 @@ export default function DataPanel({ settings, notify, reset }: SettingsPanelProp
     </SettingsPanel>
   )
 }
+

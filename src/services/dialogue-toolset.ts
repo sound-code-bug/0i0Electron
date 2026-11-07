@@ -101,7 +101,6 @@ export function markToolGroupUsed(name: string): void {
 const ALWAYS_ON_WEB = new Set([
   'browser_search',
   'browser_read',
-  'open_webpage',
   'browser_wait_for',
 ])
 

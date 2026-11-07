@@ -9,10 +9,7 @@ import type { SettingsPanelProps } from '../useSettings'
 /** 隐私设置面板：个人展示 / 消息隐私 / 授权与政策 */
 export default function PrivacyPanel({ settings, update, notify }: SettingsPanelProps) {
   return (
-    <SettingsPanel icon={<Lock className="size-5" />} title="隐私设置" desc="管理个人信息的展示范围与使用授权">
-      <div className="mb-4 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-[11px] leading-relaxed text-amber-700">
-        当前版本暂未开放公开主页、在线状态、已读回执和个性化推荐服务。以下开关会保存你的偏好，但暂不会影响其他用户看到的内容。
-      </div>
+    <SettingsPanel icon={<Lock className="size-5" />} title="隐私" desc="管理个人信息的展示范围与使用授权">
       <SettingGroup title="个人展示">
         <SettingRow
           icon={settings.profileVisible ? <Eye className="size-4" /> : <EyeOff className="size-4" />}
@@ -65,3 +62,4 @@ export default function PrivacyPanel({ settings, update, notify }: SettingsPanel
     </SettingsPanel>
   )
 }
+

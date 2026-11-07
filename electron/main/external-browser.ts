@@ -167,6 +167,15 @@ export async function executeExternalBrowser(
       })
     }
 
+    // 只有 open 才有资格启动浏览器。
+    // read / snapshot / eval 这些"读一下、看一眼"的动作不该把窗口弹到用户脸上——
+    // 之前 getPage() 会在没连上时自动 launchDedicatedEdge()，一次普通的网页读取就弹出 Edge。
+    if (action !== 'open' && !(await endpointReady())) {
+      return fail(
+        '桌面浏览器没有打开。读取网页请用服务端的 web_fetch（browser_read 传 url），它不需要浏览器。',
+      )
+    }
+
     const page = await getPage()
     switch (action) {
       case 'open': {

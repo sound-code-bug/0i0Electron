@@ -20,6 +20,7 @@ import {
   executeAgentTool,
 } from "@/services/agent-tools";
 import { getDialogueToolDefs, markToolGroupUsed } from "@/services/dialogue-toolset";
+import { setVisibleBrowserAllowed } from "@/services/browser-tools";
 import { syncClientReplyToWechat } from "@/services/wechat-sync";
 import {
   collectAttachmentFileIds,
@@ -274,6 +275,14 @@ export function useDialogueChat({
     const displayText = splitAttachmentMarkers(text).text;
     if (!text && attachments.length === 0) return;
 
+    // 这一轮允不允许弹出可见浏览器：只有明确说「打开/给我看/你操作」才允许。
+    // 不给"网页/链接"这类普通提及放行，否则模型又会自己开窗口。
+    setVisibleBrowserAllowed(
+      /(打开|启动)(一下)?(浏览器|网页|网站|B站|哔哩哔哩|bilibili|youtube|油管|淘宝|京东|知乎|微博|小红书|豆瓣|贴吧)|给我看(一下)?[^。！？\n]{0,10}(网页|页面|链接|网站)|我要看[^。！？\n]{0,10}(网页|页面|链接|网站)|在浏览器(里|中)(打开|看)|你(来)?操作(一下)?[^。！？\n]{0,6}(网站|网页)|(打开|访问)[^。！？\n]{0,8}https?:\/\//i.test(
+        text,
+      ),
+    );
+
     if (!getClientToken()) {
       message.warning("请先登录后再发送消息");
       return;
@@ -509,8 +518,13 @@ export function useDialogueChat({
         // 本地记忆上下文与工具轮无关：一次发送只读一次，避免每个工具轮都
         // 重新扫描整个记忆库（笔记多的时候这一步本身就要几百毫秒）。
         const clientMemoryContext = await loadLocalMemoryContext();
+        // 对话页的虚拟生命开关：关掉时不带身份状态，也不让后端注入情绪/关系
+        const lifeEnabled =
+          typeof window === "undefined"
+            ? true
+            : window.localStorage.getItem("0i0.dialogue.life-enabled") !== "0";
         // 身份状态：每轮自动带上，不需要用户提醒
-        const identityContext = await loadIdentityContext();
+        const identityContext = lifeEnabled ? await loadIdentityContext() : "";
         for (let round = 0; round <= MAX_TOOL_ROUNDS + 1; round += 1) {
           // 每次请求使用独立气泡，保留工具轮次里的文字、思考和工具状态，
           // 不能复用并清空上一条消息，否则中间内容会全部消失。
@@ -670,6 +684,7 @@ export function useDialogueChat({
               clientSoul: clientSoul || undefined,
               clientMemoryContext: clientMemoryContext || undefined,
               identityContext: identityContext || undefined,
+              virtualLifeEnabled: lifeEnabled,
             },
             abortController.signal,
           );

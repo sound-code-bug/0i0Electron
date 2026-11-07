@@ -74,6 +74,27 @@ function formatDate(value?: null | string) {
   return Number.isNaN(d.getTime()) ? value : d.toLocaleDateString("zh-CN");
 }
 
+/** 近 7 天兜底序列：接口失败或返回空时也能画出坐标轴，而不是一片空白 */
+const WEEKDAY_LABELS = ["日", "一", "二", "三", "四", "五", "六"];
+
+function buildWeekFallback(): UsageStats["use_series"] {
+  const today = new Date();
+  return Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate() - (6 - index),
+    );
+    const month = String(day.getMonth() + 1).padStart(2, "0");
+    const date = String(day.getDate()).padStart(2, "0");
+    return {
+      date: `${day.getFullYear()}-${month}-${date}`,
+      label: WEEKDAY_LABELS[day.getDay()],
+      value: 0,
+    };
+  });
+}
+
 function formatTime(value?: null | string) {
   if (!value) return "—";
   const d = new Date(value);
@@ -370,12 +391,26 @@ export default function Personal() {
     1,
     ...interestCounts.map((item) => item.count),
   );
-  const usageSeries =
-    usageStats?.use_series ??
-    ["一", "二", "三", "四", "五", "六", "日"].map((label) => ({
-      label,
-      value: 0,
+  const usageSeries = (() => {
+    const fallback = buildWeekFallback();
+    const remote = usageStats?.use_series ?? [];
+    if (!remote.length) return fallback;
+    const byDate = new Map(
+      remote.filter((point) => point.date).map((point) => [point.date, point]),
+    );
+    // 新接口带 date：按自然日对齐，避免服务端时区/缺天导致错位
+    if (byDate.size > 0) {
+      return fallback.map((day) => ({
+        ...day,
+        value: byDate.get(day.date)?.value ?? 0,
+      }));
+    }
+    // 老接口没有 date：按返回顺序一一对应
+    return fallback.map((day, index) => ({
+      ...day,
+      value: remote[index]?.value ?? 0,
     }));
+  })();
   const agentRank = usageStats?.agent_use_rank ?? [];
   const activities: ActivityItem[] = notifications.slice(0, 4).map((item) => ({
     id: item.id,
@@ -824,36 +859,56 @@ function OverviewPanel({
             </span>
           }
         >
-          <div className="flex h-44 items-end gap-2">
-            {usageSeries.map((d) => (
-              <div
-                key={d.label}
-                className="flex h-full flex-1 flex-col items-center gap-1.5"
-              >
-                <span className="h-3 text-[10.5px] tabular-nums text-(--color-text-secondary)">
-                  {d.value > 0 ? d.value : ''}
-                </span>
-                <div className="flex w-full flex-1 items-end">
-                  <div
-                    className={`w-full rounded-t-md transition-colors ${
+          <div className="relative h-44 pt-1">
+            <div className="pointer-events-none absolute inset-x-0 bottom-6 top-0 flex flex-col justify-between">
+              {[0, 1, 2, 3].map((line) => (
+                <div
+                  key={line}
+                  className="border-t border-dashed border-(--color-border)/60"
+                />
+              ))}
+            </div>
+            <div className="relative flex h-full items-end gap-1.5">
+              {usageSeries.map((d, index) => (
+                <div
+                  key={`${d.date ?? d.label}-${index}`}
+                  className="flex h-full flex-1 flex-col items-center justify-end gap-1"
+                >
+                  <span
+                    className={`text-[10px] tabular-nums ${
                       d.value > 0
-                        ? 'bg-(--color-accent)/35 hover:bg-(--color-accent)/60'
-                        : 'bg-(--color-border)'
+                        ? "text-(--color-text-primary)"
+                        : "text-(--color-text-secondary)/60"
+                    }`}
+                  >
+                    {d.value}
+                  </span>
+                  <div
+                    title={`${d.date ?? d.label} · ${d.value} 次`}
+                    className={`w-full max-w-9 rounded-t-[4px] transition-colors ${
+                      d.value > 0
+                        ? "bg-(--color-accent)/45 hover:bg-(--color-accent)/70"
+                        : "bg-(--color-border)"
                     }`}
                     style={{
                       height:
                         d.value > 0
                           ? `${Math.max(8, (d.value / maxUsage) * 100)}%`
-                          : '2px',
+                          : "3px",
                     }}
                   />
+                  <span className="text-[10px] text-(--color-text-secondary)">
+                    {d.label}
+                  </span>
                 </div>
-                <span className="text-[10.5px] text-(--color-text-secondary)">
-                  {d.label}
-                </span>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
+          {weekTotal === 0 ? (
+            <p className="mt-2 text-[10.5px] text-(--color-text-secondary)">
+              近 7 天暂无使用记录，聊几句后这里会显示趋势
+            </p>
+          ) : null}
         </PanelCard>
 
         <div className="space-y-4">
@@ -1958,3 +2013,4 @@ function WorkRow({
     </li>
   );
 }
+

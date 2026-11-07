@@ -58,6 +58,22 @@ function toolRecordKey(tool: ToolRecord): string {
   return tool.name + ':' + tool.args
 }
 
+/** 中文按二元组比较：两段话是不是在说同一件事 */
+function textSimilarity(a: string, b: string): number {
+  const grams = (text: string) => {
+    const flat = text.replace(/[\s，。！？、,.!?~～…；;：:（）()]/g, '')
+    const set = new Set<string>()
+    for (let i = 0; i + 1 < flat.length; i += 1) set.add(flat.slice(i, i + 2))
+    return set
+  }
+  const A = grams(a)
+  const B = grams(b)
+  if (A.size === 0 || B.size === 0) return 0
+  let hit = 0
+  for (const gram of A) if (B.has(gram)) hit += 1
+  return hit / Math.min(A.size, B.size)
+}
+
 function toolSignatureKey(tool: ToolRecord): string {
   return `${tool.name}\u0000${tool.args}`
 }
@@ -236,15 +252,14 @@ export default function MessageTimeline({
     const result: DialogueMessage[] = [];
     let carried: AiMessage | null = null;
     for (const message of visibleMessages) {
-      if (
-        message.role === "ai" &&
-        message.lines.join("").trim() === "" &&
-        (message.tools?.length ?? 0) > 0
-      ) {
+      // 工具轮：正文为空，或者只是「边做边说」的一句。
+      // 有工具就挂起，等下一轮正文决定是合并还是单独显示。
+      if (message.role === "ai" && (message.tools?.length ?? 0) > 0) {
         if (carried) {
           const previous: AiMessage = carried;
           carried = {
             ...previous,
+            lines: [...previous.lines, ...message.lines],
             tools: [...(previous.tools ?? []), ...(message.tools ?? [])],
           };
         } else {
@@ -254,6 +269,15 @@ export default function MessageTimeline({
       }
       if (carried) {
         if (message.role === "ai") {
+          // 模型经常在工具轮说一遍、拿到结果后换个说法再说一遍。
+          // 相似就只保留最终那条，工具记录挂上去；不相似才各显示各的。
+          const spoken = carried.lines.join("").trim();
+          const answer = message.lines.join("").trim();
+          const duplicated =
+            spoken !== "" && answer !== "" && textSimilarity(spoken, answer) >= 0.5;
+          if (!duplicated) {
+            result.push(carried);
+          }
           result.push({
             ...message,
             tools: [...(carried.tools ?? []), ...(message.tools ?? [])],

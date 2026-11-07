@@ -194,6 +194,8 @@ export interface ChatRequest {
   clientMemoryContext?: string;
   /** 身份状态（记忆/心情/traits），由客户端调用 identity 技能生成 */
   identityContext?: string;
+  /** 对话页的虚拟生命开关；为 false 时后端不注入情绪/关系/自主生活 */
+  virtualLifeEnabled?: boolean;
 }
 
 /** 本地工具调用结果（回传给后端继续工具循环） */
@@ -665,6 +667,43 @@ export function startConversation(
   return post("/client/conversations/start", { agent_id: agentId });
 }
 
+/** 她在做什么：最近的生活事件（侧边栏用） */
+export function getLifeActivity(params: {
+  agent_id: number;
+  uuid?: string;
+}): Promise<
+  ApiResp<{
+    enabled: boolean;
+    items: Array<{ at: string; label: string; note: string }>;
+  }>
+> {
+  const query = new URLSearchParams({ agent_id: String(params.agent_id) });
+  if (params.uuid) query.set("uuid", params.uuid);
+  return get(`/client/life/activity?${query.toString()}`);
+}
+
+/** 服务端抓网页：任何客户端都能用，不打开浏览器 */
+export function webFetchPage(url: string): Promise<
+  ApiResp<{
+    url: string;
+    title: string;
+    text: string;
+    truncated: boolean;
+  }>
+> {
+  return post("/client/web/fetch", { url });
+}
+
+/** 服务端搜索：解析结果页，返回标题 / 链接 / 摘要 */
+export function webSearchPage(query: string): Promise<
+  ApiResp<{
+    query: string;
+    results: Array<{ title: string; url: string; snippet: string }>;
+  }>
+> {
+  return post("/client/web/search", { query });
+}
+
 export function getConversationState(uuid: string): Promise<
   ApiResp<{
     chat_mode: string;
@@ -1058,6 +1097,12 @@ export async function streamChat(
       ...(params.clientSoul ? { client_soul: params.clientSoul } : {}),
       ...(params.clientMemoryContext
         ? { client_memory_context: params.clientMemoryContext }
+        : {}),
+      ...(params.identityContext
+        ? { identity_context: params.identityContext }
+        : {}),
+      ...(params.virtualLifeEnabled === false
+        ? { virtual_life_enabled: false }
         : {}),
     }),
     signal: effectiveSignal,

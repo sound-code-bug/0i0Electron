@@ -189,7 +189,7 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
   return (
     <SettingsPanel
       icon={<UserRound className="size-5" />}
-      title="账户管理"
+      title="账户"
       desc="管理账号信息与登录凭据"
     >
       {/* 个人信息卡 */}
@@ -410,3 +410,4 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
     </SettingsPanel>
   );
 }
+

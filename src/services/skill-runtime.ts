@@ -51,31 +51,47 @@ export const SKILL_SCRIPT_TOOL_NAME = 'run_skill_script'
  * 读取失败不阻塞对话，只是这一轮没有身份块。
  */
 let identityCache: { at: number; block: string } | null = null
+/** 连续失败就暂时跳过，避免每条消息都等一次超时 */
+let identityFailures = 0
 
 export async function loadIdentityContext(): Promise<string> {
   const api = typeof window === 'undefined' ? undefined : window.skillTools
   if (!api?.run) return ''
+  if (identityFailures >= 3) return ''
 
   const now = Date.now()
   if (identityCache && now - identityCache.at < 60_000) return identityCache.block
 
   try {
-    const result = await api.run({
-      skillName: 'identity',
-      entrypoint: 'scripts/identity.mjs',
-      args: ['inject'],
-      timeoutMs: 8000,
-    })
-    if (!result.ok || !result.data) return ''
+    // 硬超时：身份注入是锦上添花，不能拖慢或打断发送
+    const result = await Promise.race([
+      api.run({
+        skillName: 'identity',
+        entrypoint: 'scripts/identity.mjs',
+        args: ['inject'],
+        timeoutMs: 8000,
+      }),
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1200)),
+    ])
+    if (!result) {
+      identityFailures += 1
+      return ''
+    }
+    if (!result.ok || !result.data) {
+      identityFailures += 1
+      return ''
+    }
     const parsed = JSON.parse(result.data.stdout) as { ok?: boolean; block?: string }
     // 即使还没积累内容也返回一个标记：后端要据此下发"该怎么记"的规则
     const block =
       parsed?.ok && parsed.block
         ? parsed.block.trim()
         : '（还没有积累的记忆或 traits，这是刚开始的状态）'
+    identityFailures = 0
     identityCache = { at: now, block }
     return block
   } catch {
+    identityFailures += 1
     return ''
   }
 }

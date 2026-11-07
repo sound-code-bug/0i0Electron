@@ -20,17 +20,43 @@ export type SettingsKey =
   | 'help'
   | 'about'
 
-/** 侧边菜单配置：按展示顺序排列 */
-export const SETTINGS_MENU: { key: SettingsKey; label: string; icon: React.ElementType }[] = [
-  { key: 'system', label: '系统设置', icon: Settings },
-  { key: 'account', label: '账户管理', icon: UserRound },
-  { key: 'memory', label: '记忆', icon: Brain },
-  { key: 'data', label: '数据管理', icon: Database },
-  { key: 'security', label: '安全中心', icon: ShieldCheck },
-  { key: 'privacy', label: '隐私设置', icon: Lock },
-  { key: 'help', label: '帮助与反馈', icon: CircleHelp },
-  { key: 'about', label: '关于我们', icon: Info },
+/** 侧边菜单配置：分组展示，标签尽量短 */
+export type SettingsMenuItem = {
+  key: SettingsKey
+  label: string
+  icon: React.ElementType
+}
+
+export const SETTINGS_MENU_GROUPS: { label: string; items: SettingsMenuItem[] }[] = [
+  {
+    label: '账号',
+    items: [
+      { key: 'account', label: '账户', icon: UserRound },
+      { key: 'security', label: '安全', icon: ShieldCheck },
+      { key: 'privacy', label: '隐私', icon: Lock },
+    ],
+  },
+  {
+    label: '偏好',
+    items: [
+      { key: 'system', label: '通用', icon: Settings },
+      { key: 'memory', label: '记忆', icon: Brain },
+      { key: 'data', label: '数据', icon: Database },
+    ],
+  },
+  {
+    label: '更多',
+    items: [
+      { key: 'help', label: '帮助与反馈', icon: CircleHelp },
+      { key: 'about', label: '关于', icon: Info },
+    ],
+  },
 ]
+
+/** 扁平列表：兼容仍按顺序遍历的调用方 */
+export const SETTINGS_MENU: SettingsMenuItem[] = SETTINGS_MENU_GROUPS.flatMap(
+  (group) => group.items,
+)
 
 /** 语言选项 */
 export const LANGUAGE_OPTIONS = [

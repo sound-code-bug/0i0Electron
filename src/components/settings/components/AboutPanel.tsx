@@ -44,7 +44,7 @@ export default function AboutPanel({ notify }: SettingsPanelProps) {
   const handleOpenDoc = (name: string) => () => notify(`${name}全文即将开放阅读，敬请期待`)
 
   return (
-    <SettingsPanel icon={<Info className="size-5" />} title="关于我们" desc="应用信息、版本更新与协议条款">
+    <SettingsPanel icon={<Info className="size-5" />} title="关于" desc="应用信息、版本更新与协议条款">
       {/* 应用信息卡 */}
       <div className="mb-5 flex flex-col items-center gap-3 rounded-[10px] border border-(--color-border) bg-(--color-bg-primary) p-5 text-center">
         <span className="flex size-16 items-center justify-center rounded-2xl bg-(--color-accent)/10 text-(--color-accent)">
@@ -97,3 +97,4 @@ export default function AboutPanel({ notify }: SettingsPanelProps) {
     </SettingsPanel>
   )
 }
+

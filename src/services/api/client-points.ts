@@ -221,6 +221,8 @@ export interface UserOverview {
 export interface StatsPoint {
   label: string
   value: number
+  /** 该点对应的自然日（Y-m-d），用于跨周对齐/去重 */
+  date?: string
 }
 
 export interface UsageStats {

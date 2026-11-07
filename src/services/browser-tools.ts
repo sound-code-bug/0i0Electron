@@ -1,4 +1,5 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
+import { webFetchPage, webSearchPage } from '@/services/api/client-chat'
 import {
   acquireBrowserAgentLease,
   finishBrowserAgentLease,
@@ -397,6 +398,37 @@ const EXTERNAL_BROWSER_ACTIONS: Record<string, string> = {
  * 只有用户主动展开侧边栏时才用侧边面板。
  */
 let sidebarActive = false
+
+/**
+ * 这一轮允不允许弹出可见浏览器。
+ *
+ * 由发送逻辑根据用户原话决定：只有「打开浏览器」「给我看这个页面」
+ * 「你操作一下这个网站」这类明确要求才算。工具列表可以被意图匹配放开，
+ * 但执行层必须再拦一道——模型偶尔会自己挑 open_webpage。
+ */
+let visibleBrowserAllowed = false
+
+export function setVisibleBrowserAllowed(allowed: boolean): void {
+  visibleBrowserAllowed = allowed
+}
+
+export function isVisibleBrowserAllowed(): boolean {
+  return visibleBrowserAllowed
+}
+
+/**
+ * 连续抓取失败计数：失败三次就短路，别再让模型换参数硬试。
+ * 截图里那次「9 项工具全红」就是这么刷出来的。
+ */
+let consecutiveWebFailures = 0
+
+function noteWebResult(ok: boolean): void {
+  consecutiveWebFailures = ok ? 0 : consecutiveWebFailures + 1
+}
+
+function shouldStopTrying(): boolean {
+  return consecutiveWebFailures >= 3
+}
 
 export function setBrowserSidebarActive(active: boolean): void {
   sidebarActive = active
@@ -861,6 +893,63 @@ export async function executeBrowserTool(call: {
     // 只有客户端不支持桌面浏览器时才退回侧边栏。
     browserTarget = sidebarActive || !externalApi ? 'sidebar' : 'desktop'
 
+    // 执行层硬拦：用户没明确要求打开，就绝不弹可见浏览器。
+    // 工具列表可以因为关键词被放开，模型也可能自己挑 open_webpage，
+    // 所以这里必须再拦一次，而不是只靠提示词。
+    if (
+      (call.name === 'open_webpage' || call.name === 'open_desktop_browser') &&
+      !visibleBrowserAllowed
+    ) {
+      result = {
+        ok: false,
+        error:
+          '用户没有要求打开浏览器。读取网页请用 browser_read（传 url）或 browser_search，'
+          + '它们在后台完成，不会弹窗口。',
+      }
+      return {
+        tool_call_id: call.tool_call_id,
+        name: call.name,
+        arguments: call.arguments || '{}',
+        content: JSON.stringify(result),
+      }
+    }
+
+    // browser_read 必须走无头抓取，不能落到 desktop 分支。
+    // 之前它被 EXTERNAL_BROWSER_ACTIONS 抢走，结果要去读"桌面浏览器里的当前页"，
+    // 而桌面浏览器没开 → 每次都失败（日志里 5 次 browser_read 全是这个错）。
+    if (call.name === 'browser_read') {
+      const url = typeof args.url === 'string' ? args.url.trim() : ''
+      if (shouldStopTrying()) {
+        return {
+          tool_call_id: call.tool_call_id,
+          name: call.name,
+          arguments: call.arguments || '{}',
+          content: JSON.stringify({
+            ok: false,
+            error:
+              '抓取已经连续失败三次，不要再用别的链接重试。'
+              + '如实告诉用户现在查不到，并给出可行建议。',
+          }),
+        }
+      }
+      const content = !url
+        ? {
+            ok: false,
+            error: '读取网页必须传 url（后台抓取不需要打开浏览器）。',
+          }
+        : (await readHeadless(url)) ?? {
+            ok: false,
+            error: '网页抓取没有返回内容（本地隐藏窗口与服务端都没成功）',
+          }
+      noteWebResult(Boolean((content as { ok?: boolean })?.ok))
+      return {
+        tool_call_id: call.tool_call_id,
+        name: call.name,
+        arguments: call.arguments || '{}',
+        content: JSON.stringify(content),
+      }
+    }
+
     if (call.name === 'open_desktop_browser') {
       const rawUrl = typeof args.url === 'string' ? args.url : ''
       const url = normalizeBrowserUrl(rawUrl)
@@ -943,30 +1032,50 @@ export async function executeBrowserTool(call: {
           result = { ok: false, error: '缺少搜索关键词 query' }
           break
         }
+        if (shouldStopTrying()) {
+          result = {
+            ok: false,
+            error:
+              '联网已经连续失败三次，不要换关键词再试。'
+              + '如实告诉用户现在查不到，并给出可行建议。',
+          }
+          break
+        }
         const cb = browserCallbacks
 
-        // 先走无头搜索：搜完把结果直接给模型，不在用户屏幕上开浏览器。
-        // 只有无头失败（断网/被拦）才退回可见浏览器。
+        // 先走无头搜索（桌面端 → 服务端）：搜完把结果直接给模型，不在用户屏幕上开浏览器。
+        // 两条都失败就如实报错，不再为了"有结果"去弹窗口。
         if (!rawSiteUrl) {
-          const webApi = typeof window === 'undefined' ? undefined : window.webTools
-          if (webApi?.tool) {
-            try {
-              const headless = (await webApi.tool('web_search', { query })) as {
-                ok?: boolean
-                data?: unknown
-                error?: string
-              }
-              if (headless?.ok) {
-                result = { ok: true, ...(headless.data as object) }
-                break
-              }
-            } catch {
-              /* 无头失败，继续走浏览器 */
-            }
+          const headless = await searchHeadless(query)
+          if (headless) {
+            result = headless
+            noteWebResult(true)
+            break
           }
+          result = {
+            ok: false,
+            error: '联网搜索暂时不可用（桌面端与服务端都没返回结果）。可以改用 browser_read 直接读已知链接。',
+          }
+          noteWebResult(false)
+          break
         }
 
         const siteUrl = rawSiteUrl ? normalizeSiteUrl(rawSiteUrl) : ''
+
+        // 站内搜索也先走无头：用 site: 限定域名，不必打开那个站点。
+        if (siteUrl) {
+          let host = siteUrl
+          try {
+            host = new URL(siteUrl).hostname
+          } catch {
+            /* 保留原值 */
+          }
+          const headless = await searchHeadless(`${query} site:${host}`)
+          if (headless) {
+            result = headless
+            break
+          }
+        }
         if (rawSiteUrl && !/^https?:\/\//i.test(siteUrl)) {
           result = { ok: false, error: 'site_url 必须是有效的 http:// 或 https:// 站点地址' }
           break
@@ -1074,16 +1183,8 @@ export async function executeBrowserTool(call: {
         break
 
       case 'browser_read': {
-        // 给了 url 就直接无头抓取：读网页不该在用户屏幕上开浏览器
-        const url = typeof args.url === 'string' ? args.url.trim() : ''
-        const headless = await readHeadless(url)
-        if (headless) {
-          result = headless
-          break
-        }
-        result = await evalInBrowser('阅读页面内容', readScript(), {
-          waitForIdle: true,
-        })
+        // 已经在上面统一走无头抓取了，这里不应该再进来
+        result = { ok: false, error: '读取逻辑异常，请重试' }
         break
       }
 
@@ -1157,29 +1258,90 @@ export async function executeBrowserTool(call: {
 }
 
 /**
- * 无头读取网页：走主进程 fetch，不打开任何窗口。
+ * 无头读取网页：先试桌面端 fetch，再走服务端抓取。
  *
- * 没给 url 时返回 null，让调用方走"读当前页面"的老路——
- * 因为当前页面地址只有页面自己知道。
+ * 两条路都不需要打开浏览器——「读网页」和「打开网页」是两件事。
+ * 没给 url 时返回 null，让调用方走"读当前页面"的老路。
  */
 async function readHeadless(url: string): Promise<Record<string, unknown> | null> {
   if (!url) return null
+
   const api = typeof window === 'undefined' ? undefined : window.webTools
-  if (!api?.tool) return null
-  try {
-    const response = (await api.tool('web_fetch', { url })) as {
-      ok?: boolean
-      data?: Record<string, unknown>
-      error?: string
+  let localError = ''
+  if (api?.tool) {
+    try {
+      const response = (await api.tool('web_fetch', { url })) as {
+        ok?: boolean
+        data?: Record<string, unknown>
+        error?: string
+      }
+      if (response?.ok) return { ok: true, ...(response.data ?? {}) }
+      localError = String(response?.error ?? '')
+    } catch (error) {
+      localError = error instanceof Error ? error.message : String(error)
     }
-    if (response?.ok) return { ok: true, ...(response.data ?? {}) }
-    return { ok: false, error: response?.error ?? '网页抓取失败' }
+  }
+
+  try {
+    const response = await webFetchPage(url)
+    if (response?.data?.text) {
+      return {
+        ok: true,
+        url: response.data.url,
+        title: response.data.title,
+        text: response.data.text,
+        truncated: response.data.truncated,
+      }
+    }
+    return {
+      ok: false,
+      error: [localError, response?.info].filter(Boolean).join('；') || '网页抓取失败',
+    }
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : String(error),
+      error:
+        [localError, error instanceof Error ? error.message : String(error)]
+          .filter(Boolean)
+          .join('；') || '网页抓取失败',
     }
   }
+}
+
+/**
+ * 无头搜索：桌面端 → 服务端，全都不开浏览器。
+ * 两条都失败时返回 null，由调用方决定怎么说，而不是偷偷弹窗口。
+ */
+async function searchHeadless(
+  query: string,
+): Promise<Record<string, unknown> | null> {
+  const api = typeof window === 'undefined' ? undefined : window.webTools
+  if (api?.tool) {
+    try {
+      const response = (await api.tool('web_search', { query })) as {
+        ok?: boolean
+        data?: Record<string, unknown>
+      }
+      if (response?.ok) return { ok: true, ...(response.data ?? {}) }
+    } catch {
+      /* 继续走服务端 */
+    }
+  }
+
+  try {
+    const response = await webSearchPage(query)
+    if (response?.data?.results?.length) {
+      return {
+        ok: true,
+        query: response.data.query,
+        results: response.data.results,
+      }
+    }
+  } catch {
+    /* 服务端也失败 */
+  }
+
+  return null
 }
 
 /** 把脚本压成一句话，放进工具卡片标题里 */function summarizeScript(script: string): string {
@@ -1200,7 +1362,9 @@ export function describeBrowserTool(name: string, rawArgs: string): string {  co
     case 'browser_snapshot':
       return '分析页面元素'
     case 'browser_read':
-      return '阅读页面内容'
+      return args.url
+        ? '阅读页面内容：' + summarizeScript(String(args.url))
+        : '阅读页面内容'
     case 'browser_click':
       return '点击元素：' + String(args.text ?? args.selector ?? args.index ?? '')
     case 'browser_type':

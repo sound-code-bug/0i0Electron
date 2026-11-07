@@ -47,6 +47,7 @@ import {
 } from './soul-storage'
 import { executeExternalBrowser } from './external-browser'
 import { registerMemoryNoteHandlers } from './memory-notes'
+import { registerSettingsStorageHandlers } from './settings-storage'
 import { registerNotificationHandlers } from './notifications'
 import { searchDesktopFiles } from './file-search'
 import { readLocalDocument } from './document-reader'
@@ -100,6 +101,19 @@ let isQuitting = false
 let quitUpdateHandled = false
 let unreadNotificationCount = 0
 const preload = path.join(__dirname, '../preload/index.mjs')
+
+/**
+ * 运行时诊断日志：写到 userData 下，白屏/重载后还能看到发生了什么。
+ * 只在出问题时增长，正常使用不会写。
+ */
+function appendDiag(line: string): void {
+  try {
+    const file = path.join(app.getPath('userData'), 'runtime-diagnostics.log')
+    void fs.appendFile(file, `${new Date().toISOString()} ${line}\n`, 'utf8')
+  } catch {
+    /* 诊断失败不影响主流程 */
+  }
+}
 const indexHtml = path.join(RENDERER_DIST, 'index.html')
 
 function applicationIconPath() {
@@ -245,17 +259,44 @@ async function createWindow() {
     win?.webContents.send('main-process-message', new Date().toLocaleString())
   })
 
+  // 版本标记：用来确认跑的是不是带隐藏窗口抓取的新主进程
+  appendDiag('app-ready web-tools=hidden-window-v2')
+
   // 渲染进程崩溃日志：用于确认“页面自动重载”是否由渲染进程崩溃引起
   win.webContents.on('render-process-gone', (_event, details) => {
     console.error('[main] 渲染进程崩溃: reason=' + details.reason + ' exitCode=' + details.exitCode)
+    appendDiag(`render-process-gone reason=${details.reason} exitCode=${details.exitCode}`)
+  })
+
+  win.webContents.on('unresponsive', () => {
+    console.error('[main] 渲染进程无响应')
+    appendDiag('renderer-unresponsive')
+  })
+
+  win.webContents.on('did-fail-load', (_event, code, description, url) => {
+    appendDiag(`did-fail-load code=${code} ${description} ${url}`)
+  })
+
+  win.webContents.on('did-finish-load', () => {
+    appendDiag('did-finish-load')
   })
 
   // 阻止 Ctrl+R / F5 刷新整个应用（避免误触导致对话状态丢失）
   win.webContents.on('before-input-event', (event, input) => {
+    const key = String(input.key || '')
     const isReloadShortcut =
-      ((input.control || input.meta) && input.key.toLowerCase() === 'r') || input.key === 'F5'
+      ((input.control || input.meta) && key.toLowerCase() === 'r') || key === 'F5'
     if (isReloadShortcut) {
       event.preventDefault()
+      return
+    }
+    // 调试入口：F12 或 Ctrl+Shift+I。之前只留了菜单里的入口，快捷键被吞掉了。
+    const isDevTools =
+      key === 'F12' ||
+      ((input.control || input.meta) && input.shift && key.toLowerCase() === 'i')
+    if (isDevTools) {
+      event.preventDefault()
+      win?.webContents.toggleDevTools()
     }
   })
 
@@ -284,6 +325,7 @@ async function createWindow() {
 app.whenReady().then(async () => {
   registerWechatGatewayHandlers()
   registerMemoryNoteHandlers()
+  registerSettingsStorageHandlers()
   registerNotificationHandlers({
     getWindow: () => win,
     showWindow: () => void showMainWindow(),
@@ -302,8 +344,14 @@ app.whenReady().then(async () => {
   await createWindow()
 })
 
-app.on('window-all-closed', () => {
-  win = null
+// GPU / 子进程崩溃：白屏最常见的来源，必须留痕
+app.on('child-process-gone', (_event, details) => {
+  appendDiag(
+    `child-process-gone type=${details.type} reason=${details.reason} exitCode=${details.exitCode}`,
+  )
+})
+
+app.on('window-all-closed', () => {  win = null
   // 关闭窗口只隐藏到托盘，由托盘菜单显式退出。
 })
 
@@ -682,6 +730,9 @@ ipcMain.handle(
     },
   ) => {
     try {
+      appendDiag(
+        `skill:run start skill=${String(raw?.skillName ?? raw?.skillId ?? '')} entry=${String(raw?.entrypoint ?? '')}`,
+      )
       const entrypoint = String(raw?.entrypoint ?? '').trim()
       if (!entrypoint) {
         return { ok: false, error: '缺少 entrypoint' }
@@ -734,11 +785,23 @@ ipcMain.handle(
         args: Array.isArray(raw?.args) ? raw.args.map(String) : [],
         timeoutMs:
           Number(raw?.timeoutMs) > 0 ? Number(raw?.timeoutMs) : undefined,
-        extraEnv: { SKILL_NAME: directory },
+        // 技能状态写到 userData，不要写进项目目录：
+        // 开发模式下 Vite 监视项目目录，写文件会触发整页重载。
+        extraEnv: {
+          SKILL_NAME: directory,
+          IDENTITY_STATE_DIR: path.join(
+            app.getPath('userData'),
+            'skill-state',
+            directory,
+          ),
+        },
       })
 
       return { ok: result.ok, data: result }
     } catch (error) {
+      appendDiag(
+        `skill:run error ${error instanceof Error ? error.message : String(error)}`,
+      )
       return {
         ok: false,
         error: error instanceof Error ? error.message : String(error),
@@ -763,8 +826,22 @@ ipcMain.handle(
   'web:tool',
   async (_, name: string, args: Record<string, unknown> = {}) => {
     try {
-      return await runWebTool(name, args)
+      appendDiag(`web:tool start ${name} ${JSON.stringify(args).slice(0, 200)}`)
+      const result = (await runWebTool(name, args)) as {
+        ok?: boolean
+        error?: string
+        data?: Record<string, unknown>
+      }
+      appendDiag(
+        result?.ok
+          ? `web:tool done ${name} mode=${String(result.data?.mode ?? '')} len=${String(result.data?.length ?? '')}`
+          : `web:tool fail ${name} ${String(result?.error ?? '').slice(0, 300)}`,
+      )
+      return result
     } catch (error) {
+      appendDiag(
+        `web:tool error ${name} ${error instanceof Error ? error.message : String(error)}`,
+      )
       return {
         ok: false,
         error: error instanceof Error ? error.message : String(error),

@@ -8,7 +8,7 @@ export default function ClickableRow({
   value,
   onClick,
 }: {
-  icon: React.ReactNode
+  icon?: React.ReactNode
   label: string
   desc?: string
   value?: string
@@ -18,20 +18,24 @@ export default function ClickableRow({
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full cursor-pointer items-center justify-between gap-4 px-4 py-3.5 text-left transition-colors hover:bg-(--color-sidebar-hover)"
+      className="flex w-full cursor-pointer items-center justify-between gap-6 px-4 py-3 text-left transition-colors hover:bg-(--color-sidebar-hover)"
     >
       <div className="flex min-w-0 items-center gap-3">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-(--color-accent)/10 text-(--color-accent)">
-          {icon}
-        </span>
+        {icon ? (
+          <span className="flex size-4 shrink-0 items-center justify-center text-(--color-text-secondary)">
+            {icon}
+          </span>
+        ) : null}
         <div className="min-w-0">
-          <div className="truncate text-sm text-(--color-text-primary)">{label}</div>
-          {desc && <div className="mt-0.5 truncate text-[11px] text-(--color-text-secondary)">{desc}</div>}
+          <div className="truncate text-[13px] text-(--color-text-primary)">{label}</div>
+          {desc ? (
+            <div className="mt-0.5 text-[11.5px] leading-4 text-(--color-text-secondary)">{desc}</div>
+          ) : null}
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-2">
-        {value && <span className="text-xs text-(--color-text-secondary)">{value}</span>}
-        <ChevronRight className="size-4 text-(--color-text-secondary)" />
+      <div className="flex shrink-0 items-center gap-1.5">
+        {value ? <span className="text-[11.5px] tabular-nums text-(--color-text-secondary)">{value}</span> : null}
+        <ChevronRight className="size-3.5 text-(--color-text-secondary)/70" />
       </div>
     </button>
   )

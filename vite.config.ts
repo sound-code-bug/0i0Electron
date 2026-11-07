@@ -35,9 +35,16 @@ export default defineConfig(({ command, mode }) => {
       port: 5173,
       strictPort: true,
       // 仅排除项目根目录下应用运行时自写的目录（灵魂 soul、旧版 agent 和本地技能 skill）。
-      // 注意：不能写成 '**/agent/**' 这类通配，否则会连带忽略 src/pages 下的同名源码目录，导致路由无法热更新。
+      // 注意：不能写成 '**/agent/**' 这类通配去排除源码目录；但 chokidar 收到的是绝对路径，
+      // 写成 'skill/**' 这种相对形式匹配不到，必须带 '**/' 前缀才生效。
       watch: {
-        ignored: ['agent/**', 'logs/**', 'skill/**', 'soul/**'],
+        ignored: [
+          '**/agent/**',
+          '**/logs/**',
+          '**/skill/**',
+          '**/soul/**',
+          '**/dist-electron/**',
+        ],
       },
       proxy: {
         '/Api': {

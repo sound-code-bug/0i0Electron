@@ -13,7 +13,7 @@ export default function SecurityPanel({ settings, notify }: SettingsPanelProps) 
   const [passwordOpen, setPasswordOpen] = useState(false)
 
   return (
-    <SettingsPanel icon={<ShieldCheck className="size-5" />} title="安全中心" desc="守护账号安全，管理登录凭据与设备">
+    <SettingsPanel icon={<ShieldCheck className="size-5" />} title="安全" desc="守护账号安全，管理登录凭据与设备">
       <SettingGroup title="登录安全">
         <ClickableRow
           icon={<KeyRound className="size-4" />}
@@ -77,3 +77,4 @@ export default function SecurityPanel({ settings, notify }: SettingsPanelProps) 
     </SettingsPanel>
   )
 }
+

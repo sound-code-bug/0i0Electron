@@ -5,6 +5,8 @@
  * 「读一个网页」不该在用户屏幕上弹浏览器——那是 open_webpage 的语义。
  */
 
+import { BrowserWindow } from 'electron'
+
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
 
@@ -76,39 +78,119 @@ function extractTitle(html: string): string {
   return match ? decodeEntities(match[1]).replace(/\s+/g, ' ').trim() : ''
 }
 
+/**
+ * 隐藏窗口抓取：真浏览器内核，但 show:false，用户看不到。
+ *
+ * 纯 HTTP 抓回来往往是空壳（内容靠 JS 渲染），这时候必须让页面真正跑起来。
+ * 这也是"无头浏览器"该有的样子：能力在本地，窗口不在用户屏幕上。
+ */
+async function fetchWithHiddenWindow(url: string): Promise<WebToolResult> {
+  let win: BrowserWindow | null = null
+  try {
+    win = new BrowserWindow({
+      show: false,
+      width: 1280,
+      height: 900,
+      skipTaskbar: true,
+      focusable: false,
+      webPreferences: {
+        javascript: true,
+        images: false,
+        sandbox: true,
+        contextIsolation: true,
+        backgroundThrottling: false,
+      },
+    })
+
+    await win.loadURL(url, { timeout: 25_000 })
+    // 给 SPA 一点渲染时间；不做无限等待，读不到就如实返回
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+
+    const payload = (await win.webContents.executeJavaScript(
+      `(() => ({
+        title: document.title || '',
+        text: document.body ? document.body.innerText : '',
+      }))()`,
+      true,
+    )) as { title?: string; text?: string }
+
+    const text = String(payload?.text ?? '').replace(/[ \t\u00a0]+/g, ' ').trim()
+    if (text === '') {
+      return { ok: false, error: '页面没有可读正文（可能需要登录或纯图片）' }
+    }
+
+    return {
+      ok: true,
+      data: {
+        url,
+        title: String(payload?.title ?? ''),
+        length: text.length,
+        text: text.slice(0, 20_000),
+        truncated: text.length > 20_000,
+        mode: 'headless-window',
+      },
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  } finally {
+    try {
+      win?.destroy()
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 /** 读取一个网页的正文（不打开窗口） */
 export async function webFetch(url: string): Promise<WebToolResult> {
   let target = String(url ?? '').trim()
   if (!target) return { ok: false, error: '缺少 url' }
   if (!/^https?:\/\//i.test(target)) target = `https://${target}`
 
+  let httpFailure = ''
   try {
     const { status, body, finalUrl } = await request(target)
     if (status >= 400) {
-      return { ok: false, error: `网页返回 ${status}` }
-    }
-    const isHtml = /<html|<body|<div/i.test(body)
-    const text = isHtml ? htmlToText(body) : body.trim()
-    return {
-      ok: true,
-      data: {
-        url: finalUrl,
-        title: isHtml ? extractTitle(body) : '',
-        length: text.length,
-        text: text.slice(0, 20_000),
-        truncated: text.length > 20_000,
-      },
+      httpFailure = `网页返回 ${status}`
+    } else {
+      const isHtml = /<html|<body|<div/i.test(body)
+      const text = isHtml ? htmlToText(body) : body.trim()
+      // 正文太少（或几乎没有汉字）说明是 JS 渲染的空壳，交给隐藏窗口
+      const cjk = (text.match(/[\u4e00-\u9fa5]/g) ?? []).length
+      const looksEmpty = text.length < 400 && cjk < 20
+      if (!looksEmpty) {
+        return {
+          ok: true,
+          data: {
+            url: finalUrl,
+            title: isHtml ? extractTitle(body) : '',
+            length: text.length,
+            text: text.slice(0, 20_000),
+            truncated: text.length > 20_000,
+            mode: 'http',
+          },
+        }
+      }
+      httpFailure = '静态抓取拿不到正文'
     }
   } catch (error) {
-    return {
-      ok: false,
-      error:
-        error instanceof Error
-          ? error.name === 'AbortError'
-            ? '请求超时'
-            : error.message
-          : String(error),
-    }
+    httpFailure =
+      error instanceof Error
+        ? error.name === 'AbortError'
+          ? '请求超时'
+          : error.message
+        : String(error)
+  }
+
+  const headless = await fetchWithHiddenWindow(target)
+  if (headless.ok) return headless
+
+  return {
+    ok: false,
+    error: `${httpFailure}；隐藏窗口也没读到：${headless.error ?? '未知错误'}`,
   }
 }
 

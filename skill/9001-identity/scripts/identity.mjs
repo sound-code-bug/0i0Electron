@@ -14,10 +14,18 @@
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = dirname(fileURLToPath(import.meta.url))
-const STATE_DIR = join(ROOT, '..', 'data')
+/**
+ * 状态目录放在项目外。
+ *
+ * 之前写在 skill/ 目录里，开发模式下 Vite 会监视项目目录，
+ * 每次写文件都触发整页重载——发一条消息就白屏一次。
+ */
+const STATE_DIR =
+  process.env.IDENTITY_STATE_DIR || join(homedir(), '.0i0', 'identity')
 const STATE_PATH = join(STATE_DIR, 'state.json')
 
 const DAY = 24 * 60 * 60 * 1000

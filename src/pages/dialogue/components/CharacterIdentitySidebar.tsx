@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Heart, Sparkles, X } from "lucide-react";
 import {
   characters,
@@ -15,6 +15,8 @@ import { useDialogueCharactersContext } from "../contexts/DialogueCharactersCont
 import { useAuthStore } from "@/stores/authStore";
 import type { DialoguePersonaState } from "@/services/api/client-chat";
 import AgentSystemPermissions from "./AgentSystemPermissions";
+import FeatureConfigPanel from "./FeatureConfigPanel";
+import LifeActivityPanel from "./LifeActivityPanel";
 
 interface CharacterIdentitySidebarProps {
   visible: boolean;
@@ -25,11 +27,27 @@ interface CharacterIdentitySidebarProps {
   agentId?: number;
   roleplayCharacter?: DialogueCharacter;
   personaState?: DialoguePersonaState;
+  /** 虚拟生命开关 */
+  lifeEnabled: boolean;
+  onToggleLife: () => void;
+  /** 顶栏图标点进来时请求的页签 */
+  requestedTab?: PanelTab;
+  requestedTabNonce?: number;
+  /** 当前会话 uuid，用于读取"她在做什么" */
+  conversationUuid?: string;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
   onSpeakingChange: (id: DialogueCharacterId) => void;
   onClose: () => void;
 }
+
+type PanelTab = "config" | "user" | "doing";
+
+const PANEL_TABS: Array<{ key: PanelTab; label: string }> = [
+  { key: "config", label: "功能配置" },
+  { key: "user", label: "用户配置" },
+  { key: "doing", label: "她在做什么" },
+];
 
 export default function CharacterIdentitySidebar({
   visible,
@@ -40,6 +58,11 @@ export default function CharacterIdentitySidebar({
   agentId,
   roleplayCharacter,
   personaState,
+  lifeEnabled,
+  onToggleLife,
+  requestedTab,
+  requestedTabNonce,
+  conversationUuid,
   onMouseEnter,
   onMouseLeave,
   onSpeakingChange,
@@ -48,6 +71,18 @@ export default function CharacterIdentitySidebar({
   const [identityTab, setIdentityTab] = useState<"global" | "current">(
     "global",
   );
+  const [panelTab, setPanelTab] = useState<PanelTab>("user");
+
+  // 顶栏图标点进来时切到指定页签（首次挂载不切，否则一打开就跳到功能配置）
+  const firstTabRequest = useRef(true);
+  useEffect(() => {
+    if (firstTabRequest.current) {
+      firstTabRequest.current = false;
+      return;
+    }
+    if (requestedTab) setPanelTab(requestedTab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestedTabNonce]);
   const [profileEditing, setProfileEditing] = useState(false);
   const identity = useDialogueIdentity();
   const { byId: loadedCharacters } = useDialogueCharactersContext();
@@ -213,7 +248,7 @@ export default function CharacterIdentitySidebar({
           </div>
 
           <div>
-            {!isStory && personaState && (
+            {personaState && (
               <div className="mt-4 rounded-xl border border-(--dlg-border-soft) bg-(--dlg-surface) p-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-[11px] font-medium text-(--dlg-text)">
@@ -274,8 +309,35 @@ export default function CharacterIdentitySidebar({
               </div>
             )}
 
-            {!isStory && Number.isFinite(activeAgentId) && activeAgentId > 0 && (
-              <AgentSystemPermissions agentId={activeAgentId} />
+            {Number.isFinite(activeAgentId) && activeAgentId > 0 && (
+              <div className="mt-4">
+                {/* 三个页签放在关系记忆下面：先看关系，再决定改什么 */}
+                <div className="mb-3 flex rounded-lg bg-(--dlg-surface) p-0.5">
+                  {PANEL_TABS.map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setPanelTab(tab.key)}
+                      className={`flex-1 rounded-md py-1.5 text-[11px] transition ${
+                        panelTab === tab.key
+                          ? "bg-(--dlg-surface-strong) text-(--dlg-text)"
+                          : "text-(--dlg-text-muted) hover:text-(--dlg-text-mid)"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+                {panelTab === "config" && (
+                  <FeatureConfigPanel
+                    lifeEnabled={lifeEnabled}
+                    onToggleLife={onToggleLife}
+                  />
+                )}
+                {panelTab === "config" && (
+                  <AgentSystemPermissions agentId={activeAgentId} />
+                )}
+              </div>
             )}
 
             {isStory && (
@@ -295,6 +357,7 @@ export default function CharacterIdentitySidebar({
           </div>
         </div>
 
+        {panelTab === "user" && (
         <div>
           <div className="border-b border-(--dlg-border-soft) p-4">
             <div className="mb-3 flex items-center justify-between">
@@ -410,6 +473,15 @@ export default function CharacterIdentitySidebar({
             </div>
           </div>
         </div>
+        )}
+
+        {panelTab === "doing" && (
+          <LifeActivityPanel
+            agentId={activeAgentId}
+            uuid={conversationUuid}
+            enabled={lifeEnabled}
+          />
+        )}
       </aside>
       {profileEditing && authUserInfo && (
         <EditProfileModal

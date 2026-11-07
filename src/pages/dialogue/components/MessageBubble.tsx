@@ -180,6 +180,27 @@ function interruptedKind(tool: ToolRecord): 'superseded' | 'aborted' | null {
   }
 }
 
+/**
+ * 工具的真实状态：以结果为准，status 只是兜底。
+ *
+ * 实时流里 status 可能被上一轮的"中断"标记污染（表现为 ✗），
+ * 而结果 JSON 里明明写着 ok:true——刷新后读服务端结果就正常了。
+ * 这里统一用结果判定，避免"实时红叉、刷新变绿"。
+ */
+function effectiveToolStatus(tool: ToolRecord): 'running' | 'error' | 'done' {
+  if (tool.status === 'running') return 'running'
+  if (!tool.result) return tool.status === 'error' ? 'error' : 'done'
+  try {
+    const parsed = JSON.parse(tool.result) as { ok?: unknown; interrupted?: unknown }
+    if (parsed?.interrupted === true) return 'error'
+    if (parsed?.ok === true) return 'done'
+    if (parsed?.ok === false) return 'error'
+  } catch {
+    /* 不是 JSON（纯文本结果）就当成功 */
+  }
+  return 'done'
+}
+
 function summarizeTools(tools: ToolRecord[]): string {
   const counts = new Map<string, number>()
   tools.forEach((tool) => {
@@ -200,8 +221,8 @@ export const ToolChips = memo(function ToolChips({
   const items = (tools ?? []).filter((tool) => !isInteractionTool(tool.name))
   if (!items.length) return null
 
-  const hasRunning = items.some((tool) => tool.status === 'running')
-  const hasError = items.some((tool) => tool.status === 'error')
+  const hasRunning = items.some((tool) => effectiveToolStatus(tool) === 'running')
+  const hasError = items.some((tool) => effectiveToolStatus(tool) === 'error')
   // 与“思考过程”一致：执行期间自动展开，完成后默认收起为一行摘要。
   const showDetails = expanded || hasRunning
   const summaryIcon = hasRunning ? (
@@ -227,9 +248,9 @@ export const ToolChips = memo(function ToolChips({
             : tool.label || tool.name
     const content = (
       <>
-        {tool.status === 'running' ? (
+        {effectiveToolStatus(tool) === 'running' ? (
           <Loader2 className="size-3 shrink-0 animate-spin text-(--color-accent)" />
-        ) : tool.status === 'error' ? (
+        ) : effectiveToolStatus(tool) === 'error' ? (
           <X
             className={`size-3 shrink-0 ${
               interrupted === 'superseded' ? 'text-amber-500' : 'text-red-500'
@@ -493,7 +514,7 @@ export default memo(function MessageBubble({
   // 纯成功工具调用的空助手消息不渲染，避免历史中堆出空白头像行。
   // 失败或中断仍要显示，否则页面会像什么都没发生一样吞掉一次操作。
   const hasVisibleToolFailure = toolList.some(
-    (tool) => tool.status === 'error',
+    (tool) => effectiveToolStatus(tool) === 'error',
   )
   const isEmptyToolMsg =
     !isUser &&

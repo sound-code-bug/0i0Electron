@@ -57,6 +57,9 @@ import {
   setActiveConversationUuid,
 } from "@/components/ProactivePollPump";
 import { useNotificationStore } from "@/stores/notificationStore";
+
+/** 虚拟生命开关的本地存储键（对话页与发送逻辑共用） */
+export const LIFE_TOGGLE_KEY = "0i0.dialogue.life-enabled";
 import "./dialogue.css";
 
 export default function Dialogue() {
@@ -75,6 +78,13 @@ export default function Dialogue() {
   const confirmDialog = useConfirm();
   const cameraSession = useCameraSession();
   const [browserOpen, setBrowserOpen] = useState(false);
+  // 顶栏图标点击后请求侧边栏切到「功能配置」
+  const [configTabNonce, setConfigTabNonce] = useState(0);
+  // 虚拟生命开关：默认开启，关掉后不注入情绪/关系/身份，也不带自主生活
+  const [lifeEnabled, setLifeEnabled] = useState(() => {
+    if (typeof window === "undefined") return true;
+    return window.localStorage.getItem(LIFE_TOGGLE_KEY) !== "0";
+  });
   // AI 使用浏览器工具时只后台挂载 webview，不自动把侧边栏弹出来。
   const [browserBackground, setBrowserBackground] = useState(false);
   const [browserUrl, setBrowserUrl] = useState("");
@@ -238,6 +248,12 @@ export default function Dialogue() {
   useEffect(() => {
     setBrowserSidebarActive(browserOpen);
   }, [browserOpen]);
+
+  // 虚拟生命开关落盘，发送逻辑每轮读取
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(LIFE_TOGGLE_KEY, lifeEnabled ? "1" : "0");
+  }, [lifeEnabled]);
 
   useEffect(() => {
     if (!getClientToken()) return;
@@ -449,6 +465,25 @@ export default function Dialogue() {
   );
 
   /**
+   * 「数据管理 → 清除历史记录」成功后，后端已删掉全部会话与消息。
+   * 如果此刻正停在对话页，必须立刻停流并清空本地列表/消息，
+   * 否则界面还停留在已删除的会话上，甚至能继续往旧会话发消息。
+   */
+  useEffect(() => {
+    const handleHistoryCleared = () => {
+      stop();
+      clearQueuedMessages();
+      setConversations([]);
+      setActiveId("");
+      pendingStartRef.current = null;
+      navigate("/dialogue", { replace: true });
+    };
+    window.addEventListener("conversations-cleared", handleHistoryCleared);
+    return () =>
+      window.removeEventListener("conversations-cleared", handleHistoryCleared);
+  }, [stop, clearQueuedMessages, setConversations, setActiveId, navigate]);
+
+  /**
    * 未开启思考模式时，一律不把推理内容交给渲染层：
    * 既覆盖本轮实时推理，也覆盖历史消息里遗留的 reasoning。
    */
@@ -545,9 +580,14 @@ export default function Dialogue() {
             speaking={speaking}
             isStory={isStory}
             sceneProgress={active?.type === "story" ? active.scene.progress : 0}
-            agentId={active?.type === "roleplay" ? active.agentId : undefined}
+            agentId={active?.agentId}
             roleplayCharacter={roleplayCharacter}
             personaState={persona.persona}
+            lifeEnabled={lifeEnabled}
+            onToggleLife={() => setLifeEnabled((value) => !value)}
+            requestedTab="config"
+            requestedTabNonce={configTabNonce}
+            conversationUuid={active?.id}
             onMouseEnter={() => setRightHover(true)}
             onMouseLeave={() => setRightHover(false)}
             onSpeakingChange={setSpeaking}
@@ -569,6 +609,12 @@ export default function Dialogue() {
               roleplayCharacter={roleplayCharacter}
               fallbackAvatar={characters[speaking]?.avatar}
               browserOpen={browserOpen}
+              lifeEnabled={lifeEnabled}
+              onOpenLifeConfig={() => {
+                setRightOpen(true);
+                setRightHover(true);
+                setConfigTabNonce((value) => value + 1);
+              }}
               onToggleLeft={() => setLeftOpen((value) => !value)}
               onToggleRight={() => setRightOpen((value) => !value)}
               onToggleBrowser={() => setBrowserOpen((value) => !value)}
@@ -689,3 +735,4 @@ export default function Dialogue() {
     </DialogueIdentityProvider>
   );
 }
+

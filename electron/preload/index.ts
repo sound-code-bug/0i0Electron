@@ -6,6 +6,7 @@ import type {
   MemoryNotesApi,
   SaveLocalMemoryInput,
 } from '../../src/types/memory-notes'
+import type { SettingsStorageApi } from '../../src/types/settings-storage'
 
 // --------- Expose some API to the Renderer process ---------
 contextBridge.exposeInMainWorld('ipcRenderer', {
@@ -62,6 +63,17 @@ const memoryNotesApi: MemoryNotesApi = {
   openVault: () => ipcRenderer.invoke('memory-notes:open-vault'),
 }
 contextBridge.exposeInMainWorld('memoryNotes', memoryNotesApi)
+
+const settingsStorageApi: SettingsStorageApi = {
+  loadSettings: () => ipcRenderer.invoke('settings-storage:load-settings'),
+  saveSettings: (settings: unknown) =>
+    ipcRenderer.invoke('settings-storage:save-settings', settings),
+  loadMemories: () => ipcRenderer.invoke('settings-storage:load-memories'),
+  saveMemories: (memories: unknown[]) =>
+    ipcRenderer.invoke('settings-storage:save-memories', memories),
+  getStatus: () => ipcRenderer.invoke('settings-storage:status'),
+}
+contextBridge.exposeInMainWorld('settingsStorage', settingsStorageApi)
 
 contextBridge.exposeInMainWorld('skillTools', {
   saveLocal: (payload: LocalSkillPayload) =>

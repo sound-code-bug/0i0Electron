@@ -1,4 +1,10 @@
-import { Menu, Network, PanelRightClose, PanelRightOpen } from "lucide-react";
+import {
+  Activity,
+  Menu,
+  Network,
+  PanelRightClose,
+  PanelRightOpen,
+} from "lucide-react";
 import DialogueIconButton from "./DialogueIconButton";
 import type { DialogueCharacter } from "../data";
 import { attachUrl } from "@/utils/attach";
@@ -13,6 +19,10 @@ interface DialogueHeaderProps {
   /** 角色头像缺失时的兜底文字 */
   fallbackAvatar?: string;
   browserOpen: boolean;
+  /** 虚拟生命（情绪/关系/自主生活/身份状态）是否开启 */
+  lifeEnabled: boolean;
+  /** 点图标打开侧边栏的功能配置页签 */
+  onOpenLifeConfig: () => void;
   onToggleLeft: () => void;
   onToggleRight: () => void;
   onToggleBrowser: () => void;
@@ -30,6 +40,8 @@ export default function DialogueHeader({
   roleplayCharacter,
   fallbackAvatar,
   browserOpen,
+  lifeEnabled,
+  onOpenLifeConfig,
   onToggleLeft,
   onToggleRight,
   onToggleBrowser,
@@ -69,6 +81,25 @@ export default function DialogueHeader({
           className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-(--dlg-text-muted) transition-colors outline-none hover:bg-(--dlg-hover) hover:text-(--dlg-text) focus-visible:ring-2 focus-visible:ring-(--color-accent)/35"
         >
           <Network className="size-4" strokeWidth={1.8} aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenLifeConfig}
+          aria-pressed={lifeEnabled}
+          title={
+            lifeEnabled
+              ? "虚拟生命已开启 · 点击配置"
+              : "虚拟生命已关闭 · 点击配置"
+          }
+          aria-label="虚拟生命状态与配置"
+          className={`inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${
+            lifeEnabled
+              ? "bg-(--color-accent)/15 text-(--color-accent)"
+              : "text-(--dlg-text-muted) hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
+          }`}
+        >
+          <Activity className="size-4" strokeWidth={1.8} aria-hidden="true" />
         </button>
 
         <button

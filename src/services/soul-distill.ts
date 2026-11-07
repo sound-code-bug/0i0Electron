@@ -134,18 +134,16 @@ export async function distillSoul(
   const userPrompt = parts.join('\n\n')
 
   try {
-    const response = await clientFetch(API_BASE_URL + '/client/chat', {
+    // 用专门的提炼接口：走 /client/chat 会把这段提示词当成用户消息写进会话，
+    // 用户就会在聊天里看到一整份人设文档。
+    const response = await clientFetch(API_BASE_URL + '/client/soul/distill', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        message: userPrompt,
-        ...(options.conversationId ? { uuid: options.conversationId } : {}),
-        ...(options.agentId ? { agent_id: options.agentId } : {}),
-        stream: 0,
-        split_reply: 0,
-        thinking_mode: 'disabled',
+        agent_id: options.agentId,
+        prompt: userPrompt,
       }),
     })
 
@@ -155,9 +153,7 @@ export async function distillSoul(
     }
 
     const data = await response.json()
-    const newSoul = (data?.data?.reply ?? data?.reply ?? '')
-      .trim()
-      .slice(0, 12000)
+    const newSoul = String(data?.data?.content ?? '').trim().slice(0, 12000)
 
     if (!newSoul || newSoul.length < 10) {
       console.warn('[SoulDistill] 提炼结果太短，跳过覆写')
