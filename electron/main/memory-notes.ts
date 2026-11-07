@@ -28,6 +28,7 @@ let memoryContextCache: {
   root: string
   at: number
   data: MemoryContextSnapshot
+  query: string
 } | null = null
 
 function invalidateMemoryContextCache(): void {
@@ -37,17 +38,19 @@ function invalidateMemoryContextCache(): void {
 async function cachedMemoryContext(
   root: string,
   limit: number,
+  query = '',
 ): Promise<MemoryContextSnapshot> {
   const now = Date.now()
   if (
     memoryContextCache &&
     memoryContextCache.root === root &&
+    memoryContextCache.query === query &&
     now - memoryContextCache.at < MEMORY_CONTEXT_CACHE_MS
   ) {
     return memoryContextCache.data
   }
-  const data = await buildMemoryContext(root, limit)
-  memoryContextCache = { root, at: now, data }
+  const data = await buildMemoryContext(root, limit, query)
+  memoryContextCache = { root, at: now, data, query }
   return data
 }
 
@@ -399,11 +402,15 @@ export function registerMemoryNoteHandlers(): void {
     }
   })
 
-  ipcMain.handle('memory-notes:context', async () => {
+  ipcMain.handle('memory-notes:context', async (_event, query?: string) => {
     try {
       return {
         ok: true,
-        data: await cachedMemoryContext(memoryVaultRoot(), 3),
+        data: await cachedMemoryContext(
+          memoryVaultRoot(),
+          3,
+          typeof query === 'string' ? query : '',
+        ),
       }
     } catch (error) {
       return { ok: false, error: (error as Error).message }

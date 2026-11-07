@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Coins,
   Copy,
   FileText,
   Pencil,
@@ -575,6 +576,20 @@ export default function Message({
                       {character.name}
                     </span>
                     <MemoryBadge count={item.memoryUsed} />
+                    {typeof item.pointsConsumed === "number" &&
+                      item.pointsConsumed > 0 && (
+                        <span
+                          title={
+                            typeof item.remainingPoints === "number"
+                              ? `扣费后剩余 ${item.remainingPoints} 积分`
+                              : undefined
+                          }
+                          className="inline-flex items-center gap-0.5 rounded-full border border-(--dlg-border) px-1.5 py-0.5 text-[10px] leading-none text-(--dlg-text-muted)"
+                        >
+                          <Coins className="size-2.5" strokeWidth={1.8} />
+                          消耗 {item.pointsConsumed} 积分
+                        </span>
+                      )}
                   </div>
                 )}
                 {isFirstBubble && item.reasoning && (

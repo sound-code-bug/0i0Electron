@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   ChevronDown,
@@ -52,6 +52,7 @@ export function PersonalInfo({
   const userInfo = useAuthStore((state) => state.userInfo);
   const fetchUserInfo = useAuthStore((state) => state.fetchUserInfo);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [refreshingPoints, setRefreshingPoints] = useState(false);
   const userAreaRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -89,6 +90,23 @@ export function PersonalInfo({
     useAuthStore.getState().clearSession();
     navigate("/login");
   };
+
+  /** 刷新账户信息（主要为了拿到最新积分余额） */
+  const refreshPoints = useCallback(async () => {
+    if (refreshingPoints) return;
+    setRefreshingPoints(true);
+    try {
+      await fetchUserInfo();
+    } finally {
+      setRefreshingPoints(false);
+    }
+  }, [fetchUserInfo, refreshingPoints]);
+
+  // 每次打开头像菜单时自动刷新一次积分，避免显示上次登录的旧余额
+  useEffect(() => {
+    if (menuOpen) void refreshPoints();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menuOpen]);
 
   const handleOpenSettings = (key: SettingsKey) => {
     setMenuOpen(false);
@@ -221,6 +239,18 @@ export function PersonalInfo({
             <Coins />
             <span>剩余积分</span>
             <em>{displayPoints}</em>
+            <button
+              type="button"
+              aria-label="刷新积分"
+              title="刷新积分"
+              disabled={refreshingPoints}
+              onClick={() => void refreshPoints()}
+              className="ml-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-(--color-sidebar-muted) transition-colors hover:bg-white/10 hover:text-(--color-sidebar-text) disabled:cursor-default disabled:opacity-60"
+            >
+              <RefreshCw
+                className={cn("size-3.5", refreshingPoints && "animate-spin")}
+              />
+            </button>
           </div>
 
           <div className="mx-7.5 my-2.5 h-px bg-(--color-sidebar-border)" />

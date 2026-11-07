@@ -281,7 +281,7 @@ export function useChatStream({
         // 工具循环：模型自主调用本地工具（联网研究 / 桌面文件）→ 前端执行 → 回传后端继续
         for (;;) {
           const shouldSendTools = agentToolDefsEnabled && !forceFinal
-          const clientMemoryContext = await loadLocalMemoryContext()
+          const clientMemoryContext = await loadLocalMemoryContext(pendingMessage)
           const { stream, response } = await streamChat(
             {
               message: pendingMessage,

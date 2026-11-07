@@ -50,11 +50,13 @@ import {
 } from "../utils/process-stage";
 import type { ProcessStage, ToolRecord } from "../types";
 import {
+  compactToolResultContent,
   MAX_IDENTICAL_TOOL_CALLS,
   MAX_TOOL_ROUNDS,
   repeatedToolCallResult,
   toolCallSignature,
 } from "../utils/tool-loop";
+import { useAuthStore } from "@/stores/authStore";
 import { getClientRuntimeContext } from "@/services/client-context";
 import {
   agentSoulKey,
@@ -517,7 +519,7 @@ export function useDialogueChat({
         let finalReplyText = "";
         // 本地记忆上下文与工具轮无关：一次发送只读一次，避免每个工具轮都
         // 重新扫描整个记忆库（笔记多的时候这一步本身就要几百毫秒）。
-        const clientMemoryContext = await loadLocalMemoryContext();
+        const clientMemoryContext = await loadLocalMemoryContext(text);
         // 对话页的虚拟生命开关：关掉时不带身份状态，也不让后端注入情绪/关系
         const lifeEnabled =
           typeof window === "undefined"
@@ -534,6 +536,8 @@ export function useDialogueChat({
           let assistantText = "";
           let assistantReasoning = "";
           let visibleAssistantText = "";
+          let chargedPoints = 0;
+          let remainingPoints: number | undefined;
           let pendingAssistantText = "";
           let streamTimer: number | null = null;
           // 流式落盘节流：避免每 16ms 全量重渲染消息列表
@@ -595,6 +599,8 @@ export function useDialogueChat({
                     : undefined,
                   streaming,
                   memoryUsed: memoryUsed > 0 ? memoryUsed : undefined,
+                  pointsConsumed: chargedPoints > 0 ? chargedPoints : undefined,
+                  remainingPoints,
                 };
                 const last = messages[messages.length - 1];
                 if (last?.role === "ai" && last.id === aiMessage.id) {
@@ -849,6 +855,32 @@ export function useDialogueChat({
                   if (used > 0) {
                     memoryUsed = used;
                     applyMemoryUsage(used);
+                  }
+                  // 后端扣费结果：本轮消耗 + 剩余积分
+                  const charged = Number(payload.points_consumed ?? 0);
+                  const remainingRaw = Number(payload.remaining_points ?? NaN);
+                  if (Number.isFinite(remainingRaw)) {
+                    remainingPoints = remainingRaw;
+                    // 侧边栏/设置里的积分余额读的是 authStore.userInfo，
+                    // 扣费后要立即写回，否则余额会一直停在旧值。
+                    const store = useAuthStore.getState();
+                    const info = store.userInfo;
+                    if (info && info.points !== remainingRaw) {
+                      store.setUserInfo({ ...info, points: remainingRaw });
+                    }
+                    window.dispatchEvent(
+                      new CustomEvent("points-updated", {
+                        detail: { points: remainingRaw },
+                      }),
+                    );
+                  }
+                  if (charged > 0) {
+                    chargedPoints = charged;
+                    commitAssistantText(false);
+                    // 旧后端没有 remaining_points 时兜底拉一次最新余额
+                    if (!Number.isFinite(remainingRaw)) {
+                      void useAuthStore.getState().fetchUserInfo();
+                    }
                   }
                   // 服务端返回的虚拟生命快照：只展示，不影响本地状态
                   const persona = payload.persona;
@@ -1204,7 +1236,12 @@ export function useDialogueChat({
               signal: abortController.signal,
               supportsInteraction: true,
             });
-            results.push(result);
+            // 回传模型的工具结果做压缩：网页正文/搜索结果只保留前段，
+            // 否则下一轮会把几万字的页面重新塞进 prompt。
+            results.push({
+              ...result,
+              content: compactToolResultContent(result.content),
+            });
             for (const image of result.clientImages ?? []) {
               if (pendingCameraImages.length >= 4) break;
               pendingCameraImages.push(image);

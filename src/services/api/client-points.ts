@@ -87,6 +87,8 @@ export interface RechargeStandaloneOption {
   label: string
   points: number
   amount: number
+  badge?: string | null
+  description?: string
 }
 
 /** 订阅套餐（会员） */
@@ -97,6 +99,16 @@ export interface RechargeSubscriptionOption {
   duration_days: number
   amount: number
   badge?: string | null
+  description?: string
+}
+
+/** 自定义充值（单独购买积分）配置，由后台配置 */
+export interface RechargeCustomConfig {
+  enabled: boolean
+  points_per_yuan: number
+  min_amount: number
+  max_amount: number
+  bonus_rules: { threshold: number; percent: number }[]
 }
 
 /** 充值套餐列表响应（后端返回 subscriptions / standalone / payment_methods） */
@@ -104,6 +116,7 @@ export interface RechargeOptionsPayload {
   subscriptions: RechargeSubscriptionOption[]
   standalone: RechargeStandaloneOption[]
   payment_methods: { id: string; label: string }[]
+  custom?: RechargeCustomConfig
 }
 
 /** 获取充值套餐列表 */
@@ -134,6 +147,14 @@ export interface RechargeResult {
 /** 创建模拟充值订单 */
 export function createRecharge(params: CreateRechargeParams): Promise<ClientResponse<RechargeResult>> {
   return post('/client/recharge/create', params)
+}
+
+/** 单独购买积分：按金额充值（10 积分/元，满额有赠送） */
+export function createCustomRecharge(params: {
+  amount: number
+  payment_method: string
+}): Promise<ClientResponse<RechargeResult>> {
+  return post('/client/recharge/custom', params)
 }
 
 /** ── 充值记录 ── */

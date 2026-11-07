@@ -20,8 +20,10 @@ const HEADER_READ_BYTES = 64 * 1024
  * read_local_memory 按标题读取。
  */
 const MAX_INDEX_ENTRIES = 120
-const MAX_NOTE_CHARS = 2000
-const MAX_CONTEXT_CHARS = 16000
+/** 单条记忆正文最多注入多少字（超出只截断，不改原文件） */
+const MAX_NOTE_CHARS = 1200
+/** 注入模型的记忆上下文总预算：记忆每轮都会重发，别把 prompt 撑大 */
+const MAX_CONTEXT_CHARS = 8000
 
 export interface MemoryIndexEntry {
   date: string
@@ -309,15 +311,39 @@ function isFixtureToken(value: string): boolean {
   return /(^|[、,，\s])fixture($|[、,，\s])/i.test(value)
 }
 
+/** 把用户这句话拆成检索词：英文/数字按词，中文按二元组 */
+export function tokenizeMemoryQuery(query: string): string[] {
+  const text = String(query ?? '').toLowerCase()
+  const tokens = new Set<string>()
+  for (const word of text.match(/[a-z0-9]{2,}/g) ?? []) {
+    tokens.add(word)
+  }
+  for (const chunk of text.match(/[\u4e00-\u9fff]{2,}/g) ?? []) {
+    for (let index = 0; index < chunk.length - 1; index += 1) {
+      tokens.add(chunk.slice(index, index + 2))
+    }
+  }
+  return [...tokens].slice(0, 32)
+}
+
+function textMatchesTokens(text: string, tokens: string[]): boolean {
+  if (tokens.length === 0) return false
+  const haystack = text.toLowerCase()
+  return tokens.some((token) => haystack.includes(token))
+}
+
 /**
- * 只保留最近的索引行，并标注被省略的条数。
+ * 只保留最近/最相关的索引行，并标注被省略的条数。
  * 索引本身按日期升序写入，所以末尾就是最近的记录。
  *
  * `fixture` 标签的数据是界面/压测用的测试记忆（文件自身也标注了
  * `source: 0i0-fixture`），不应该进入模型上下文：它们既有几千条会撑爆 prompt，
  * 又会把不存在的「测试经历」当成用户记忆喂给角色。
  */
-export function limitMemoryIndex(index: string): {
+export function limitMemoryIndex(
+  index: string,
+  queryTokens: string[] = [],
+): {
   block: string
   total: number
   shown: number
@@ -325,10 +351,24 @@ export function limitMemoryIndex(index: string): {
   const entries = parseMemoryIndex(index).filter(
     (entry) => !isFixtureToken(entry.keywords),
   )
-  const shown =
-    entries.length > MAX_INDEX_ENTRIES
-      ? entries.slice(-MAX_INDEX_ENTRIES)
-      : entries
+
+  // 命中当前问题的条目优先，其余用最近的记录补足；输出仍按时间顺序。
+  const ranked = entries.map((entry, order) => ({
+    entry,
+    order,
+    hit: textMatchesTokens(
+      `${entry.title} ${entry.keywords}`,
+      queryTokens,
+    ),
+  }))
+  ranked.sort(
+    (left, right) =>
+      Number(right.hit) - Number(left.hit) || right.order - left.order,
+  )
+  const picked = ranked.slice(0, MAX_INDEX_ENTRIES).map((item) => item.entry)
+  // 恢复原始顺序（索引按日期升序），模型阅读时更自然
+  const shown = entries.filter((entry) => picked.includes(entry))
+
   return {
     block:
       shown.length > 0
@@ -340,14 +380,16 @@ export function limitMemoryIndex(index: string): {
 }
 
 /**
- * 每轮只注入最近一段索引和最近三条正文。
+ * 每轮只注入「与当前问题最相关」的记忆正文，再加一段按相关度排序的索引。
  * 其余笔记仅参与 stat 排序，不读取正文。
  */
 export async function buildMemoryContext(
   root: string,
   limit = 3,
+  query = '',
 ): Promise<MemoryContextSnapshot> {
   const index = await ensureMemoryIndex(root)
+  const queryTokens = tokenizeMemoryQuery(query)
   const files = await listMemoryNoteFiles(root)
   const ranked = await Promise.all(
     files.map(async (file) => ({
@@ -357,21 +399,35 @@ export async function buildMemoryContext(
   )
   ranked.sort((left, right) => right.mtime - left.mtime)
 
-  const recentNotes: IndexedMemoryNote[] = []
-  // 最近正文同样要跳过 fixture 记忆；最多检查 50 篇，避免极端情况下为了
-  // 凑齐三条正文去读几千个测试文件。
-  for (const item of ranked.slice(0, Math.min(ranked.length, 50))) {
-    if (recentNotes.length >= Math.max(0, limit)) break
+  const candidates: IndexedMemoryNote[] = []
+  // 跳过 fixture 记忆；最多检查 60 篇，避免为了凑正文去读几千个测试文件。
+  for (const item of ranked.slice(0, Math.min(ranked.length, 60))) {
+    if (candidates.length >= 60) break
     try {
       const note = await readFullNote(root, item.file)
       if (note.tags.some((tag) => isFixtureToken(tag))) continue
-      recentNotes.push(note)
+      candidates.push(note)
     } catch {
-      // 单篇损坏时继续读取其他最近记录。
+      // 单篇损坏时继续读取其他记录。
     }
   }
 
-  const limited = limitMemoryIndex(index)
+  const scoredNotes = candidates.map((note) => ({
+    note,
+    hit: textMatchesTokens(
+      `${note.title} ${note.tags.join(' ')} ${note.content.slice(0, 2000)}`,
+      queryTokens,
+    ),
+  }))
+  const hasHits = scoredNotes.some((item) => item.hit)
+  const recentNotes = (hasHits
+    ? scoredNotes.filter((item) => item.hit)
+    : scoredNotes
+  )
+    .slice(0, Math.max(0, limit))
+    .map((item) => item.note)
+
+  const limited = limitMemoryIndex(index, queryTokens)
   const omitted = Math.max(0, limited.total - limited.shown)
   const indexNote =
     omitted > 0

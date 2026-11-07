@@ -56,7 +56,8 @@ const memoryNotesApi: MemoryNotesApi = {
   list: () => ipcRenderer.invoke('memory-notes:list'),
   save: (input: SaveLocalMemoryInput) =>
     ipcRenderer.invoke('memory-notes:save', input),
-  context: () => ipcRenderer.invoke('memory-notes:context'),
+  context: (query?: string) =>
+    ipcRenderer.invoke('memory-notes:context', query),
   readByTitle: (title: string) =>
     ipcRenderer.invoke('memory-notes:read-by-title', title),
   remove: (id: string) => ipcRenderer.invoke('memory-notes:remove', id),

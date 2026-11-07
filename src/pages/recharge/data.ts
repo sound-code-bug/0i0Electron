@@ -8,6 +8,14 @@ export interface RechargePlan {
   bonus: number
   tag?: string
   popular?: boolean
+  /** 后台配置的备注，展示在卡片上 */
+  description?: string
+  originalAmount?: number
+  multiplier?: number
+  monthlyLimit?: number
+  models?: string
+  features?: string[]
+  footerNote?: string
 }
 
 /** 会员套餐（月包 / 季包 / 年包） */
@@ -22,6 +30,14 @@ export interface VipPlan {
   perks: string[]
   tag?: string
   popular?: boolean
+  /** 后台配置的备注，展示在卡片上 */
+  description?: string
+  originalAmount?: number
+  multiplier?: number
+  monthlyLimit?: number
+  models?: string
+  features?: string[]
+  footerNote?: string
 }
 
 /** 自定义充值 */
@@ -45,6 +61,43 @@ export function calcCustomPoints(amount: number): { base: number; bonus: number;
   const clamped = Math.min(Math.max(amount || 0, 0), CUSTOM_MAX)
   const base = clamped * 10
   const bonus = clamped >= 100 ? Math.floor(base * 0.1) : clamped >= 50 ? Math.floor(base * 0.05) : 0
+  return { base, bonus, total: base + bonus }
+}
+
+/** 自定义充值规则（后台可配，客户端按此计算展示金额） */
+export interface CustomRechargeConfig {
+  enabled: boolean
+  pointsPerYuan: number
+  minAmount: number
+  maxAmount: number
+  bonusRules: { threshold: number; percent: number }[]
+}
+
+export const DEFAULT_CUSTOM_CONFIG: CustomRechargeConfig = {
+  enabled: true,
+  pointsPerYuan: 10,
+  minAmount: CUSTOM_MIN,
+  maxAmount: CUSTOM_MAX,
+  bonusRules: [
+    { threshold: 50, percent: 5 },
+    { threshold: 100, percent: 10 },
+  ],
+}
+
+/** 按后台配置计算自定义充值积分：基础 + 达到的最高档位赠送 */
+export function calcCustomPointsWithConfig(
+  amount: number,
+  config: CustomRechargeConfig,
+): { base: number; bonus: number; total: number } {
+  const clamped = Math.min(
+    Math.max(amount || 0, 0),
+    Math.max(0, config.maxAmount || CUSTOM_MAX),
+  )
+  const base = Math.floor(clamped * Math.max(0, config.pointsPerYuan))
+  const percent = [...config.bonusRules]
+    .sort((a, b) => b.threshold - a.threshold)
+    .find((rule) => clamped >= rule.threshold)?.percent ?? 0
+  const bonus = Math.floor((base * percent) / 100)
   return { base, bonus, total: base + bonus }
 }
 

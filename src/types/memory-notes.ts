@@ -57,7 +57,7 @@ export interface MemoryNotesApi {
   save(
     input: SaveLocalMemoryInput,
   ): Promise<MemoryNotesResult<LocalMemoryNote>>
-  context(): Promise<MemoryNotesResult<LocalMemoryContext>>
+  context(query?: string): Promise<MemoryNotesResult<LocalMemoryContext>>
   readByTitle(
     title: string,
   ): Promise<MemoryNotesResult<LocalMemoryNote | null>>

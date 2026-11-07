@@ -118,6 +118,10 @@ export interface AiMessage {
   streaming?: boolean;
   /** 本轮实际使用的长期记忆条数 */
   memoryUsed?: number;
+  /** 本轮消耗的积分（后端按 token 计费后回填） */
+  pointsConsumed?: number;
+  /** 扣费后的剩余积分 */
+  remainingPoints?: number;
   /** 本条回复所属的 Agent */
   agentId?: number;
 }

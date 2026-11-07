@@ -574,6 +574,11 @@ export function toDialogueMessages(
           return true;
         }),
         memoryUsed: memoryUsed > 0 ? memoryUsed : undefined,
+        pointsConsumed:
+          typeof message.points_consumed === "number" &&
+          message.points_consumed > 0
+            ? message.points_consumed
+            : undefined,
       },
     ];
   });
