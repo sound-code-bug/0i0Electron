@@ -7,6 +7,9 @@ import type {
   SaveLocalMemoryInput,
 } from '../../src/types/memory-notes'
 import type { SettingsStorageApi } from '../../src/types/settings-storage'
+import type { PaymentWindowApi } from '../../src/types/payment-window'
+import type { DataExportApi } from '../../src/types/data-export'
+import type { TaskRunnerApi } from '../../src/types/task-runner'
 
 // --------- Expose some API to the Renderer process ---------
 contextBridge.exposeInMainWorld('ipcRenderer', {
@@ -41,10 +44,27 @@ contextBridge.exposeInMainWorld('desktopTools', {
   tool: (name: string, args: unknown) => ipcRenderer.invoke('desktop:tool', name, args),
 })
 
+const dataExportApi: DataExportApi = {
+  save: (payload) => ipcRenderer.invoke('data-export:save', payload),
+  downloadsDirectory: () => ipcRenderer.invoke('data-export:downloads-directory'),
+}
+contextBridge.exposeInMainWorld('dataExport', dataExportApi)
+
+const taskRunnerApi: TaskRunnerApi = {
+  run: (payload) => ipcRenderer.invoke('task:run-script', payload),
+}
+contextBridge.exposeInMainWorld('taskRunner', taskRunnerApi)
+
 contextBridge.exposeInMainWorld('terminalTools', {
   tool: (name: string, args: unknown) => ipcRenderer.invoke('terminal:tool', name, args),
   cancel: () => ipcRenderer.invoke('terminal:cancel'),
 })
+
+const paymentWindowApi: PaymentWindowApi = {
+  open: (url: string) => ipcRenderer.invoke('payment:open', url),
+  close: () => ipcRenderer.invoke('payment:close'),
+}
+contextBridge.exposeInMainWorld('paymentWindow', paymentWindowApi)
 
 const externalBrowserApi: ExternalBrowserApi = {
   execute: (action, args = {}) =>
@@ -293,3 +313,4 @@ window.onmessage = (ev) => {
 }
 
 setTimeout(removeLoading, 4999)
+

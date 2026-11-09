@@ -1,4 +1,4 @@
-import { BROWSER_TOOLS, isBrowserAvailable } from '@/services/browser-tools'
+import { BROWSER_TOOLS, isBrowserAvailable, isBrowserSidebarActive } from '@/services/browser-tools'
 import { getClientActionToolDefs } from '@/services/client-action-tools'
 import { getDesktopToolDefs } from '@/services/desktop-tools'
 import { INTERACTION_TOOLS } from '@/services/interaction-tools'
@@ -10,6 +10,9 @@ import {
   permissionForTool,
 } from '@/services/system-permissions'
 import { SKILL_SCRIPT_TOOL } from '@/services/skill-runtime'
+import { getTaskRunnerToolDefs } from '@/services/task-runner-tools'
+import { getImageToolDefs } from '@/services/image-tools'
+import { getApiToolDefs } from '@/services/api-tool'
 
 /**
  * 按需下发工具定义。
@@ -115,6 +118,13 @@ export function getDialogueToolDefs(agentId?: number, userText?: string): unknow
     ...(getClientActionToolDefs() as unknown as unknown[]),
     ...(getVoiceToolDefs() as unknown as unknown[]),
     ...(INTERACTION_TOOLS as unknown as unknown[]),
+    // 通用执行层：常驻。任何任务都可以写成脚本跑掉，
+    // 不因为它没命中关键词就去开浏览器点后台。
+    ...(getTaskRunnerToolDefs() as unknown[]),
+    // 出图：角色自拍/照片，样貌取自头像。
+    ...(getImageToolDefs() as unknown[]),
+    // 资料查询：用户档案 / 系统信息，按需调接口
+    ...(getApiToolDefs() as unknown[]),
     // 技能脚本执行：常驻，技能说明里写了“运行脚本”时才用得上
     SKILL_SCRIPT_TOOL as unknown,
   ]
@@ -122,6 +132,9 @@ export function getDialogueToolDefs(agentId?: number, userText?: string): unknow
   // 没传文本（首轮以外的内部调用）时保持全量，避免行为回退
   const text = String(userText ?? '').trim()
   const enabled = new Set<string>(stickyGroups)
+  // 侧边浏览器已经打开时，浏览器自动化工具常驻：
+  // 面板都开了，就是在等 agent 自己点/输入，不该再靠这句话里的关键词去猜。
+  if (isBrowserSidebarActive()) enabled.add('browser')
   for (const group of GROUPS) {
     if (group.triggers.test(text)) {
       enabled.add(group.name)
@@ -146,3 +159,4 @@ export function getDialogueToolDefs(agentId?: number, userText?: string): unknow
     return !permission || permissions[permission]
   })
 }
+

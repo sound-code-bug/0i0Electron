@@ -9,14 +9,15 @@ function readPointsBalance(res: any): number {
   const number = Number(value)
   return Number.isFinite(number) ? number : 0
 }
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { BadgeCheck, Coins, Crown } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { BadgeCheck, Coins, Crown, ReceiptText, X } from 'lucide-react'
+import { QRCodeSVG } from 'qrcode.react'
+import { useNavigate } from 'react-router-dom'
 import BalanceCard from './components/BalanceCard'
 import CustomRecharge from './components/CustomRecharge'
 import OrderBar from './components/OrderBar'
 import PayMethodPicker from './components/PayMethodPicker'
 import PointsPlans from './components/PointsPlans'
-import RechargeRecords from './components/RechargeRecords'
 import VipPlanCard from './components/VipPlanCard'
 import {
   RECHARGE_TABS,
@@ -25,41 +26,31 @@ import {
   type CustomRechargeConfig,
   type PayMethodId,
   type RechargePlan,
-  type RechargeRecord,
   type RechargeTab,
   type VipPlan,
 } from './data'
 import {
   getRechargeOptions,
+  getRechargeOrderStatus,
+  getUserPoints,
   createRecharge,
   createCustomRecharge,
-  getRechargeRecords,
-  type RechargeRecordItem,
 } from '@/services/api/client-points'
 import type { PaymentMethodOption } from './components/PayMethodPicker'
 import { AppPageShell } from '@/layout'
 import { useAuthStore } from '@/stores/authStore'
+import type {} from '@/types/payment-window'
 
-/** 积分充值页：余额 / 记录 / 三种充值方式 / 支付 / 订单确认 */
-/** 后端支付方式 → 展示文案 */
-function payMethodLabel(method: string): string {
-  if (method === 'wechat') return '微信'
-  if (method === 'alipay') return '支付宝'
-  return method
+/** Electron 内打开支付窗口；Web 端回退到新标签页 */
+function openPaymentWindow(url: string): void {
+  if (window.paymentWindow?.open) {
+    void window.paymentWindow.open(url)
+    return
+  }
+  window.open(url, '_blank', 'noopener,noreferrer')
 }
 
-/** 后端充值记录 → 页面展示结构 */
-function toViewRecords(items: RechargeRecordItem[]): RechargeRecord[] {
-  return items.map((item) => ({
-    id: String(item.id),
-    time: item.created_at,
-    method: payMethodLabel(item.payment_method),
-    amount: item.amount,
-    points: item.points,
-    status: item.status === 'completed' ? 'success' : item.status === 'failed' ? 'failed' : 'pending',
-  }))
-}
-
+/** 积分充值页：余额 / 三种充值方式 / 支付 / 订单确认 */
 /**
  * 解析充值套餐接口。
  *
@@ -182,6 +173,7 @@ function parseRechargeOptions(raw: unknown): {
 }
 
 export default function RechargePage() {
+  const navigate = useNavigate()
   // ── 积分余额：与侧边栏共用 authStore 中的用户信息，避免两处数据不一致 ──
   const fetchUserInfo = useAuthStore((state) => state.fetchUserInfo)
   const [points, setPoints] = useState(0)
@@ -205,10 +197,6 @@ export default function RechargePage() {
   useEffect(() => {
     if (parsedOptions.custom) setCustomConfig(parsedOptions.custom)
   }, [parsedOptions.custom])
-  // ── 充值记录（API） ──
-  const [records, setRecords] = useState<RechargeRecord[]>([])
-  const [recordsLoading, setRecordsLoading] = useState(true)
-
   // ── 用户选择 ──
   const [tab, setTab] = useState<RechargeTab>('points')
   const [selectedPlan, setSelectedPlan] = useState('')
@@ -216,6 +204,23 @@ export default function RechargePage() {
   const [customAmount, setCustomAmount] = useState('100')
   const [customConfig, setCustomConfig] = useState<CustomRechargeConfig>(DEFAULT_CUSTOM_CONFIG)
   const [payMethod, setPayMethod] = useState<PayMethodId>('')
+  const [pendingOrder, setPendingOrder] = useState<null | {
+    payUrl: string
+    outTradeNo: string
+    points: number
+    /** 扫码支付：二维码内容，有值时在程序内展示，不跳收银台 */
+    qrCode?: string
+    /** 二维码用途提示（当面付 / H5 收银台） */
+    qrHint?: string
+    /** 二维码过期时间戳 */
+    expiresAt?: number
+    /** 扫码支付不可用时的原因（用于提示为什么退回收银台） */
+    fallbackReason?: string
+  }>(null)
+
+  /** 二维码剩余秒数 */
+  const [qrRemain, setQrRemain] = useState(0)
+  const pollTimerRef = useRef<number | null>(null)
 
   // ── 充值状态 ──
   const [loading, setLoading] = useState(false)
@@ -271,17 +276,6 @@ export default function RechargePage() {
         setOptionsPayload(null)
       }
       setPlansLoading(false)
-
-      // 充值记录（独立请求，不阻塞主流程）
-      try {
-        const recordsRes = await getRechargeRecords()
-        if (!cancelled && recordsRes.status === 200) {
-          setRecords(toViewRecords(recordsRes.data.records))
-        }
-      } catch {
-        // 记录加载失败不阻塞
-      }
-      if (!cancelled) setRecordsLoading(false)
     }
 
     loadData()
@@ -333,6 +327,35 @@ export default function RechargePage() {
               payment_method: payMethod,
             })
 
+      const payload: any = res.data
+      if (res.status === 200 && payload?.pending_payment && payload?.qr_code) {
+        // 扫码支付：二维码在程序内显示，用户用支付宝 App 扫，不打开任何窗口
+        setPendingOrder({
+          payUrl: '',
+          outTradeNo: String(payload.out_trade_no ?? ''),
+          points: Number(payload.recharged_points ?? 0),
+          qrCode: String(payload.qr_code),
+          qrHint: payload?.qr_hint ? String(payload.qr_hint) : undefined,
+          // 二维码展示 10 分钟倒计时；过期后一键重新生成
+          expiresAt: Date.now() + 600 * 1000,
+        })
+        return
+      }
+
+      if (res.status === 200 && payload?.pending_payment && payload?.pay_url) {
+        // 退回收银台：桌面网站支付，拉起支付页，客户端轮询支付结果
+        setPendingOrder({
+          payUrl: String(payload.pay_url),
+          outTradeNo: String(payload.out_trade_no ?? ''),
+          points: Number(payload.recharged_points ?? 0),
+          fallbackReason: payload?.fallback_reason
+            ? String(payload.fallback_reason)
+            : undefined,
+        })
+        openPaymentWindow(String(payload.pay_url))
+        return
+      }
+
       if (res.status === 200) {
         setPoints(readPointsBalance(res))
         // 同步刷新用户信息，让侧边栏「剩余积分」与新余额保持一致
@@ -340,15 +363,6 @@ export default function RechargePage() {
         setSuccessMsg(
           `充值成功，到账 ${res.data.recharged_points} 积分，当前余额 ${res.data.points} 积分`,
         )
-        // 刷新充值记录
-        try {
-          const recordsRes = await getRechargeRecords()
-          if (recordsRes.status === 200) {
-            setRecords(toViewRecords(recordsRes.data.records))
-          }
-        } catch {
-          /* 记录刷新失败不阻塞 */
-        }
         setTimeout(() => setSuccessMsg(null), 3000)
       } else {
         setError(res.info || '充值失败，请稍后重试')
@@ -361,13 +375,84 @@ export default function RechargePage() {
     }
   }, [loading, canPay, order, payMethod, tab, fetchUserInfo])
 
+  // ── 支付宝支付结果轮询 ──
+  useEffect(() => {
+    if (!pendingOrder) return
+    let attempts = 0
+    const tick = async () => {
+      attempts += 1
+      try {
+        const res = await getRechargeOrderStatus(pendingOrder.outTradeNo)
+        const status =
+          (res as any)?.status ?? (res as any)?.data?.status ?? ''
+        if (status === 'paid') {
+          if (pollTimerRef.current) window.clearInterval(pollTimerRef.current)
+          setPendingOrder(null)
+          const balance = await getUserPoints().catch(() => null)
+          if (balance) setPoints(readPointsBalance(balance))
+          void fetchUserInfo()
+          setSuccessMsg(`支付宝支付成功，到账 ${pendingOrder.points} 积分`)
+          setTimeout(() => setSuccessMsg(null), 4000)
+          return
+        }
+        if (status === 'closed' || status === 'expired') {
+          if (pollTimerRef.current) window.clearInterval(pollTimerRef.current)
+          setPendingOrder(null)
+          setError(status === 'expired' ? '订单已超时取消，请重新发起支付' : '订单已关闭，请重新发起支付')
+        }
+      } catch {
+        // 继续轮询
+      }
+      if (attempts >= 150 && pollTimerRef.current) {
+        window.clearInterval(pollTimerRef.current)
+        setPendingOrder(null)
+        setError('暂未检测到支付结果，可稍后在「充值记录」中查看')
+      }
+    }
+    void tick()
+    pollTimerRef.current = window.setInterval(tick, 2000)
+    return () => {
+      if (pollTimerRef.current) window.clearInterval(pollTimerRef.current)
+    }
+  }, [pendingOrder, fetchUserInfo])
+
+  // ── 二维码倒计时 ──
+  useEffect(() => {
+    if (!pendingOrder?.qrCode || !pendingOrder.expiresAt) {
+      setQrRemain(0)
+      return
+    }
+    const expiresAt = pendingOrder.expiresAt
+    const tick = () =>
+      setQrRemain(Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000)))
+    tick()
+    const timer = window.setInterval(tick, 1000)
+    return () => window.clearInterval(timer)
+  }, [pendingOrder])
+
+  const countdownText = useMemo(() => {
+    const minutes = Math.floor(qrRemain / 60)
+    const seconds = qrRemain % 60
+    return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+  }, [qrRemain])
+
   return (
     <AppPageShell
       title="积分充值"
-      description="充值积分或开通会员，查看支付记录"
+      description="充值积分或开通会员，按实际用量扣减"
       icon={Coins}
+      actions={
+        <button
+          type="button"
+          onClick={() => navigate('/recharge/records')}
+          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-(--color-border) bg-(--color-bg-secondary) px-3 text-xs text-(--color-text-secondary) transition-colors hover:text-(--color-text-primary)"
+        >
+          <ReceiptText className="size-3.5" />
+          充值记录
+        </button>
+      }
     >
-      <div className="workspace-canvas flex min-h-full flex-col gap-4">
+      <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden">
         {/* API 错误横幅 */}
         {apiError && (
           <div className="flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-500">
@@ -390,10 +475,113 @@ export default function RechargePage() {
           </div>
         )}
 
-        {/* 左右布局：左侧充值操作区 / 右侧充值记录 */}
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
-          {/* 左栏：充值操作区 */}
-          <div className="flex min-w-0 flex-1 flex-col gap-4">
+        {/* 等待支付宝支付（跳转收银台） */}
+        {pendingOrder && !pendingOrder.qrCode && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-(--color-accent)/40 bg-(--color-accent)/10 px-3.5 py-2.5 text-xs text-(--color-accent)">
+            <span className="size-1.5 animate-pulse rounded-full bg-(--color-accent)" />
+            正在等待支付宝支付完成，到账后会自动刷新积分…
+            <button
+              type="button"
+              onClick={() => openPaymentWindow(pendingOrder.payUrl)}
+              className="cursor-pointer underline underline-offset-2 hover:opacity-80"
+            >
+              重新打开收银台
+            </button>
+            <button
+              type="button"
+              onClick={() => setPendingOrder(null)}
+              className="ml-auto cursor-pointer text-(--color-text-secondary) underline underline-offset-2 hover:text-(--color-text-primary)"
+            >
+              取消等待
+            </button>
+            {pendingOrder.fallbackReason && (
+              <span className="w-full text-[10px] text-(--color-text-secondary)">
+                扫码支付不可用（{pendingOrder.fallbackReason}），已切换到收银台
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* 扫码支付：二维码在程序内显示，不跳转支付宝 */}
+        {pendingOrder?.qrCode && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm">
+            <div className="relative w-full max-w-[360px] overflow-hidden rounded-2xl bg-(--color-bg-primary) shadow-2xl">
+              {/* 无标题栏：只有关闭 */}
+              <button
+                type="button"
+                aria-label="关闭"
+                onClick={() => setPendingOrder(null)}
+                className="absolute right-2.5 top-2.5 z-10 grid size-8 cursor-pointer place-items-center rounded-lg text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)"
+              >
+                <X className="size-4" />
+              </button>
+
+              <div className="flex flex-col items-center px-6 pb-6 pt-7">
+                <div className="text-[13px] text-(--color-text-secondary)">
+                  扫码支付
+                </div>
+                <div className="mt-1 flex items-baseline gap-1">
+                  <span className="text-[26px] font-semibold tabular-nums text-(--color-text-primary)">
+                    {pendingOrder.points.toLocaleString()}
+                  </span>
+                  <span className="text-[13px] text-(--color-text-secondary)">
+                    积分
+                  </span>
+                </div>
+
+                <div className="relative mt-4 rounded-xl bg-white p-2.5">
+                  <QRCodeSVG
+                    value={pendingOrder.qrCode}
+                    size={200}
+                    level="L"
+                    marginSize={1}
+                  />
+                  {qrRemain === 0 && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-xl bg-white/92 backdrop-blur-[2px]">
+                      <span className="text-[12px] text-(--color-text-secondary)">
+                        二维码已过期
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPendingOrder(null)
+                          void handleRecharge()
+                        }}
+                        className="cursor-pointer rounded-lg bg-(--color-accent) px-3 py-1.5 text-[11px] font-medium text-white"
+                      >
+                        重新生成
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-3 text-[11px] text-(--color-text-secondary)">
+                  {pendingOrder.qrHint || '请使用支付宝扫一扫付款'}
+                </div>
+
+                <div className="mt-2 flex items-center gap-1.5 text-[11px]">
+                  <span className="size-1.5 animate-pulse rounded-full bg-(--color-accent)" />
+                  <span className="text-(--color-text-secondary)">
+                    等待支付
+                  </span>
+                  <span className="tabular-nums text-(--color-text-secondary)">
+                    · 剩余 {countdownText}
+                  </span>
+                </div>
+
+                <div className="mt-4 w-full rounded-lg bg-(--color-bg-secondary) px-3 py-2 text-center text-[10.5px] leading-relaxed text-(--color-text-secondary)">
+                  付款后自动到账，不用关页面
+                  <br />
+                  订单号 {pendingOrder.outTradeNo.slice(-8)}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 内容区：保持原样式，仅隐藏滚动条（滚轮/触控板仍可滚动） */}
+        <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex min-w-0 flex-col gap-4">
             <BalanceCard points={points} loading={pointsLoading} />
 
             {/* 充值方式 Tab */}
@@ -473,16 +661,15 @@ export default function RechargePage() {
               onRecharge={handleRecharge}
             />
           </div>
-
-          {/* 右栏：充值记录 */}
-          <aside className="w-full shrink-0 xl:sticky xl:top-5 xl:w-80 xl:self-start">
-            <RechargeRecords records={records} loading={recordsLoading} />
-          </aside>
         </div>
       </div>
     </AppPageShell>
   )
 }
+
+
+
+
 
 
 

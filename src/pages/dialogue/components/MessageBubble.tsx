@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   ExternalLink,
   Loader2,
   Pencil,
@@ -18,6 +19,7 @@ import type { ToolRecord } from '../types'
 import ReasoningBlock from './ReasoningBlock'
 import { message } from '@/components/ui/message'
 import { attachUrl } from '@/utils/attach'
+import { downloadImage, imageFileName } from '@/utils/download'
 import { copyText } from '@/utils/clipboard'
 import ReactMarkdown from 'react-markdown'
 import type { Components } from 'react-markdown'
@@ -27,6 +29,7 @@ import { useStreamingText } from '@/hooks/use-streaming-text'
 import { splitDialogueReplySegments } from '../utils/dialogue-data'
 import { extractToolHistoryReply } from '../utils/tool-history'
 import InteractionCard from './InteractionCard'
+import ToolDetail from './ToolDetail'
 import {
   isInteractionTool,
   useInteractionSnapshot,
@@ -218,6 +221,7 @@ export const ToolChips = memo(function ToolChips({
   onOpenToolLink?: (tool: ToolRecord) => void
 }) {
   const [expanded, setExpanded] = useState(false)
+  const [openToolId, setOpenToolId] = useState<string | null>(null)
   const items = (tools ?? []).filter((tool) => !isInteractionTool(tool.name))
   if (!items.length) return null
 
@@ -238,6 +242,8 @@ export const ToolChips = memo(function ToolChips({
     const rowClass =
       'flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] text-(--color-text-secondary)'
     const interrupted = interruptedKind(tool)
+    const detailOpen = openToolId === tool.id
+    const hasDetail = Boolean(tool.args && tool.args !== '{}') || Boolean(tool.result)
     const title =
       interrupted === 'superseded'
         ? '你开始了新一轮对话，这一条没等到结果；操作可能已经生效'
@@ -291,8 +297,28 @@ export const ToolChips = memo(function ToolChips({
     }
 
     return (
-      <div key={tool.id} className={rowClass} title={title}>
-        {content}
+      <div key={tool.id}>
+        <button
+          type="button"
+          title={hasDetail ? (detailOpen ? '收起详情' : '展开详情：参数与结果') : title}
+          onClick={() => {
+            if (!hasDetail) return
+            setOpenToolId(detailOpen ? null : tool.id)
+          }}
+          className={`${rowClass} ${
+            hasDetail
+              ? 'cursor-pointer transition-colors hover:bg-(--color-bg-secondary) hover:text-(--color-text-primary)'
+              : 'cursor-default'
+          }`}
+        >
+          {content}
+          {hasDetail ? (
+            <ChevronRight
+              className={`size-3 shrink-0 opacity-60 transition-transform ${detailOpen ? 'rotate-90' : ''}`}
+            />
+          ) : null}
+        </button>
+        {detailOpen ? <ToolDetail tool={tool} /> : null}
       </div>
     )
   }
@@ -326,6 +352,54 @@ export const ToolChips = memo(function ToolChips({
 })
 
 /**
+ * Markdown 正文里的图片：统一走 attachUrl（相对路径 → 附件服务），
+ * 点击放大。角色自拍/生成图就是靠它"塞进"气泡的。
+ */
+function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
+  const [open, setOpen] = useState(false)
+  const url = attachUrl(String(src ?? ''))
+  if (!url) return null
+
+  return (
+    <>
+      <span className="group relative my-2 inline-block max-w-full">
+        <img
+          src={url}
+          alt={alt ?? ''}
+          loading="lazy"
+          onClick={() => setOpen(true)}
+          className="max-h-80 w-auto max-w-full cursor-zoom-in rounded-xl object-contain"
+        />
+        <button
+          type="button"
+          title="下载图片"
+          onClick={(event) => {
+            event.stopPropagation()
+            void downloadImage(String(src ?? ''), imageFileName(url))
+          }}
+          className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur transition-opacity hover:bg-black/70 focus-visible:opacity-100 group-hover:opacity-100"
+        >
+          <Download className="size-3.5" />
+        </button>
+      </span>
+      {open && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-6"
+          onClick={() => setOpen(false)}
+        >
+          <img
+            src={url}
+            alt={alt ?? ''}
+            className="max-h-full max-w-full rounded-lg object-contain"
+            onClick={(event) => event.stopPropagation()}
+          />
+        </div>
+      )}
+    </>
+  )
+}
+
+/**
  * Markdown 渲染组件映射。
  *
  * 必须是模块级常量：若在组件内联定义，每次渲染都会生成新对象引用，
@@ -333,6 +407,7 @@ export const ToolChips = memo(function ToolChips({
  */
 const MARKDOWN_COMPONENTS: Components = {
   p: ({ children }) => <p className="mb-2 last:mb-0 whitespace-pre-wrap">{children}</p>,
+    img: ({ src, alt }) => <MarkdownImage src={typeof src === 'string' ? src : undefined} alt={alt} />,
     ul: ({ children }) => <ul className="mb-2 ml-4 list-disc space-y-1">{children}</ul>,
     ol: ({ children }) => <ol className="mb-2 ml-4 list-decimal space-y-1">{children}</ol>,
     li: ({ children }) => <li>{children}</li>,

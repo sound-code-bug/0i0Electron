@@ -27,6 +27,8 @@ export function describeToolActivity(name: string): string {
     return "正在读取系统信息…";
   }
   if (name === "camera_look") return "正在获取摄像头画面…";
+  if (name === "run_script") return "正在执行本机脚本…";
+  if (name === "run_server_script") return "正在执行服务器脚本…";
   return "正在使用工具…";
 }
 

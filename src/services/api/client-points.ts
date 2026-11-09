@@ -142,6 +142,24 @@ export interface RechargeResult {
   package_type: string
   /** 支付方式 */
   payment_method: string
+  /** 需要跳转支付宝收银台时返回 */
+  pending_payment?: boolean
+  out_trade_no?: string
+  pay_url?: string
+}
+
+/** 支付订单状态（轮询用） */
+export interface RechargeOrderStatus {
+  out_trade_no: string
+  status: 'pending' | 'paid' | 'closed' | string
+  points: number
+  recharged_points: number
+  paid_at?: string | null
+}
+
+/** 查询支付宝订单支付状态 */
+export function getRechargeOrderStatus(outTradeNo: string): Promise<ClientResponse<RechargeOrderStatus>> {
+  return get(`/client/recharge/order/${encodeURIComponent(outTradeNo)}`)
 }
 
 /** 创建模拟充值订单 */

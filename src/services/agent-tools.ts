@@ -30,6 +30,12 @@ import {
   isAgentSystemPermissionEnabled,
   permissionForTool,
 } from '@/services/system-permissions'
+import {
+  TASK_RUNNER_TOOL_NAMES,
+  executeTaskRunnerTool,
+} from '@/services/task-runner-tools'
+import { IMAGE_TOOL_NAMES, executeImageTool } from '@/services/image-tools'
+import { API_TOOL_NAMES, executeApiTool } from '@/services/api-tool'
 
 /** 统一 Agent 工具层：客户端工具 schema 与后端 Skill 定义合并后由此分发执行。 */
 const WEB_TOOL_NAMES = new Set(['web_search', 'web_fetch'])
@@ -90,6 +96,8 @@ export interface AgentToolContext {
   agentId?: number
   /** 当前对话角色名，写本地记忆时作为归档名 */
   agentName?: string
+  /** 当前对话角色头像（自拍保脸的参考图） */
+  agentAvatar?: string
   /** 中止信号：对话停止时让挂起的审批/选择立即结束 */
   signal?: AbortSignal
   /** 当前界面是否能渲染审批/选择卡片；无 UI 的入口必须拒绝敏感工具 */
@@ -190,6 +198,18 @@ export async function executeAgentTool(call: {
     return executeBrowserToolWithRetry(call, context?.signal)
   }
 
+  if (TASK_RUNNER_TOOL_NAMES.has(call.name)) {
+    return executeTaskRunnerTool(call)
+  }
+
+  if (IMAGE_TOOL_NAMES.has(call.name)) {
+    return executeImageTool(call, context)
+  }
+
+  if (API_TOOL_NAMES.has(call.name)) {
+    return executeApiTool(call)
+  }
+
   if (call.name === 'run_skill_script') {
     return executeSkillScript(call)
   }
@@ -274,6 +294,17 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '查看可用磁盘'
     case 'desktop_system_info':
       return '读取系统信息'
+    case 'run_script':
+    case 'run_server_script': {      const isServer = name === 'run_server_script'
+      const runtime = String(args.runtime ?? (isServer ? 'php' : 'node'))
+      const code = String(args.code ?? '').replace(/\s+/g, ' ').trim()
+      const head = code.length > 56 ? `${code.slice(0, 56)}…` : code
+      return `${isServer ? '服务器脚本' : '本机脚本'}（${runtime}）${head ? '：' + head : ''}`
+    }
+    case 'generate_selfie':
+      return '生成自拍：' + String(args.scene ?? '').slice(0, 40)
+    case 'call_api':
+      return '调用接口：' + String(args.method ?? 'GET') + ' ' + String(args.path ?? '')
     case 'ask_user_choice':
       return '等待选择：' + String(args.title ?? args.question ?? '')
     case 'request_user_approval':
@@ -285,3 +316,4 @@ export function describeToolCall(name: string, rawArgs: string): string {
 
 export { registerBrowserCallbacks } from '@/services/browser-tools'
 export { getTerminalToolDefs } from '@/services/terminal-tools'
+

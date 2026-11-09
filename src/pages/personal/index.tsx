@@ -22,6 +22,7 @@ import {
   MessageCircle,
   MessagesSquare,
   Palette,
+  ReceiptText,
   Settings,
   ShieldCheck,
   Share2,
@@ -204,6 +205,7 @@ const QUICK_ENTRIES = [
     route: "/dialogue",
   },
   { label: "积分充值", desc: "补充创作额度", icon: Coins, route: "/recharge" },
+  { label: "充值记录", desc: "查看充值到账", icon: ReceiptText, route: "/recharge/records" },
 ];
 
 const TYPE_LABEL: Record<WorkItem["type"], string> = {

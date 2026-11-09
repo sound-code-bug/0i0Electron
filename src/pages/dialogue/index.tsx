@@ -9,6 +9,7 @@ import type { ComposerAttachment } from "@/components/composer/attachments";
 import { message } from "@/components/ui/message";
 import { useConfirm } from "@/components/ui/use-confirm";
 import { getClientToken } from "@/services/api";
+import { getUserPoints } from "@/services/api/client-points";
 import { ackBatchProactive } from "@/services/api/client-proactive";
 import {
   getConversations,
@@ -81,6 +82,7 @@ export default function Dialogue() {
   const [configTabNonce, setConfigTabNonce] = useState(0);
   // 虚拟生命开关：每个会话独立，默认关闭
   const [lifeEnabled, setLifeEnabled] = useState(false);
+  const [lifeSaving, setLifeSaving] = useState(false);
   // AI 使用浏览器工具时只后台挂载 webview，不自动把侧边栏弹出来。
   const [browserBackground, setBrowserBackground] = useState(false);
   const [browserUrl, setBrowserUrl] = useState("");
@@ -304,6 +306,17 @@ export default function Dialogue() {
   const isWechatConversation = Boolean(activeId && wechatUuids.has(activeId));
   const isGroup = active?.type === "group";
   const isStory = active?.type === "story";
+  // 账户积分：用于无积分时直接禁用发送
+  const [accountPoints, setAccountPoints] = useState<number | null>(null);
+  useEffect(() => {
+    if (!getClientToken()) return;
+    void getUserPoints()
+      .then((response) => {
+        const value = Number(response.data?.points ?? NaN);
+        setAccountPoints(Number.isFinite(value) ? value : null);
+      })
+      .catch(() => {});
+  }, [activeId]);
   // 最近一条回复后的剩余积分，用于低余额提示
   const latestRemainingPoints = (() => {
     const list = active?.messages ?? [];
@@ -315,6 +328,9 @@ export default function Dialogue() {
     }
     return null;
   })();
+  const outOfPoints =
+    (latestRemainingPoints !== null && latestRemainingPoints <= 0) ||
+    (accountPoints !== null && accountPoints <= 0);
   const proactiveSchedule = useProactiveSchedule(activeId);
   useAgentMemory(active?.agentName, active?.agentId);
 
@@ -324,9 +340,19 @@ export default function Dialogue() {
   }, [active?.id, active?.virtualLifeEnabled]);
 
   const toggleLife = async () => {
+    if (lifeSaving) return;
     const next = !lifeEnabled;
+    // 积分为 0 时禁止开启虚拟生命（关闭始终允许）
+    if (next && (outOfPoints || (accountPoints !== null && accountPoints <= 0))) {
+      message.warning("积分为 0，无法开启虚拟生命，请先充值");
+      return;
+    }
+    setLifeSaving(true);
     setLifeEnabled(next);
-    if (!active?.id) return;
+    if (!active?.id) {
+      setLifeSaving(false);
+      return;
+    }
     try {
       const response = await updateConversationVirtualLife(active.id, next);
       if (response.status !== 200) {
@@ -341,9 +367,13 @@ export default function Dialogue() {
       );
     } catch (error) {
       setLifeEnabled(!next);
-      message.error(
-        error instanceof Error ? error.message : "保存虚拟生命设置失败",
-      );
+      const text = error instanceof Error ? error.message : "";
+      // 重复点击被请求层拦截时静默，不弹「请勿重复提交」
+      if (!text.includes("请勿重复提交") && !text.includes("请求已取消")) {
+        message.error(text || "保存虚拟生命设置失败");
+      }
+    } finally {
+      setLifeSaving(false);
     }
   };
 
@@ -641,11 +671,9 @@ export default function Dialogue() {
               fallbackAvatar={characters[speaking]?.avatar}
               browserOpen={browserOpen}
               lifeEnabled={lifeEnabled}
-              onOpenLifeConfig={() => {
-                setRightOpen(true);
-                setRightHover(true);
-                setConfigTabNonce((value) => value + 1);
-              }}
+              lifeDisabled={outOfPoints}
+              lifeSaving={lifeSaving}
+              onToggleLife={() => void toggleLife()}
               onToggleLeft={() => setLeftOpen((value) => !value)}
               onToggleRight={() => setRightOpen((value) => !value)}
               onToggleBrowser={() => setBrowserOpen((value) => !value)}
@@ -693,6 +721,7 @@ export default function Dialogue() {
                 {/* 工具执行过程：只要还在跑就一直显示在输入框上方 */}
                 <LiveToolTrace tools={thinkingTools} />
                 {latestRemainingPoints !== null &&
+                  latestRemainingPoints > 0 &&
                   latestRemainingPoints <= 30 && (
                     <button
                       type="button"
@@ -703,7 +732,8 @@ export default function Dialogue() {
                       积分即将耗尽（剩余 {latestRemainingPoints}）· 去充值
                     </button>
                   )}
-                {active?.type === "story" &&
+                {!outOfPoints &&
+                  active?.type === "story" &&
                   !isWechatConversation &&
                   showHints &&
                   (active.scene.choices.length > 0 ? (
@@ -716,7 +746,50 @@ export default function Dialogue() {
                       暂无可选剧情提示，可以直接输入你的行动。
                     </div>
                   ))}
+                {outOfPoints && (
+                  <div className="overflow-hidden rounded-2xl border border-(--dlg-border) bg-(--dlg-surface)/90 shadow-[0_18px_48px_-32px_rgba(0,0,0,0.45)] backdrop-blur-xl mb-4">
+                    <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex min-w-0 items-start gap-3">
+                        {/* <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-(--color-accent)/12 text-(--color-accent)">
+                          <Coins className="size-5" />
+                        </span> */}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-[13px] font-semibold text-(--dlg-text)">
+                              积分已用完
+                            </p>
+                            <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400">
+                              对话已暂停
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11.5px] leading-4 text-(--dlg-text-muted)">
+                            充值后即可继续发送消息，TA 还在等你回来。
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2 max-sm:w-full">
+                        <button
+                          type="button"
+                          onClick={() => navigate("/recharge")}
+                          className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-(--color-accent-strong) px-3.5 text-[12px] font-semibold text-(--color-accent-fg) transition-all hover:brightness-110 active:scale-[0.98] sm:flex-none"
+                        >
+                          <Coins className="size-3.5" />
+                          去充值
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => navigate("/personal")}
+                          className="inline-flex h-8 cursor-pointer items-center justify-center rounded-lg border border-(--dlg-border) px-3 text-[12px] text-(--dlg-text-muted) transition-colors hover:border-(--dlg-text-muted)/40 hover:text-(--dlg-text) max-sm:flex-1"
+                        >
+                          查看余额
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
                 <DialogueComposer
+                  disabled={outOfPoints}
+                  disabledHint="积分已用完，充值后即可继续发送"
                   isGroup={isGroup}
                   isStory={isStory}
                   responderName={responderName}
@@ -727,9 +800,10 @@ export default function Dialogue() {
                   onStop={stop}
                   proactiveEnabled={proactiveSchedule.enabled}
                   proactiveLoading={proactiveSchedule.loading}
-                  onToggleProactive={(enabled) =>
-                    void proactiveSchedule.toggle(enabled)
-                  }
+                  onToggleProactive={(enabled) => {
+                    if (proactiveSchedule.loading) return;
+                    void proactiveSchedule.toggle(enabled);
+                  }}
                   streamMode={streamMode}
                   thinkingMode={thinkingMode}
                   cameraSessionActive={cameraSession.status === "active"}
@@ -777,4 +851,7 @@ export default function Dialogue() {
     </DialogueIdentityProvider>
   );
 }
+
+
+
 

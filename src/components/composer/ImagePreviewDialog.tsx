@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Download, Loader2, Minus, Plus, X } from "lucide-react";
+import { downloadImage } from "@/utils/download";
 
 interface ImagePreviewDialogProps {
   src: string;
@@ -59,24 +60,7 @@ export default function ImagePreviewDialog({
     setDownloading(true);
     const name = imageFilename(src, fileName);
     try {
-      const response = await fetch(src);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const blob = await response.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = objectUrl;
-      anchor.download = name;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(objectUrl);
-    } catch {
-      const anchor = document.createElement("a");
-      anchor.href = src;
-      anchor.download = name;
-      anchor.target = "_blank";
-      anchor.rel = "noopener noreferrer";
-      anchor.click();
+      await downloadImage(src, name);
     } finally {
       downloadTimerRef.current = window.setTimeout(
         () => setDownloading(false),

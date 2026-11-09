@@ -10,6 +10,8 @@ import type { CacheToolsApi } from './types/cache-tools'
 import type { SkillToolsApi } from './types/skill-tools'
 import type { MemoryNotesApi } from './types/memory-notes'
 import type { ExternalBrowserApi } from './types/external-browser'
+import type { DataExportApi } from './types/data-export'
+import type { TaskRunnerApi } from './types/task-runner'
 
 declare global {
 interface ImportMetaEnv {
@@ -75,6 +77,16 @@ interface ImportMetaEnv {
      * 提供 terminal_exec，让 AI 能在本机执行 shell 命令。
      */
     terminalTools?: TerminalToolsApi
+    /**
+     * 数据库导出落盘 API（由 preload 暴露；浏览器环境不存在，需先判空）。
+     * agent 导出表数据后由它写入下载目录或用户指定目录。
+     */
+    dataExport?: DataExportApi
+    /**
+     * 本地通用脚本执行 API（由 preload 暴露；浏览器环境不存在，需先判空）。
+     * agent 用它在本机跑 node/php/python/powershell 完成任务。
+     */
+    taskRunner?: TaskRunnerApi
     /** 新建 Skill 的本地文件同步 API */
     skillTools?: SkillToolsApi
     /** 本地记忆笔记（Obsidian / Basic Memory 兼容的 Markdown） */

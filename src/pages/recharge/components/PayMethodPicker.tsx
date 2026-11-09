@@ -30,6 +30,11 @@ export default function PayMethodPicker({
         选择支付方式
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {methods.length === 0 && (
+          <p className="col-span-full rounded-lg border border-dashed border-(--color-border) px-3 py-4 text-center text-[11.5px] text-(--color-text-secondary)">
+            暂未开通在线支付，请联系管理员
+          </p>
+        )}
         {methods.map(({ id, label }) => {
           const Icon = PAY_METHOD_ICONS[id] ?? CreditCard
           const active = id === selected

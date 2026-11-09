@@ -499,6 +499,7 @@ export function useChatStream({
                 conversationId: conversationIdRef.current,
                 agentId,
                 agentName,
+                agentAvatar: typeof agentAvatar === 'string' ? agentAvatar : undefined,
                 signal: controller.signal,
                 supportsInteraction: true,
               })

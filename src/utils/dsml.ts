@@ -1,0 +1,174 @@
+/**
+ * DSML 文本工具调用的容错解析。
+ *
+ * 部分模型（DeepSeek 系）在工具通道不可用时会退化成文本协议：
+ *   <||DSML||calls>
+ *   <||DSML||invoke name="run_server_script">
+ *   <||DSML||parameter name="code" string="true">...</||DSML||parameter>
+ *   </||DSML||invoke></||DSML||calls>
+ *
+ * 实际流量里还有两种变体，必须一起兼容：
+ *   1. 全角竖线：<｜｜DSML｜｜invoke ...>（模型 tokenizer 常见输出）
+ *   2. 标记后带空格：<||DSML|| parameter ...> / </||DSML|| calls>
+ *
+ * 后端也会解析一遍；这里是客户端兜底：老版本后端、代理拦截或流式截断时，
+ * 标记不能进气泡，调用仍然要被执行。
+ */
+
+const OPEN = '<||DSML||'
+const CLOSE = '</||DSML||calls>'
+
+/** 可能被拆包截断的标记前缀集合（ASCII + 全角 + 闭合标签）。 */
+const MARKERS = [
+  '<||DSML||',
+  '<｜｜DSML｜｜',
+  '</||DSML||calls>',
+  '</｜｜DSML｜｜calls>',
+]
+
+export interface DsmlToolCall {
+  tool_call_id: string
+  name: string
+  arguments: string
+}
+
+/** 把全角竖线、标记后的空格统一成规范写法。 */
+export function normalizeDsmlMarkup(text: string): string {
+  if (!text.includes('DSML')) return text
+
+  return text
+    .replace(/[｜]{2}DSML[｜]{2}/g, '||DSML||')
+    .replace(/(<\/?)\|{2}DSML\|{2}(\s*)(calls|invoke|parameter)/g, '$1||DSML||$3')
+}
+
+function parseBlocks(blocks: string[]): DsmlToolCall[] {
+  const calls: DsmlToolCall[] = []
+  for (const block of blocks) {
+    const parts = block.split(/<\|{2}DSML\|{2}invoke\s+/).slice(1)
+    for (const part of parts) {
+      const nameMatch = part.match(/^name="([^"]*)"/)
+      if (!nameMatch) continue
+      const args: Record<string, unknown> = {}
+      const re =
+        /<\|{2}DSML\|{2}\s*parameter\s+name="([^"]+)"([^>]*)>([\s\S]*?)<\/\|{2}DSML\|{2}\s*parameter>/g
+      let match: RegExpExecArray | null
+      while ((match = re.exec(part)) !== null) {
+        const raw = match[3]
+        if (match[2].includes('string="false"')) {
+          try {
+            args[match[1]] = JSON.parse(raw)
+          } catch {
+            args[match[1]] = raw
+          }
+        } else {
+          args[match[1]] = raw
+        }
+      }
+      calls.push({
+        tool_call_id: `dsml_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+        name: nameMatch[1],
+        arguments: JSON.stringify(args),
+      })
+    }
+  }
+
+  return calls
+}
+
+function markerPrefixLength(buffer: string): number {
+  let longest = 0
+  for (const marker of MARKERS) {
+    for (let size = Math.min(marker.length - 1, buffer.length); size > 0; size -= 1) {
+      if (buffer.endsWith(marker.slice(0, size))) {
+        longest = Math.max(longest, size)
+        break
+      }
+    }
+  }
+
+  return longest
+}
+
+export interface DsmlStreamFilter {
+  /** 输入一段流式增量，返回可以显示的正文（DSML 部分被扣住）。 */
+  push(chunk: string): string
+  /** 流结束时交出剩余正文。 */
+  flush(): string
+  /** 取出已解析出的工具调用。 */
+  takeCalls(): DsmlToolCall[]
+}
+
+export function createDsmlStreamFilter(): DsmlStreamFilter {
+  let pending = ''
+  let open = false
+  const blocks: string[] = []
+
+  return {
+    push(chunk: string): string {
+      pending = normalizeDsmlMarkup(pending + chunk)
+      let out = ''
+      for (;;) {
+        if (!open) {
+          const index = pending.indexOf(OPEN)
+          if (index < 0) {
+            const hold = markerPrefixLength(pending)
+            out += pending.slice(0, pending.length - hold)
+            pending = pending.slice(pending.length - hold)
+            break
+          }
+          out += pending.slice(0, index)
+          pending = pending.slice(index)
+          open = true
+          continue
+        }
+
+        const close = pending.indexOf(CLOSE)
+        if (close < 0) {
+          // 异常超长仍不闭合时按正文放行，避免整轮卡死
+          if (pending.length > 32768) {
+            out += pending
+            pending = ''
+            open = false
+          }
+          break
+        }
+
+        const end = close + CLOSE.length
+        blocks.push(pending.slice(0, end))
+        pending = pending.slice(end)
+        open = false
+      }
+
+      return out
+    },
+
+    flush(): string {
+      if (open || pending === '') {
+        pending = ''
+        return ''
+      }
+      const rest = pending
+      pending = ''
+      return rest.includes(OPEN) ? '' : rest
+    },
+
+    takeCalls(): DsmlToolCall[] {
+      return parseBlocks(blocks.splice(0, blocks.length))
+    },
+  }
+}
+
+/** 一次性清洗整段文本（非流式响应用）。 */
+export function splitDsmlText(text: string): { text: string; calls: DsmlToolCall[] } {
+  const normalized = normalizeDsmlMarkup(text)
+  if (!normalized.includes(OPEN)) return { text, calls: [] }
+
+  const blocks = normalized.match(/<\|{2}DSML\|{2}[\s\S]*?<\/\|{2}DSML\|{2}\s*calls\s*>/g) ?? []
+  const calls = parseBlocks(blocks)
+  const cleaned = normalized
+    .replace(/<\|{2}DSML\|{2}[\s\S]*?<\/\|{2}DSML\|{2}\s*calls\s*>/g, '')
+    .replace(/<\|{2}DSML\|{2}[\s\S]*$/g, '')
+    .trim()
+
+  return { text: cleaned, calls }
+}

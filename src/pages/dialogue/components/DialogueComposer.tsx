@@ -49,21 +49,27 @@ function ModeChip({
   label,
   active,
   onClick,
+  disabled = false,
 }: {
   icon: LucideIcon;
   label: string;
   active?: boolean;
   onClick: () => void;
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       aria-pressed={active}
-      className={`inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-[10px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${active
-          ? "border-(--color-accent)/45 bg-(--color-accent)/10 text-(--color-accent-text)"
-          : "border-(--dlg-border) text-(--dlg-text-muted) hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
-        }`}
+      className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[10px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${
+        disabled
+          ? "cursor-not-allowed border-(--dlg-border) text-(--dlg-text-muted)/45 opacity-60"
+          : active
+            ? "cursor-pointer border-(--color-accent)/45 bg-(--color-accent)/10 text-(--color-accent-text)"
+            : "cursor-pointer border-(--dlg-border) text-(--dlg-text-muted) hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
+      }`}
     >
       <Icon className="size-3 shrink-0" strokeWidth={1.8} aria-hidden="true" />
       <span className="whitespace-nowrap">{label}</span>
@@ -77,6 +83,8 @@ interface DialogueComposerProps {
   responderName?: string;
   showHints: boolean;
   disabled?: boolean;
+  /** disabled 时的输入框提示文案（默认是微信会话提示） */
+  disabledHint?: string;
   sending?: boolean;
   onShowHintsChange: (visible: boolean) => void;
   onSend: (text: string, attachments: ComposerAttachment[]) => void;
@@ -101,6 +109,7 @@ export default function DialogueComposer({
   responderName,
   showHints,
   disabled = false,
+  disabledHint,
   sending = false,
   onShowHintsChange,
   onSend,
@@ -401,7 +410,8 @@ export default function DialogueComposer({
             rows={1}
             placeholder={
               disabled
-                ? "该会话来自微信 ClawBot，请直接在微信中发送消息"
+                ? (disabledHint ??
+                    "该会话来自微信 ClawBot，请直接在微信中发送消息")
                 : sending
                   ? "生成中，Enter 可排队发送下一条…"
                   : getComposerPlaceholder({
@@ -454,6 +464,7 @@ export default function DialogueComposer({
                   icon={BellRing}
                   label="主动回复"
                   active={proactiveEnabled}
+                  disabled={disabled && !proactiveEnabled}
                   onClick={() => onToggleProactive(!proactiveEnabled)}
                 />
               )}

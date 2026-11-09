@@ -21,8 +21,12 @@ interface DialogueHeaderProps {
   browserOpen: boolean;
   /** 虚拟生命（情绪/关系/自主生活/身份状态）是否开启 */
   lifeEnabled: boolean;
-  /** 点图标打开侧边栏的功能配置页签 */
-  onOpenLifeConfig: () => void;
+  /** 积分为 0 时禁止开启虚拟生命 */
+  lifeDisabled?: boolean;
+  /** 开关请求进行中，防止重复点击 */
+  lifeSaving?: boolean;
+  /** 点击图标直接开启 / 关闭虚拟生命 */
+  onToggleLife: () => void;
   onToggleLeft: () => void;
   onToggleRight: () => void;
   onToggleBrowser: () => void;
@@ -41,7 +45,9 @@ export default function DialogueHeader({
   fallbackAvatar,
   browserOpen,
   lifeEnabled,
-  onOpenLifeConfig,
+  lifeDisabled = false,
+  lifeSaving = false,
+  onToggleLife,
   onToggleLeft,
   onToggleRight,
   onToggleBrowser,
@@ -85,18 +91,23 @@ export default function DialogueHeader({
 
         <button
           type="button"
-          onClick={onOpenLifeConfig}
+          onClick={onToggleLife}
+          disabled={lifeSaving || (lifeDisabled && !lifeEnabled)}
           aria-pressed={lifeEnabled}
           title={
-            lifeEnabled
-              ? "虚拟生命已开启 · 点击配置"
-              : "虚拟生命已关闭 · 点击配置"
+            lifeDisabled && !lifeEnabled
+              ? "积分为 0，无法开启虚拟生命"
+              : lifeEnabled
+                ? "虚拟生命已开启 · 点击关闭"
+                : "点击开启虚拟生命"
           }
-          aria-label="虚拟生命状态与配置"
-          className={`inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${
-            lifeEnabled
-              ? "bg-(--color-accent)/15 text-(--color-accent)"
-              : "text-(--dlg-text-muted) hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
+          aria-label={lifeEnabled ? "关闭虚拟生命" : "开启虚拟生命"}
+          className={`inline-flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${
+            lifeDisabled && !lifeEnabled
+              ? "cursor-not-allowed text-(--dlg-text-muted)/45 opacity-60"
+              : lifeEnabled
+                ? "cursor-pointer bg-(--color-accent)/15 text-(--color-accent)"
+                : "cursor-pointer text-(--dlg-text-muted) hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
           }`}
         >
           <Activity className="size-4" strokeWidth={1.8} aria-hidden="true" />

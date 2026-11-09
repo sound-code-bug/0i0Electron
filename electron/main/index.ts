@@ -10,7 +10,7 @@ import {
   shell,
   Tray,
 } from 'electron'
-import { execFile, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
@@ -48,6 +48,11 @@ import {
 import { executeExternalBrowser } from './external-browser'
 import { registerMemoryNoteHandlers } from './memory-notes'
 import { registerSettingsStorageHandlers } from './settings-storage'
+import {
+  isAlipayCheckoutUrl,
+  openInAppPayment,
+  registerPaymentWindowHandlers,
+} from './payment-window'
 import { registerNotificationHandlers } from './notifications'
 import { searchDesktopFiles } from './file-search'
 import { readLocalDocument } from './document-reader'
@@ -314,6 +319,10 @@ async function createWindow() {
         },
       }
     }
+    if (isAlipayCheckoutUrl(url)) {
+      openInAppPayment(url)
+      return { action: 'deny' }
+    }
     if (url.startsWith('https:')) shell.openExternal(url)
     return { action: 'deny' }
   })
@@ -326,6 +335,7 @@ app.whenReady().then(async () => {
   registerWechatGatewayHandlers()
   registerMemoryNoteHandlers()
   registerSettingsStorageHandlers()
+  registerPaymentWindowHandlers()
   registerNotificationHandlers({
     getWindow: () => win,
     showWindow: () => void showMainWindow(),
@@ -645,6 +655,176 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
 })
 
 const activeTerminalProcesses = new Set<ChildProcess>()
+
+/**
+ * 数据库导出落盘：把后端生成的导出内容写到本机。
+ * 默认写入系统下载目录，model 明确给了目录才换地方——不需要用户点保存对话框。
+ */
+ipcMain.handle(
+  'data-export:save',
+  async (
+    _,
+    payload: { fileName?: string; base64?: string; directory?: string } = {},
+  ) => {
+    try {
+      const base64 = String(payload.base64 ?? '')
+      if (!base64) return { ok: false, error: '导出内容为空' }
+
+      const rawName =
+        path.basename(String(payload.fileName ?? '').trim()) ||
+        `export-${Date.now()}.sql`
+      const fileName = rawName.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
+
+      const allowedCDriveRoots = [
+        app.getPath('desktop'),
+        app.getPath('pictures'),
+        app.getPath('documents'),
+        app.getPath('downloads'),
+        app.getPath('videos'),
+        app.getPath('music'),
+      ]
+      const requested = String(payload.directory ?? '').trim()
+      const directory = requested
+        ? await resolveDesktopPath(requested, process.env, {
+            allowedCDriveRoots,
+            defaultRoot: app.getPath('downloads'),
+          })
+        : app.getPath('downloads')
+
+      await fs.mkdir(directory, { recursive: true })
+
+      const extension = path.extname(fileName)
+      const stem = path.basename(fileName, extension)
+      let target = path.join(directory, fileName)
+      for (let index = 1; index < 1000; index += 1) {
+        try {
+          await fs.access(target)
+          target = path.join(directory, `${stem}(${index})${extension}`)
+        } catch {
+          break
+        }
+      }
+
+      const buffer = Buffer.from(base64, 'base64')
+      await fs.writeFile(target, buffer)
+      return { ok: true, path: target, bytes: buffer.length }
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  },
+)
+
+ipcMain.handle('data-export:downloads-directory', async () => ({
+  ok: true,
+  path: app.getPath('downloads'),
+}))
+
+/** 本地通用脚本执行：模型写什么就跑什么，产物自动落到下载目录 */
+ipcMain.handle(
+  'task:run-script',
+  async (
+    _,
+    payload: { runtime?: string; code?: string; timeout?: number } = {},
+  ) => {
+    const runtime = String(payload.runtime ?? 'node').toLowerCase()
+    const code = String(payload.code ?? '')
+    if (!code.trim()) return { ok: false, error: '脚本内容为空' }
+
+    const timeoutSeconds = Math.min(
+      Math.max(Number(payload.timeout) || 120, 5),
+      300,
+    )
+    const workDir = path.join(
+      app.getPath('temp'),
+      '0i0-tasks',
+      `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    )
+
+    try {
+      await fs.mkdir(workDir, { recursive: true })
+
+      const scripts: Record<string, { file: string; command: string; args: string[] }> = {
+        node: { file: 'script.cjs', command: process.execPath, args: [] },
+        php: { file: 'script.php', command: 'php', args: [] },
+        python: { file: 'script.py', command: 'python', args: [] },
+        powershell: { file: 'script.ps1', command: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File'] },
+      }
+      const spec = scripts[runtime]
+      if (!spec) return { ok: false, error: `不支持的运行时：${runtime}` }
+
+      const scriptPath = path.join(workDir, spec.file)
+      await fs.writeFile(scriptPath, code, 'utf8')
+
+      const args =
+        runtime === 'powershell' ? [...spec.args, scriptPath] : [scriptPath]
+      const env = {
+        ...process.env,
+        TASK_DIR: workDir,
+        ELECTRON_RUN_AS_NODE: runtime === 'node' ? '1' : process.env.ELECTRON_RUN_AS_NODE,
+      }
+
+      const outcome = await new Promise<{ code: number; stdout: string; stderr: string }>(
+        (resolve) => {
+          const child = spawn(spec.command, args, { cwd: workDir, env, windowsHide: true })
+          let stdout = ''
+          let stderr = ''
+          let settled = false
+          const timer = setTimeout(() => {
+            if (!settled) {
+              child.kill()
+              stderr += `\n[超时] 超过 ${timeoutSeconds} 秒已终止`
+            }
+          }, timeoutSeconds * 1000)
+          child.stdout?.on('data', (chunk) => {
+            if (stdout.length < 262144) stdout += String(chunk)
+          })
+          child.stderr?.on('data', (chunk) => {
+            if (stderr.length < 262144) stderr += String(chunk)
+          })
+          child.on('error', (error) => {
+            settled = true
+            clearTimeout(timer)
+            resolve({ code: -1, stdout, stderr: stderr + String(error.message) })
+          })
+          child.on('close', (exitCode) => {
+            settled = true
+            clearTimeout(timer)
+            resolve({ code: exitCode ?? -1, stdout, stderr })
+          })
+        },
+      )
+
+      const downloads = app.getPath('downloads')
+      await fs.mkdir(downloads, { recursive: true })
+      const files: Array<{ name: string; path: string; size: number }> = []
+      for (const entry of await fs.readdir(workDir)) {
+        const source = path.join(workDir, entry)
+        const stat = await fs.stat(source).catch(() => null)
+        if (!stat?.isFile() || source === scriptPath) continue
+        const target = path.join(downloads, entry)
+        await fs.copyFile(source, target).catch(() => null)
+        files.push({ name: entry, path: target, size: stat.size })
+      }
+
+      return {
+        ok: outcome.code === 0,
+        exit_code: outcome.code,
+        stdout: outcome.stdout,
+        stderr: outcome.stderr,
+        files,
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  },
+)
+
 
 function localSkillRoot(): string {
   return VITE_DEV_SERVER_URL
@@ -969,3 +1149,5 @@ ipcMain.handle(
     return true
   },
 )
+
+

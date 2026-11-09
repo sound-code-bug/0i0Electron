@@ -41,8 +41,28 @@ import {
 import { extractFallbackChoices } from "../utils/fallback-choice";
 import "../style/index.scss";
 
-const MARKDOWN_COMPONENTS: Components = {
-  p: ({ children }) => (
+/**
+ * 从正文里拆出 Markdown 图片。
+ *
+ * 图片不能塞在文字气泡里：气泡有边框和内边距，图会被框住。
+ * 拆出来之后，文字走气泡、图片走独立块，两者互不共用容器。
+ */
+function extractMarkdownImages(text: string): {
+  text: string;
+  images: Array<{ url: string; alt: string }>;
+} {
+  const images: Array<{ url: string; alt: string }> = [];
+  const cleaned = text
+    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_match, alt: string, url: string) => {
+      if (url) images.push({ url, alt: alt || "" });
+      return "";
+    })
+    .trim();
+
+  return { text: cleaned, images };
+}
+
+const MARKDOWN_COMPONENTS: Components = {  p: ({ children }) => (
     <p className="mb-2 whitespace-pre-wrap last:mb-0">{children}</p>
   ),
   ul: ({ children }) => (
@@ -550,12 +570,14 @@ export default function Message({
           // 工具日志与正文分开渲染：判据见 utils/split-tool-process
           const { reply: rawReply, process: processLines } = splitToolProcess(line);
           // 自评标签只给引擎用，不展示（流式时连未闭合的尾巴一起切掉）
-          const { clean: reply } = parseSelfReport(rawReply, {
+          const { clean: replyText } = parseSelfReport(rawReply, {
             streaming: item.streaming,
           });
+          // 图片从正文里拆出来：文字气泡只放文字，图片单独一块。
+          const { text: reply, images: replyImages } = extractMarkdownImages(replyText);
           const showBubble =
             reply.length > 0 ||
-            (item.streaming && index === visibleLines.length - 1);
+            (item.streaming && index === visibleLines.length - 1 && replyImages.length === 0);
           return (
             <div
               key={`${item.id}-${index}`}
@@ -625,6 +647,13 @@ export default function Message({
                     )}
                   </div>
                 )}
+                {replyImages.map((image, imageIndex) => (
+                  <ImageMessage
+                    key={`${item.id}-${index}-img-${imageIndex}`}
+                    imageUrl={image.url}
+                    plain
+                  />
+                ))}
               </div>
             </div>
           );
@@ -683,7 +712,7 @@ export default function Message({
                 </span>
                 <MemoryBadge count={item.memoryUsed} />
               </div>
-              <ImageMessage imageUrl={item.imageUrl} />
+              <ImageMessage imageUrl={item.imageUrl} plain />
             </div>
           </div>
         )}

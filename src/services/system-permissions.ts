@@ -12,6 +12,7 @@ export const SYSTEM_PERMISSION_KEYS = [
   'memory_write',
   'proactive',
   'voice',
+  'execute',
 ] as const
 
 export type SystemPermissionKey = (typeof SYSTEM_PERMISSION_KEYS)[number]
@@ -76,6 +77,11 @@ export const SYSTEM_PERMISSION_OPTIONS: Array<{
     key: 'voice',
     label: '角色语音',
     description: '使用角色声音朗读回复',
+  },
+  {
+    key: 'execute',
+    label: '执行脚本',
+    description: '在本机写并运行 node/php/python/powershell 脚本完成任务',
   },
 ]
 
@@ -161,6 +167,9 @@ export function permissionForTool(
   toolName: string,
 ): SystemPermissionKey | null {
   if (toolName === 'terminal_exec') return 'terminal'
+  if (toolName === 'run_script' || toolName === 'run_server_script') {
+    return 'execute'
+  }
   if (toolName === 'camera_look') return 'camera'
   if (toolName === 'speak_text') return 'voice'
   if (

@@ -40,6 +40,7 @@ import {
   toDialogueReplyLines,
 } from "../utils/dialogue-data";
 import { toRunningRecord } from "../utils/sse-reducer";
+import { createDsmlStreamFilter, splitDsmlText } from "@/utils/dsml";
 import { extractToolHistoryReply } from "../utils/tool-history";
 import {
   applyStageEvent,
@@ -552,6 +553,8 @@ export function useDialogueChat({
             name: string;
             arguments: string;
           }> = [];
+          // 模型把工具调用写成 DSML 文本时的兜底：扣住标记，不让它进气泡。
+          const dsmlFilter = createDsmlStreamFilter();
           const roundTools: ToolRecord[] = [];
           // 实时活动区只承载当前轮。上一轮已经由消息气泡保存，不能让它的
           // 思考和工具在下一轮的等待阶段再次出现。
@@ -950,22 +953,25 @@ export function useDialogueChat({
                   );
                 }
                 if (event === "chunk" && typeof payload.content === "string") {
-                  assistantText += payload.content;
-                  queueAssistantText(payload.content);
-                  // 兜底：老版本后端没有 stage 事件时，第一段正文也应当把时间线切到「组织回复」。
-                  const replyKey = stageKeyForRound("reply", round);
-                  setThinkingStages((current) =>
-                    current.some(
-                      (stage) =>
-                        stage.key === replyKey && stage.status === "active",
-                    )
-                      ? current
-                      : applyStageEvent(current, {
-                          key: replyKey,
-                          label: "正在组织回复…",
-                          status: "active",
-                        }),
-                  );
+                  const visibleChunk = dsmlFilter.push(payload.content);
+                  if (visibleChunk !== "") {
+                    assistantText += visibleChunk;
+                    queueAssistantText(visibleChunk);
+                    // 兜底：老版本后端没有 stage 事件时，第一段正文也应当把时间线切到「组织回复」。
+                    const replyKey = stageKeyForRound("reply", round);
+                    setThinkingStages((current) =>
+                      current.some(
+                        (stage) =>
+                          stage.key === replyKey && stage.status === "active",
+                      )
+                        ? current
+                        : applyStageEvent(current, {
+                            key: replyKey,
+                            label: "正在组织回复…",
+                            status: "active",
+                          }),
+                    );
+                  }
                 }
                 if (
                   event === "reasoning" &&
@@ -1106,6 +1112,37 @@ export function useDialogueChat({
             }
           }
 
+          // 流结束：交出被扣住的尾部正文，并把 DSML 文本工具调用升级成真正的工具调用。
+          // 后端新版本已经解析过一遍；这里保证老后端 / 代理改写时也不会把标记显示成气泡。
+          const dsmlTail = dsmlFilter.flush();
+          if (dsmlTail !== "") {
+            assistantText += dsmlTail;
+            queueAssistantText(dsmlTail);
+          }
+          let dsmlCalls = dsmlFilter.takeCalls();
+          if (dsmlCalls.length === 0 && assistantText.includes("<||DSML||")) {
+            const split = splitDsmlText(assistantText);
+            assistantText = split.text;
+            dsmlCalls = split.calls;
+          }
+          for (const call of dsmlCalls) {
+            if (pendingToolCalls.some((item) => item.tool_call_id === call.tool_call_id)) {
+              continue;
+            }
+            pendingToolCalls.push(call);
+            const record = toRunningRecord({ ...call, content: "" });
+            roundTools.push(record);
+            roundThinkingTools.push({ ...record });
+            setThinkingTools([...roundThinkingTools]);
+            setThinkingStages((current) =>
+              applyStageEvent(current, {
+                key: `tool:${record.id || record.name}`,
+                label: record.label ?? describeToolActivity(record.name),
+                status: "active",
+              }),
+            );
+          }
+
           await flushAssistantText();
           if (streamError) {
             throw new Error(streamError);
@@ -1236,6 +1273,9 @@ export function useDialogueChat({
               conversationId,
               agentId: activeAgentId,
               agentName: (active as { agentName?: string } | undefined)?.agentName,
+              agentAvatar:
+                (active as { agentAvatarUrl?: string } | undefined)?.agentAvatarUrl ||
+                (active as { agentAvatar?: string } | undefined)?.agentAvatar,
               signal: abortController.signal,
               supportsInteraction: true,
             });
