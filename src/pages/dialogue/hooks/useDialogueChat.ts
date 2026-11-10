@@ -24,6 +24,7 @@ import { setVisibleBrowserAllowed } from "@/services/browser-tools";
 import { syncClientReplyToWechat } from "@/services/wechat-sync";
 import {
   collectAttachmentFileIds,
+  collectAttachmentLocalFiles,
   resolveAttachmentImages,
   type ComposerAttachment,
 } from "@/components/composer/attachments";
@@ -279,6 +280,7 @@ export function useDialogueChat({
       .map((item) => item.name)
       .join("、");
     const fileIds = collectAttachmentFileIds(attachments);
+    const localFiles = collectAttachmentLocalFiles(attachments);
     const text = buildOutgoingMessage(textArg ?? "", attachmentNames);
     // 正文里的附件标记只发给后端，气泡里用纯文本 + attachments 字段展示，避免重复。
     const displayText = splitAttachmentMarkers(text).text;
@@ -444,6 +446,12 @@ export function useDialogueChat({
         ),
       );
     };
+    /**
+     * 本轮是否已经渲染过剧情结构性内容（旁白 / 对白 / 整段 story_*）。
+     * 剧情模式下后端若只回了普通 chunk（典型是风控拦截分支），
+     * 这个标记保持 false，收尾时据此把纯文本降级落成普通气泡。
+     */
+    let storyContentRendered = false;
     const replaceStoryMessages = (
       idBase: number,
       narration: string,
@@ -482,6 +490,7 @@ export function useDialogueChat({
             : conversation,
         ),
       );
+      storyContentRendered = true;
       return true;
     };
 
@@ -570,8 +579,11 @@ export function useDialogueChat({
           }
           let memoryUsed = 0;
 
-          const commitAssistantText = (streaming: boolean) => {
-            if (storyMode) return;
+          const commitAssistantText = (streaming: boolean, force = false) => {
+            // 剧情模式的正文由 story_narration / story_dialogue_* 事件负责渲染，
+            // 普通 chunk 文本默认不落成气泡。但后端在风控拦截时会走普通 chunk
+            // 分支且不发任何 story_* 事件，此时必须放行，否则用户只会看到空气泡。
+            if (storyMode && !force) return;
             // 模型若复述工具日志，只把「本轮答复：」之后的台词放进气泡。
             const text = extractToolHistoryReply(
               visibleAssistantText || assistantText,
@@ -680,6 +692,8 @@ export function useDialogueChat({
                     ].slice(0, 4)
                   : pendingCameraImages.splice(0, 4),
               fileIds: round === 0 && fileIds.length ? fileIds : undefined,
+              localFiles:
+                localFiles.length ? localFiles : undefined,
               // 只有用户打开「思考模式」才请求推理；只开流式对话时不做思考
               thinkingMode: thinkingMode ? "enabled" : "disabled",
               skillIds,
@@ -734,6 +748,7 @@ export function useDialogueChat({
                 ) {
                   const content = String(payload.content ?? "");
                   if (!content) return;
+                  storyContentRendered = true;
                   const firstId = streamingMessageId;
                   const replace = event === "story_narration_replace";
                   setConversations((current) =>
@@ -776,6 +791,7 @@ export function useDialogueChat({
                   const speaker = String(payload.speaker ?? "").trim();
                   const content = String(payload.content ?? "").trim();
                   if (!content) return;
+                  storyContentRendered = true;
                   const messageId = streamingMessageId + index + 1;
                   setConversations((current) =>
                     current.map((conversation) =>
@@ -846,9 +862,25 @@ export function useDialogueChat({
                   );
                 }
                 if (event === "done") {
-                  // 服务端在 done 里带回了完整正文。弱网时尾部 chunk 可能丢失，
-                  // 这时以服务端正文为准校正气泡，避免留下半截回复。
-                  if (typeof payload.content === "string" && payload.content.trim()) {
+                  // 输出侧审查改写了正文：必须整体替换已经流出的文本，不能比长度。
+                  // 暗场改写通常比原文更短，走长度判断会把未审查的原文留在气泡里。
+                  const replaceContent = payload.replace_content === true;
+                  const reviewedReply =
+                    replaceContent && typeof payload.reply === "string"
+                      ? payload.reply
+                      : "";
+                  if (reviewedReply.trim()) {
+                    const reviewedText = extractToolHistoryReply(reviewedReply);
+                    assistantText = reviewedText;
+                    visibleAssistantText = reviewedText;
+                    pendingAssistantText = "";
+                    commitAssistantText(false);
+                  } else if (
+                    // 服务端在 done 里带回了完整正文。弱网时尾部 chunk 可能丢失，
+                    // 这时以服务端正文为准校正气泡，避免留下半截回复。
+                    typeof payload.content === "string" &&
+                    payload.content.trim()
+                  ) {
                     const serverText = extractToolHistoryReply(payload.content);
                     if (serverText.length > assistantText.length) {
                       assistantText = serverText;
@@ -978,8 +1010,9 @@ export function useDialogueChat({
                   typeof payload.content === "string"
                 ) {
                   // 始终保留原始推理文本用于工具续传（DeepSeek 等要求回传），
-                  // 同时累计给过程面板：是否展开由面板自己决定，
-                  // 关闭思考模式时不会主动请求推理，但模型自带推理仍可查看。
+                  // 同时累计给过程面板。是否展示由页面按思考模式决定（index.tsx 中
+                  // 思考模式关闭时实时推理不下发），这里只负责收集。
+                  // 关闭思考模式时后端不会请求推理（不传 enable_thinking）。
                   assistantReasoning += payload.content;
                   accumulatedReasoning += payload.content;
                   setThinkingReasoning(accumulatedReasoning);
@@ -1152,7 +1185,14 @@ export function useDialogueChat({
           // 也不能把已经收到的 tool_call 丢掉——否则服务端会留下永远不完成的工具轮。
           if (pendingToolCalls.length === 0) {
             finalReplyText = extractToolHistoryReply(assistantText).trim();
-            commitAssistantText(false);
+            // 剧情模式若整轮没收到任何 story_* 内容（典型是风控拦截只回了普通
+            // chunk），强制把正文落成普通气泡，否则用户只会看到一个空气泡。
+            commitAssistantText(
+              false,
+              storyMode &&
+                !storyContentRendered &&
+                Boolean(assistantText.trim()),
+            );
             setThinking(null);
             setThinkingConversationId(null);
             break;

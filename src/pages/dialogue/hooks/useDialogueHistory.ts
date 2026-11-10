@@ -13,6 +13,7 @@ import {
 } from "@/services/api/client-chat";
 import type { DialogueConversation } from "../data";
 import {
+  dialogueMessageKey,
   toDialogueMessages,
   toStoryChoices,
 } from "../utils/dialogue-data";
@@ -134,11 +135,11 @@ export function useDialogueHistory({
                 sourceMessages,
                 conversation.agentId,
               );
-              const existingIds = new Set(
-                conversation.messages.map((item) => item.id),
+              const existingKeys = new Set(
+                conversation.messages.map(dialogueMessageKey),
               );
               const uniqueOlder = olderMessages.filter(
-                (item) => !existingIds.has(item.id),
+                (item) => !existingKeys.has(dialogueMessageKey(item)),
               );
               return uniqueOlder.length > 0
                 ? {

@@ -36,6 +36,9 @@ import {
 } from '@/services/task-runner-tools'
 import { IMAGE_TOOL_NAMES, executeImageTool } from '@/services/image-tools'
 import { API_TOOL_NAMES, executeApiTool } from '@/services/api-tool'
+import { SELF_TOOL_NAMES, executeSelfTool } from '@/services/self-tools'
+import { SOUL_TOOL_NAMES, executeSoulTool } from '@/services/soul-tools'
+import { VISIT_TOOL_NAMES, executeVisitTool } from '@/services/visit-tools'
 
 /** 统一 Agent 工具层：客户端工具 schema 与后端 Skill 定义合并后由此分发执行。 */
 const WEB_TOOL_NAMES = new Set(['web_search', 'web_fetch'])
@@ -210,6 +213,18 @@ export async function executeAgentTool(call: {
     return executeApiTool(call)
   }
 
+  if (SELF_TOOL_NAMES.has(call.name)) {
+    return executeSelfTool(call, context)
+  }
+
+  if (SOUL_TOOL_NAMES.has(call.name)) {
+    return executeSoulTool(call, context)
+  }
+
+  if (VISIT_TOOL_NAMES.has(call.name)) {
+    return executeVisitTool(call, context)
+  }
+
   if (call.name === 'run_skill_script') {
     return executeSkillScript(call)
   }
@@ -292,6 +307,8 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '查看当前播放媒体'
     case 'desktop_list_roots':
       return '查看可用磁盘'
+    case 'desktop_active_file':
+      return '查看当前打开的文件'
     case 'desktop_system_info':
       return '读取系统信息'
     case 'run_script':
@@ -304,7 +321,19 @@ export function describeToolCall(name: string, rawArgs: string): string {
     case 'generate_selfie':
       return '生成自拍：' + String(args.scene ?? '').slice(0, 40)
     case 'call_api':
-      return '调用接口：' + String(args.method ?? 'GET') + ' ' + String(args.path ?? '')
+      return '查询接口：' + String(args.path ?? '')
+    case 'record_self_growth':
+      return '记录变化：' + String(args.note ?? '').slice(0, 40)
+    case 'update_self_soul':
+      return '修改本地设定：' + String(args.section ?? '文末')
+    case 'leave_visit':
+      return `串门：去角色 ${String(args.agent_id ?? '')} 那边留言`
+    case 'list_visit_targets':
+      return '查看可以串门的角色'
+    case 'read_visits':
+      return `查看串门留言：角色 ${String(args.agent_id ?? '')}`
+    case 'read_agent_info':
+      return `串门档案：角色 ${String(args.agent_id ?? '')}`
     case 'ask_user_choice':
       return '等待选择：' + String(args.title ?? args.question ?? '')
     case 'request_user_approval':
@@ -316,4 +345,8 @@ export function describeToolCall(name: string, rawArgs: string): string {
 
 export { registerBrowserCallbacks } from '@/services/browser-tools'
 export { getTerminalToolDefs } from '@/services/terminal-tools'
+
+
+
+
 

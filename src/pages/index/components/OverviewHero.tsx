@@ -93,14 +93,14 @@ export default function OverviewHero({
   return (
     <section
       ref={homeRef}
-      className="relative flex min-h-full flex-1 flex-col items-center justify-center overflow-hidden px-6 max-[640px]:min-h-[calc(100vh-92px)] max-[640px]:px-0 max-[640px]:py-8 "
+      className="relative flex min-h-full flex-1 flex-col items-center justify-center px-6 max-[640px]:min-h-[calc(100vh-92px)] max-[640px]:px-0 max-[640px]:py-8 mx-6"
     >
       <div className="home-grid" aria-hidden />
 
       <div
         ref={glowRef}
         aria-hidden
-        className="pointer-events-none absolute left-1/2 top-1/2 z-0 -ml-[380px] -mt-[230px] h-[460px] w-[760px] bg-[radial-gradient(ellipse_at_center,color-mix(in_srgb,var(--color-accent)_14%,transparent)_0%,transparent_70%)] blur-[80px]"
+        className="pointer-events-none absolute left-1/2 top-1/2 z-0 -ml-[380px] -mt-[230px] h-[460px] bg-[radial-gradient(ellipse_at_center,color-mix(in_srgb,var(--color-accent)_14%,transparent)_0%,transparent_70%)] blur-[80px]"
         style={{ opacity: 0 }}
       />
 
@@ -111,11 +111,10 @@ export default function OverviewHero({
         <HomeIntro />
 
         <div
-          className={`relative w-full overflow-hidden rounded-[20px] border bg-(--color-bg-secondary) shadow-[0_0_0_0.5px_rgba(15,23,42,0.04),0_1px_2px_rgba(15,23,42,0.04),0_4px_10px_rgba(15,23,42,0.03),0_22px_52px_-26px_rgba(15,23,42,0.28)] transition-[border-color,box-shadow] duration-[250ms] ${
-            dragging
+          className={`relative w-full overflow-hidden rounded-[20px] border bg-(--color-bg-secondary) shadow-[0_0_0_0.5px_rgba(15,23,42,0.04),0_1px_2px_rgba(15,23,42,0.04),0_4px_10px_rgba(15,23,42,0.03),0_22px_52px_-26px_rgba(15,23,42,0.28)] transition-[border-color,box-shadow] duration-[250ms] ${dragging
               ? "border-(--color-accent) shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_12%,transparent),0_16px_40px_-16px_color-mix(in_srgb,var(--color-accent)_35%,transparent)]"
               : "border-(--color-border) focus-within:border-(--color-accent) focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_12%,transparent),0_16px_40px_-16px_color-mix(in_srgb,var(--color-accent)_35%,transparent)]"
-          }`}
+            }`}
           data-home-composer
           onDragEnter={handleDragEnter}
           onDragOver={handleDragOver}

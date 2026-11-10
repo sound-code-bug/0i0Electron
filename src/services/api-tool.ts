@@ -1,20 +1,24 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
-import { get, post, put, del } from '@/utils/request'
+import { get } from '@/utils/request'
 import '@/services/api'
 
 /**
- * 通用接口调用工具。
+ * 只读接口查询工具。
  *
- * 把客户端接口整体暴露给模型，而不是每加一个能力就加一个专用工具：
- * 需要用户资料就 GET /client/users/info，需要站点配置就 GET /client/system-config，
- * 需要会话列表就 GET /client/conversations……模型自己看文档、自己调。
+ * 把客户端「可查的接口」整体暴露给模型：需要用户资料、积分流水、会话、角色、
+ * 技能、订单等数据时自己查，而不是靠提示词里的快照或凭空猜。
  *
- * 安全边界：只允许 /client/* 路径，且拦掉登录/注册/刷新 token 这类会话级接口。
+ * 安全边界（硬编码，不靠模型自觉）：
+ * - 只允许 GET，任何写操作一律拒绝；
+ * - 只允许 /client/* 路径；
+ * - 拦掉登录/注册/改密码这类会话级接口。
  */
 
 export const API_TOOL_NAMES = new Set(['call_api'])
 
 const ALLOWED_PREFIX = '/client/'
+
+/** 只读也要拦的路径：会话级或凭据相关。 */
 const BLOCKED_PATHS = [
   /^\/client\/(login|register|logout)$/i,
   /^\/client\/token\/refresh$/i,
@@ -23,22 +27,21 @@ const BLOCKED_PATHS = [
 
 /** 常用接口清单，直接写进工具描述，模型不用猜。 */
 const ENDPOINT_CATALOG = [
-  'GET  /client/users/info            当前用户资料（账号/手机/邮箱/积分/会员/注册时间）',
-  'GET  /client/system-config         站点名称、版本、版权',
-  'GET  /client/conversations?page=1  会话列表',
+  'GET  /client/agent/api-catalog    列出所有可查(GET)接口 —— 不确定有什么接口时先调它',
+  'GET  /client/users/info           当前用户资料（账号/手机/邮箱/积分/会员/注册时间）',
+  'GET  /client/points/logs?limit=20 积分流水（消耗/充值记录）',
+  'GET  /client/system-config        站点名称、版本、版权',
+  'GET  /client/conversations?page=1 会话列表',
   'GET  /client/conversations/{uuid}/messages  某个会话的消息',
-  'GET  /client/agents?page=1         角色列表（可带 keyword、category）',
-  'GET  /client/agents/{id}           单个角色详情',
-  'GET  /client/agents/{id}/profile?uuid={会话uuid}  你自己的完整设定（身份/性格/自我认知/故事设定/关系状态）',
-  'POST /client/agents/{id}/self/growth  {note, uuid} 给自己记一笔变化（仅影响当前用户，一天一次，≤40字）',
-  'GET  /client/skills                技能列表',
-  'GET  /client/points/logs?limit=20  积分流水',
-  'GET  /client/scheduled-tasks       定时任务列表',
-  'GET  /client/notifications         通知列表',
-  'GET  /client/recharge-plans        充值套餐',
+  'GET  /client/agents?page=1        角色列表（可带 keyword、category）',
+  'GET  /client/agents/{id}          单个角色详情',
+  'GET  /client/agents/{id}/profile?uuid={会话uuid}  你自己的完整设定',
+  'GET  /client/skills               技能列表',
+  'GET  /client/scheduled-tasks      定时任务列表',
+  'GET  /client/notifications        通知列表',
+  'GET  /client/recharge-plans       充值套餐',
   'GET  /client/recharge-orders?page=1 充值订单',
-  'POST /client/conversations/start   {agent_id} 新建会话',
-  'GET  /client/image/options         图片生成能力与价格',
+  'GET  /client/image/options        图片生成能力与价格',
 ].join('\n')
 
 export const API_TOOLS = [
@@ -47,31 +50,23 @@ export const API_TOOLS = [
     function: {
       name: 'call_api',
       description:
-        '调用客户端后端接口查询或操作数据。需要用户资料、站点信息、会话、角色、技能、积分、订单、定时任务等任何后端数据时用它，' +
-        '不要凭记忆或推测回答。只允许 /client/ 开头的路径。\n可用接口：\n' +
+        '只读查询客户端后端接口。需要用户资料、积分流水、站点信息、会话、角色、技能、订单、定时任务等任何后端数据时用它，' +
+        '不要凭记忆或推测回答。**只能 GET 查询，不能做任何写操作（新建/修改/删除/支付都不行）**。' +
+        '只允许 /client/ 开头的路径；不确定有哪些接口时先查 GET /client/agent/api-catalog。\n常用接口：\n' +
         ENDPOINT_CATALOG,
       parameters: {
         type: 'object',
         properties: {
-          method: {
-            type: 'string',
-            enum: ['GET', 'POST', 'PUT', 'DELETE'],
-            description: '请求方法，查询用 GET',
-          },
           path: {
             type: 'string',
-            description: '接口路径，例如 /client/users/info（只接受 /client/ 开头的路径）',
+            description: '接口路径，例如 /client/users/info 或 /client/points/logs（只接受 /client/ 开头）',
           },
           query: {
             type: 'object',
-            description: '查询参数（GET 用），例如 {"page":1,"pageSize":20}',
-          },
-          body: {
-            type: 'object',
-            description: '请求体（POST/PUT 用）',
+            description: '查询参数，例如 {"page":1,"limit":20}',
           },
         },
-        required: ['method', 'path'],
+        required: ['path'],
       },
     },
   },
@@ -123,7 +118,6 @@ export async function executeApiTool(call: {
   arguments: string
 }): Promise<ToolResultPayload> {
   const args = parseArgs(call.arguments)
-  const method = String(args.method ?? 'GET').toUpperCase()
   const path = normalizePath(String(args.path ?? ''))
 
   const fail = (error: string): ToolResultPayload => ({
@@ -133,27 +127,24 @@ export async function executeApiTool(call: {
     content: JSON.stringify({ ok: false, error }),
   })
 
+  // 硬编码只读：即使模型传了 method 也只接受 GET。
+  const requested = String(args.method ?? 'GET').toUpperCase()
+  if (requested !== 'GET') {
+    return fail(`call_api 是只读接口，只能 GET 查询，不能 ${requested}`)
+  }
   if (!path.startsWith(ALLOWED_PREFIX)) {
-    return fail(`只允许调用 /client/ 开头的接口，收到：${path || '(空)'}`)
+    return fail(`只允许查询 /client/ 开头的接口，收到：${path || '(空)'}`)
   }
   if (BLOCKED_PATHS.some((pattern) => pattern.test(path))) {
-    return fail(`该接口不允许由 agent 调用：${path}`)
+    return fail(`该接口不允许由 agent 查询：${path}`)
   }
-  const query = args.query && typeof args.query === 'object' ? (args.query as Record<string, unknown>) : undefined
-  const body = args.body && typeof args.body === 'object' ? (args.body as Record<string, unknown>) : undefined
+
+  const query = args.query && typeof args.query === 'object'
+    ? (args.query as Record<string, unknown>)
+    : {}
 
   try {
-    let response: unknown
-    if (method === 'GET') {
-      response = await get(path, (query ?? {}) as Record<string, unknown>, { repeatable: true })
-    } else if (method === 'POST') {
-      response = await post(path, body ?? {})
-    } else if (method === 'PUT') {
-      response = await put(path, body ?? {})
-    } else {
-      response = await del(path, { data: body })
-    }
-
+    const response = await get(path, query, { repeatable: true })
     const payload = response as { status?: number; info?: string; data?: unknown }
     const ok = typeof payload?.status === 'number' ? payload.status === 200 : true
 
@@ -172,4 +163,3 @@ export async function executeApiTool(call: {
     return fail(error instanceof Error ? error.message : String(error))
   }
 }
-

@@ -179,7 +179,10 @@ export default function ToolDetail({ tool }: { tool: ToolRecord }) {
         <div className="text-[10px] text-(--dlg-text-faint)">exit code: {exitCode}</div>
       ) : null}
 
-      {!hasStructuredResult && !code && !command && rawResult ? (
+      {/* 兜底展示原始结果。不能再要求 !code && !command：
+          那是「入参」有无，与「结果是否已结构化展示」无关。
+          带 code 的工具返回纯文本时，之前会连结果一起被挡掉。 */}
+      {!hasStructuredResult && rawResult ? (
         <Section title="结果" copyValue={rawResult}>
           <pre className={PRE_CLASS}>{rawResult.slice(0, 4000)}</pre>
         </Section>

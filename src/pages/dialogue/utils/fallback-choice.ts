@@ -88,14 +88,20 @@ export function extractFallbackChoices(text: string): FallbackChoice | null {
 
     if (
       !title &&
-      /(方案|选项|选择)/.test(cleaned) &&
+      STRONG_CHOICE_INTENT.test(cleaned) &&
       cleaned.length <= 140
     ) {
       title = cleaned.replace(/[：:]\s*$/, '')
     }
   }
 
-  const strongIntent = STRONG_CHOICE_INTENT.test(text)
+  // 意图判据只看「标题行」和「结尾提问」，不再扫描全文：
+  // 「方案 / 选项 / 自定义」都是高频词，正文任意位置命中就把普通步骤说明
+  // 渲染成「需要你决定」的卡片，用户一点还会把步骤当成选项发出去。
+  // 字母编号（A/B）本身就是强信号，由下面的 letterPair 单独放行。
+  const trimmedText = text.trim()
+  const asksToChoose = /[?？]\s*$/.test(trimmedText.slice(-40))
+  const strongIntent = Boolean(title) || asksToChoose
   const letterPair =
     labeled.length >= 2 &&
     labeled.every((option) => /^[A-Za-z]$/.test(option.id))

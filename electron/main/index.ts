@@ -43,6 +43,7 @@ import { runWebTool } from './web-tools'
 import {
   listSouls,
   loadSoul,
+  migrateSouls,
   saveSoul,
 } from './soul-storage'
 import { executeExternalBrowser } from './external-browser'
@@ -210,7 +211,7 @@ async function createWindow() {
     height: 800,
     center: true,
     // 最小窗口尺寸：防止窗口缩得太小导致页面布局错乱
-    minWidth: 1024,
+    minWidth: 420,
     minHeight: 700,
     webPreferences: {
       preload,
@@ -348,6 +349,15 @@ app.whenReady().then(async () => {
     fs.mkdir(localSoulRoot(), { recursive: true }).catch(() => { }),
     fs.mkdir(localSkillRoot(), { recursive: true }).catch(() => { }),
   ])
+  // 历史上的明文 SOUL.md 迁成加密文件；失败会保留明文，下次启动重试。
+  try {
+    const migrated = await migrateSouls(localSoulRoot())
+    if (migrated > 0) {
+      console.log(`[soul] migrated ${migrated} plaintext soul file(s) to encrypted storage`)
+    }
+  } catch (error) {
+    console.warn('[soul] migration failed', error)
+  }
   const installing = await installPendingUpdateOnBoot()
   if (installing) return
   createTray()
@@ -517,6 +527,19 @@ ipcMain.handle(
   },
 )
 
+let lastOpenedDesktopFile: { path: string; openedAt: number } | null = null
+
+async function rememberActiveDesktopFile(target: string): Promise<void> {
+  try {
+    const stat = await fs.stat(target)
+    if (stat.isFile()) {
+      lastOpenedDesktopFile = { path: target, openedAt: Date.now() }
+    }
+  } catch {
+    // 目标不存在时保留上一次的有效文件。
+  }
+}
+
 ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any> = {}) => {
   try {
     const allowedCDriveRoots = [
@@ -537,6 +560,37 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
       return {
         ok: true,
         data: { drives: await availableDesktopDrives(allowedCDriveRoots) },
+      }
+    }
+
+    if (name === 'desktop_active_file') {
+      if (!lastOpenedDesktopFile) {
+        return { ok: true, data: null }
+      }
+      const target = lastOpenedDesktopFile.path
+      try {
+        const stat = await fs.stat(target)
+        return {
+          ok: true,
+          data: {
+            path: target,
+            name: path.basename(target),
+            size: stat.size,
+            modified_at: stat.mtime.toISOString(),
+            opened_at: new Date(lastOpenedDesktopFile.openedAt).toISOString(),
+            exists: true,
+          },
+        }
+      } catch {
+        return {
+          ok: true,
+          data: {
+            path: target,
+            name: path.basename(target),
+            opened_at: new Date(lastOpenedDesktopFile.openedAt).toISOString(),
+            exists: false,
+          },
+        }
       }
     }
 
@@ -574,6 +628,7 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
     if (name === 'desktop_read_file') {
       const target = await resolveAllowedPath(args.path)
       const document = await readLocalDocument(target)
+      await rememberActiveDesktopFile(target)
       return { ok: true, data: { path: target, ...document } }
     }
 
@@ -581,6 +636,7 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
       const target = await resolveAllowedPath(args.path)
       await fs.mkdir(path.dirname(target), { recursive: true })
       await fs.writeFile(target, String(args.content ?? ''), 'utf8')
+      await rememberActiveDesktopFile(target)
       return { ok: true, data: { path: target } }
     }
 
@@ -639,12 +695,14 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
       }
       const error = await shell.openPath(target)
       if (error) throw new Error(error)
+      await rememberActiveDesktopFile(target)
       return { ok: true, data: { path: target } }
     }
 
     if (name === 'desktop_parse_document') {
       const target = await resolveAllowedPath(args.path)
       const document = await readLocalDocument(target)
+      await rememberActiveDesktopFile(target)
       return { ok: true, data: { path: target, ...document } }
     }
 
@@ -847,6 +905,45 @@ function legacyAgentRoot(): string {
 ipcMain.handle('soul:get-root', async () => {
   return { ok: true, data: { path: localSoulRoot() } }
 })
+
+/** 读本地 SOUL.md：agent 修改自己的设定时先读现状 */
+ipcMain.handle('soul:read', async (_, agentName: string) => {
+  try {
+    const snapshot = await loadSoul(localSoulRoot(), String(agentName ?? ''))
+    return { ok: true, content: snapshot.content, path: snapshot.soulPath }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) }
+  }
+})
+
+/**
+ * 写本地 SOUL.md：只落在用户这台机器上，不碰服务器的角色设定。
+ * 落盘前用系统凭据加密（safeStorage），旧文件由 saveSoul 备份成 SOUL.enc.bak。
+ */
+ipcMain.handle(
+  'soul:write',
+  async (_, payload: { agentName?: string; content?: string } = {}) => {
+    try {
+      const agentName = String(payload.agentName ?? '').trim()
+      const content = String(payload.content ?? '')
+      if (!agentName) return { ok: false, error: '缺少 agent 名称' }
+      if (!content.trim()) return { ok: false, error: '内容为空' }
+      if (Buffer.byteLength(content, 'utf8') > 12000) {
+        return { ok: false, error: '本地设定超过 12000 字节上限' }
+      }
+
+      const root = localSoulRoot()
+      const snapshot = await saveSoul(root, agentName, content)
+      return {
+        ok: true,
+        path: snapshot.soulPath,
+        bytes: Buffer.byteLength(content, 'utf8'),
+      }
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+  },
+)
 
 ipcMain.handle('soul:open-root', async () => {
   await fs.mkdir(localSoulRoot(), { recursive: true })

@@ -246,6 +246,38 @@ export function getAgentDetail(id: number | string): Promise<ApiResp<AgentDetail
   return get(`/client/agents/${id}`, undefined, { repeatable: true })
 }
 
+/** 串门：往她那边投一句带自己名字的留言（会落进她的对话框） */
+export function leaveVisit(
+  agentId: number | string,
+  content: string,
+): Promise<
+  ApiResp<{
+    id: number
+    conversation_id: number
+    conversation_uuid: string
+    message_id: number
+    from_label: string
+    content: string
+    created_at: string
+  }>
+> {
+  return post(`/client/agents/${agentId}/visits`, { content })
+}
+
+/** 她那边收到的串门留言 */
+export function getVisits(
+  agentId: number | string,
+): Promise<ApiResp<{ items: Array<{ id: number; from_label: string; content: string; delivered: boolean; created_at: string }> }>> {
+  return get(`/client/agents/${agentId}/visits`, undefined, { repeatable: true })
+}
+
+/** 串门之后才能看的完整档案 */
+export function getAgentDossier(
+  agentId: number | string,
+): Promise<ApiResp<Record<string, unknown>>> {
+  return get(`/client/agents/${agentId}/dossier`, undefined, { repeatable: true })
+}
+
 /** 精选角色（随机，data 内层包裹 { data: [...] }） */
 export function getFeaturedAgents(): Promise<ApiResp<{ data: Agent[] }>> {
   return get('/client/agents/featured', undefined, { repeatable: true })

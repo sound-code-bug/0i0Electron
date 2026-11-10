@@ -268,7 +268,11 @@ function toToolRecords(
 ) {
   return tools.map((tool) => {
     // 历史消息没有可恢复的客户端 Promise；遗留的 running 不能继续显示成加载中。
-    const interrupted = tool.status === "running";
+    // 但服务端已经写回结果时（result 非空），说明它其实跑完了，只是状态没被更新，
+    // 这时按完成渲染，避免出现「明明有结果却标已中断」。
+    const hasResult =
+      typeof tool.result === "string" && tool.result.trim() !== "";
+    const interrupted = tool.status === "running" && !hasResult;
     return {
       id: tool.id,
       name: tool.name,
@@ -403,7 +407,28 @@ export function normalizeDialogueHistory(
   }
 
   flushPendingTools();
-  return normalized;
+
+  // 再压一层：连续若干条「只有工具、没有正文」的助手消息合成一块。
+  // 一个回合里模型可能连发好几轮工具，不合并的话同一条记录会在时间线上
+  // 重复出现（内容还是同一批工具）。
+  const collapsed: ChatMessage[] = [];
+  for (const message of normalized) {
+    const previous = collapsed[collapsed.length - 1];
+    const toolOnly =
+      message.role === "assistant" &&
+      String(message.content ?? "").trim() === "" &&
+      String(message.image_url ?? "").trim() === "" &&
+      (message.tools?.length ?? 0) > 0;
+
+    if (toolOnly && previous && previous.role === "assistant") {
+      previous.tools = mergeHistoryTools(previous.tools, message.tools);
+      continue;
+    }
+
+    collapsed.push(message);
+  }
+
+  return collapsed;
 }
 
 export function toDialogueConversation(
@@ -508,6 +533,7 @@ export function toDialogueMessages(
       if (narration) {
         storyItems.push({
           id: message.id * 1000,
+          key: `story-${message.id}-narration`,
           role: "narration",
           text: narration,
           ...(timestamp !== undefined ? { timestamp } : {}),
@@ -519,6 +545,7 @@ export function toDialogueMessages(
         if (!content) return;
         storyItems.push({
           id: message.id * 1000 + index + 1,
+          key: `story-${message.id}-dialogue-${index}`,
           role: "ai",
           agentId,
           charId: `story-${speaker || index}`,
@@ -542,6 +569,26 @@ export function toDialogueMessages(
       // 正文里的「[附件] 文件名」是发送时给模型看的标记：展示前拆出来还原成文件卡片，
       // 否则刷新后附件会变成一行正文，和文件卡片重复。
       const { text, files } = splitAttachmentMarkers(message.content);
+      // 另一位角色来串门：UI 用独立的「某某来串门」卡片展示，
+      // 同时把正文里的 〔某某 来串门〕 前缀去掉，避免重复。
+      const visitFromLabel = String(
+        message.metadata?.visit_from_label ?? "",
+      ).trim();
+      const visitFromAgentId = Number(
+        message.metadata?.visit_from_agent_id ?? 0,
+      );
+      const isVisit =
+        message.metadata?.visit === true &&
+        visitFromLabel !== "" &&
+        visitFromAgentId > 0;
+      const visitPrefix = isVisit ? `〔${visitFromLabel} 来串门〕` : "";
+      const displayText =
+        isVisit && text.startsWith(visitPrefix)
+          ? text.slice(visitPrefix.length).trim()
+          : text;
+      const visitAvatar = String(
+        message.metadata?.visit_from_avatar ?? "",
+      ).trim();
       const attachments = [
         ...images.map((path) => ({
           name: path.split("/").pop() || "图片",
@@ -549,14 +596,30 @@ export function toDialogueMessages(
           isImage: true,
         })),
         ...files.map((name) => ({ name, isImage: false })),
+        ...(Array.isArray(message.metadata?.local_files)
+          ? message.metadata.local_files
+              .map((file) => String(file?.name ?? "").trim())
+              .filter(Boolean)
+              .map((name) => ({ name, isImage: false }))
+          : []),
       ];
       return [
         {
           id: message.id,
           role: "user" as const,
-          text,
+          text: displayText,
           ...(timestamp !== undefined ? { timestamp } : {}),
           attachments: attachments.length ? attachments : undefined,
+          ...(isVisit
+            ? {
+                visitFrom: {
+                  label: visitFromLabel,
+                  ...(visitAvatar
+                    ? { avatarUrl: attachUrl(visitAvatar) }
+                    : {}),
+                },
+              }
+            : {}),
         },
       ];
     }
@@ -667,6 +730,17 @@ function toChoicesFromStoryState(
       text: String(row.text ?? "").trim(),
     }))
     .filter((choice) => choice.id && choice.text);
+}
+
+/**
+ * 消息的稳定标识：优先用拆分时写入的 key，否则回退到数值 id。
+ *
+ * 一条剧情消息会拆成「旁白 + 多条对白」，数值 id 由 `消息ID * 1000 + 序号` 生成，
+ * 可能与另一条普通消息的真实 id 撞号（例如 id=5 的剧情 → 5000，撞上 id=5000 的消息）。
+ * 渲染 key 与按 id 去重都应当走这里。
+ */
+export function dialogueMessageKey(message: DialogueMessage): string {
+  return message.key ?? String(message.id);
 }
 
 export function dialogueMessageText(message?: DialogueMessage): string {

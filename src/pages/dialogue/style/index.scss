@@ -3,6 +3,13 @@
   contain-intrinsic-size: auto 80px;
 }
 
+/* 括号里的动作 / 指令：和对白区分开，但不抢戏 */
+.rp-action {
+  color: var(--dlg-text-muted);
+  font-style: italic;
+  opacity: 0.92;
+}
+
 .bubble {
   &:hover {
     .operatingSpace {

@@ -539,7 +539,7 @@ export default function HomeWorkspace() {
 
   return (
     <AppPageShell title="对话工作台" header={false}>
-      <div className="mx-auto flex min-h-full w-[min(100%,1440px)] flex-col p-[clamp(18px,2.4vw,32px)]">
+      <div className="flex min-h-full w-[min(100%,1440px)] flex-col">
         <OverviewHero
           homeRef={homeRef}
           glowRef={glowRef}

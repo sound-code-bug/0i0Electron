@@ -1490,6 +1490,8 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
           menus={menuTree}
           notificationsSlot={<NotificationsPopover />}
           wechatSlot={<WechatBotPopover />}
+          sidebarCollapsed={collapsed}
+          onToggleSidebar={() => setCollapsed((value) => !value)}
         />
       )}
 

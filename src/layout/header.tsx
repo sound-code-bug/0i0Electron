@@ -14,6 +14,8 @@ import {
   ChevronRight,
   Minus,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   Square,
   X,
 } from "lucide-react";
@@ -206,12 +208,16 @@ interface HeaderProps {
   menus: TopMenu[];
   notificationsSlot?: ReactNode;
   wechatSlot?: ReactNode;
+  sidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
 }
 
 export function Header({
   menus,
   notificationsSlot,
   wechatSlot,
+  sidebarCollapsed = false,
+  onToggleSidebar,
 }: HeaderProps) {
   const location = useLocation();
   const isLoggedIn = useAuthStore(selectIsLoggedIn);
@@ -234,10 +240,12 @@ export function Header({
   }, [menus]);
 
   useEffect(() => {
-    const bar = barRef.current;
-    if (!bar) return;
+    const list = listRef.current;
+    if (!list) return;
     const recalc = () => {
-      const available = bar.clientWidth;
+      // 只统计菜单区自身可用宽度，否则会把 logo 与右侧按钮的宽度也算进来，
+      // 导致窄窗口下菜单不折叠、直接压到右侧按钮上。
+      const available = list.clientWidth;
       if (available <= 0) return;
       const widths = menus.map((menu) => widthsRef.current.get(menu.id) ?? 0);
       if (widths.some((width) => width === 0)) {
@@ -260,7 +268,7 @@ export function Header({
     };
     recalc();
     const observer = new ResizeObserver(recalc);
-    observer.observe(bar);
+    observer.observe(list);
     return () => observer.disconnect();
   }, [menus]);
 
@@ -404,6 +412,21 @@ export function Header({
           {APP_NAME}
         </span>
       </div>
+
+      {onToggleSidebar && (
+        <button
+          type="button"
+          title={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}
+          onClick={onToggleSidebar}
+          className="[-webkit-app-region:no-drag] my-1 ml-0.5 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)"
+        >
+          {sidebarCollapsed ? (
+            <PanelLeftOpen className="size-4" />
+          ) : (
+            <PanelLeftClose className="size-4" />
+          )}
+        </button>
+      )}
 
       <div ref={listRef} className="flex min-w-0 flex-1 items-stretch gap-0.5">
         {visibleMenus.map((menu) => renderTop(menu))}

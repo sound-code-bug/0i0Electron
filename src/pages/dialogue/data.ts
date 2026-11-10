@@ -33,6 +33,15 @@ interface DialogueConversationBase {
   id: string;
   /** 当前会话主 Agent ID。 */
   agentId?: number;
+  /**
+   * 角色名称 / 会话标题。
+   *
+   * 这两个字段只有部分会话类型有：角色扮演有 agentName 无 title，
+   * 群聊与剧情有 title。放在基类里声明为可选，读取处才能安全地
+   * 对联合类型统一取 `active?.agentName` / `active?.title`。
+   */
+  agentName?: string;
+  title?: string;
   last: string;
   time: string;
   unread: number;
@@ -76,6 +85,14 @@ export type DialogueConversation =
 
 export interface NarrationMessage {
   id: number;
+  /**
+   * 渲染与去重用的稳定标识。
+   *
+   * `id` 要保留数值语义（后端消息 ID、流式轮次的区间过滤），不能换成字符串；
+   * 但一条剧情消息会被拆成旁白 + 多条对白，只靠数值 id 容易与普通消息撞号。
+   * 拆分出来的子消息在这里给出唯一 key，渲染和去重一律优先用它。
+   */
+  key?: string;
   role: "narration";
   text: string;
   /** 原始时间戳（毫秒），用于消息时间分隔 */
@@ -95,16 +112,25 @@ export interface UserMessageAttachment {
 
 export interface UserMessage {
   id: number;
+  /** 见 NarrationMessage.key */
+  key?: string;
   role: "user";
   text: string;
   /** 原始时间戳（毫秒），用于消息时间分隔 */
   timestamp?: number;
   /** 用户发送的附件（图片或文件） */
   attachments?: UserMessageAttachment[];
+  /** 另一位角色来串门时，留言者的名字与头像 */
+  visitFrom?: {
+    label: string;
+    avatarUrl?: string;
+  };
 }
 
 export interface AiMessage {
   id: number;
+  /** 见 NarrationMessage.key */
+  key?: string;
   role: "ai";
   charId: DialogueCharacterId;
   /** 原始时间戳（毫秒），用于消息时间分隔 */

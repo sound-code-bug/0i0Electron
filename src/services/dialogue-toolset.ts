@@ -13,6 +13,8 @@ import { SKILL_SCRIPT_TOOL } from '@/services/skill-runtime'
 import { getTaskRunnerToolDefs } from '@/services/task-runner-tools'
 import { getImageToolDefs } from '@/services/image-tools'
 import { getApiToolDefs } from '@/services/api-tool'
+import { getSoulToolDefs } from '@/services/soul-tools'
+import { getVisitToolDefs } from '@/services/visit-tools'
 
 /**
  * 按需下发工具定义。
@@ -125,6 +127,10 @@ export function getDialogueToolDefs(agentId?: number, userText?: string): unknow
     ...(getImageToolDefs() as unknown[]),
     // 资料查询：用户档案 / 系统信息，按需调接口
     ...(getApiToolDefs() as unknown[]),
+    // 本地设定修改：只写这台机器的 SOUL.md，不动服务器上的角色设定
+    ...(getSoulToolDefs() as unknown[]),
+    // 串门：投一句带署名的留言到对方那边，不冒充她说话
+    ...(getVisitToolDefs() as unknown[]),
     // 技能脚本执行：常驻，技能说明里写了“运行脚本”时才用得上
     SKILL_SCRIPT_TOOL as unknown,
   ]
@@ -159,4 +165,8 @@ export function getDialogueToolDefs(agentId?: number, userText?: string): unknow
     return !permission || permissions[permission]
   })
 }
+
+
+
+
 

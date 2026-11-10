@@ -27,6 +27,7 @@ import FallbackChoiceCard from "./FallbackChoiceCard";
 import ReasoningBlock from "./ReasoningBlock";
 import ToolProcessBlock from "./ToolProcessBlock";
 import { splitToolProcess } from "../utils/split-tool-process";
+import { markActionSpans, splitActionSegments } from "../utils/action-syntax";
 import { parseSelfReport } from "@/services/persona/self-report";
 import { normalizeMarkdownSource, SAFE_REHYPE_PLUGINS } from "@/utils/markdown";
 import { attachUrl } from "@/utils/attach";
@@ -52,11 +53,16 @@ function extractMarkdownImages(text: string): {
   images: Array<{ url: string; alt: string }>;
 } {
   const images: Array<{ url: string; alt: string }> = [];
+  // 兼容 `![alt](url "title")`：URL 之后可能跟可选的 title，
+  // 少了这一段会让带 title 的图片提取不到、继续被正文气泡的边框框住。
   const cleaned = text
-    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_match, alt: string, url: string) => {
-      if (url) images.push({ url, alt: alt || "" });
-      return "";
-    })
+    .replace(
+      /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g,
+      (_match, alt: string, url: string) => {
+        if (url) images.push({ url, alt: alt || "" });
+        return "";
+      },
+    )
     .trim();
 
   return { text: cleaned, images };
@@ -352,6 +358,43 @@ export default function Message({
     );
   }
 
+  if (item.role === "user" && item.visitFrom) {
+    // 另一位角色来串门：这不是用户本人说的话，
+    // 用带留言者名字/头像的独立卡片展示，避免被误认成用户的发言。
+    const visit = item.visitFrom;
+    return (
+      <div className="flex items-start gap-3 animate-fade-up">
+        <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-(--dlg-border) bg-(--dlg-surface-strong) text-[11px] font-medium text-(--dlg-text-muted)">
+          {visit.avatarUrl ? (
+            <img
+              src={visit.avatarUrl}
+              alt=""
+              className="size-full object-cover"
+            />
+          ) : (
+            visit.label.slice(0, 1)
+          )}
+        </span>
+        <div className="min-w-0 max-w-[80%]">
+          <div className="mb-1 flex items-center gap-2 text-[11px] text-(--dlg-text-muted)">
+            <span className="font-medium text-(--dlg-text)">
+              {visit.label}
+            </span>
+            <span className="rounded-full border border-(--dlg-border) px-1.5 py-0.5 text-[9px] tracking-wide">
+              来串门
+            </span>
+          </div>
+          <div className="markdown-body w-fit max-w-full rounded-2xl rounded-tl-md border border-dashed border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
+            <StreamingMarkdown
+              text={item.text}
+              streaming={false}
+              components={markdownComponents}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (item.role === "user") {
     const copy = async () => {
       const ok = await copyText(item.text);
@@ -460,7 +503,15 @@ export default function Message({
           ) : (
             item.text && (
               <div className="rounded-2xl rounded-br-md border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] text-(--dlg-text) shadow-[var(--dlg-bubble-user-shadow)]">
-                <p className="whitespace-pre-wrap">{item.text}</p>
+                <p className="whitespace-pre-wrap">
+                  {splitActionSegments(item.text).map((segment, index) =>
+                    segment.type === "action" ? (
+                      <span key={index} className="rp-action">{segment.content}</span>
+                    ) : (
+                      <span key={index}>{segment.content}</span>
+                    ),
+                  )}
+                </p>
               </div>
             )
           )}
@@ -560,12 +611,18 @@ export default function Message({
       : item.streaming
         ? [""]
         : [];
+  /**
+   * imageUrl 与 lines/tools 在数据层并不互斥（后端可能既回图又回说明）。
+   * 因此图片块不能独占整条消息：只有本条没有正文也没有工具时，
+   * 图片块才自带头像和名字，否则会和文字气泡各渲染一份标题。
+   */
+  const imageOwnsHeader = visibleLines.length === 0 && chipTools.length === 0;
 
   return (
     <>
       <div className="animate-fade-up">
       <div className="space-y-2">
-        {!item.imageUrl && visibleLines.map((line, index) => {
+        {visibleLines.map((line, index) => {
           const isFirstBubble = index === 0;
           // 工具日志与正文分开渲染：判据见 utils/split-tool-process
           const { reply: rawReply, process: processLines } = splitToolProcess(line);
@@ -637,7 +694,7 @@ export default function Message({
                   >
                     {reply && (
                       <StreamingMarkdown
-                        text={reply}
+                        text={markActionSpans(reply)}
                         streaming={item.streaming}
                         components={markdownComponents}
                       />
@@ -659,7 +716,7 @@ export default function Message({
           );
         })}
         {/* 等待用户操作时给一条明确的对话气泡，避免只剩一个转圈的工具卡片 */}
-        {!item.imageUrl && waitingForUser && (
+        {waitingForUser && (
           <div className="flex items-start gap-3">
             {avatarNode}
             <div className="min-w-0 flex-1 space-y-2">
@@ -682,7 +739,7 @@ export default function Message({
         )}
         {/* 纯工具轮（没有正文）也要显示工具执行记录，否则实时流里看不到，
             刷新后历史消息合并了正文才出现。 */}
-        {!item.imageUrl && visibleLines.length === 0 && chipTools.length > 0 && (
+        {visibleLines.length === 0 && chipTools.length > 0 && (
           <div className="flex items-start gap-3">
             {avatarNode}
             <div className="min-w-0 flex-1 space-y-2">
@@ -695,30 +752,51 @@ export default function Message({
                 </span>
                 <MemoryBadge count={item.memoryUsed} />
               </div>
+              {/* 只有工具、没有正文的轮次同样可能带推理内容：
+                  此前 reasoning 只挂在文字气泡里，这类消息的思考过程会整段消失。 */}
+              {item.reasoning && (
+                <ReasoningBlock
+                  messageId={`${item.id}-tool`}
+                  reasoning={item.reasoning}
+                  expanded={reasoningExpanded}
+                  onToggle={() => setReasoningExpanded((value) => !value)}
+                />
+              )}
               <ToolChips tools={chipTools} />
             </div>
           </div>
         )}
         {item.imageUrl && (
           <div className="flex items-start gap-3">
-            {avatarNode}
+            {imageOwnsHeader ? (
+              avatarNode
+            ) : (
+              // 正文/工具已经占用了头像与标题，这里只对齐缩进，避免重复标题
+              <span className="size-8 shrink-0" aria-hidden="true" />
+            )}
             <div className="min-w-0 flex-1 space-y-2">
-              <div className="flex min-h-8 items-center gap-3">
-                <span
-                  className="text-[11px] uppercase tracking-[0.3em]"
-                  style={{ color: character.color }}
-                >
-                  {character.name}
-                </span>
-                <MemoryBadge count={item.memoryUsed} />
-              </div>
+              {imageOwnsHeader && (
+                <div className="flex min-h-8 items-center gap-3">
+                  <span
+                    className="text-[11px] uppercase tracking-[0.3em]"
+                    style={{ color: character.color }}
+                  >
+                    {character.name}
+                  </span>
+                  <MemoryBadge count={item.memoryUsed} />
+                </div>
+              )}
               <ImageMessage imageUrl={item.imageUrl} plain />
             </div>
           </div>
         )}
-        {!item.imageUrl &&
-          toolList.map((tool) => (
-            <div key={tool.id} className="ml-11">
+        {/* 只渲染「工具条没覆盖的那些」。此前用全量 toolList，审批类工具
+            （terminal_exec 等，不在 INTERACTION_TOOL_NAMES 里）会同时出现在
+            工具条和结果卡中；刷新后交互快照清空，同一次调用就被渲染两遍。 */}
+        {toolList
+          .filter((tool) => !chipTools.includes(tool))
+          .map((tool) => (
+            <div key={tool.id || `${tool.name}:${tool.args}`} className="ml-11">
               <InteractionCard tool={tool} />
             </div>
           ))}
@@ -741,3 +819,4 @@ export default function Message({
     </>
   );
 }
+

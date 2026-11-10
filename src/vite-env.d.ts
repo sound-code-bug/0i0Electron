@@ -12,6 +12,7 @@ import type { MemoryNotesApi } from './types/memory-notes'
 import type { ExternalBrowserApi } from './types/external-browser'
 import type { DataExportApi } from './types/data-export'
 import type { TaskRunnerApi } from './types/task-runner'
+import type { SoulToolsApi } from './types/soul-tools'
 
 declare global {
 interface ImportMetaEnv {
@@ -82,6 +83,8 @@ interface ImportMetaEnv {
      * agent 导出表数据后由它写入下载目录或用户指定目录。
      */
     dataExport?: DataExportApi
+    /** 本地 SOUL.md 读写（由 preload 暴露；只影响本机，不写服务器） */
+    soulTools?: SoulToolsApi
     /**
      * 本地通用脚本执行 API（由 preload 暴露；浏览器环境不存在，需先判空）。
      * agent 用它在本机跑 node/php/python/powershell 完成任务。
@@ -109,3 +112,4 @@ interface ImportMetaEnv {
 }
 
 export {}
+

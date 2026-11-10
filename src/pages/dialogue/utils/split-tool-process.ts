@@ -26,7 +26,7 @@ const PROCESS_LINE_PATTERNS: RegExp[] = [
   /^结果[:：]\s*\{/,
 ]
 
-const REPLY_PREFIX = /^本轮答复[:：]\s*/
+const REPLY_PREFIX = /^\s*本轮答复[:：]\s*/
 
 function isProcessLine(line: string): boolean {
   return PROCESS_LINE_PATTERNS.some((pattern) => pattern.test(line))
@@ -40,15 +40,22 @@ export function splitToolProcess(text: string): SplitToolProcessResult {
 
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim()
-    if (!line) continue
+
+    if (!line) {
+      // 正文里的空行要保留：代码块之间的分隔、段落结构都依赖它。
+      // 只丢弃正文开头的空行，结尾的空白由最后的 trim() 处理。
+      if (replyLines.length > 0) replyLines.push('')
+      continue
+    }
 
     if (isProcessLine(line)) {
       process.push(line)
       continue
     }
 
-    // 「本轮答复：xxx」是最终回答，去掉前缀当正文
-    replyLines.push(line.replace(REPLY_PREFIX, ''))
+    // 用 rawLine 而不是 line：行首缩进属于正文内容（代码、嵌套列表），
+    // trim() 只用于上面的过程行判定，不能写回正文。
+    replyLines.push(rawLine.replace(REPLY_PREFIX, ''))
   }
 
   // 全是过程、没有正文时，reply 为空，由调用方决定是否渲染气泡

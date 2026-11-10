@@ -69,7 +69,9 @@ export function parseSelfReport(
     }
   }
 
-  let clean = text.replace(TAG, '')
+  // 必须全局替换：模型偶尔会连写两个自评标签，
+  // 只替换第一个会让第二个以字面量漏进气泡正文。
+  let clean = text.replace(/<self_eval>[\s\S]*?<\/self_eval>/gi, '')
   if (options.streaming) {
     // 还没闭合：把从 <self_eval> 开始的内容全部去掉，避免闪一下
     clean = clean.replace(OPEN_TAG, '')

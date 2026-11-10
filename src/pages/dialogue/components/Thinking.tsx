@@ -215,7 +215,7 @@ export default function Thinking({
               const duration = stageElapsed(row);
               return (
                 <div
-                  key={`${row.key}:${row.status}`}
+                  key={row.key}
                   className="animate-stage-in flex items-start gap-2 text-[11.5px] leading-[1.7]"
                 >
                   <span className="mt-[1px]">
@@ -278,7 +278,10 @@ export default function Thinking({
           {uniqueTools.length > 0 && (
             <div className="mt-3 flex flex-col gap-2">
               {uniqueTools.map((tool) => (
-                <InteractionCard key={tool.id} tool={tool} />
+                <InteractionCard
+                  key={tool.id || `${tool.name}:${tool.args}`}
+                  tool={tool}
+                />
               ))}
             </div>
           )}

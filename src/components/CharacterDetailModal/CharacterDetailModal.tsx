@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { Dialog } from '@base-ui/react/dialog'
 import { BookOpen, ChevronLeft, ChevronRight, Flame, Heart, Sparkles, User, X } from 'lucide-react'
 import type { Character, CharacterCategory } from './types'
-import { getAgentDetail } from '@/services/api/client-characters'
+import { getAgentDetail, leaveVisit } from '@/services/api/client-characters'
+import { message } from '@/components/ui/message'
 import { attachUrl } from '@/utils/attach'
 import defaultCharacterImage from '@/assets/images/default-character.svg'
 
@@ -184,6 +185,34 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
 
   const [detail, setDetail] = useState<Character | null>(null)
 
+  // 串门：只投一句带自己名字的留言，不冒充她说话
+  const [visitOpen, setVisitOpen] = useState(false)
+  const [visitText, setVisitText] = useState('')
+  const [visitSending, setVisitSending] = useState(false)
+
+  const handleSendVisit = async () => {
+    const content = visitText.trim()
+    if (!content || !characterId || visitSending) return
+    setVisitSending(true)
+    try {
+      const res = await leaveVisit(characterId, content)
+      if (res.status !== 200) {
+        message.error(res.info || '没投递出去，稍后再试')
+        return
+      }
+      setVisitText('')
+      setVisitOpen(false)
+      message.success('放进她的对话框了')
+      // 串门 = 直接到她的对话框里说话：投完就跳过去
+      onClose()
+      navigate(`/dialogue?agent=${encodeURIComponent(String(characterId))}`)
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '投递失败')
+    } finally {
+      setVisitSending(false)
+    }
+  }
+
   // 打开弹窗后按 id 拉取详情，替换占位数据
   useEffect(() => {
     if (!characterId || !open) {
@@ -201,7 +230,8 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
           d.category === 2 ? 'dialogue' : d.character === 'skill' ? 'skill' : 'character'
         setDetail({
           title: d.name,
-          desc: d.Personality || d.soul || '',
+          // 角色优先用简介，其次性格、设定；剧情没有简介时仍然回退到原来的字段
+          desc: d.description || d.Personality || d.soul || '',
           images: d.cover || d.image ? [d.cover || d.image || ''] : [],
           tags: d.tags || [],
           category,
@@ -587,6 +617,47 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
                 </section>
 
                 {/* FOOTER */}
+                {visitOpen && (
+                  <div className="mb-4 rounded-xl border border-(--character-modal-divider) p-3">
+                    <div className="mb-2 text-[11px] uppercase tracking-[0.18em] text-(--character-modal-text-faint)">
+                      串门 · 在她的对话框里说句话
+                    </div>
+                    <textarea
+                      value={visitText}
+                      onChange={(event) => setVisitText(event.target.value.slice(0, 200))}
+                      placeholder="说一句话，会以你的名义发进她的对话框"
+                      rows={2}
+                      className="w-full resize-none rounded-lg bg-transparent text-[13px] leading-5 outline-none placeholder:text-(--character-modal-text-faint)"
+                      style={{ color: 'var(--character-modal-text-muted)' }}
+                    />
+                    <div className="mt-2 flex items-center justify-between">
+                      <span className="text-[11px] text-(--character-modal-text-faint)">
+                        {visitText.length}/200
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVisitOpen(false)
+                            setVisitText('')
+                          }}
+                          className="cursor-pointer p-0 text-xs text-(--character-modal-text-faint) transition-opacity hover:opacity-80"
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleSendVisit()}
+                          disabled={!visitText.trim() || visitSending}
+                          className="cursor-pointer rounded-md bg-(--color-accent) px-3 py-1 text-xs font-medium text-white transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          {visitSending ? '投递中…' : '投递'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between pt-10">
                   <button
                     type="button"
@@ -596,13 +667,23 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
                   >
                     Close
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleStartConversation}
-                    className="cursor-pointer p-0 text-sm text-(--color-accent) transition-opacity hover:opacity-80"
-                  >
-                    Start Conversation
-                  </button>
+                  <div className="flex items-center gap-4">
+                    <button
+                      type="button"
+                      onClick={() => setVisitOpen((open) => !open)}
+                      className="cursor-pointer p-0 text-sm transition-opacity hover:opacity-80"
+                      style={{ color: 'var(--character-modal-text-muted)' }}
+                    >
+                      串门
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleStartConversation}
+                      className="cursor-pointer p-0 text-sm text-(--color-accent) transition-opacity hover:opacity-80"
+                    >
+                      Start Conversation
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -614,3 +695,4 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
 }
 
 export default CharacterDetailModal
+

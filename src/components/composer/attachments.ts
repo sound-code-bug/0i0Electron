@@ -16,6 +16,11 @@ export interface ComposerAttachment {
   dataUrl?: string;
   /** 拖拽/选择得到的原始文件 */
   file?: File;
+  /**
+   * 桌面端本地绝对路径。非图片附件默认不上传服务端，
+   * 由模型调用本机工具直接处理这个路径。
+   */
+  localPath?: string;
   /** 非图片附件的上传状态；图片无需上传 */
   uploadStatus?: ComposerAttachmentStatus;
   /** 上传成功后后端返回的文件 ID，发送时作为 file_ids 提交 */
@@ -36,26 +41,49 @@ export function isImageFile(file: File): boolean {
 }
 
 export function createComposerAttachments(files: File[]): ComposerAttachment[] {
+  const hasDesktopBridge =
+    typeof window !== "undefined" && Boolean(window.fileTools);
   return files.map((file) => {
     const image = isImageFile(file);
+    let localPath = "";
+    if (!image) {
+      try {
+        localPath = window.fileTools?.getPathForFile(file) ?? "";
+      } catch {
+        localPath = "";
+      }
+    }
+    const needsLocalPath = !image && hasDesktopBridge && !localPath;
     return {
       id: createId(),
       name: file.name || "未命名文件",
       size: file.size,
       isImage: image,
       previewUrl: image ? URL.createObjectURL(file) : undefined,
-      // 图片直接作为 data URL 提交，不需要上传；其它附件先标记为上传中。
-      uploadStatus: image ? "ready" : "uploading",
+      // 图片直接作为 data URL 提交；桌面端文件只保留本地路径，不上传。
+      uploadStatus: image || localPath ? "ready" : needsLocalPath ? "error" : "uploading",
+      localPath: localPath || undefined,
+      uploadError: needsLocalPath ? "无法读取本地文件路径，请从本机重新选择" : undefined,
       file,
     };
   });
 }
 
-/** 上传单个非图片附件，失败时把错误记录在附件上 */
+/** 上传单个非图片附件；桌面端有本地路径时直接标记 ready，不访问服务器。 */
 export async function uploadComposerAttachment(
   item: ComposerAttachment,
 ): Promise<ComposerAttachment> {
   if (item.isImage) return item;
+  if (item.localPath) {
+    item.uploadStatus = "ready";
+    item.uploadError = undefined;
+    return item;
+  }
+  if (typeof window !== "undefined" && window.fileTools) {
+    item.uploadStatus = "error";
+    item.uploadError = "桌面端附件必须使用本地路径，不能上传到服务器";
+    return item;
+  }
   if (!item.file) {
     item.uploadStatus = "error";
     item.uploadError = "文件已失效，请重新选择";
@@ -71,6 +99,35 @@ export async function uploadComposerAttachment(
     item.uploadError = error instanceof Error ? error.message : "附件上传失败";
   }
   return item;
+}
+
+/** 本地文件引用：只提交路径/元数据，不提交文件正文。 */
+export interface ComposerLocalFile {
+  name: string;
+  path: string;
+  size: number;
+  extension: string;
+}
+
+export function collectAttachmentLocalFiles(
+  items: ComposerAttachment[],
+): ComposerLocalFile[] {
+  const files: ComposerLocalFile[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (item.isImage || item.uploadStatus !== "ready") continue;
+    const path = item.localPath?.trim();
+    if (!path || seen.has(path)) continue;
+    seen.add(path);
+    files.push({
+      name: item.name,
+      path,
+      size: item.size,
+      extension: item.name.split(".").pop()?.toLowerCase() ?? "",
+    });
+    if (files.length >= 4) break;
+  }
+  return files;
 }
 
 /** 已上传完成的非图片附件 ID，按发送顺序去重 */

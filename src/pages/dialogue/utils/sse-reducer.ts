@@ -339,7 +339,9 @@ export function createStreamReducer(opts: StreamReducerOptions = {}): StreamRedu
         if (typeof payload.conversation_id === 'string') {
           opts.onConversationId?.(payload.conversation_id)
         }
-        const memoryStored = payload.memory_stored === true
+        const memoryUsed = Number(payload.memory_used ?? 0)
+        // 后端 done 只发 memory_enabled / memory_used，不发 memory_stored。
+        const memoryStored = payload.memory_stored === true || memoryUsed > 0
         const patch: Partial<MessageView> = { hasMemory: memoryStored }
         if (typeof payload.points_consumed === 'number') {
           patch.pointsConsumed = payload.points_consumed
@@ -347,14 +349,22 @@ export function createStreamReducer(opts: StreamReducerOptions = {}): StreamRedu
         if (typeof payload.remaining_points === 'number') {
           patch.remainingPoints = payload.remaining_points
         }
-        // 无 chunk 内容的回复：用 done.reply 填充空气泡
+        // 服务端完整正文：剧情模式与审查改写放在 reply，其余模式放在 content。
+        // 只读 reply 会让角色扮演模式的「尾部 chunk 丢失」兜底彻底失效。
+        const serverReply =
+          typeof payload.reply === 'string' && payload.reply !== ''
+            ? payload.reply
+            : typeof payload.content === 'string'
+              ? payload.content
+              : ''
         const current = findStreaming(messages)
-        if (!current?.content && typeof payload.reply === 'string' && payload.reply !== '') {
-          patch.content = payload.reply
+        // 无 chunk 内容的回复：用服务端正文填充空气泡
+        if (!current?.content && serverReply) {
+          patch.content = serverReply
         }
         // 输出侧审查把越界内容改写了：整体替换已经流出的正文。
-        if (payload.replace_content === true && typeof payload.reply === 'string' && payload.reply !== '') {
-          patch.content = payload.reply
+        if (payload.replace_content === true && serverReply) {
+          patch.content = serverReply
         }
         if (!current) return finishAll(messages)
         return finishAll(messages).map((m) =>

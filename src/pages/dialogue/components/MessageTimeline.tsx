@@ -27,6 +27,7 @@ import {
   formatTimeSeparator,
   shouldShowMessageTimeSeparator,
 } from "../utils/format";
+import { dialogueMessageKey } from "../utils/dialogue-data";
 
 class MessageErrorBoundary extends Component<
   { children: ReactNode },
@@ -546,7 +547,9 @@ export default function MessageTimeline({
           aria-label="对话消息"
         >
           {displayMessages.map((item, index) => {
-            const previous = visibleMessages[index - 1]
+            // 必须取自 displayMessages：合并工具轮后它比 visibleMessages 短，
+            // 用同一个 index 去索引 visibleMessages 会错位到别的消息上。
+            const previous = displayMessages[index - 1]
             const showTime = shouldShowMessageTimeSeparator(
               previous?.timestamp,
               item.timestamp,
@@ -556,7 +559,7 @@ export default function MessageTimeline({
               lastIsToolCardOnly &&
               index === displayMessages.length - 1
             return (
-              <Fragment key={item.id}>
+              <Fragment key={dialogueMessageKey(item)}>
                 {insertThinking ? thinkingNode : null}
                 <div>
                   {showTime && item.timestamp ? (

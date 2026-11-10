@@ -48,6 +48,6 @@ export const DEFAULT_OPTIONS: ChatOptions = {
   autoScroll: true,
   // 默认开启技能自动匹配：未手动选技能时，后端按消息内容自动注入已启用技能
   skillAutoMatch: true,
-  // 思考模式默认自动：后端按消息复杂度决定是否展示 reasoning
-  thinkingMode: 'auto',
+  // 对话只有一种模式：流式 + 思考，默认固定开启
+  thinkingMode: 'enabled',
 }

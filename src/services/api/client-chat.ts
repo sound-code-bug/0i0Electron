@@ -67,8 +67,20 @@ export interface ChatMessage {
     agent_memory_used?: number;
     /** 服务端是否仍在等待客户端工具结果 */
     pending_tool_calls?: boolean;
+    /** 另一位角色来串门留下的留言 */
+    visit?: boolean;
+    visit_from_label?: string;
+    visit_from_agent_id?: number | null;
+    visit_from_avatar?: string | null;
     /** 用户上传的图片相对路径 */
     images?: string[];
+    /** 用户附带的本地文件（正文未上传） */
+    local_files?: Array<{
+      name?: string;
+      path?: string;
+      size?: number;
+      extension?: string;
+    }>;
     /** 本轮上传的可读取文件 */
     files?: Array<{
       id?: number;
@@ -182,6 +194,13 @@ export interface ChatRequest {
   images?: string[];
   /** 已通过 /client/files/upload 上传的文件 ID（可选，最多 4 个） */
   fileIds?: number[];
+  /** 本地文件引用：只传路径/元数据，正文不上传服务端 */
+  localFiles?: Array<{
+    name: string;
+    path: string;
+    size: number;
+    extension: string;
+  }>;
   /** 思考模式：auto / enabled / disabled（默认 auto） */
   thinkingMode?: "auto" | "enabled" | "disabled";
   /** 会话 uuid（新对话不传，与 conversationUuid 互为别名，后者优先） */
@@ -1136,6 +1155,9 @@ export async function streamChat(
       ...(params.images && params.images.length ? { images: params.images } : {}),
       ...(params.fileIds && params.fileIds.length
         ? { file_ids: params.fileIds }
+        : {}),
+      ...(params.localFiles && params.localFiles.length
+        ? { local_files: params.localFiles }
         : {}),
       ...(params.thinkingMode ? { thinking_mode: params.thinkingMode } : {}),
       ...(params.allowAgentSwitch ? { allow_agent_switch: 1 } : {}),

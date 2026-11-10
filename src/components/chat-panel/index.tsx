@@ -1058,23 +1058,8 @@ export default function ChatPanel({
   /** 功能标签开关 */
   const functionChips: FunctionChip[] = useMemo(
     () => [
-      {
-        key: 'stream', label: '流式对话', active: options.streamMode, onClick: () => setOptions((p) => {
-          const nextStream = !p.streamMode
-          return { ...p, streamMode: nextStream }
-        })
-      },
       { key: 'segmented', label: '分段回复', active: options.segmentedMode, onClick: () => setOptions((p) => ({ ...p, segmentedMode: !p.segmentedMode })) },
       { key: 'autoScroll', label: '自动滚动', active: options.autoScroll, onClick: () => setOptions((p) => ({ ...p, autoScroll: !p.autoScroll })) },
-      {
-        key: 'thinking',
-        label: `思考:${options.thinkingMode === 'enabled' ? '开' : options.thinkingMode === 'disabled' ? '关' : '自动'}`,
-        active: options.thinkingMode !== 'auto',
-        onClick: () => setOptions((p) => ({
-          ...p,
-          thinkingMode: p.thinkingMode === 'auto' ? 'enabled' : p.thinkingMode === 'enabled' ? 'disabled' : 'auto',
-        })),
-      },
     ],
     [options],
   )

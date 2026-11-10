@@ -63,22 +63,23 @@ export default function DialogueHeader({
         size="md"
       />
 
-      <div className="flex min-w-0 flex-1 flex-col items-center justify-center px-2">
+      {/* 绝对定位于顶栏中线，左右对称留白，避免受两侧按钮宽度影响而偏移 */}
+      <div className="pointer-events-none absolute inset-0 flex min-w-0 flex-col items-center justify-center px-43">
         <span
           title={title}
-          className="max-w-full truncate text-[13px] font-medium tracking-wide text-(--dlg-text)"
+          className="pointer-events-auto max-w-full truncate text-[13px] font-medium tracking-wide text-(--dlg-text)"
         >
           {title}
         </span>
         {persona && (persona.stage || persona.mood) && (
-          <span className="max-w-full truncate text-[10px] leading-tight text-(--dlg-text-muted)">
+          <span className="pointer-events-auto max-w-full truncate text-[10px] leading-tight text-(--dlg-text-muted)">
             {[persona.stage, persona.mood].filter(Boolean).join(" · ")}
             {persona.availability === "asleep" ? " · 睡着了" : ""}
           </span>
         )}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
         <button
           type="button"
           onClick={onOpenMemory}

@@ -70,10 +70,9 @@ export default function Dialogue() {
   const [activeId, setActiveId] = useState("");
   const [speaking, setSpeaking] = useState<DialogueCharacterId>("su");
   const [showHints, setShowHints] = useState(true);
-  // 默认开启流式：非流式要等整轮生成结束（含后端收尾）才出现内容，感知延迟明显更高。
-  const [streamMode, setStreamMode] = useState(true);
-  // 思考模式默认关闭：只开流式对话时不做思考，也不显示思考过程
-  const [thinkingMode, setThinkingMode] = useState(false);
+  // 对话只有一种模式：流式 + 思考，默认固定开启。
+  const streamMode = true;
+  const thinkingMode = true;
   const terminalApprovalMode = useTerminalApprovalMode();
   const confirmDialog = useConfirm();
   const cameraSession = useCameraSession();
@@ -690,7 +689,8 @@ export default function Dialogue() {
               conversationId={activeId}
               agentId={active?.agentId}
               thinking={thinking}
-              thinkingReasoning={thinkingReasoning}
+              // 思考模式关闭时实时推理同样不下发，与历史消息的剥离口径一致
+              thinkingReasoning={thinkingMode ? thinkingReasoning : ""}
               thinkingTools={thinkingTools}
               thinkingStages={thinkingStages}
               thinkingStartedAt={thinkingStartedAt}
@@ -804,12 +804,8 @@ export default function Dialogue() {
                     if (proactiveSchedule.loading) return;
                     void proactiveSchedule.toggle(enabled);
                   }}
-                  streamMode={streamMode}
-                  thinkingMode={thinkingMode}
                   cameraSessionActive={cameraSession.status === "active"}
                   terminalApprovalMode={terminalApprovalMode}
-                  onToggleStreamMode={() => setStreamMode((value) => !value)}
-                  onToggleThinkingMode={() => setThinkingMode((value) => !value)}
                   onToggleCameraSession={() => void toggleCameraSession()}
                   onTerminalApprovalModeChange={async (mode) => {
                     if (mode === "full" && terminalApprovalMode !== "full") {

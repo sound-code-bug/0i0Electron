@@ -27,8 +27,12 @@ export function mergeLoadedDialogueMessages(
     loadedCounts.set(key, (loadedCounts.get(key) ?? 0) + 1);
   }
 
+  // 乐观用户消息用负数 id；正在流式输出的 AI 气泡用 Date.now() 量级的正数 id，
+  // 两者都还没被后端历史确认，必须一起保留，否则流式途中加载历史会把回复抹掉。
   const pendingMessages = localMessages.filter(
-    (message) => typeof message.id === "number" && message.id < 0,
+    (message) =>
+      (typeof message.id === "number" && message.id < 0) ||
+      (message.role !== "user" && message.streaming === true),
   );
   const merged = [...loadedMessages];
   for (const message of pendingMessages) {

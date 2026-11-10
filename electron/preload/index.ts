@@ -10,6 +10,7 @@ import type { SettingsStorageApi } from '../../src/types/settings-storage'
 import type { PaymentWindowApi } from '../../src/types/payment-window'
 import type { DataExportApi } from '../../src/types/data-export'
 import type { TaskRunnerApi } from '../../src/types/task-runner'
+import type { SoulToolsApi } from '../../src/types/soul-tools'
 
 // --------- Expose some API to the Renderer process ---------
 contextBridge.exposeInMainWorld('ipcRenderer', {
@@ -49,6 +50,13 @@ const dataExportApi: DataExportApi = {
   downloadsDirectory: () => ipcRenderer.invoke('data-export:downloads-directory'),
 }
 contextBridge.exposeInMainWorld('dataExport', dataExportApi)
+
+const soulToolsApi: SoulToolsApi = {
+  read: (agentName: string) => ipcRenderer.invoke('soul:read', agentName),
+  write: (agentName: string, content: string) =>
+    ipcRenderer.invoke('soul:write', { agentName, content }),
+}
+contextBridge.exposeInMainWorld('soulTools', soulToolsApi)
 
 const taskRunnerApi: TaskRunnerApi = {
   run: (payload) => ipcRenderer.invoke('task:run-script', payload),
@@ -313,4 +321,5 @@ window.onmessage = (ev) => {
 }
 
 setTimeout(removeLoading, 4999)
+
 

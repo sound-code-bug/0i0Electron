@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { stagger, createTimeline, animate } from "animejs";
 import {
   ArrowRight,
@@ -89,7 +88,7 @@ export function Cover({ src, seed, name, objectPosition = "center" }) {
 
 const BRAND = "#22c67d";
 
-const STORY_TEXTS = {
+const STORY_TEXT_TITLES = {
   online: "连载中",
   intro: "故事背景",
   soul: "世界观",
@@ -101,6 +100,21 @@ const STORY_TEXTS = {
   close: "关闭",
   start: "进入剧情",
 };
+
+/** 角色弹窗的栏目名：左边封面，右边介绍 */
+const CHARACTER_TEXTS = {
+  online: "可对话",
+  intro: "角色介绍",
+  soul: "背景设定",
+  identity: "身份",
+  personality: "性格",
+  chats: "对话",
+  likes: "收藏",
+  rating: "浏览",
+  close: "关闭",
+  start: "开始对话",
+};
+
 
 const STORY_TAG_COLORS = [
   { bg: "rgba(34, 198, 125, 0.12)", color: "#22c67d" },
@@ -358,7 +372,7 @@ export function StoriesView({
         onChat={closeStory}
         onPrimary={closeStory}
         getTagStyle={storyTagStyle}
-        texts={STORY_TEXTS}
+        texts={STORY_TEXT_TITLES}
       />
     </div>
   );
@@ -797,12 +811,14 @@ function formatCompact(value = 0) {
  *  主组件
  * ============================================================ */
 export default function Agents() {
-  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState("agents");
   const [apiAgents, setApiAgents] = useState<Agent[]>([]);
   const [apiStories, setApiStories] = useState<Agent[]>([]);
   const [apiSkills, setApiSkills] = useState<ApiSkill[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<Set<number>>(new Set());
+  // 角色详情弹窗：左封面 + 右介绍，点进去聊之前先看详情
+  const [activeAgentId, setActiveAgentId] = useState<number | null>(null);
+  const [agentImageIndex, setAgentImageIndex] = useState(0);
   const [pagination, setPagination] = useState<
     Record<string, { page: number; total: number; hasMore: boolean }>
   >({
@@ -963,10 +979,13 @@ export default function Agents() {
     },
   ];
 
-  const openAgent = async (id: number) => {
-    await getAgentDetail(id);
-    navigate(`/dialogue?agent=${id}`);
+  const openAgent = (id: number) => {
+    // 先弹详情（左封面 / 右介绍），由弹窗自己拉数据；点「开始对话」才跳转。
+    setAgentImageIndex(0);
+    setActiveAgentId(id);
   };
+
+  const closeAgent = () => setActiveAgentId(null);
 
   const toggleFavorite = async (id: number) => {
     const isFavorited = favoriteIds.has(id);
@@ -1110,6 +1129,25 @@ export default function Agents() {
           )}
         </div>
       </div>
+
+      {/* 角色详情：左侧封面图，右侧介绍；点「开始对话」才进入对话页 */}
+      <CharacterDetailModal
+        open={activeAgentId !== null}
+        characterId={activeAgentId}
+        detail={null}
+        currentImageIndex={agentImageIndex}
+        onClose={closeAgent}
+        onPrevImage={(event) => event.stopPropagation()}
+        onNextImage={(event) => event.stopPropagation()}
+        onImageSelect={setAgentImageIndex}
+        onChat={closeAgent}
+        onPrimary={closeAgent}
+        getTagStyle={storyTagStyle}
+        texts={CHARACTER_TEXTS}
+      />
     </div>
   );
 }
+
+
+

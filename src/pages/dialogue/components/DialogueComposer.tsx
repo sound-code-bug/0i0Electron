@@ -1,7 +1,6 @@
 import {
   BellRing,
   ArrowUp,
-  Brain,
   Camera,
   ChevronDown,
   Lightbulb,
@@ -10,7 +9,6 @@ import {
   Check,
   ShieldCheck,
   Square,
-  Waves,
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -93,10 +91,6 @@ interface DialogueComposerProps {
   proactiveLoading?: boolean;
   onToggleProactive?: (enabled: boolean) => void;
   /* ---- 以下原本在顶栏，现统一收进输入区工具条 ---- */
-  streamMode: boolean;
-  thinkingMode: boolean;
-  onToggleStreamMode: () => void;
-  onToggleThinkingMode: () => void;
   cameraSessionActive: boolean;
   terminalApprovalMode: TerminalApprovalMode;
   onToggleCameraSession: () => void;
@@ -432,9 +426,6 @@ export default function DialogueComposer({
             className="hidden"
             onChange={handleAttachment}
           />
-
-          {/* 对话工具开关；流式与思考是唯一模式，不再提供关闭入口 */}
-
 
           <div className="toolbar flex items-center justify-between px-3 pb-2.5">
             <div className="flex min-w-0 flex-1 items-center gap-1">

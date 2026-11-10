@@ -23,6 +23,19 @@ export const DESKTOP_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'desktop_active_file',
+      description:
+        '读取用户最近在 0i0 里打开、读取、解析或写入的文件路径。用户说“改打开的文件”“改这个文件”“刚才那个文件”但没给路径时先调用本工具；返回 null 表示 0i0 没有记录到，此时必须询问路径，不要猜。注意：只能看到通过 0i0 操作过的文件，无法可靠获知用户在 Word、VS Code 等外部编辑器里当前打开的文件。',
+      parameters: {
+        type: 'object',
+        properties: {},
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'desktop_search_files',
       description:
         '按文件名或扩展名搜索用户电脑中的文件。未指定 path 时会搜索当前用户主目录和其他本地磁盘；Windows 系统目录、AppData 和凭据目录不会扫描。用户只记得文件名、想找某类文件时使用。',
