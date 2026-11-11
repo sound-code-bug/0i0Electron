@@ -1440,6 +1440,7 @@ export default function ChatPanel({
 
       {/* 侧边栏浏览器（open_webpage 工具） */}
       <BrowserSidebar
+        key={uuid || 'new'}
         isOpen={sidebarOpen}
         backgroundMounted={sidebarBackground}
         onToggle={toggleSidebar}

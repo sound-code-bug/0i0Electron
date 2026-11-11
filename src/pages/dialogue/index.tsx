@@ -46,6 +46,7 @@ import {
   type DialogueConversation,
 } from "./data";
 import { useDialogueChat } from "./hooks/useDialogueChat";
+import { getBrowserState, saveBrowserState } from "@/components/chat-panel/browserState";
 import {
   setTerminalApprovalMode,
   useTerminalApprovalMode,
@@ -87,6 +88,17 @@ export default function Dialogue() {
   // AI 使用浏览器工具时只后台挂载 webview，不自动把侧边栏弹出来。
   const [browserBackground, setBrowserBackground] = useState(false);
   const [browserUrl, setBrowserUrl] = useState("");
+  const browserOwnerRef = useRef(activeId);
+  const switchingBrowserSession = browserOwnerRef.current !== activeId;
+  const nextBrowserSession = switchingBrowserSession
+    ? getBrowserState(activeId)
+    : null;
+  const effectiveBrowserOpen = nextBrowserSession
+    ? nextBrowserSession.open
+    : browserOpen;
+  const effectiveBrowserUrl = nextBrowserSession
+    ? nextBrowserSession.url
+    : browserUrl;
   const browserControlRef = useRef<BrowserControlApi | null>(null);
   const browserControlWaitersRef = useRef<
     Array<{
@@ -120,6 +132,23 @@ export default function Dialogue() {
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
   }, []);
+
+  // 侧边浏览器按会话保存“是否打开 + 当前地址 + 标签页会话”；
+  // key={activeId} 让 BrowserSidebar 在切会话时重建，这里的缓存保证重建时
+  // 首帧拿到的就是目标会话的地址，而不是上一个会话的 URL。
+  useEffect(() => {
+    if (browserOwnerRef.current === activeId) return;
+    if (browserOwnerRef.current) {
+      saveBrowserState(browserOwnerRef.current, {
+        open: browserOpen,
+        url: browserUrl,
+      });
+    }
+    browserOwnerRef.current = activeId;
+    const next = getBrowserState(activeId);
+    setBrowserOpen(next.open);
+    setBrowserUrl(next.url);
+  }, [activeId]);
 
   const wechatUuids = useWechatConversationUuids();
   const pendingAgentId = searchParams.get("agent");
@@ -903,10 +932,11 @@ export default function Dialogue() {
           </main>
 
           <BrowserSidebar
-            isOpen={browserOpen}
+            key={activeId || "new"}
+            isOpen={effectiveBrowserOpen}
             backgroundMounted={browserBackground}
             onToggle={() => setBrowserOpen((value) => !value)}
-            url={browserUrl}
+            url={effectiveBrowserUrl}
             onUrlChange={setBrowserUrl}
             onControlReady={(control) => {
               if (control) {
