@@ -31,6 +31,7 @@ import {
   LogIn,
   LogOut,
   Maximize,
+  Menu,
   MessageCircle,
   MessagesSquare,
   Minus,
@@ -404,6 +405,14 @@ export function buildMenuTree(ctx: MenuContext): TopMenu[] {
           shortcut: "Ctrl+B",
           checked: !ctx.sidebarCollapsed,
           onSelect: ctx.toggleSidebar,
+        },
+        {
+          id: "view.program-menu",
+          label: "显示程序菜单",
+          icon: Menu,
+          shortcut: "Ctrl+Shift+B",
+          checked: !ctx.navHidden,
+          onSelect: ctx.toggleNavHidden,
         },
         {
           id: "view.appearance",
@@ -1399,6 +1408,8 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
   const loadConfig = useSystemConfigStore((state) => state.loadConfig);
   const menus = useMenuStore((state) => state.menus);
   const loadMenus = useMenuStore((state) => state.loadMenus);
+  // 程序菜单（全局导航栏）可以完全隐藏，只留顶部菜单栏与内容区。
+  const [navHidden, setNavHidden] = useState(false);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsKey, setSettingsKey] = useState<SettingsKey>("system");
@@ -1417,6 +1428,15 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
     useAuthStore.getState().clearSession();
     navigate("/login");
   }, [navigate]);
+
+  /** 顶栏按钮：程序菜单隐藏时先恢复，否则在展开 / 收起之间切换 */
+  const handleToggleSidebar = useCallback(() => {
+    if (navHidden) {
+      setNavHidden(false);
+      return;
+    }
+    setCollapsed((value) => !value);
+  }, [navHidden]);
 
   const navItems = useMemo(() => {
     const remote = toNavItems(menus);
@@ -1442,6 +1462,11 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
     setMobileNavOpen(false);
   }, [location.pathname]);
 
+  // 程序菜单被完全隐藏时，顺手关闭可能还开着的移动端导航浮层。
+  useEffect(() => {
+    if (navHidden) setMobileNavOpen(false);
+  }, [navHidden]);
+
   const menuTree = useMemo(
     () =>
       buildMenuTree({
@@ -1450,8 +1475,10 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
         applyTheme: (next) => {
           if (next !== theme) toggleTheme();
         },
-        sidebarCollapsed: collapsed,
-        toggleSidebar: () => setCollapsed((value) => !value),
+        sidebarCollapsed: collapsed || navHidden,
+        toggleSidebar: handleToggleSidebar,
+        navHidden,
+        toggleNavHidden: () => setNavHidden((value) => !value),
         openSettings,
         isLoggedIn,
         logout: handleLogout,
@@ -1462,6 +1489,8 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
       theme,
       toggleTheme,
       collapsed,
+      navHidden,
+      handleToggleSidebar,
       openSettings,
       handleLogout,
       isLoggedIn,
@@ -1479,11 +1508,16 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
   const mobileTitle = currentNav?.label ?? mobileSectionTitle(location.pathname);
 
   const showMenuBar = Boolean(window.windowActions);
+  // 对话页自带顶栏（标题 / 会话列表 / 角色面板），窄窗下不再叠一条
+  // 「板块标题 + 登录态」的移动端横条；顶部菜单栏仍保留程序导航入口。
+  const hideMobileSection =
+    showMenuBar && location.pathname.startsWith("/dialogue");
 
   return (
     <div
       className="flex h-screen min-w-[320px] flex-col overflow-hidden bg-(--color-bg-primary) text-(--color-text-primary)"
       data-with-menubar={showMenuBar ? "true" : "false"}
+      data-nav-hidden={navHidden ? "true" : "false"}
     >
       {showMenuBar && (
         <Header
@@ -1491,12 +1525,13 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
           notificationsSlot={<NotificationsPopover />}
           wechatSlot={<WechatBotPopover />}
           sidebarCollapsed={collapsed}
-          onToggleSidebar={() => setCollapsed((value) => !value)}
+          navHidden={navHidden}
+          onToggleSidebar={handleToggleSidebar}
         />
       )}
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {!hideSidebar && (
+        {!hideSidebar && !navHidden && (
           <>
             <div
               className={cn(
@@ -1535,7 +1570,7 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
         )}
 
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {!hideSidebar && (
+          {!hideSidebar && !navHidden && !hideMobileSection && (
             <div className="hidden max-[900px]:flex max-[900px]:min-h-12 max-[900px]:flex-none max-[900px]:items-center max-[900px]:justify-between max-[900px]:gap-3 max-[900px]:border-b max-[900px]:border-(--color-border) max-[900px]:bg-(--color-bg-secondary) max-[900px]:px-3 max-[900px]:py-[7px]">
               <button
                 type="button"

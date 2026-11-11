@@ -1,5 +1,6 @@
-import { useDeferredValue, useMemo, useRef, useState } from "react";
-import { PanelLeftClose, Plus, Search, X } from "lucide-react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { PanelLeftClose, Plus, Search, SearchX, X } from "lucide-react";
+import { cn } from "@/lib/utils";
 import type { DialogueConversation } from "../data";
 import { filterConversations } from "../utils/search";
 import ConversationItem from "./ConversationItem";
@@ -10,8 +11,6 @@ interface ConversationSidebarProps {
   activeId: string;
   wechatUuids: Set<string>;
   visible: boolean;
-  onMouseEnter: () => void;
-  onMouseLeave: () => void;
   onSelect: (id: string) => void;
   onCreate: () => void;
   onCollapse: () => void;
@@ -22,8 +21,6 @@ export default function ConversationSidebar({
   activeId,
   wechatUuids,
   visible,
-  onMouseEnter,
-  onMouseLeave,
   onSelect,
   onCreate,
   onCollapse,
@@ -31,9 +28,14 @@ export default function ConversationSidebar({
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const searchRef = useRef<HTMLInputElement>(null);
+
   const filteredConversations = useMemo(
     () => filterConversations(conversations, deferredQuery),
     [conversations, deferredQuery],
+  );
+  const totalUnread = useMemo(
+    () => conversations.reduce((sum, item) => sum + Math.max(0, item.unread), 0),
+    [conversations],
   );
 
   const clearSearch = () => {
@@ -41,31 +43,60 @@ export default function ConversationSidebar({
     searchRef.current?.focus();
   };
 
+  // Ctrl/Cmd + K 聚焦搜索：面板收起时不抢按键，避免对隐藏输入框聚焦。
+  useEffect(() => {
+    if (!visible) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "k"
+      ) {
+        event.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [visible]);
+
   return (
     <div
-      className={`absolute bottom-0 left-0 top-0 z-40 ${
-        visible ? "pointer-events-auto" : "pointer-events-none"
-      }`}
-      onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}
+      className={cn(
+        "absolute inset-y-0 left-0 z-40",
+        visible ? "pointer-events-auto" : "pointer-events-none",
+      )}
     >
-      <div className="pointer-events-auto absolute bottom-0 left-0 top-20 w-3" />
-
       <aside
         aria-label="会话列表"
         aria-hidden={!visible}
-        className={`flex h-full w-[280px] flex-col border-r border-(--dlg-border) bg-(--dlg-panel) backdrop-blur-2xl transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={cn(
+          "dialogue-panel flex h-full w-[var(--dlg-left-w)] flex-col",
+          "border-r border-(--dlg-border) bg-(--dlg-panel) backdrop-blur-2xl",
+          "transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
           visible
-            ? "translate-x-0 opacity-100"
-            : "-translate-x-full opacity-0"
-        }`}
+            ? "visible translate-x-0 opacity-100"
+            : "invisible -translate-x-full opacity-0",
+        )}
       >
-        <div className="border-b border-(--dlg-border-soft) p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="text-[11px] uppercase tracking-[0.2em] text-(--dlg-text-muted)">
-              对话
-            </span>
-            <div className="flex items-center gap-1">
+        <div className="shrink-0 px-3 pb-3 pt-4">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div className="flex min-w-0 items-center gap-2">
+              <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-(--dlg-text)">
+                会话
+              </h2>
+              <span className="rounded-full border border-(--dlg-border-soft) bg-(--dlg-surface) px-1.5 py-px text-[9px] tabular-nums text-(--dlg-text-muted)">
+                {conversations.length}
+              </span>
+              {totalUnread > 0 && (
+                <span className="rounded-full bg-(--color-accent)/12 px-1.5 py-px text-[9px] font-semibold tabular-nums text-(--color-accent)">
+                  {totalUnread > 99 ? "99+" : totalUnread} 未读
+                </span>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-0.5">
               <DialogueIconButton
                 icon={Plus}
                 label="新建会话"
@@ -81,13 +112,11 @@ export default function ConversationSidebar({
             </div>
           </div>
 
-          <div className="relative">
-            <DialogueIconButton
-              icon={Search}
-              label="聚焦搜索框"
-              onClick={() => searchRef.current?.focus()}
-              size="sm"
-              className="absolute left-1 top-1/2 -translate-y-1/2"
+          <div className="relative mt-3">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-(--dlg-text-faint)"
+              strokeWidth={1.8}
+              aria-hidden="true"
             />
             <input
               ref={searchRef}
@@ -98,21 +127,43 @@ export default function ConversationSidebar({
               }}
               placeholder="搜索会话、角色或剧情…"
               aria-label="搜索会话"
-              className="h-9 w-full rounded-lg border border-(--dlg-border-soft) bg-(--dlg-surface) pl-9 pr-9 text-xs text-(--dlg-text-mid) outline-none transition placeholder:text-(--dlg-text-faint) focus:border-(--dlg-border-strong)"
+              className={cn(
+                "h-9 w-full rounded-xl border border-transparent bg-(--dlg-surface)",
+                "pl-[34px] pr-12 text-[12px] text-(--dlg-text-mid) outline-none",
+                "transition-[border-color,background-color,box-shadow] duration-150",
+                "placeholder:text-(--dlg-text-faint)",
+                "hover:bg-(--dlg-surface-strong)",
+                "focus:border-(--color-accent)/40 focus:bg-(--dlg-panel) focus:ring-2 focus:ring-(--color-accent)/12",
+              )}
             />
-            {query && (
-              <DialogueIconButton
-                icon={X}
-                label="清除搜索"
+            {query ? (
+              <button
+                type="button"
+                aria-label="清除搜索"
+                title="清除搜索"
                 onClick={clearSearch}
-                size="sm"
-                className="absolute right-0.5 top-1/2 -translate-y-1/2"
-              />
+                className="absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 cursor-pointer place-items-center rounded-md text-(--dlg-text-muted) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
+              >
+                <X className="size-3.5" strokeWidth={1.8} />
+              </button>
+            ) : (
+              <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-(--dlg-border-soft) bg-(--dlg-panel) px-1 py-px text-[9px] font-normal text-(--dlg-text-faint)">
+                Ctrl K
+              </kbd>
             )}
           </div>
         </div>
 
-        <div className="scrollbar-hide flex-1 overflow-y-auto py-1">
+        <div className="flex shrink-0 items-center justify-between px-4 pb-1.5">
+          <span className="text-[9.5px] font-semibold uppercase tracking-[0.16em] text-(--dlg-text-faint)">
+            {query ? "搜索结果" : "最近会话"}
+          </span>
+          <span className="text-[9.5px] tabular-nums text-(--dlg-text-faint)">
+            {filteredConversations.length}
+          </span>
+        </div>
+
+        <div className="dialogue-scroll min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-1.5 pb-2">
           {filteredConversations.map((conversation) => (
             <ConversationItem
               key={conversation.id}
@@ -124,11 +175,26 @@ export default function ConversationSidebar({
           ))}
 
           {filteredConversations.length === 0 && (
-            <div className="px-4 py-8 text-center text-xs text-(--dlg-text-muted)">
-              没有匹配的会话
+            <div className="flex flex-col items-center gap-2 px-4 py-12 text-center">
+              <span className="grid size-9 place-items-center rounded-full bg-(--dlg-surface) text-(--dlg-text-faint)">
+                <SearchX className="size-4" strokeWidth={1.6} />
+              </span>
+              <p className="text-[11.5px] text-(--dlg-text-muted)">
+                {query ? "没有匹配的会话" : "还没有会话"}
+              </p>
+              {query && (
+                <button
+                  type="button"
+                  onClick={clearSearch}
+                  className="text-[10.5px] text-(--color-accent) transition-opacity hover:opacity-75"
+                >
+                  清空搜索
+                </button>
+              )}
             </div>
           )}
         </div>
+
       </aside>
     </div>
   );

@@ -22,6 +22,15 @@ export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, __dirname, '')
   const apiProxyTarget =
     env.VITE_API_PROXY_TARGET || 'https://0i0.com.cn:8099/Api'
+  // 附件服务跟随后端地址切换：本地开发指向 127.0.0.1:8002，
+  // 线上仍可回落到站点根地址。客户端侧最好用同源 /attach，
+  // 这样头像参考图进 canvas 时不会被跨端口污染。
+  const attachProxyTarget = (
+    env.VITE_ATTACH_PROXY_TARGET ||
+    (env.VITE_ATTACH_BASE_URL && env.VITE_ATTACH_BASE_URL !== '/'
+      ? env.VITE_ATTACH_BASE_URL
+      : 'https://0i0.com.cn')
+  ).replace(/\/$/, '')
 
   return {
     resolve: {
@@ -81,7 +90,7 @@ export default defineConfig(({ command, mode }) => {
         },
         '/attach': {
           changeOrigin: true,
-          target: 'https://0i0.com.cn',
+          target: attachProxyTarget,
         },
       },
     },

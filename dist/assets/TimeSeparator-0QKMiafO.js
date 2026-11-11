@@ -1,0 +1,1 @@
+import{n as e}from"./rolldown-runtime-QTnfLwEv.js";import{Rt as t}from"./index-CIdsReoM.js";var n=e({default:()=>i}),r=t();function i({time:e}){return(0,r.jsx)(`div`,{className:`flex justify-center py-1.5`,children:(0,r.jsx)(`span`,{className:`text-[11px] text-(--color-text-secondary)`,children:e})})}export{n,i as t};

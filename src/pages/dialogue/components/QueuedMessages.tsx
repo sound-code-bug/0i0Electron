@@ -6,6 +6,7 @@ export interface QueuedMessageItem {
   text: string;
   createdAt: number;
   attachmentCount: number;
+  reason?: "generating" | "sleeping";
 }
 
 interface QueuedMessagesProps {
@@ -31,6 +32,15 @@ export default function QueuedMessages({
 
   if (items.length === 0) return null;
 
+  const sleepingOnly = items.every((item) => item.reason === "sleeping");
+  const hasSleeping = items.some((item) => item.reason === "sleeping");
+  const summary = sleepingOnly ? "她睡着时收到" : "生成完成后自动发送";
+  const subtitle = sleepingOnly
+    ? "醒来后自动回复"
+    : hasSleeping
+      ? "含睡着时的消息，醒来后发送"
+      : summary;
+
   return (
     <div className="mb-2" data-slot="queued-messages">
       <div className="flex items-center gap-1.5">
@@ -46,11 +56,11 @@ export default function QueuedMessages({
             aria-hidden="true"
           />
           <span className="shrink-0 font-medium text-(--dlg-text)">
-            {items.length} 条排队消息
+            {sleepingOnly
+              ? `${items.length} 条消息待她醒来`
+              : `${items.length} 条排队消息`}
           </span>
-          <span className="min-w-0 truncate opacity-70">
-            生成完成后自动发送
-          </span>
+          <span className="min-w-0 truncate opacity-70">{subtitle}</span>
           <ChevronDown
             className={`ml-auto size-3.5 shrink-0 transition-transform ${
               expanded ? "" : "-rotate-90"

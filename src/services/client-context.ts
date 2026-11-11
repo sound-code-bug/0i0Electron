@@ -1,4 +1,4 @@
-/** 随聊天请求上报的最小客户端事实，不包含本地地址或凭据。 */
+/** 随聊天请求上报的最小客户端事实，不包含本地文件路径或凭据。 */
 export interface ClientRuntimeContext {
   name: '0i0'
   kind: 'electron' | 'web'
@@ -7,6 +7,12 @@ export interface ClientRuntimeContext {
   timezone: string
   utc_offset_minutes: number
   weekday: string
+  /** 客户端可见的附件基地址：用于把 attach/... 拼成模型可 fetch 的直链 */
+  attach_base_url?: string
+  /** 用户给当前角色设置的体型/身高，出全身照时作为硬约束 */
+  body_profile?: string
+  /** 策略层本轮判定的图片策略摘要（只读决策，Agent 只执行） */
+  image_strategy?: string
   capabilities: {
     desktop_tools: boolean
     browser_tools: boolean
@@ -32,8 +38,36 @@ function localIsoString(date: Date): string {
 /** 采集当前客户端能力，供后端在系统提示里描述可用工具。 */
 export function getClientRuntimeContext(): ClientRuntimeContext {
   const now = new Date()
+  const configuredAttachBase = (
+    import.meta.env.VITE_ATTACH_BASE_URL as string | undefined
+  )?.trim()
+  const proxyTarget = (
+    import.meta.env.VITE_ATTACH_PROXY_TARGET as string | undefined
+  )?.trim()
+  // 给模型/脚本用的直链必须指向后端本身，而不是 Vite 页面的 5173：
+  // 本地开发用 VITE_ATTACH_PROXY_TARGET 的 origin（127.0.0.1:8002），
+  // 生产用配置的附件域名。页面显示图片仍走同源 /attach。
+  let attachBaseUrl = ''
+  if (proxyTarget) {
+    try {
+      attachBaseUrl = new URL(proxyTarget).origin
+    } catch {
+      attachBaseUrl = ''
+    }
+  }
+  if (!attachBaseUrl && configuredAttachBase && configuredAttachBase !== '/') {
+    try {
+      attachBaseUrl = new URL(configuredAttachBase).origin
+    } catch {
+      attachBaseUrl = configuredAttachBase.replace(/\/$/, '')
+    }
+  }
+  if (!attachBaseUrl && typeof window !== 'undefined') {
+    attachBaseUrl = window.location.origin
+  }
   return {
     name: '0i0',
+    attach_base_url: attachBaseUrl || undefined,
     kind:
       typeof window !== 'undefined' && window.ipcRenderer ? 'electron' : 'web',
     platform:

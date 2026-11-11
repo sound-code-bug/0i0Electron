@@ -227,8 +227,9 @@ export const ToolChips = memo(function ToolChips({
 
   const hasRunning = items.some((tool) => effectiveToolStatus(tool) === 'running')
   const hasError = items.some((tool) => effectiveToolStatus(tool) === 'error')
-  // 与“思考过程”一致：执行期间自动展开，完成后默认收起为一行摘要。
-  const showDetails = expanded || hasRunning
+  // 工具记录始终默认收起：执行中由输入框上方的 LiveToolTrace 显示当前动作，
+  // 想看每一步参数/结果再手动展开，避免一跑工具就刷出一长串记录。
+  const showDetails = expanded
   const summaryIcon = hasRunning ? (
     <Loader2 className="size-3 shrink-0 animate-spin text-(--color-accent)" />
   ) : hasError ? (
@@ -328,10 +329,9 @@ export const ToolChips = memo(function ToolChips({
       <button
         type="button"
         aria-expanded={showDetails}
-        title={hasRunning ? '工具正在执行' : showDetails ? '收起工具执行记录' : '展开工具执行记录'}
+        title={showDetails ? '收起工具执行记录' : '展开工具执行记录'}
         onClick={() => setExpanded((value) => !value)}
-        disabled={hasRunning}
-        className="inline-flex max-w-full cursor-pointer select-none items-center gap-1.5 rounded-full border border-(--dlg-border) bg-(--dlg-surface)/70 px-2.5 py-1 text-[11px] text-(--dlg-text-muted) transition-colors hover:border-(--color-accent)/45 hover:text-(--dlg-text) disabled:cursor-default"
+        className="inline-flex max-w-full cursor-pointer select-none items-center gap-1.5 rounded-full border border-(--dlg-border) bg-(--dlg-surface)/70 px-2.5 py-1 text-[11px] text-(--dlg-text-muted) transition-colors hover:border-(--color-accent)/45 hover:text-(--dlg-text)"
       >
         <ChevronDown
           className={`size-3 shrink-0 transition-transform ${showDetails ? '' : '-rotate-90'}`}

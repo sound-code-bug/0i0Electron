@@ -255,7 +255,7 @@ export interface EditMessageRequest {
 
 /** 文生图 / 图改图请求 */
 export interface ImageReference {
-  type: "face" | "character" | "action";
+  type: "face" | "character" | "action" | "garment" | "body";
   image: string;
   weight?: number;
 }
@@ -732,6 +732,18 @@ export function getLifeActivity(params: {
   ApiResp<{
     enabled: boolean;
     items: Array<{ at: string; label: string; note: string }>;
+    persona?: {
+      stage?: string;
+      mood?: string;
+      availability?: string;
+      affection?: number;
+    } | null;
+    scene?: {
+      at?: string;
+      label?: string;
+      note?: string;
+      text?: string;
+    } | null;
   }>
 > {
   const query = new URLSearchParams({ agent_id: String(params.agent_id) });
@@ -1169,8 +1181,8 @@ export async function streamChat(
       ...(params.identityContext
         ? { identity_context: params.identityContext }
         : {}),
-      ...(params.virtualLifeEnabled === false
-        ? { virtual_life_enabled: false }
+      ...(typeof params.virtualLifeEnabled === "boolean"
+        ? { virtual_life_enabled: params.virtualLifeEnabled }
         : {}),
     }),
     signal: effectiveSignal,

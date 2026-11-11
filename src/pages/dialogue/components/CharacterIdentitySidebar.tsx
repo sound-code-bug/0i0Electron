@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Heart, Sparkles, X } from "lucide-react";
+import { ArrowUpRight, Heart, Sparkles, X } from "lucide-react";
+import { cn } from "@/lib/utils";
 import {
   characters,
   type DialogueCharacter,
@@ -15,6 +16,7 @@ import { useDialogueCharactersContext } from "../contexts/DialogueCharactersCont
 import { useAuthStore } from "@/stores/authStore";
 import type { DialoguePersonaState } from "@/services/api/client-chat";
 import AgentSystemPermissions from "./AgentSystemPermissions";
+import BodyProfileCard from "./BodyProfileCard";
 import FeatureConfigPanel from "./FeatureConfigPanel";
 import LifeActivityPanel from "./LifeActivityPanel";
 
@@ -35,8 +37,8 @@ interface CharacterIdentitySidebarProps {
   requestedTabNonce?: number;
   /** 当前会话 uuid，用于读取"她在做什么" */
   conversationUuid?: string;
-  onMouseEnter: () => void;
-  onMouseLeave: () => void;
+  /** 打开完整记忆库 */
+  onOpenMemory?: () => void;
   onSpeakingChange: (id: DialogueCharacterId) => void;
   onClose: () => void;
 }
@@ -63,8 +65,7 @@ export default function CharacterIdentitySidebar({
   requestedTab,
   requestedTabNonce,
   conversationUuid,
-  onMouseEnter,
-  onMouseLeave,
+  onOpenMemory,
   onSpeakingChange,
   onClose,
 }: CharacterIdentitySidebarProps) {
@@ -73,16 +74,13 @@ export default function CharacterIdentitySidebar({
   );
   const [panelTab, setPanelTab] = useState<PanelTab>("user");
 
-  // 顶栏图标点进来时切到指定页签（首次挂载不切，否则一打开就跳到功能配置）
-  const firstTabRequest = useRef(true);
+  // 顶栏图标点进来时切到指定页签；nonce 不变说明只是首次挂载，不切页签。
+  const lastTabRequest = useRef(requestedTabNonce ?? 0);
   useEffect(() => {
-    if (firstTabRequest.current) {
-      firstTabRequest.current = false;
-      return;
-    }
+    if (lastTabRequest.current === requestedTabNonce) return;
+    lastTabRequest.current = requestedTabNonce ?? 0;
     if (requestedTab) setPanelTab(requestedTab);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requestedTabNonce]);
+  }, [requestedTab, requestedTabNonce]);
   const [profileEditing, setProfileEditing] = useState(false);
   const identity = useDialogueIdentity();
   const { byId: loadedCharacters } = useDialogueCharactersContext();
@@ -98,34 +96,41 @@ export default function CharacterIdentitySidebar({
 
   return (
     <div
-      className={`absolute bottom-0 right-0 top-0 z-40 ${visible ? "pointer-events-auto" : "pointer-events-none"
-        }`}
-      onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}
+      className={`absolute bottom-0 right-0 top-0 z-40 ${
+        visible ? "pointer-events-auto" : "pointer-events-none"
+      }`}
     >
-      <div className="pointer-events-auto absolute bottom-0 right-0 top-20 w-3" />
-
       <aside
         aria-label="角色与用户身份"
         aria-hidden={!visible}
-        className={`flex h-full w-[300px] flex-col overflow-y-auto overscroll-contain border-l border-(--dlg-border) bg-(--dlg-panel) backdrop-blur-2xl transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${visible ? "translate-x-0 opacity-100" : "translate-x-full opacity-0"
-          }`}
+        className={`dialogue-panel flex h-full w-[var(--dlg-right-w)] flex-col overflow-hidden border-l border-(--dlg-border) bg-(--dlg-panel) backdrop-blur-2xl transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          visible
+            ? "visible translate-x-0 opacity-100"
+            : "invisible translate-x-full opacity-0"
+        }`}
       >
-        <div className="border-b border-(--dlg-border-soft) p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="text-[11px] uppercase tracking-[0.2em] text-(--dlg-text-muted)">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-(--dlg-border-soft) px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-[9.5px] font-semibold uppercase tracking-[0.18em] text-(--dlg-text-faint)">
               {isStory ? "剧情角色" : "角色"}
-            </span>
-            <button
-              type="button"
-              aria-label="关闭角色窗口"
-              className="grid size-7 place-items-center rounded-lg text-(--dlg-text-muted) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
-              onClick={onClose}
-            >
-              <X className="size-3.5" />
-            </button>
+            </p>
+            <p className="mt-0.5 truncate text-[11.5px] text-(--dlg-text-muted)">
+              {isStory ? "剧情中的角色与你的身份" : "关系、记忆与功能配置"}
+            </p>
           </div>
-          <div className="space-y-2">
+          <button
+            type="button"
+            aria-label="关闭角色窗口"
+            className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-(--dlg-text-muted) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
+            onClick={onClose}
+          >
+            <X className="size-3.5" strokeWidth={1.8} />
+          </button>
+        </div>
+
+        <div className="dialogue-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="border-b border-(--dlg-border-soft) p-4">
+            <div className="space-y-2">
             {isStory && (
               <div
                 className="flex w-full items-center gap-3 rounded-xl border p-2.5 text-left"
@@ -195,21 +200,23 @@ export default function CharacterIdentitySidebar({
                   type="button"
                   key={memberId}
                   onClick={() => onSpeakingChange(memberId)}
-                  className={`flex w-full items-center gap-3 rounded-xl border p-2.5 text-left transition ${isSpeaking
-                    ? "bg-(--dlg-surface)"
-                    : "bg-transparent hover:bg-(--dlg-surface)"
-                    }`}
+                  className={cn(
+                    "flex w-full items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors duration-150",
+                    isSpeaking
+                      ? "bg-(--dlg-surface-strong) shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]"
+                      : "border-transparent bg-transparent hover:bg-(--dlg-hover)",
+                  )}
                   style={{
                     borderColor: isSpeaking
-                      ? `${character.color}50`
-                      : "var(--dlg-border-soft)",
+                      ? `color-mix(in srgb, ${character.color} 40%, transparent)`
+                      : undefined,
                   }}
                 >
                   <div
-                    className="flex size-9 shrink-0 items-center justify-center rounded-full text-sm"
+                    className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full text-sm"
                     style={{
-                      background: `${character.color}30`,
-                      border: `1px solid ${character.color}50`,
+                      background: `color-mix(in srgb, ${character.color} 18%, transparent)`,
+                      border: `1px solid color-mix(in srgb, ${character.color} 38%, transparent)`,
                       color: character.color,
                     }}
                   >
@@ -233,9 +240,9 @@ export default function CharacterIdentitySidebar({
                   </div>
                   {isSpeaking && (
                     <span
-                      className="shrink-0 rounded-full px-1.5 py-0.5 text-[9px]"
+                      className="shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-medium"
                       style={{
-                        background: `${character.color}30`,
+                        background: `color-mix(in srgb, ${character.color} 16%, transparent)`,
                         color: character.color,
                       }}
                     >
@@ -248,7 +255,16 @@ export default function CharacterIdentitySidebar({
           </div>
 
           <div>
-            {personaState && (
+            {members.length === 0 &&
+              !(Number.isFinite(activeAgentId) && activeAgentId > 0) && (
+                <p className="mt-4 rounded-xl border border-dashed border-(--dlg-border) px-3 py-4 text-center text-[10.5px] leading-relaxed text-(--dlg-text-muted)">
+                  选择左侧会话后，这里会显示角色关系与功能配置。
+                </p>
+              )}
+
+            {personaState &&
+              (members.length > 0 ||
+                (Number.isFinite(activeAgentId) && activeAgentId > 0)) && (
               <div className="mt-4 rounded-xl border border-(--dlg-border-soft) bg-(--dlg-surface) p-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-[11px] font-medium text-(--dlg-text)">
@@ -306,23 +322,44 @@ export default function CharacterIdentitySidebar({
                     ))}
                   </div>
                 )}
+                {onOpenMemory && (
+                  <button
+                    type="button"
+                    onClick={onOpenMemory}
+                    className="mt-3 flex w-full cursor-pointer items-center justify-center gap-1 rounded-lg border border-(--dlg-border-soft) py-1.5 text-[10px] text-(--dlg-text-muted) transition-colors hover:border-(--color-accent)/35 hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
+                  >
+                    查看完整记忆
+                    <ArrowUpRight className="size-3" strokeWidth={1.8} />
+                  </button>
+                )}
               </div>
+            )}
+
+            {Number.isFinite(activeAgentId) && activeAgentId > 0 && (
+              <BodyProfileCard agentId={activeAgentId} />
             )}
 
             {Number.isFinite(activeAgentId) && activeAgentId > 0 && (
               <div className="mt-4">
                 {/* 三个页签放在关系记忆下面：先看关系，再决定改什么 */}
-                <div className="mb-3 flex rounded-lg bg-(--dlg-surface) p-0.5">
+                <div
+                  className="mb-3 flex rounded-lg bg-(--dlg-surface) p-0.5"
+                  role="tablist"
+                  aria-label="角色面板页签"
+                >
                   {PANEL_TABS.map((tab) => (
                     <button
                       key={tab.key}
                       type="button"
+                      role="tab"
+                      aria-selected={panelTab === tab.key}
                       onClick={() => setPanelTab(tab.key)}
-                      className={`flex-1 rounded-md py-1.5 text-[11px] transition ${
+                      className={cn(
+                        "flex-1 cursor-pointer rounded-md py-1.5 text-[11px] transition-colors duration-150",
                         panelTab === tab.key
-                          ? "bg-(--dlg-surface-strong) text-(--dlg-text)"
-                          : "text-(--dlg-text-muted) hover:text-(--dlg-text-mid)"
-                      }`}
+                          ? "bg-(--dlg-panel) font-medium text-(--dlg-text) shadow-[0_1px_3px_rgba(15,23,42,0.12)]"
+                          : "text-(--dlg-text-muted) hover:text-(--dlg-text-mid)",
+                      )}
                     >
                       {tab.label}
                     </button>
@@ -366,24 +403,36 @@ export default function CharacterIdentitySidebar({
               </span>
             </div>
 
-            <div className="mb-4 flex rounded-lg bg-(--dlg-surface) p-0.5">
+            <div
+              className="mb-4 flex rounded-lg bg-(--dlg-surface) p-0.5"
+              role="tablist"
+              aria-label="用户身份作用范围"
+            >
               <button
                 type="button"
+                role="tab"
+                aria-selected={identityTab === "global"}
                 onClick={() => setIdentityTab("global")}
-                className={`flex-1 rounded-md py-1.5 text-[11px] transition ${identityTab === "global"
-                  ? "bg-(--dlg-surface-strong) text-(--dlg-text)"
-                  : "text-(--dlg-text-muted) hover:text-(--dlg-text-mid)"
-                  }`}
+                className={cn(
+                  "flex-1 cursor-pointer rounded-md py-1.5 text-[11px] transition-colors duration-150",
+                  identityTab === "global"
+                    ? "bg-(--dlg-panel) font-medium text-(--dlg-text) shadow-[0_1px_3px_rgba(15,23,42,0.12)]"
+                    : "text-(--dlg-text-muted) hover:text-(--dlg-text-mid)",
+                )}
               >
                 全局
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={identityTab === "current"}
                 onClick={() => setIdentityTab("current")}
-                className={`flex-1 rounded-md py-1.5 text-[11px] transition ${identityTab === "current"
-                  ? "bg-(--dlg-surface-strong) text-(--dlg-text)"
-                  : "text-(--dlg-text-muted) hover:text-(--dlg-text-mid)"
-                  }`}
+                className={cn(
+                  "flex-1 cursor-pointer rounded-md py-1.5 text-[11px] transition-colors duration-150",
+                  identityTab === "current"
+                    ? "bg-(--dlg-panel) font-medium text-(--dlg-text) shadow-[0_1px_3px_rgba(15,23,42,0.12)]"
+                    : "text-(--dlg-text-muted) hover:text-(--dlg-text-mid)",
+                )}
               >
                 当前会话
               </button>
@@ -482,6 +531,9 @@ export default function CharacterIdentitySidebar({
             enabled={lifeEnabled}
           />
         )}
+
+          <div className="h-4" aria-hidden="true" />
+        </div>
       </aside>
       {profileEditing && authUserInfo && (
         <EditProfileModal

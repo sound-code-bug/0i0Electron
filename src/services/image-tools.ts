@@ -1,7 +1,19 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
+import type { ImageStrategy } from '@/services/image-strategy'
 import { generateClientImage, getAgentInfo } from '@/services/api/client-chat'
 import { attachUrl } from '@/utils/attach'
-import { prepareIconReference } from '@/utils/image-reference'
+import {
+  effectiveBodyProfileFields,
+  loadBodyReference,
+} from '@/utils/body-profile'
+import {
+  BACKGROUND_NEGATIVE_PROMPT,
+  enhanceBackground,
+} from '@/services/image-scene'
+import {
+  prepareBodyReference,
+  prepareIconReference,
+} from '@/utils/image-reference'
 
 /**
  * 出图工具。
@@ -13,6 +25,57 @@ import { prepareIconReference } from '@/utils/image-reference'
 
 export const IMAGE_TOOL_NAMES = new Set(['generate_selfie'])
 
+type SelfieFraming = 'upper_body' | 'full_body' | 'close_up'
+
+type ImageStyle =
+  | 'realistic'
+  | 'anime'
+  | 'oil'
+  | 'watercolor'
+  | 'pixel'
+  | '3d'
+
+const IMAGE_STYLES: ImageStyle[] = [
+  'realistic',
+  'anime',
+  'oil',
+  'watercolor',
+  'pixel',
+  '3d',
+]
+
+/** 默认真人写实；只有用户明确点名画风时才由模型传其他值 */
+function readStyle(value: unknown): ImageStyle {
+  const raw = String(value ?? '').trim()
+  return (IMAGE_STYLES as string[]).includes(raw)
+    ? (raw as ImageStyle)
+    : 'realistic'
+}
+
+/** 取景描述：直接写进出图 prompt，比只靠「半身」两个字更稳 */
+const FRAMING_PROMPTS: Record<SelfieFraming, string> = {
+  upper_body:
+    '半身取景，画面到腰部以上，重点展示上身服装、版型和整体搭配；保持头像里的头肩比例，脖子不过长；人物穿着完整，不裸露',
+  full_body:
+    '全身取景，头顶到鞋底完整入镜，镜头平视（不要仰拍、不要广角），人物占画面高度约75-80%，头顶和脚下留有自然留白。',
+  close_up: '近景头肩取景，突出面部、表情与领口细节；人物穿着完整',
+}
+
+/** 允许的比例：1:1、4:3 横/竖、16:9；尺寸由 Agent 自己按构图选 */
+const ALLOWED_SIZES = new Set([
+  '1024x1024',
+  '1024x768',
+  '768x1024',
+  '1344x768',
+])
+
+function readFraming(value: unknown): SelfieFraming | '' {
+  const raw = String(value ?? '').trim()
+  return raw === 'upper_body' || raw === 'full_body' || raw === 'close_up'
+    ? raw
+    : ''
+}
+
 export const IMAGE_TOOLS = [
   {
     type: 'function',
@@ -20,26 +83,75 @@ export const IMAGE_TOOLS = [
       name: 'generate_selfie',
       description:
         '生成角色自己的照片（自拍/半身/全身）。样貌严格取自角色头像：发色、瞳色、发型、五官、性别都不变，' +
-        '只改变场景、姿势、服装和光线。用户说「自拍」「发张你的照片」「让我看看你」「你长什么样」时调用。' +
+        '只改变场景、姿势、服装和光线。' +
+        '用户说「自拍」「发张你的照片」「让我看看你」「你长什么样」时调用；' +
+        '用户让你「换衣服」「换装」「试穿」「换一身」「看看这身」「要上身/半身效果」时也必须调用，' +
+        '并在 scene 里写清新服装和取景，不要只回文字，也不要反问用户想换什么。' +
+        '用户用不带括号的祈使句对你说话时，默认是在要求你（角色）自己做，不是让用户做。' +
+        '用户没指定款式时，按角色性格、身份和当前场景自己挑一套。' +
+        '如果用户发了衣服/造型参考图并要求照着这件做，必须把 use_user_image 设为 true，' +
+        '让工具把用户这张图作为服装参考；不要只凭文字描述衣服。' +
+        '本工具只使用后台已配置的图片模型；用户明确指定后台模型时，把模型标识填进 model。' +
+        '如果用户提供的是外部 API 地址/密钥（例如让某个第三方模型出图），不要用本工具冒充，' +
+        '应改用 run_script 调用用户给的 API。' +
+        '如果 use_user_image 相关调用失败，不要去掉这个参数重试成纯文字图；先如实报错。' +
+        '默认 style=realistic：输出真人写实照片（真实皮肤、自然光影、相机实拍质感），' +
+        '即使头像本身是二次元/CG，也要把同一个人转成真人照片；' +
+        '只有用户明确要求动漫、油画、水彩、像素或 3D 时才改 style，不要擅自换画风。' +
+        '背景地点写进 background，色调/光线/氛围写进 mood；不要每张都重复窗边、卧室、暖光、柔光。' +
         '生成成功后必须把返回的 markdown 原样写进回复正文，图片才会显示在对话里；不要只发路径。',
       parameters: {
         type: 'object',
         properties: {
           scene: {
             type: 'string',
-            description: '场景、姿势、服装和光线，例如「在窗边穿蓝色连衣裙，傍晚的暖光」',
+            description:
+              '角色在做什么、姿势、服装和情绪，例如「在窗边穿蓝色连衣裙，微微偏头笑」。换装时写清新衣服的款式、颜色和材质',
+          },
+          background: {
+            type: 'string',
+            description:
+              '背景地点、时间、天气和环境细节。用户指定地点时照写；没有指定时换一个和最近不同的地点，不要总是窗边/卧室/沙发',
+          },
+          mood: {
+            type: 'string',
+            description:
+              '色调、光线和氛围关键词，例如「冷蓝晨光、低饱和、薄雾」。用户指定氛围时传入；不传则由工具按场景轮换，避免每张都是暖光柔光',
           },
           prompt: {
             type: 'string',
             description: '可选，完整画面描述；不传时用 scene 自动拼接',
           },
+          framing: {
+            type: 'string',
+            enum: ['upper_body', 'full_body', 'close_up'],
+            description:
+              '取景。用户说「上身效果」「半身」「看看这身」时用 upper_body；「全身」用 full_body；脸部特写用 close_up。不传则自动',
+          },
+          style: {
+            type: 'string',
+            enum: ['realistic', 'anime', 'oil', 'watercolor', 'pixel', '3d'],
+            description:
+              '画风，默认 realistic（真人写实照片）。只有用户明确要求动漫/油画/水彩/像素/3D 时才改；普通自拍、换装都不要传其他值',
+          },
+          use_user_image: {
+            type: 'boolean',
+            description:
+              '用户发了衣服/造型/参考图并要求照着生成时设为 true：把用户最近发送的图作为服装参考（只取服装和造型），头像仍是身份参考。普通自拍不要设',
+          },
+          model: {
+            type: 'string',
+            description:
+              '可选，后台已配置的图片模型标识（用户明确指定模型时传入）。外部 API 的 base URL/Key 不走这里，需用 run_script',
+          },
           size: {
             type: 'string',
-            enum: ['1024x1024', '768x1344', '1344x768'],
-            description: '图片尺寸，默认 768x1344（竖图）',
+            enum: ['1024x1024', '1024x768', '768x1024', '1344x768'],
+            description:
+              '必须由你按构图选择：1:1 用 1024x1024（头像/半身/近景）；4:3 横用 1024x768；4:3 竖用 768x1024（全身/站姿）；16:9 用 1344x768（环境/双人/横构图）。不要固定一个比例',
           },
         },
-        required: ['scene'],
+        required: ['scene', 'size'],
       },
     },
   },
@@ -86,6 +198,8 @@ export async function executeImageTool(
     agentId?: number
     conversationId?: string
     agentAvatar?: string
+    userImages?: string[]
+    imageStrategy?: ImageStrategy
   },
 ): Promise<ToolResultPayload> {
   const fail = (payload: Record<string, unknown>): ToolResultPayload => ({
@@ -96,10 +210,59 @@ export async function executeImageTool(
   })
 
   const args = parseArgs(call.arguments)
+  const requestedSize = String(args.size ?? '')
+    .trim()
+    .toLowerCase()
+    .replace('×', 'x')
+  const strategy = context?.imageStrategy
+  if (strategy?.intent === 'retouch') {
+    return fail({
+      ok: false,
+      error:
+        '本轮策略是修图，generate_selfie 不承担原图编辑；不要重画成另一个人。需要修图时请走原图编辑能力或外部图片编辑 API。',
+    })
+  }
+  const strategySizeHint =
+    strategy?.sizeHint && ALLOWED_SIZES.has(strategy.sizeHint)
+      ? strategy.sizeHint
+      : ''
+  const effectiveSize = strategySizeHint || requestedSize
+  if (!ALLOWED_SIZES.has(effectiveSize)) {
+    return fail({
+      ok: false,
+      error:
+        '必须自己传 size，并从这些比例中选择：1:1 1024x1024、4:3 横 1024x768、4:3 竖 768x1024、16:9 1344x768；不要固定一个比例',
+    })
+  }
   const scene = String(args.scene ?? '').trim()
   const customPrompt = String(args.prompt ?? '').trim()
+  const background = String(args.background ?? '').trim()
+  const mood = String(args.mood ?? '').trim()
+  // 模型没显式给 framing 时，从画面描述里兜底识别上身/半身取景。
+  const modelFraming =
+    readFraming(args.framing) ||
+    (/半身|上身|腰部以上|胸部以上|胸以上|头肩/.test(`${scene} ${customPrompt}`)
+      ? 'upper_body'
+      : '')
+  // 取景由策略层决定；Agent 传的 framing 只在没有策略时兜底。
+  const framing = strategy ? strategy.framing : modelFraming
   if (!scene && !customPrompt) {
     return fail({ ok: false, error: '缺少画面描述' })
+  }
+
+  const useUserImage =
+    strategy?.useUserImage === true ||
+    args.use_user_image === true ||
+    args.use_user_image === "true"
+  const userImage = useUserImage
+    ? String(context?.userImages?.[0] ?? '').trim()
+    : ''
+  if (useUserImage && !userImage) {
+    return fail({
+      ok: false,
+      error:
+        '这一轮没有可用的用户参考图，请让用户重新发送衣服/参考图后再生成；不要去掉 use_user_image 重试成纯文字图',
+    })
   }
 
   const avatar = await resolveAgentAvatar(context)
@@ -113,17 +276,109 @@ export async function executeImageTool(
   } catch {
     reference = ''
   }
+  // 用用户图做服装参考时必须有头像参考，否则参考图序号会和提示词对不上。
+  if (userImage && !reference) {
+    return fail({
+      ok: false,
+      error:
+        '头像参考图准备失败，暂时无法把用户图作为服装参考生成；不要去掉 use_user_image 重试成纯文字图，先如实报错',
+    })
+  }
+
+  // 半身/全身照额外给一张身材参考：优先用用户上传的全身参考图，
+  // 没有时退回完整头像（不裁脸），不让模型只拿到一张脸后自己编九头身。
+  const style = strategy?.style ?? readStyle(args.style)
+  const body = effectiveBodyProfileFields(context?.agentId)
+  // 严格体型模板只用于全身；自拍/换上半身用各自的策略模板。
+  const strictBodyPrompt =
+    `角色体型严格固定：身高 ${body.height}，头身比 ${body.headRatio}（头部不要过小），` +
+    `体型${body.build}，${body.extra}，${body.waist}，${body.hips}，${body.bust}，${body.skin}。` +
+    '绝对不要使用时装模特九头身或夸张长腿比例。'
+  const bodyPrompt =
+    framing === 'full_body'
+      ? strictBodyPrompt
+      : strategy?.intent === 'selfie'
+        ? '自拍策略：近景/半身优先，脸部与五官优先，保持头部和肩颈比例自然；全身比例在这里不强制，不要为了比例拉长身体或缩小头。'
+        : strategy?.intent === 'outfit'
+          ? '换装策略：优先展示服装版型和上身效果，保持同一张脸、发型和体型；不要为了展示衣服拉长身体。'
+          : ''
+  const backgroundPrompt = enhanceBackground(
+    `${scene} ${customPrompt}`,
+    background,
+    context?.conversationId,
+    framing || undefined,
+    mood,
+  )
+  const savedBodyReference = loadBodyReference(context?.agentId)
+  let bodyReference = ''
+  if (reference && (framing === 'full_body' || framing === 'upper_body')) {
+    bodyReference = savedBodyReference
+    if (!bodyReference) {
+      try {
+        bodyReference = await prepareBodyReference(attachUrl(avatar))
+      } catch {
+        bodyReference = ''
+      }
+    }
+  }
 
   const prompt = [
     customPrompt || scene,
-    '保持与参考图完全同一个人：发色、瞳色、发型、五官、肤色、性别不改变，只改变场景、姿势、服装和光线。',
-  ].join('；')
+    backgroundPrompt,
+    framing ? FRAMING_PROMPTS[framing] : '',
+    strategy?.directive ?? '',
+    bodyPrompt,
+    bodyReference
+      ? '如果有身材参考图：只提取参考图的身高、头身比、肩宽、腰胯和腿身比例，保持同一体型；不要复制参考图的面部、发型、服装、背景和姿势。'
+      : '',
+    userImage
+      ? '如果有服装参考图：只提取服装的款式、颜色、材质、图案和版型，让角色穿上这套服装；不要复制参考图中的人物身份、面部、发型、背景和姿势。'
+      : '',
+    style === 'realistic'
+      ? '真人写实照片：真实皮肤纹理与自然毛孔、真实衣物材质、自然光影和镜头景深，手机/相机实拍质感；参考头像如果是二次元/CG/3D，也要把同一个人转成真人实拍，不要保留插画或游戏建模质感。'
+      : '',
+    reference
+      ? '如果有头像参考图：锁定同一张脸——发色、瞳色、发型、五官、肤色完全一致；只改变场景、姿势、服装和光线。'
+      : '保持角色本身的外貌稳定：发色、瞳色、发型、五官、肤色和性别不改变，只改变场景、姿势、服装和光线。',
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+
+  const requestedModel = String(args.model ?? '').trim()
+  const negativePrompt = [
+    framing === 'full_body'
+      ? '头身比失调、头过小、头身比过大、身体过长、头部缩小、腿过长、身体拉长、九头身、超模比例、脚被裁切、脚出画、画面裁掉脚、脚踝以上截断、裤子拖地、驼背、双头身、比例失真'
+      : framing === 'upper_body'
+        ? '头肩比失调、脖子过长、身体拉长、过度修长'
+        : '',
+    style === 'realistic'
+      ? '动漫、插画、二次元、3D渲染、CG、卡通、塑料皮肤、过度磨皮、绘画感、游戏建模、手办'
+      : '',
+    BACKGROUND_NEGATIVE_PROMPT,
+  ]
+    .filter(Boolean)
+    .join('，')
 
   try {
+    // 结构化参考图：头像锁脸，身材锁比例，用户图只锁服装，避免互相“换脸/换身材”。
+    const references = [
+      ...(reference
+        ? [{ type: 'face' as const, image: reference, weight: 0.95 }]
+        : []),
+      ...(bodyReference
+        ? [{ type: 'body' as const, image: bodyReference, weight: 0.7 }]
+        : []),
+      ...(userImage
+        ? [{ type: 'garment' as const, image: userImage, weight: 0.72 }]
+        : []),
+    ]
     const res = await generateClientImage({
       prompt,
-      size: String(args.size ?? '768x1344'),
-      ...(reference ? { images: [reference] } : {}),
+      size: effectiveSize,
+      style,
+      ...(requestedModel ? { model: requestedModel } : {}),
+      ...(negativePrompt ? { negative_prompt: negativePrompt } : {}),
+      ...(references.length ? { references } : {}),
       ...(context?.agentId ? { agentId: context.agentId } : {}),
       ...(context?.conversationId ? { uuid: context.conversationId } : {}),
     })

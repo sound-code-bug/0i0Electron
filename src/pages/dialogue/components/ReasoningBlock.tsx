@@ -105,7 +105,7 @@ export default memo(function ReasoningBlock({
         className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full border border-(--dlg-border) bg-(--dlg-surface)/70 px-2.5 py-1 text-[11px] text-(--dlg-text-muted) transition-colors hover:border-(--color-accent)/45 hover:text-(--dlg-text)"
       >
         <ChevronDown className={`size-3 transition-transform ${show ? '' : '-rotate-90'}`} />
-        {show ? '收起思考过程' : '思考过程'}
+        {show ? '收起摘要' : '思考摘要'}
       </button>
       {show && (
         /* 限高 + 内部滚动：思考文本通常很长，流式逐 token 全量重排是布局大头，

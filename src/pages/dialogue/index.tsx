@@ -29,6 +29,7 @@ import CharacterIdentitySidebar from "./components/CharacterIdentitySidebar";
 import ConversationSidebar from "./components/ConversationSidebar";
 import DialogueComposer from "./components/DialogueComposer";
 import DialogueHeader from "./components/DialogueHeader";
+import DialogueWelcome from "./components/DialogueWelcome";
 import AmbientDecor from "./components/AmbientDecor";
 import DynamicBackground from "./components/DynamicBackground";
 import LiveToolTrace from "./components/LiveToolTrace";
@@ -60,6 +61,7 @@ import {
   setActiveConversationUuid,
 } from "@/components/ProactivePollPump";
 import { useNotificationStore } from "@/stores/notificationStore";
+import { getConversationDisplay } from "./utils/conversation-display";
 import "./dialogue.css";
 
 export default function Dialogue() {
@@ -95,10 +97,29 @@ export default function Dialogue() {
   >([]);
   const pendingStartRef = useRef<Promise<string> | null>(null);
 
-  const [leftOpen, setLeftOpen] = useState(false);
-  const [leftHover, setLeftHover] = useState(false);
-  const [rightOpen, setRightOpen] = useState(false);
-  const [rightHover, setRightHover] = useState(false);
+  // 会话列表与角色面板默认常显；窄窗口放不下常驻侧栏时按档收起：
+  // 1280 以下先收角色面板，1024 以下再收会话列表。
+  // 收起后的入口都在顶栏头像上，消息区不会被侧栏压住。
+  const [leftOpen, setLeftOpen] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 1024,
+  );
+  const [rightOpen, setRightOpen] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 1280,
+  );
+
+  useEffect(() => {
+    let lastWidth = window.innerWidth;
+    const handleResize = () => {
+      const width = window.innerWidth;
+      const previous = lastWidth;
+      lastWidth = width;
+      // 只在跨过断点时自动收起，避免用户手动打开抽屉后被一次轻微缩放关掉。
+      if (width < 1024 && previous >= 1024) setLeftOpen(false);
+      if (width < 1280 && previous >= 1280) setRightOpen(false);
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
 
   const wechatUuids = useWechatConversationUuids();
   const pendingAgentId = searchParams.get("agent");
@@ -299,8 +320,21 @@ export default function Dialogue() {
     });
   }, [activeId, ensurePendingConversation, pendingAgentId, pendingAgentsId]);
 
+  // 窄窗口里会话列表是抽屉：选中会话后自动收起，避免还挡在对话上。
+  const handleSelectConversation = useCallback(
+    (id: string) => {
+      activateConversation(id);
+      if (window.innerWidth < 1024) setLeftOpen(false);
+    },
+    [activateConversation],
+  );
+
   const active = conversations.find(
     (conversation) => conversation.id === activeId,
+  );
+  const activeDisplay = useMemo(
+    () => (active ? getConversationDisplay(active) : undefined),
+    [active],
   );
   const isWechatConversation = Boolean(activeId && wechatUuids.has(activeId));
   const isGroup = active?.type === "group";
@@ -364,6 +398,9 @@ export default function Dialogue() {
             : conversation,
         ),
       );
+      // 同步当前会话的心跳主动消息状态：否则本地 proactiveSchedule 仍是关闭，
+      // 主消息轮询不会启动，看起来就像“开关没生效”。
+      await proactiveSchedule.toggle(next);
     } catch (error) {
       setLifeEnabled(!next);
       const text = error instanceof Error ? error.message : "";
@@ -598,14 +635,35 @@ export default function Dialogue() {
     void send(entry.message, attachments, [], entry.bindings);
   }, [active, activeId, autoSendRequested, navigate, send]);
 
-  const leftVisible = leftOpen || leftHover;
-  const rightVisible = rightOpen || rightHover;
   const responderName =
     active?.type === "roleplay"
       ? roleplayCharacter?.name || characters[active.charId]?.name || "角色"
       : active?.type === "group"
         ? active.title
         : undefined;
+  const activeTagline =
+    roleplayCharacter?.tagline ||
+    (active && active.type !== "roleplay" ? active.subtitle : undefined);
+  // 顶栏与角色速览共用：关系阶段/情绪优先用 agent 自己的反思状态（模型产出），
+  // 虚拟生命只补充 availability（睡着了/忙）。只有 agent 还没有反思版本时才回落到生命快照。
+  const agentPersona =
+    persona.persona.version > 0 ? persona.persona : null;
+  const headerPersona = active
+    ? {
+        stage:
+          agentPersona?.stage ||
+          personaSnapshot?.stage ||
+          persona.persona.stage,
+        mood:
+          agentPersona?.mood ||
+          personaSnapshot?.mood ||
+          persona.persona.mood,
+        availability: personaSnapshot?.availability,
+        scene: personaSnapshot?.scene,
+        sceneNote: personaSnapshot?.sceneNote,
+        sceneText: personaSnapshot?.sceneText,
+      }
+    : undefined;
 
   return (
     <DialogueIdentityProvider activeId={activeId}>
@@ -619,23 +677,34 @@ export default function Dialogue() {
 
           <AmbientDecor />
 
+          {/* 窄窗口下两侧栏变成抽屉：加一层可点击关闭的遮罩，避免直接压住对话 */}
+          {leftOpen && (
+            <div
+              className="dialogue-scrim absolute inset-0 z-[35] bg-black/20 backdrop-blur-[2px] min-[1024px]:hidden"
+              onClick={() => setLeftOpen(false)}
+              aria-hidden="true"
+            />
+          )}
+          {rightOpen && (
+            <div
+              className="dialogue-scrim absolute inset-0 z-[35] bg-black/20 backdrop-blur-[2px] min-[1280px]:hidden"
+              onClick={() => setRightOpen(false)}
+              aria-hidden="true"
+            />
+          )}
+
           <ConversationSidebar
             conversations={conversations}
             activeId={activeId}
             wechatUuids={wechatUuids}
-            visible={leftVisible}
-            onMouseEnter={() => setLeftHover(true)}
-            onMouseLeave={() => setLeftHover(false)}
-            onSelect={activateConversation}
+            visible={leftOpen}
+            onSelect={handleSelectConversation}
             onCreate={createConversation}
-            onCollapse={() => {
-              setLeftOpen(false);
-              setLeftHover(false);
-            }}
+            onCollapse={() => setLeftOpen(false)}
           />
 
           <CharacterIdentitySidebar
-            visible={rightVisible}
+            visible={rightOpen}
             members={sessionMembers}
             speaking={speaking}
             isStory={isStory}
@@ -648,67 +717,74 @@ export default function Dialogue() {
             requestedTab="config"
             requestedTabNonce={configTabNonce}
             conversationUuid={active?.id}
-            onMouseEnter={() => setRightHover(true)}
-            onMouseLeave={() => setRightHover(false)}
-            onSpeakingChange={setSpeaking}
-            onClose={() => {
-              setRightOpen(false);
-              setRightHover(false);
+            onOpenMemory={() => {
+              const agentId = active?.agentId;
+              navigate(agentId ? `/memory?agent=${agentId}` : "/memory");
             }}
+            onSpeakingChange={setSpeaking}
+            onClose={() => setRightOpen(false)}
           />
 
           <main
             className={`relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden transition-[margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              leftOpen ? "min-[900px]:ml-[280px]" : ""
-            }`}
+              leftOpen ? "min-[1024px]:ml-[var(--dlg-left-w)]" : ""
+            } ${rightOpen ? "min-[1280px]:mr-[var(--dlg-right-w)]" : ""}`}
           >
             <DialogueHeader
               leftOpen={leftOpen}
+              rightOpen={rightOpen}
               title={responderName || active?.title || "对话"}
-              persona={personaSnapshot}
+              persona={headerPersona}
               roleplayCharacter={roleplayCharacter}
               fallbackAvatar={characters[speaking]?.avatar}
+              accentColor={activeDisplay?.color}
               browserOpen={browserOpen}
+              conversation={active}
+              conversations={conversations}
+              activeId={activeId}
+              tagline={activeTagline}
               lifeEnabled={lifeEnabled}
-              lifeDisabled={outOfPoints}
-              lifeSaving={lifeSaving}
-              onToggleLife={() => void toggleLife()}
+              onSelectConversation={handleSelectConversation}
+              onCreateConversation={createConversation}
               onToggleLeft={() => setLeftOpen((value) => !value)}
               onToggleRight={() => setRightOpen((value) => !value)}
               onToggleBrowser={() => setBrowserOpen((value) => !value)}
-              onOpenMemory={() => {
-                const agentId = active?.agentId;
-                navigate(agentId ? `/memory?agent=${agentId}` : "/memory");
-              }}
             />
 
             <div className="relative min-h-0 flex-1">
-            <MessageTimeline
-              // 未开启思考模式时不展示任何推理内容（包括历史里遗留的 reasoning）
-              messages={visibleMessages}
-              conversationId={activeId}
-              agentId={active?.agentId}
-              thinking={thinking}
-              // 思考模式关闭时实时推理同样不下发，与历史消息的剥离口径一致
-              thinkingReasoning={thinkingMode ? thinkingReasoning : ""}
-              thinkingTools={thinkingTools}
-              thinkingStages={thinkingStages}
-              thinkingStartedAt={thinkingStartedAt}
-              streamMode={streamMode}
-              followSignal={followSignal}
-              roleplayCharacter={roleplayCharacter}
-              historyLoading={historyStates[activeId]?.loading ?? false}
-              historyHasMore={historyStates[activeId]?.hasMore ?? false}
-              historyLoadingOlder={
-                historyStates[activeId]?.loadingOlder ?? false
-              }
-              onLoadOlder={loadOlderMessages}
-              onOpenLink={openLinkInSidebar}
-              onSelectChoice={(text) => void send(text)}
-              onEditMessage={editMessage}
-              editDisabled={isSending}
-              thinkingMode={thinkingMode}
-            />
+              <MessageTimeline
+                // 未开启思考模式时不展示任何推理内容（包括历史里遗留的 reasoning）
+                messages={visibleMessages}
+                conversationId={activeId}
+                agentId={active?.agentId}
+                thinking={thinking}
+                // 思考模式关闭时实时推理同样不下发，与历史消息的剥离口径一致
+                thinkingReasoning={thinkingMode ? thinkingReasoning : ""}
+                thinkingTools={thinkingTools}
+                thinkingStages={thinkingStages}
+                thinkingStartedAt={thinkingStartedAt}
+                streamMode={streamMode}
+                followSignal={followSignal}
+                roleplayCharacter={roleplayCharacter}
+                historyLoading={historyStates[activeId]?.loading ?? false}
+                historyHasMore={historyStates[activeId]?.hasMore ?? false}
+                historyLoadingOlder={
+                  historyStates[activeId]?.loadingOlder ?? false
+                }
+                onLoadOlder={loadOlderMessages}
+                onOpenLink={openLinkInSidebar}
+                onSelectChoice={(text) => void send(text)}
+                onEditMessage={editMessage}
+                editDisabled={isSending}
+              />
+              {!active && (
+                <DialogueWelcome
+                  hasConversations={conversations.length > 0}
+                  listOpen={leftOpen}
+                  onCreate={createConversation}
+                  onOpenList={() => setLeftOpen(true)}
+                />
+              )}
             </div>
 
             <div className="relative z-30 shrink-0">

@@ -10,6 +10,7 @@ import { message } from "@/components/ui/message";
 import { getClientToken } from "@/services/api";
 import {
   getConversations,
+  getLifeActivity,
   parseSSEStream,
   streamChat,
   type Conversation,
@@ -20,6 +21,12 @@ import {
   executeAgentTool,
 } from "@/services/agent-tools";
 import { getDialogueToolDefs, markToolGroupUsed } from "@/services/dialogue-toolset";
+import {
+  formatImageStrategy,
+  refineImageStrategy,
+  resolveImageFollowUp,
+  resolveImageStrategy,
+} from "@/services/image-strategy";
 import { setVisibleBrowserAllowed } from "@/services/browser-tools";
 import { syncClientReplyToWechat } from "@/services/wechat-sync";
 import {
@@ -71,6 +78,13 @@ import {
 } from "@/services/camera-session";
 import { loadLocalMemoryContext } from "@/services/local-memory-context";
 import { loadIdentityContext } from "@/services/skill-runtime";
+import { effectiveBodyProfile } from "@/utils/body-profile";
+
+/**
+ * 每个会话最近一次用户发送的图片（data URL）。
+ * 后续「照着这件衣服再生成」时，输入框里已经没有附件了，需要从这里取参考图。
+ */
+const lastUserImagesByConversation = new Map<string, string[]>();
 
 interface QueuedDialogueMessage {
   id: string;
@@ -80,6 +94,8 @@ interface QueuedDialogueMessage {
   skillIds: number[];
   contextBindings: HomeContextBinding[];
   createdAt: number;
+  /** generating=正在生成所以排队；sleeping=她睡着了，等醒来再发 */
+  reason: "generating" | "sleeping";
 }
 
 /** 队列面板只需要展示这些字段，附件只给数量。 */
@@ -88,6 +104,7 @@ export interface QueuedMessagePreview {
   text: string;
   createdAt: number;
   attachmentCount: number;
+  reason: "generating" | "sleeping";
 }
 
 interface UseDialogueChatOptions {
@@ -130,21 +147,49 @@ export function useDialogueChat({
   // 生成过程时间线：准备阶段 → 思考 → 组织回复 → 工具 → 检查内容
   const [thinkingStages, setThinkingStages] = useState<ProcessStage[]>([]);
   const [thinkingStartedAt, setThinkingStartedAt] = useState<number | null>(null);
-  const [isSending, setIsSending] = useState(false);
+  const [sendingIds, setSendingIds] = useState<Set<string>>(() => new Set());
+  const isSending = activeId ? sendingIds.has(activeId) : false;
+  const markSending = useCallback((conversationId: string) => {
+    if (!conversationId) return;
+    setSendingIds((current) => {
+      if (current.has(conversationId)) return current;
+      const next = new Set(current);
+      next.add(conversationId);
+      return next;
+    });
+  }, []);
+  const clearSending = useCallback((conversationId: string) => {
+    if (!conversationId) return;
+    setSendingIds((current) => {
+      if (!current.has(conversationId)) return current;
+      const next = new Set(current);
+      next.delete(conversationId);
+      return next;
+    });
+  }, []);
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessagePreview[]>([]);
   const [followSignal, setFollowSignal] = useState(0);
-  /** 服务端虚拟生命快照：关系阶段 / 心情 / 可用性（只用于展示） */
+  /** 服务端虚拟生命快照：关系阶段 / 心情 / 可用性 / 当前生活场景（只用于展示） */
   const [personaSnapshot, setPersonaSnapshot] = useState<{
     stage?: string;
     mood?: string;
     availability?: string;
+    scene?: string;
+    sceneNote?: string;
+    sceneText?: string;
   } | null>(null);
   const optimisticMessageIdRef = useRef(-1);
   /** 当前会话的虚拟生命开关，发送/排队时始终读取最新值 */
   const lifeEnabledRef = useRef(lifeEnabled);
   lifeEnabledRef.current = lifeEnabled;
+  /** 睡着时先不请求模型；等她醒来再发。 */
+  const sleepingRef = useRef(false);
+  sleepingRef.current =
+    lifeEnabled && personaSnapshot?.availability === "asleep";
   // 防重入：AI 回复生成期间拦截重复发送，避免并发 SSE 连接
   const isSendingRef = useRef(false);
+  /** 当前真正占用单流锁的会话；用于 stop 只停当前会话，不影响后台会话 */
+  const sendingConversationIdRef = useRef("");
   const abortRef = useRef<AbortController | null>(null);
   const activeIdRef = useRef(activeId);
   const queuedRef = useRef<QueuedDialogueMessage[]>([]);
@@ -171,6 +216,7 @@ export function useDialogueChat({
           text: entry.text,
           createdAt: entry.createdAt,
           attachmentCount: entry.attachments.length,
+          reason: entry.reason,
         })),
     );
   }, []);
@@ -178,6 +224,8 @@ export function useDialogueChat({
   /** 生成结束/停止后，自动发送当前会话排队中的下一条。 */
   const drainQueue = useCallback(() => {
     if (drainingRef.current || isSendingRef.current) return;
+    // 睡着时谁都不能把队列发出去；等 availability 变 awake 的 effect 再唤醒。
+    if (sleepingRef.current) return;
     const index = queuedRef.current.findIndex(
       (entry) => entry.conversationId === activeIdRef.current,
     );
@@ -212,6 +260,76 @@ export function useDialogueChat({
     syncQueuedView();
     if (!isSendingRef.current) drainQueue();
   }, [activeId, drainQueue, syncQueuedView]);
+
+  // 切会话先清掉上一个会话的生命快照，避免顶栏短暂显示别人的“睡着了/在看书”。
+  useEffect(() => {
+    setPersonaSnapshot(null);
+  }, [activeId]);
+
+  // 虚拟生命状态是活的：heartbeat 会改 availability/energy，不能只在回复完成时更新。
+  // 这里轮询轻量 life/activity，顶栏的“睡着了/醒来”能在 30s 内跟上。
+  useEffect(() => {
+    if (!lifeEnabled || !activeId || !activeAgentId) return;
+
+    let cancelled = false;
+    const refreshLifeStatus = async () => {
+      try {
+        const response = await getLifeActivity({
+          agent_id: activeAgentId,
+          uuid: activeId,
+        });
+        const snapshot = response.data?.persona;
+        if (!cancelled && snapshot) {
+          const scene = response.data?.scene;
+          setPersonaSnapshot((current) => ({
+            ...current,
+            stage:
+              typeof snapshot.stage === "string"
+                ? snapshot.stage
+                : undefined,
+            mood:
+              typeof snapshot.mood === "string" ? snapshot.mood : undefined,
+            availability:
+              typeof snapshot.availability === "string"
+                ? snapshot.availability
+                : undefined,
+            scene:
+              typeof scene?.label === "string" && scene.label.trim() !== ""
+                ? scene.label.trim()
+                : undefined,
+            sceneNote:
+              typeof scene?.note === "string" && scene.note.trim() !== ""
+                ? scene.note.trim()
+                : undefined,
+            sceneText:
+              typeof scene?.text === "string" && scene.text.trim() !== ""
+                ? scene.text.trim()
+                : typeof scene?.note === "string" && scene.note.trim() !== ""
+                  ? scene.note.trim()
+                  : undefined,
+          }));
+        }
+      } catch {
+        // 状态刷新失败不影响聊天
+      }
+    };
+
+    void refreshLifeStatus();
+    const timer = window.setInterval(refreshLifeStatus, 30000);
+    const handleFocus = () => void refreshLifeStatus();
+    window.addEventListener("focus", handleFocus);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, [activeAgentId, activeId, lifeEnabled]);
+
+  // 她醒来后自动把睡着时排队的消息按顺序发出去。
+  useEffect(() => {
+    if (!lifeEnabled || personaSnapshot?.availability === "asleep") return;
+    if (!isSendingRef.current) drainQueue();
+  }, [lifeEnabled, personaSnapshot?.availability, drainQueue]);
 
   useEffect(() => {
     const handleProactive = (event: Event) => {
@@ -299,10 +417,7 @@ export function useDialogueChat({
       return;
     }
 
-    if (isSendingRef.current) {
-      // 生成中：普通消息进入队列，等当前回复结束后按顺序自动发送。
-      // 编辑请求与队列自身的续发不能被再次排队。
-      if (options.editMessageId || options.fromQueue) return;
+    const enqueueForLater = (reason: "generating" | "sleeping") => {
       const entry: QueuedDialogueMessage = {
         id: `queued-${Date.now()}-${queuedRef.current.length}`,
         conversationId: activeIdRef.current,
@@ -311,13 +426,27 @@ export function useDialogueChat({
         skillIds,
         contextBindings,
         createdAt: Date.now(),
+        reason,
       };
       queuedRef.current = [...queuedRef.current, entry];
       syncQueuedView();
+    };
+
+    // 睡着时先不请求模型：消息留在队列里，等 availability 变成 awake 再发。
+    if (sleepingRef.current && !options.fromQueue) {
+      enqueueForLater("sleeping");
+      message.info("她睡着了，醒来后会回复你");
+      return;
+    }
+
+    if (isSendingRef.current) {
+      // 生成中：普通消息进入队列，等当前回复结束后按顺序自动发送。
+      // 编辑请求与队列自身的续发不能被再次排队。
+      if (options.editMessageId || options.fromQueue) return;
+      enqueueForLater("generating");
       return;
     }
     isSendingRef.current = true;
-    setIsSending(true);
     const abortController = new AbortController();
     abortRef.current = abortController;
 
@@ -328,7 +457,6 @@ export function useDialogueChat({
       }
     } catch (error) {
       isSendingRef.current = false;
-      setIsSending(false);
       message.error(
         error instanceof Error ? error.message : "图片附件处理失败",
       );
@@ -362,17 +490,74 @@ export function useDialogueChat({
         conversationId = (await ensurePendingConversation()) || "";
       } catch (error) {
         isSendingRef.current = false;
-        setIsSending(false);
         message.error(error instanceof Error ? error.message : "创建会话失败");
         return;
       }
     }
     if (!conversationId) {
       isSendingRef.current = false;
-      setIsSending(false);
       message.warning("请先选择会话或从角色广场进入对话");
       return;
     }
+    sendingConversationIdRef.current = conversationId;
+    markSending(conversationId);
+
+    // 本轮带图就更新缓存；没带图时沿用该会话最近一次用户图，
+    // 这样「这和我发你的衣服不像」这种追问也能把原图交给生成工具。
+    if (images.length > 0) {
+      lastUserImagesByConversation.set(conversationId, images.slice(0, 4));
+    }
+    const userImagesForTools =
+      images.length > 0
+        ? images
+        : (lastUserImagesByConversation.get(conversationId) ?? []);
+
+    // 策略层只做判断：本轮是不是图片请求、该用哪套取景/模板。
+    // 判 null 时下面不会给 Agent 下发 generate_selfie。
+    // 「要4:3」「再试试」「不是这张」这类追问不含图片关键词，
+    // 但上一轮刚出过图；继承上一轮的取景/尺寸，不能把图片工具掐掉。
+    const lastImageContext = (() => {
+      const messages = active?.messages ?? [];
+      for (let index = messages.length - 1; index >= 0; index -= 1) {
+        const item = messages[index];
+        if (item.role !== "ai") continue;
+        const tool = (item.tools ?? []).find(
+          (entry) => entry.name === "generate_selfie",
+        );
+        if (tool) {
+          let framing = "";
+          let size = "";
+          try {
+            const parsed = JSON.parse(tool.args || "{}") as Record<
+              string,
+              unknown
+            >;
+            framing = String(parsed.framing ?? "");
+            size = String(parsed.size ?? "");
+          } catch {
+            // 旧记录参数不可解析时按半身处理。
+          }
+          return { framing: framing || "upper_body", size };
+        }
+        if (item.imageUrl) {
+          return { framing: "upper_body", size: "" };
+        }
+      }
+      return null;
+    })();
+    const hasUserImage = userImagesForTools.length > 0;
+    const baseImageStrategy = resolveImageStrategy(text, hasUserImage);
+    const imageStrategy =
+      baseImageStrategy ??
+      resolveImageFollowUp(
+        text,
+        lastImageContext?.framing,
+        lastImageContext?.size,
+        hasUserImage,
+      );
+    // 决策模型 的 image_intent 随 start 事件回来时，用它校正本地策略；
+    // 本地判 null 时不加回工具，避免首包已经下发的工具集和实际执行不一致。
+    let effectiveImageStrategy = imageStrategy;
 
     setConversations((current) =>
       current.map((conversation) => {
@@ -519,9 +704,16 @@ export function useDialogueChat({
 
     void (async () => {
       try {
+        const externalImageRequest =
+          /外部|api|密钥|base_url|grok|lmuai|脚本|run_script/i.test(text);
+        const imageOnly =
+          imageStrategy?.tool === "generate_selfie" && !externalImageRequest;
         const requestTools = storyMode
           ? []
-          : getDialogueToolDefs(activeAgentId, text);
+          : getDialogueToolDefs(activeAgentId, text, {
+              allowImage: imageStrategy?.tool === "generate_selfie",
+              imageOnly,
+            });
         let toolResults: ToolResultPayload[] = [];
         let toolRoundReasoning = "";
         let forceFinal = false;
@@ -533,6 +725,9 @@ export function useDialogueChat({
         const pendingCameraImages: string[] = [];
 
         let finalReplyText = "";
+        // 本轮自拍工具成功出图后记下 markdown：模型偶尔会忘记把它写进正文，
+        // 收尾时兜底补上，保证「让我看效果」一定能看到图。
+        let generatedSelfie: { markdown: string; fileName: string } | null = null;
         // 本地记忆上下文与工具轮无关：一次发送只读一次，避免每个工具轮都
         // 重新扫描整个记忆库（笔记多的时候这一步本身就要几百毫秒）。
         const clientMemoryContext = await loadLocalMemoryContext(text);
@@ -697,7 +892,7 @@ export function useDialogueChat({
               // 只有用户打开「思考模式」才请求推理；只开流式对话时不做思考
               thinkingMode: thinkingMode ? "enabled" : "disabled",
               skillIds,
-              skillAutoMatch: skillIds.length === 0,
+              skillAutoMatch: skillIds.length === 0 && !imageOnly,
               contextBindings:
                 round === 0 && contextBindings.length
                   ? contextBindings
@@ -706,7 +901,13 @@ export function useDialogueChat({
                 requestTools.length && !forceFinal ? requestTools : undefined,
               toolResults: toolResults.length ? toolResults : undefined,
               assistantReasoningContent: toolRoundReasoning || undefined,
-              clientContext: getClientRuntimeContext(),
+              clientContext: {
+                ...getClientRuntimeContext(),
+                body_profile: effectiveBodyProfile(activeAgentId),
+                ...(effectiveImageStrategy
+                  ? { image_strategy: formatImageStrategy(effectiveImageStrategy) }
+                  : {}),
+              },
               clientSoul: clientSoul || undefined,
               clientMemoryContext: clientMemoryContext || undefined,
               identityContext: identityContext || undefined,
@@ -720,6 +921,20 @@ export function useDialogueChat({
               stream,
               (event, payload) => {
                 if (event === "start") {
+                  // 决策模型 的图片辅助判断随首包回来：本地判出图片意图时才校正，
+                  // 不改首包已经下发的工具集。
+                  const analysis = payload.intent_analysis as
+                    | Record<string, unknown>
+                    | undefined;
+                  if (analysis) {
+                    const refined = refineImageStrategy(
+                      effectiveImageStrategy,
+                      String(analysis.image_intent ?? ""),
+                      String(analysis.image_style ?? ""),
+                      userImagesForTools.length > 0,
+                    );
+                    if (refined) effectiveImageStrategy = refined;
+                  }
                   // 首包到达：把后端的准备阶段合并进已有时间线。
                   // 首轮会把占位计划收尾；工具轮只追加本轮「思考」行，不重置整条列表。
                   setThinkingStages((current) =>
@@ -924,7 +1139,8 @@ export function useDialogueChat({
                   const persona = payload.persona;
                   if (persona && typeof persona === "object") {
                     const snapshot = persona as Record<string, unknown>;
-                    setPersonaSnapshot({
+                    setPersonaSnapshot((current) => ({
+                      ...current,
                       stage:
                         typeof snapshot.stage === "string"
                           ? snapshot.stage
@@ -937,7 +1153,7 @@ export function useDialogueChat({
                         typeof snapshot.availability === "string"
                           ? snapshot.availability
                           : undefined,
-                    });
+                    }));
                   }
                 }
                 if (event === "choices" && Array.isArray(payload.choices)) {
@@ -1316,6 +1532,8 @@ export function useDialogueChat({
               agentAvatar:
                 (active as { agentAvatarUrl?: string } | undefined)?.agentAvatarUrl ||
                 (active as { agentAvatar?: string } | undefined)?.agentAvatar,
+              userImages: userImagesForTools,
+              imageStrategy: effectiveImageStrategy ?? undefined,
               signal: abortController.signal,
               supportsInteraction: true,
             });
@@ -1325,6 +1543,23 @@ export function useDialogueChat({
               ...result,
               content: compactToolResultContent(result.content),
             });
+            if (result.name === "generate_selfie") {
+              try {
+                const parsed = JSON.parse(result.content) as {
+                  ok?: boolean;
+                  image_url?: string;
+                  markdown?: string;
+                };
+                if (parsed?.ok && parsed.markdown && parsed.image_url) {
+                  generatedSelfie = {
+                    markdown: parsed.markdown,
+                    fileName: parsed.image_url.split("/").pop() || "",
+                  };
+                }
+              } catch {
+                // 工具结果不是 JSON 时忽略兜底，不影响正常流程。
+              }
+            }
             for (const image of result.clientImages ?? []) {
               if (pendingCameraImages.length >= 4) break;
               pendingCameraImages.push(image);
@@ -1381,6 +1616,48 @@ export function useDialogueChat({
           commitAssistantText(false);
         }
 
+        // 自拍兜底：工具已经成功出图，但模型正文里没写 markdown 时补到最后一条回复。
+        if (generatedSelfie) {
+          const selfie = generatedSelfie;
+          setConversations((current) =>
+            current.map((conversation) => {
+              if (conversation.id !== conversationId) return conversation;
+              const alreadyShown = selfie.fileName
+                ? conversation.messages.some(
+                    (message) =>
+                      message.role !== "user" &&
+                      dialogueMessageText(message).includes(selfie.fileName),
+                  )
+                : false;
+              if (alreadyShown) return conversation;
+
+              let index = -1;
+              for (let i = conversation.messages.length - 1; i >= 0; i -= 1) {
+                if (conversation.messages[i].role === "ai") {
+                  index = i;
+                  break;
+                }
+              }
+              if (index < 0) return conversation;
+              const target = conversation.messages[index];
+              if (target.role !== "ai" || target.id < conversationMessageBaseId) {
+                return conversation;
+              }
+
+              const messages = [...conversation.messages];
+              messages[index] = {
+                ...target,
+                lines: [...target.lines, selfie.markdown],
+              };
+              return {
+                ...conversation,
+                messages,
+                last: "[图片]",
+              };
+            }),
+          );
+        }
+
         if (!storyMode && finalReplyText.trim()) {
           void syncClientReplyToWechat(conversationId, finalReplyText.trim());
           if (agentName && tickTurn(soulKey)) {
@@ -1434,7 +1711,10 @@ export function useDialogueChat({
         setThinkingStages([]);
         setThinkingStartedAt(null);
         isSendingRef.current = false;
-        setIsSending(false);
+        clearSending(conversationId);
+        if (sendingConversationIdRef.current === conversationId) {
+          sendingConversationIdRef.current = "";
+        }
         abortRef.current = null;
         // 当前回复结束后，自动续发排队中的下一条。
         drainQueue();
@@ -1456,11 +1736,17 @@ export function useDialogueChat({
   };
 
   const stop = () => {
+    // 只允许停止「当前会话」的请求；切到别的会话时不能把后台会话 abort 掉。
+    const currentSendingId = sendingConversationIdRef.current;
+    if (!currentSendingId || currentSendingId !== activeIdRef.current) {
+      return;
+    }
     abortRef.current?.abort();
     abortRef.current = null;
     void window.terminalTools?.cancel?.();
     isSendingRef.current = false;
-    setIsSending(false);
+    clearSending(currentSendingId);
+    sendingConversationIdRef.current = "";
     // 中止是「立即生效」：不等被中止的请求自己走完 finally，
     // 否则气泡会一直转圈，而且旧流的 finally 会和新一次发送抢状态。
     const stoppedId = activeIdRef.current;

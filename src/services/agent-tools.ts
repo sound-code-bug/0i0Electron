@@ -1,4 +1,6 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
+import type { ImageStrategy } from '@/services/image-strategy'
+
 import { executeDesktopTool } from '@/services/desktop-tools'
 import { executeSkillScript } from '@/services/skill-runtime'
 import {
@@ -101,6 +103,10 @@ export interface AgentToolContext {
   agentName?: string
   /** 当前对话角色头像（自拍保脸的参考图） */
   agentAvatar?: string
+  /** 用户最近发送的图片（data URL），换装/参考图生成时作为服装参考 */
+  userImages?: string[]
+  /** 策略层本轮判定的图片策略：决定取景/模板/约束，Agent 只负责执行 */
+  imageStrategy?: ImageStrategy
   /** 中止信号：对话停止时让挂起的审批/选择立即结束 */
   signal?: AbortSignal
   /** 当前界面是否能渲染审批/选择卡片；无 UI 的入口必须拒绝敏感工具 */

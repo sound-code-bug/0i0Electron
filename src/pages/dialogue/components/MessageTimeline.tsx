@@ -188,8 +188,6 @@ interface MessageTimelineProps {
   /** 编辑一条已发送的用户消息 */
   onEditMessage?: (messageId: number, text: string) => void;
   editDisabled?: boolean;
-  /** 思考模式：开启时推理内容默认展开 */
-  thinkingMode?: boolean;
 }
 
 export function shouldShowThinkingPanel(
@@ -226,7 +224,6 @@ export default function MessageTimeline({
   onSelectChoice,
   onEditMessage,
   editDisabled = false,
-  thinkingMode = false,
 }: MessageTimelineProps) {
   const dialogueCharacters = useDialogueCharactersContext();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -377,7 +374,6 @@ export default function MessageTimeline({
         tools={unrepresentedThinkingTools}
         stages={thinkingStages}
         startedAt={thinkingStartedAt}
-        reasoningAutoExpand={thinkingMode}
       />
     ) : null;
 

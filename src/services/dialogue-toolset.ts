@@ -50,8 +50,19 @@ const GROUPS: ToolGroup[] = [
   {
     name: 'desktop',
     match: (name) => name.startsWith('desktop_'),
+    // 「图片/照片」本身不拉起整套桌面工具：自拍、看图、换装都不需要读写本地文件，
+    // 只保留真正涉及本地文件/程序的说法，减少每轮工具 schema 的体积。
     triggers:
-      /文件|文件夹|目录|桌面|截图|文档|表格|图片|照片|pdf|word|excel|本地|硬盘|磁盘|打开|启动|运行|程序|软件|应用|快捷方式|安装|卸载|关掉|退出/i,
+      /文件|文件夹|目录|桌面|截图|文档|表格|pdf|word|excel|本地|硬盘|磁盘|打开|启动|运行|程序|软件|应用|快捷方式|安装|卸载|关掉|退出/i,
+  },
+  {
+    name: 'taskRunner',
+    match: (name) =>
+      name === 'run_script' || name === 'run_server_script',
+    // 通用脚本能力只在明确涉及脚本/命令/接口/文件处理时下发。
+    // 普通聊天和自拍不再看到 run_script，模型也就不会习惯性地“先写个脚本”。
+    triggers:
+      /脚本|命令|终端|批处理|批量|导出|导入|转换|整理|统计|报表|数据库|服务器|迁移|部署|文件|目录|路径|下载|安装|\bapi\b|接口|密钥|base_url|http|curl|python|node|php|powershell|shell|sql|grok|lmuai|生图|出图|外部|模型.{0,8}(?:生成|出图|画)|修图|修片|P图|p图|换背景|调色/i,
   },
   {
     name: 'terminal',
@@ -109,7 +120,24 @@ const ALWAYS_ON_WEB = new Set([
   'browser_wait_for',
 ])
 
-export function getDialogueToolDefs(agentId?: number, userText?: string): unknown[] {
+export interface DialogueToolOptions {
+  /** 策略层判定本轮不需要出图时，直接不下发 generate_selfie */
+  allowImage?: boolean
+  /** 图片轮最小工具集：只给 generate_selfie 和交互确认，避免大工具包把出图工具挤掉 */
+  imageOnly?: boolean
+}
+
+const IMAGE_TURN_TOOL_NAMES = new Set([
+  'generate_selfie',
+  'ask_user_choice',
+  'request_user_approval',
+])
+
+export function getDialogueToolDefs(
+  agentId?: number,
+  userText?: string,
+  options?: DialogueToolOptions,
+): unknown[] {
   const tools = [
     ...(isBrowserAvailable()
       ? (BROWSER_TOOLS as unknown as unknown[])
@@ -158,9 +186,17 @@ export function getDialogueToolDefs(agentId?: number, userText?: string): unknow
         return !group || enabled.has(group.name)
       })
 
-  if (!agentId) return filtered
+  // 策略层没判出图片意图时，不下发图片工具，避免 Agent 自己决定出图。
+  // 图片轮只保留最小工具集：出图 + 交互，减少 schema 体积和模型分心。
+  const policyFiltered = options?.imageOnly
+    ? filtered.filter((tool) => IMAGE_TURN_TOOL_NAMES.has(toolName(tool)))
+    : options?.allowImage === false
+      ? filtered.filter((tool) => toolName(tool) !== 'generate_selfie')
+      : filtered
+
+  if (!agentId) return policyFiltered
   const permissions = getAgentSystemPermissions(agentId)
-  return filtered.filter((tool) => {
+  return policyFiltered.filter((tool) => {
     const permission = permissionForTool(toolName(tool))
     return !permission || permissions[permission]
   })

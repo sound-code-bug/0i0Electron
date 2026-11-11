@@ -209,6 +209,8 @@ interface HeaderProps {
   notificationsSlot?: ReactNode;
   wechatSlot?: ReactNode;
   sidebarCollapsed?: boolean;
+  /** 程序菜单是否已完全隐藏 */
+  navHidden?: boolean;
   onToggleSidebar?: () => void;
 }
 
@@ -217,6 +219,7 @@ export function Header({
   notificationsSlot,
   wechatSlot,
   sidebarCollapsed = false,
+  navHidden = false,
   onToggleSidebar,
 }: HeaderProps) {
   const location = useLocation();
@@ -416,11 +419,17 @@ export function Header({
       {onToggleSidebar && (
         <button
           type="button"
-          title={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}
+          title={
+            navHidden
+              ? "显示程序菜单"
+              : sidebarCollapsed
+                ? "展开侧边栏"
+                : "收起侧边栏"
+          }
           onClick={onToggleSidebar}
           className="[-webkit-app-region:no-drag] my-1 ml-0.5 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)"
         >
-          {sidebarCollapsed ? (
+          {navHidden || sidebarCollapsed ? (
             <PanelLeftOpen className="size-4" />
           ) : (
             <PanelLeftClose className="size-4" />

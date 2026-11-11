@@ -37,6 +37,9 @@ export interface MenuContext {
   applyTheme: (theme: "light" | "dark") => void;
   sidebarCollapsed: boolean;
   toggleSidebar: () => void;
+  /** 程序菜单（全局导航栏）是否被完全隐藏 */
+  navHidden: boolean;
+  toggleNavHidden: () => void;
   openSettings: (key?: SettingsKey) => void;
   isLoggedIn: boolean;
   logout: () => void;

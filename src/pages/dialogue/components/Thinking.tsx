@@ -23,8 +23,6 @@ interface ThinkingProps {
   stages?: ProcessStage[];
   /** 本轮开始时间，用于显示总耗时 */
   startedAt?: number | null;
-  /** 思考模式开启时，推理内容默认展开 */
-  reasoningAutoExpand?: boolean;
 }
 
 /** 生成中每 250ms 刷新一次计时；没有开始时间时不做任何事。 */
@@ -74,17 +72,12 @@ export default function Thinking({
   tools = [],
   stages = [],
   startedAt = null,
-  reasoningAutoExpand = false,
 }: ThinkingProps) {
   const listRef = useRef<HTMLDivElement>(null);
-  const [reasoningExpanded, setReasoningExpanded] = useState(
-    Boolean(reasoningAutoExpand),
-  );
+  // 思考摘要默认收起：过程行已经能说明进展，长推理只在用户主动查看时展开。
+  const [reasoningExpanded, setReasoningExpanded] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const interactionSnapshot = useInteractionSnapshot();
-  useEffect(() => {
-    if (reasoningAutoExpand) setReasoningExpanded(true);
-  }, [reasoningAutoExpand]);
 
   const uniqueTools = useMemo(
     () =>
@@ -247,7 +240,7 @@ export default function Thinking({
                       }
                       className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 pl-1 text-[10.5px] text-(--dlg-accent-text) hover:underline"
                     >
-                      {reasoningExpanded ? "收起思考" : "查看思考"}
+                      {reasoningExpanded ? "收起摘要" : "查看摘要"}
                       <ChevronDown
                         className={`size-3 transition-transform ${reasoningExpanded ? "" : "-rotate-90"}`}
                         aria-hidden="true"
