@@ -15,6 +15,11 @@ import type { TaskRunnerApi } from './types/task-runner'
 import type { SoulToolsApi } from './types/soul-tools'
 
 declare global {
+  /** 构建时注入的应用版本（取自 package.json，见 vite.config.ts 的 define） */
+  const __APP_VERSION__: string
+  /** 构建时注入的打包日期（YYYY-MM-DD） */
+  const __APP_BUILD_DATE__: string
+
 interface ImportMetaEnv {
   readonly VITE_WS_URL?: string
     /** 接口基础地址（不同环境通过 .env.development / .env.production 切换） */

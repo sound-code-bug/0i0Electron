@@ -152,6 +152,7 @@ const wechatGatewayApi: WechatGatewayApi = {
     ipcRenderer.invoke('wechat:set-server-managed', enabled),
   sendMessage: (to: string, text: string, contextToken?: string) =>
     ipcRenderer.invoke('wechat:send', to, text, contextToken),
+  listChats: () => ipcRenderer.invoke('wechat:list-chats'),
   onMessage: (callback) => {
     const listener = (_event: unknown, message: unknown) =>
       callback(message as Parameters<typeof callback>[0])

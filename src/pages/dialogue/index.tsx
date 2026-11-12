@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Coins } from "lucide-react";
+import { Coins, Copy, Image as ImageIcon } from "lucide-react";
 
 import BrowserSidebar, {
   type BrowserControlApi,
@@ -10,8 +10,10 @@ import { message } from "@/components/ui/message";
 import { useConfirm } from "@/components/ui/use-confirm";
 import { getClientToken } from "@/services/api";
 import { getUserPoints } from "@/services/api/client-points";
-import { ackBatchProactive } from "@/services/api/client-proactive";
+import { ackBatchProactive, toggleCurrent } from "@/services/api/client-proactive";
 import {
+  clearConversationMessages,
+  deleteConversation,
   getConversations,
   startConversation,
   updateConversationVirtualLife,
@@ -27,12 +29,16 @@ import {
 } from "@/services/camera-session";
 import CharacterIdentitySidebar from "./components/CharacterIdentitySidebar";
 import ConversationSidebar from "./components/ConversationSidebar";
+import ContentContextMenu, {
+  type ContentMenuItem,
+} from "./components/ContentContextMenu";
 import DialogueComposer from "./components/DialogueComposer";
 import DialogueHeader from "./components/DialogueHeader";
 import DialogueWelcome from "./components/DialogueWelcome";
 import AmbientDecor from "./components/AmbientDecor";
 import DynamicBackground from "./components/DynamicBackground";
 import LiveToolTrace from "./components/LiveToolTrace";
+import ComputerUseBanner from "./components/ComputerUseBanner";
 import MessageTimeline from "./components/MessageTimeline";
 import QueuedMessages from "./components/QueuedMessages";
 import StoryChoices from "./components/StoryChoices";
@@ -54,6 +60,14 @@ import {
 import { useDialogueHistory } from "./hooks/useDialogueHistory";
 import { useWechatConversationUuids } from "./hooks/useWechatConversations";
 import { useProactiveSchedule } from "./hooks/useProactiveSchedule";
+import {
+  clearCachedMessages,
+  saveCachedMessages,
+} from "@/services/message-cache";
+import {
+  sortConversationsByPin,
+  usePinnedConversations,
+} from "./hooks/usePinnedConversations";
 import { useDialoguePersona } from "./hooks/useDialoguePersona";
 import { useAgentMemory } from "@/components/chat-panel/hooks/useAgentMemory";
 import { toDialogueConversation } from "./utils/dialogue-data";
@@ -64,6 +78,10 @@ import {
 import { useNotificationStore } from "@/stores/notificationStore";
 import { getConversationDisplay } from "./utils/conversation-display";
 import "./dialogue.css";
+
+type ContentMenuState =
+  | { kind: "image"; x: number; y: number; src: string }
+  | { kind: "text"; x: number; y: number; text: string };
 
 export default function Dialogue() {
   const [searchParams] = useSearchParams();
@@ -78,6 +96,7 @@ export default function Dialogue() {
   const thinkingMode = true;
   const terminalApprovalMode = useTerminalApprovalMode();
   const confirmDialog = useConfirm();
+  const [contentMenu, setContentMenu] = useState<ContentMenuState | null>(null);
   const cameraSession = useCameraSession();
   const [browserOpen, setBrowserOpen] = useState(false);
   // 顶栏图标点击后请求侧边栏切到「功能配置」
@@ -230,6 +249,25 @@ export default function Dialogue() {
     setConversations,
   });
 
+  // 本地加密缓存：消息变化（发送/流式/编辑）后防抖落盘，下次打开会话先读缓存
+  useEffect(() => {
+    if (!activeId || typeof window === "undefined" || !window.ipcRenderer) {
+      return;
+    }
+    const conversation = conversations.find((item) => item.id === activeId);
+    if (!conversation || conversation.messages.length === 0) return;
+    const state = historyStates[activeId];
+    const timer = window.setTimeout(() => {
+      void saveCachedMessages(activeId, {
+        messages: conversation.messages,
+        fetchedAt: state?.fetchedAt ?? Date.now(),
+        hasMore: state?.hasMore ?? false,
+        nextBeforeId: state?.nextBeforeId ?? null,
+      });
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [activeId, conversations, historyStates]);
+
   const ensurePendingConversation = useCallback(async (): Promise<
     string | null
   > => {
@@ -358,6 +396,18 @@ export default function Dialogue() {
     [activateConversation],
   );
 
+  /**
+   * 展开侧边浏览器。
+   *
+   * 宽屏（≥1600）保持「角色面板 | 浏览器 | 消息区 | 会话列表」四栏并存；
+   * 空间不够时先把右侧角色面板收成抽屉，否则消息区会被压到一两百像素。
+   */
+  const toggleBrowser = useCallback(() => {
+    const next = !browserOpen;
+    setBrowserOpen(next);
+    if (next && window.innerWidth < 1600) setRightOpen(false);
+  }, [browserOpen]);
+
   const active = conversations.find(
     (conversation) => conversation.id === activeId,
   );
@@ -394,7 +444,235 @@ export default function Dialogue() {
     (latestRemainingPoints !== null && latestRemainingPoints <= 0) ||
     (accountPoints !== null && accountPoints <= 0);
   const proactiveSchedule = useProactiveSchedule(activeId);
+  const {
+    pinnedIds,
+    pinnedSet,
+    toggle: togglePin,
+    remove: removePin,
+  } = usePinnedConversations();
+  // 置顶只影响展示顺序：置顶会话在前，其余保持服务端顺序
+  const orderedConversations = useMemo(
+    () => sortConversationsByPin(conversations, pinnedIds),
+    [conversations, pinnedIds],
+  );
   useAgentMemory(active?.agentName, active?.agentId);
+
+  /** 右键菜单：置顶 / 取消置顶 */
+  const handleTogglePin = useCallback(
+    (id: string) => {
+      const willPin = !pinnedSet.has(id);
+      togglePin(id);
+      message.success(willPin ? "已置顶会话" : "已取消置顶");
+    },
+    [pinnedSet, togglePin],
+  );
+
+  /** 右键菜单：删除会话（连同聊天记录） */
+  const handleDeleteConversation = useCallback(
+    async (id: string) => {
+      const target = conversations.find((item) => item.id === id);
+      const title = target ? getConversationDisplay(target).title : "该会话";
+      const ok = await confirmDialog.confirm({
+        title: "删除会话",
+        description: `确定删除「${title}」及其全部聊天记录吗？该操作不可恢复。`,
+        status: "error",
+        confirmText: "删除",
+        cancelText: "取消",
+      });
+      if (!ok) return;
+
+      try {
+        await deleteConversation(id);
+        void clearCachedMessages(id);
+        removePin(id);
+        const remaining = conversations.filter((item) => item.id !== id);
+        setConversations(remaining);
+        if (activeId === id) {
+          if (remaining.length > 0) {
+            activateConversation(remaining[0].id);
+          } else {
+            setActiveId("");
+            navigate("/dialogue", { replace: true });
+          }
+        }
+        message.success("会话已删除");
+      } catch {
+        message.error("删除失败，请稍后重试");
+      }
+    },
+    [
+      activateConversation,
+      activeId,
+      confirmDialog,
+      conversations,
+      navigate,
+      removePin,
+      setConversations,
+    ],
+  );
+
+  /** 右键菜单：清空该会话的聊天记录（会话与设定保留） */
+  const handleClearConversationHistory = useCallback(
+    async (id: string) => {
+      const target = conversations.find((item) => item.id === id);
+      const title = target ? getConversationDisplay(target).title : "该会话";
+      const ok = await confirmDialog.confirm({
+        title: "清空聊天记录",
+        description: `将删除「${title}」的全部聊天记录，角色与剧情设定会保留。该操作不可恢复。`,
+        status: "warning",
+        confirmText: "清空",
+      });
+      if (!ok) return;
+
+      try {
+        await clearConversationMessages(id);
+        void clearCachedMessages(id);
+        setConversations((current) =>
+          current.map((item) => {
+            if (item.id !== id) return item;
+            if (item.type === "story") {
+              return {
+                ...item,
+                messages: [],
+                last: "",
+                scene: { ...item.scene, choices: [] },
+              };
+            }
+            return { ...item, messages: [], last: "" };
+          }),
+        );
+        message.success("聊天记录已清空");
+      } catch {
+        message.error("清空失败，请稍后重试");
+      }
+    },
+    [confirmDialog, conversations, setConversations],
+  );
+
+  /** 右键菜单：让该会话开始主动回复（开启心跳主动消息） */
+  const handleStartProactive = useCallback(
+    async (id: string) => {
+      if (id === activeId) {
+        // 当前会话走 hook，顶栏开关同步更新
+        await proactiveSchedule.toggle(true);
+        return;
+      }
+      try {
+        const response = await toggleCurrent(id, true);
+        if (response.status !== 200) {
+          throw new Error(response.info || "开启主动回复失败");
+        }
+        message.success("已开启主动回复，TA 会择机主动联系你");
+      } catch (error) {
+        message.error(
+          error instanceof Error ? error.message : "开启主动回复失败",
+        );
+      }
+    },
+    [activeId, proactiveSchedule],
+  );
+
+  /** 图片复制到系统剪贴板 */
+  const copyImageToClipboard = useCallback(async (src: string) => {
+    try {
+      const response = await fetch(src);
+      if (!response.ok) throw new Error("图片读取失败");
+      const buffer = await response.arrayBuffer();
+      if (window.ipcRenderer) {
+        const result = (await window.ipcRenderer.invoke(
+          "clipboard:write-image",
+          buffer,
+        )) as { ok?: boolean; error?: string } | null;
+        if (!result?.ok) throw new Error(result?.error || "复制图片失败");
+      } else {
+        const type = response.headers.get("content-type") || "image/png";
+        const blob = new Blob([buffer], { type });
+        await navigator.clipboard.write([new ClipboardItem({ [type]: blob })]);
+      }
+      message.success("图片已复制到剪贴板");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "复制图片失败");
+    }
+  }, []);
+
+  const copyTextToClipboard = useCallback(async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      message.success("文字已复制");
+    } catch {
+      try {
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand("copy");
+        textarea.remove();
+        message.success("文字已复制");
+      } catch {
+        message.error("复制失败");
+      }
+    }
+  }, []);
+
+  // 对话区右键：图片 → 复制图片；消息内容 → 复制文字
+  useEffect(() => {
+    const onContextMenu = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target || !target.closest(".dialogue-root")) return;
+
+      const image = target.closest("img") as HTMLImageElement | null;
+      if (image?.src) {
+        event.preventDefault();
+        setContentMenu({
+          kind: "image",
+          x: event.clientX,
+          y: event.clientY,
+          src: image.src,
+        });
+        return;
+      }
+
+      const row = target.closest("[data-message-row]") as HTMLElement | null;
+      if (!row) return;
+      event.preventDefault();
+      const selection = window.getSelection()?.toString().trim() ?? "";
+      const markdown = row.querySelector(".markdown-body") as HTMLElement | null;
+      const text = (selection || markdown?.innerText || row.innerText || "").trim();
+      if (!text) return;
+      setContentMenu({
+        kind: "text",
+        x: event.clientX,
+        y: event.clientY,
+        text,
+      });
+    };
+    document.addEventListener("contextmenu", onContextMenu);
+    return () => document.removeEventListener("contextmenu", onContextMenu);
+  }, []);
+
+  const contentMenuItems = useMemo<ContentMenuItem[]>(() => {
+    if (!contentMenu) return [];
+    if (contentMenu.kind === "image") {
+      return [
+        {
+          id: "copy-image",
+          label: "复制图片",
+          icon: ImageIcon,
+          onSelect: () => void copyImageToClipboard(contentMenu.src),
+        },
+      ];
+    }
+    return [
+      {
+        id: "copy-text",
+        label: "复制文字",
+        icon: Copy,
+        onSelect: () => void copyTextToClipboard(contentMenu.text),
+      },
+    ];
+  }, [contentMenu, copyImageToClipboard, copyTextToClipboard]);
 
   // 虚拟生命按会话独立：切换会话时同步该会话的开关
   useEffect(() => {
@@ -599,6 +877,7 @@ export default function Dialogue() {
     const handleHistoryCleared = () => {
       stop();
       clearQueuedMessages();
+      void clearCachedMessages();
       setConversations([]);
       setActiveId("");
       pendingStartRef.current = null;
@@ -723,13 +1002,18 @@ export default function Dialogue() {
           )}
 
           <ConversationSidebar
-            conversations={conversations}
+            conversations={orderedConversations}
             activeId={activeId}
             wechatUuids={wechatUuids}
+            pinnedIds={pinnedSet}
             visible={leftOpen}
             onSelect={handleSelectConversation}
             onCreate={createConversation}
             onCollapse={() => setLeftOpen(false)}
+            onTogglePin={handleTogglePin}
+            onStartProactive={(id) => void handleStartProactive(id)}
+            onClearHistory={(id) => void handleClearConversationHistory(id)}
+            onDelete={(id) => void handleDeleteConversation(id)}
           />
 
           <CharacterIdentitySidebar
@@ -754,11 +1038,19 @@ export default function Dialogue() {
             onClose={() => setRightOpen(false)}
           />
 
-          <main
-            className={`relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden transition-[margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          {/*
+            右侧停靠区：侧浏览器要和角色面板一起排在消息区右侧。
+            之前 BrowserSidebar 是根容器的 flex 兄弟，会被 absolute 的角色面板压住，
+            同时角色面板预留的 mr 又把它推出去，结果三者互相覆盖。
+            这里把「消息区 + 侧浏览器」包成一层，右侧 margin 由这层承担：
+            从右到左 = 角色面板 → 侧浏览器 → 消息区。
+          */}
+          <div
+            className={`relative z-10 flex min-h-0 min-w-0 flex-1 overflow-hidden transition-[margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               leftOpen ? "min-[1024px]:ml-[var(--dlg-left-w)]" : ""
             } ${rightOpen ? "min-[1280px]:mr-[var(--dlg-right-w)]" : ""}`}
           >
+            <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <DialogueHeader
               leftOpen={leftOpen}
               rightOpen={rightOpen}
@@ -769,7 +1061,7 @@ export default function Dialogue() {
               accentColor={activeDisplay?.color}
               browserOpen={browserOpen}
               conversation={active}
-              conversations={conversations}
+              conversations={orderedConversations}
               activeId={activeId}
               tagline={activeTagline}
               lifeEnabled={lifeEnabled}
@@ -777,10 +1069,10 @@ export default function Dialogue() {
               onCreateConversation={createConversation}
               onToggleLeft={() => setLeftOpen((value) => !value)}
               onToggleRight={() => setRightOpen((value) => !value)}
-              onToggleBrowser={() => setBrowserOpen((value) => !value)}
+              onToggleBrowser={toggleBrowser}
             />
 
-            <div className="relative min-h-0 flex-1">
+            <div className="relative min-h-0 flex-1" data-dialogue-viewport>
               <MessageTimeline
                 // 未开启思考模式时不展示任何推理内容（包括历史里遗留的 reasoning）
                 messages={visibleMessages}
@@ -929,25 +1221,39 @@ export default function Dialogue() {
                 />
               </div>
             </div>
-          </main>
+            </main>
 
-          <BrowserSidebar
-            key={activeId || "new"}
-            isOpen={effectiveBrowserOpen}
-            backgroundMounted={browserBackground}
-            onToggle={() => setBrowserOpen((value) => !value)}
-            url={effectiveBrowserUrl}
-            onUrlChange={setBrowserUrl}
-            onControlReady={(control) => {
-              if (control) {
-                resolveBrowserControl(control);
-              } else {
-                browserControlRef.current = null;
-              }
-            }}
-          />
+            <BrowserSidebar
+              key={activeId || "new"}
+              isOpen={effectiveBrowserOpen}
+              backgroundMounted={browserBackground}
+              onToggle={toggleBrowser}
+              url={effectiveBrowserUrl}
+              onUrlChange={setBrowserUrl}
+              onControlReady={(control) => {
+                if (control) {
+                  resolveBrowserControl(control);
+                } else {
+                  browserControlRef.current = null;
+                }
+              }}
+            />
+          </div>
 
           {confirmDialog.dialog}
+
+          <ComputerUseBanner
+            isSending={isSending}
+            tools={thinkingTools}
+          />
+
+          {contentMenu && (
+            <ContentContextMenu
+              anchor={contentMenu}
+              items={contentMenuItems}
+              onClose={() => setContentMenu(null)}
+            />
+          )}
         </div>
       </DialogueCharactersProvider>
     </DialogueIdentityProvider>

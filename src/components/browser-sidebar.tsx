@@ -29,6 +29,8 @@ const DEFAULT_WIDTH_RATIO = 0.45
 const MIN_WIDTH = 320
 const WIDTH_STORAGE_KEY = '0i0:browser-sidebar-width'
 const MAX_WIDTH_RATIO = 0.75
+/** 侧浏览器停靠时给对话消息区保留的最小宽度 */
+const MIN_CHAT_WIDTH = 520
 
 const EMPTY_STATE: BrowserViewState = {
   url: '',
@@ -430,6 +432,20 @@ export default function BrowserSidebar({
   const startXRef = useRef(0)
   const startWidthRef = useRef(0)
 
+  /**
+   * 停靠到对话页后按「可用区域」算宽度：给消息区留出最小宽度。
+   * 初始宽度按整窗 45% 计算，在 1920 宽屏上会把对话列压成一条。
+   */
+  useEffect(() => {
+    if (!isOpen) return
+    const parent = sidebarRef.current?.parentElement
+    if (!parent) return
+    const available = parent.clientWidth
+    if (available <= 0) return
+    const max = Math.max(MIN_WIDTH, available - MIN_CHAT_WIDTH)
+    setSidebarWidth((prev) => Math.min(prev, max))
+  }, [isOpen])
+
   useEffect(() => {
     const onPointerMove = (event: PointerEvent) => {
       if (!draggingRef.current || !sidebarRef.current) return
@@ -437,7 +453,13 @@ export default function BrowserSidebar({
       if (!parent) return
       const delta = startXRef.current - event.clientX
       const next = startWidthRef.current + delta
-      const max = Math.round(parent.clientWidth * MAX_WIDTH_RATIO)
+      const max = Math.max(
+        MIN_WIDTH,
+        Math.min(
+          Math.round(parent.clientWidth * MAX_WIDTH_RATIO),
+          parent.clientWidth - MIN_CHAT_WIDTH,
+        ),
+      )
       setSidebarWidth(Math.max(MIN_WIDTH, Math.min(next, max)))
     }
     const endDrag = () => {
@@ -514,7 +536,7 @@ export default function BrowserSidebar({
       style={{
         width: `${sidebarWidth}px`,
         minWidth: MIN_WIDTH,
-        maxWidth: `${MAX_WIDTH_RATIO * 100}%`,
+        maxWidth: `min(${MAX_WIDTH_RATIO * 100}%, calc(100% - ${MIN_CHAT_WIDTH}px))`,
       }}
     >
       <BrowserResizeHandle

@@ -946,6 +946,13 @@ export function deleteConversation(uuid: string): Promise<ApiResult<null>> {
   return del(`/client/conversations/${uuid}`);
 }
 
+/** 清空单个对话的聊天记录（保留会话、角色与剧情设定） */
+export function clearConversationMessages(
+  uuid: string,
+): Promise<ApiResult<null>> {
+  return del(`/client/conversations/${uuid}/messages`);
+}
+
 /** 批量删除所有对话 */
 export function deleteAllConversations(): Promise<ApiResult<null>> {
   return del("/client/conversations");

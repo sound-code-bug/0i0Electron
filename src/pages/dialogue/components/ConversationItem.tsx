@@ -1,3 +1,5 @@
+import type { MouseEvent } from "react";
+import { Pin } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { DialogueConversation } from "../data";
 import { getConversationDisplay, getConversationPreview } from "../utils/conversation-display";
@@ -7,14 +9,19 @@ interface ConversationItemProps {
   conversation: DialogueConversation;
   active: boolean;
   wechat?: boolean;
+  /** 已置顶：标题前显示小图钉，并保持列表靠前 */
+  pinned?: boolean;
   onClick: () => void;
+  onContextMenu?: (event: MouseEvent<HTMLButtonElement>) => void;
 }
 
 export default function ConversationItem({
   conversation,
   active,
   wechat = false,
+  pinned = false,
   onClick,
+  onContextMenu,
 }: ConversationItemProps) {
   const display = getConversationDisplay(conversation);
   const preview = getConversationPreview(conversation);
@@ -24,10 +31,11 @@ export default function ConversationItem({
     <button
       type="button"
       onClick={onClick}
+      onContextMenu={onContextMenu}
       aria-current={active ? "page" : undefined}
       title={display.title}
       className={cn(
-        "group relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left",
+        "group relative flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left",
         "transition-colors duration-150 outline-none",
         "focus-visible:ring-2 focus-visible:ring-(--color-accent)/35",
         active
@@ -58,6 +66,13 @@ export default function ConversationItem({
 
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
+          {pinned && (
+            <Pin
+              className="size-3 shrink-0 text-(--dlg-text-faint)"
+              strokeWidth={1.8}
+              aria-label="已置顶"
+            />
+          )}
           <span
             className={cn(
               "min-w-0 flex-1 truncate text-[12.5px] leading-4",

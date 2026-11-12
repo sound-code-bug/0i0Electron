@@ -37,7 +37,7 @@ export default function DialogueWelcome({
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center px-6 pb-6">
-      <div className="animate-fade-up pointer-events-auto w-full max-w-[400px] text-center">
+      <div className="pointer-events-auto w-full max-w-[400px] text-center">
         <div className="relative mx-auto grid size-16 place-items-center rounded-[22px] border border-(--dlg-border) bg-(--dlg-surface) shadow-[0_18px_40px_-28px_rgba(15,23,42,0.45)]">
           <MessagesSquare
             className="size-7 text-(--color-accent)"

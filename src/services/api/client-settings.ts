@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 客户端设置与记忆 API。
  *
  * 对应后端路由（需要 customerAuth token）：
@@ -50,6 +50,12 @@ export interface AgentMemoryItem {
   agentId: number
   agentName: string
   category: string
+  /** 归属脑区（人脑结构映射），旧数据可能为空 */
+  module?: string
+  memoryType?: string
+  memoryLayer?: string
+  /** character=跨窗口共享；conversation=仅当前剧情窗口 */
+  scope?: string
   content: string
   importance: number
   memoryKey?: string
@@ -62,6 +68,62 @@ export interface AgentMemoryItem {
 export interface AgentMemoryListResponse {
   items: AgentMemoryItem[]
   total: number
+}
+
+export interface MemoryModuleOverview {
+  key: string
+  system: string
+  label: string
+  description: string
+  count: number
+  metrics?: {
+    recent_7d?: number
+    avg_importance?: number
+    importance_distribution?: Array<{ importance: number; count: number }>
+  }
+}
+
+export interface MemoryLifeState {
+  personality?: unknown
+  self_cognition?: unknown
+  relationship?: unknown
+  current?: {
+    emotion?: unknown
+    drives?: unknown
+    availability?: unknown
+    activity?: unknown
+    needs?: Array<{
+      key: string
+      label: string
+      value: number
+      priority: number
+    }>
+  }
+  time?: {
+    first_memory_at?: string | null
+    last_memory_at?: string | null
+    last_interaction_at?: string | null
+    state_updated_at?: string | null
+  }
+  lifecycle?: {
+    agent_created_at?: string | null
+    state_version?: number
+    memory_count?: number
+  }
+}
+
+export interface MemoryOverviewResponse {
+  total: number
+  association_count: number
+  systems: Array<{ key: string; label: string; description: string }>
+  modules: MemoryModuleOverview[]
+  memory_types: Array<{ key: string; label: string; owner: string; count: number }>
+  layers: Array<{ key: string; label: string; description: string; count: number }>
+  life_state: MemoryLifeState
+  behavior?: {
+    rewards: number
+    habits: Array<{ key: string; label: string; strength: number; count: number }>
+  }
 }
 
 export interface SettingsExportData {
@@ -125,10 +187,22 @@ export function clearAllMemories(): Promise<ClientApiResult<null>> {
 /** 获取角色长期记忆列表（可按角色过滤） */
 export function getAgentMemories(params?: {
   agentId?: number
+  module?: string
   page?: number
   pageSize?: number
 }): Promise<ClientApiResult<AgentMemoryListResponse>> {
   return get('/client/agent-memories', params, requestConfig)
+}
+
+/** 12 个脑区 + 统一生命状态中心的总览 */
+export function getMemoryOverview(
+  agentId?: number,
+): Promise<ClientApiResult<MemoryOverviewResponse>> {
+  return get(
+    '/client/agent-memories/overview',
+    agentId ? { agentId } : undefined,
+    requestConfig,
+  )
 }
 
 /** 删除单条角色长期记忆 */

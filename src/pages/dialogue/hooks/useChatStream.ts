@@ -263,9 +263,9 @@ export function useChatStream({
       let sawErrorEvent = false
       let lastReply = ''
       /**
-       * 本轮携带当前客户端可用的完整本地工具集，后端再合并 Skill 自带工具。
-       * 不能在首条消息时按关键词裁剪，否则运行中新建或自动匹配的 Skill
-       * 可能缺少执行所需工具，工具循环无法闭合。
+       * 第一轮按用户意图只发送候选工具组；工具续轮沿用原始用户消息，
+       * 并叠加 markToolGroupUsed 记录的粘性分组。后端 Skill/插件工具随后
+       * 仍会按决策结果惰性合并，因此不需要每轮发送全部本地工具。
        */
       const agentToolDefsEnabled = hasAgentTools()
       /** 自主工具轮次上限：允许「搜索 → 读页 → 再搜」这类多步研究，同时防止死循环 */
@@ -296,7 +296,10 @@ export function useChatStream({
               agentId: agentId && agentId > 0 ? agentId : undefined,
               tools: forceFinal
                 ? undefined
-                : getDialogueToolDefs(agentId),
+                : getDialogueToolDefs(
+                    agentId,
+                    pendingMessage || opts.message || '',
+                  ),
               useAgentTools: shouldSendTools ? true : undefined,
               toolResults: pendingToolResults,
               images:
@@ -518,7 +521,32 @@ export function useChatStream({
             }
             flushPendingEvents()
             if (controller.signal.aborted) break
-            pendingToolResults = results
+
+            // 工具被「新消息」打断时，后端会返回 superseded；这说明上一轮
+            // 命令已经作废，不能再让模型换一条命令继续试，否则会无限循环。
+            const interruptedResult = results.some((result) => {
+              try {
+                const parsed = JSON.parse(result.content || '{}') as {
+                  interrupted?: boolean
+                  reason?: string
+                }
+                return parsed.interrupted === true || parsed.reason === 'superseded'
+              } catch {
+                return false
+              }
+            })
+            if (interruptedResult) {
+              forceFinal = true
+              pendingToolResults = results.map((result) => ({
+                ...result,
+                content: JSON.stringify({
+                  ok: false,
+                  error: '工具执行被新的消息中断。请直接基于已有信息回答，不要继续调用工具。',
+                }),
+              }))
+            } else {
+              pendingToolResults = results
+            }
             pendingMessage = ''
             continue
           }

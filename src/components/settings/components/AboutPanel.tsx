@@ -6,11 +6,13 @@ import ClickableRow from './ClickableRow'
 import { checkUpdateNow, type UpdateCheckOutcome } from '@/components/update'
 import type { SettingsPanelProps } from '../useSettings'
 
-const BUILD_DATE = '2026-08-01'
+/** 构建期注入的版本与打包日期（浏览器预览等无主进程场景的兜底值） */
+const BUILD_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : ''
+const BUILD_DATE = typeof __APP_BUILD_DATE__ === 'string' ? __APP_BUILD_DATE__ : ''
 
 /** 关于我们面板：应用信息 + 检查更新 + 协议入口 */
 export default function AboutPanel({ notify }: SettingsPanelProps) {
-  const [appVersion, setAppVersion] = useState('1.0.0')
+  const [appVersion, setAppVersion] = useState(BUILD_VERSION)
 
   useEffect(() => {
     window.ipcRenderer
@@ -19,7 +21,7 @@ export default function AboutPanel({ notify }: SettingsPanelProps) {
         if (typeof version === 'string' && version) setAppVersion(version)
       })
       .catch(() => {
-        /* 非桌面环境保持默认值 */
+        /* 非桌面环境保持构建期版本 */
       })
   }, [])
 
@@ -53,7 +55,8 @@ export default function AboutPanel({ notify }: SettingsPanelProps) {
         <div>
           <div className="text-base font-semibold text-(--color-text-primary)">AI 剧情对话</div>
           <div className="mt-1 text-[11px] text-(--color-text-secondary)">
-            版本 v{appVersion} · 构建于 {BUILD_DATE}
+            版本 v{appVersion || '—'}
+            {BUILD_DATE ? ` · 构建于 ${BUILD_DATE}` : ''}
           </div>
           <div className="mt-2 max-w-60 text-[11px] leading-relaxed text-(--color-text-secondary)">
             沉浸式剧情互动创作平台，让每个人都能轻松创作与体验精彩故事。
@@ -66,7 +69,7 @@ export default function AboutPanel({ notify }: SettingsPanelProps) {
           icon={<RefreshCw className="size-4" />}
           label="检查更新"
           desc="查看当前版本与可用更新"
-          value={`v${appVersion}`}
+          value={`v${appVersion || '—'}`}
           onClick={handleCheckUpdate}
         />
         <ClickableRow

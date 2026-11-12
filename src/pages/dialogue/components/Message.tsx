@@ -315,7 +315,7 @@ export default function Message({
       ),
     } as Components;
     return (
-      <div className="flex justify-center animate-fade-up">
+      <div className="flex justify-center">
         <div className="w-fit max-w-[80%]">
           <div
             className={`rounded-xl px-5 py-2 text-center text-[13px] italic leading-loose tracking-wide text-(--dlg-text-muted) ${canCollapse && !narrationExpanded
@@ -363,7 +363,7 @@ export default function Message({
     // 用带留言者名字/头像的独立卡片展示，避免被误认成用户的发言。
     const visit = item.visitFrom;
     return (
-      <div className="flex items-start gap-3 animate-fade-up">
+      <div className="flex items-start gap-3">
         <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-(--dlg-border) bg-(--dlg-surface-strong) text-[11px] font-medium text-(--dlg-text-muted)">
           {visit.avatarUrl ? (
             <img
@@ -425,7 +425,7 @@ export default function Message({
     };
 
     return (
-      <div className="group flex justify-end animate-fade-up">
+      <div className="group flex justify-end">
         <div className="relative max-w-[80%] text-left">
           {item.attachments && item.attachments.length > 0 && (
             <div className="mb-2 flex flex-wrap justify-end gap-2">
@@ -620,7 +620,7 @@ export default function Message({
 
   return (
     <>
-      <div className="animate-fade-up">
+      <div>
       <div className="space-y-2">
         {visibleLines.map((line, index) => {
           const isFirstBubble = index === 0;

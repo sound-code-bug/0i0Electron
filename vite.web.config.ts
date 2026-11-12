@@ -3,8 +3,14 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import pages from 'vite-plugin-pages'
+import pkg from './package.json'
 
 export default defineConfig({
+  define: {
+    // 与 vite.config.ts 保持一致：浏览器预览没有主进程 IPC，用构建期常量兜底
+    __APP_VERSION__: JSON.stringify(pkg.version),
+    __APP_BUILD_DATE__: JSON.stringify(new Date().toLocaleDateString('sv-SE')),
+  },
   resolve: {
     alias: {
       '@': path.join(__dirname, 'src'),

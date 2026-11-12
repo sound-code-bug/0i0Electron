@@ -38,15 +38,29 @@ export const WECHAT_GATEWAY_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'wechat_gateway_list_chats',
+      description:
+        '列出本机微信网关近期收到过消息的会话（群/联系人），包含微信 ID、最近一条消息和上下文 token。需要给某个群/联系人发消息但不知道 ID 时先调用它，按最近消息内容定位目标。',
+      parameters: { type: 'object' },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'wechat_gateway_send',
       description:
-        '通过本机微信网关向指定微信用户发送一条文本消息。仅在用户明确给出收件人 ID 并要求发送微信消息时使用；不能用于群发或骚扰。',
+        '通过本机微信网关发送一条文本消息。可以用 to 直接指定微信 ID，也可以用 chat 指定会话 ID/最近消息里的关键词；不能用于群发或骚扰。',
       parameters: {
         type: 'object',
         properties: {
           to: {
             type: 'string',
-            description: '微信用户 ID（网关消息里的 from_user_id）',
+            description: '微信用户/群 ID（网关消息里的 from_user_id）',
+          },
+          chat: {
+            type: 'string',
+            description:
+              '可选：会话 ID 或最近消息关键词；提供时自动从近期会话里解析 to 和 context_token',
           },
           text: {
             type: 'string',
@@ -58,7 +72,7 @@ export const WECHAT_GATEWAY_TOOLS = [
               '可选：该微信用户最近一条入站消息的 context_token；留空时使用网关缓存的最近 token',
           },
         },
-        required: ['to', 'text'],
+        required: ['text'],
       },
     },
   },
@@ -98,8 +112,9 @@ export async function executeWechatGatewayTool(call: {
     }
     const args = parseArgs(call.arguments)
     if (call.name === 'wechat_gateway_status') {
-      const status = await api.getStatus()
-      result = { ok: true, data: status }
+      result = { ok: true, data: await api.getStatus() }
+    } else if (call.name === 'wechat_gateway_list_chats') {
+      result = { ok: true, data: await api.listChats() }
     } else if (call.name === 'wechat_gateway_start_polling') {
       await api.startPolling()
       result = { ok: true, data: await api.getStatus() }
@@ -107,11 +122,24 @@ export async function executeWechatGatewayTool(call: {
       await api.stopPolling()
       result = { ok: true, data: await api.getStatus() }
     } else if (call.name === 'wechat_gateway_send') {
-      const to = String(args.to ?? '').trim()
+      let to = String(args.to ?? '').trim()
+      let token = String(args.context_token ?? '').trim()
       const text = String(args.text ?? '').trim()
-      if (!to) throw new Error('缺少收件人 to')
+      const chat = String(args.chat ?? '').trim()
       if (!text) throw new Error('消息内容不能为空')
-      const token = String(args.context_token ?? '').trim()
+      if (!to && chat) {
+        const chats = await api.listChats()
+        const match = chats.find(
+          (item) =>
+            item.id === chat ||
+            item.name.includes(chat) ||
+            item.lastText.includes(chat),
+        )
+        if (!match) throw new Error('近期会话里找不到匹配的微信会话')
+        to = match.id
+        if (!token) token = match.contextToken
+      }
+      if (!to) throw new Error('缺少收件人 to 或 chat')
       await api.sendMessage(to, text, token || undefined)
       result = { ok: true, data: { sent: true, to } }
     } else {

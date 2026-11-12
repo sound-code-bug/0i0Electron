@@ -17,19 +17,32 @@ function imageFilename(url: string, fallback?: string): string {
   return name || `image-${Date.now()}.jpg`;
 }
 
+/**
+ * 大图预览。
+ *
+ * 对话页存在 [data-dialogue-viewport] 时，预览只铺满消息区（顶栏和输入框仍然可用），
+ * 不再盖住整个应用；其他页面没有这个容器时退回全屏预览。
+ */
 export default function ImagePreviewDialog({
   src,
   alt = "图片预览",
   fileName,
   onClose,
 }: ImagePreviewDialogProps) {
+  const [host] = useState<HTMLElement | null>(() =>
+    typeof document === "undefined"
+      ? null
+      : document.querySelector<HTMLElement>("[data-dialogue-viewport]"),
+  );
   const [zoom, setZoom] = useState(1);
   const [downloading, setDownloading] = useState(false);
   const downloadTimerRef = useRef<number | null>(null);
 
+  const bounded = Boolean(host);
+
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    if (!bounded) document.body.style.overflow = "hidden";
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
       if (event.key === "+" || event.key === "=") {
@@ -44,7 +57,7 @@ export default function ImagePreviewDialog({
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [onClose]);
+  }, [bounded, onClose]);
 
   useEffect(
     () => () => {
@@ -74,7 +87,11 @@ export default function ImagePreviewDialog({
       role="dialog"
       aria-modal="true"
       aria-label={alt}
-      className="fixed inset-0 z-[100] flex flex-col bg-black/65 backdrop-blur-2xl backdrop-saturate-150"
+      className={
+        bounded
+          ? "absolute inset-0 z-[45] flex flex-col overflow-hidden bg-black/65 backdrop-blur-xl backdrop-saturate-150"
+          : "fixed inset-0 z-[100] flex flex-col bg-black/65 backdrop-blur-2xl backdrop-saturate-150"
+      }
       onClick={onClose}
     >
       <div
@@ -134,17 +151,21 @@ export default function ImagePreviewDialog({
           <X className="size-4" />
         </button>
       </div>
-      <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-4 sm:p-10">
+      <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-3 sm:p-4">
         <img
           src={src}
           alt={alt}
           draggable={false}
           onClick={(event) => event.stopPropagation()}
-          className="max-h-[calc(100vh-6rem)] max-w-[calc(100vw-3rem)] select-none rounded-lg object-contain shadow-2xl transition-transform duration-150"
+          className={
+            bounded
+              ? "max-h-full max-w-full select-none rounded-lg object-contain shadow-2xl transition-transform duration-150"
+              : "max-h-[calc(100vh-6rem)] max-w-[calc(100vw-3rem)] select-none rounded-lg object-contain shadow-2xl transition-transform duration-150"
+          }
           style={{ transform: `scale(${zoom})` }}
         />
       </div>
     </div>,
-    document.body,
+    host ?? document.body,
   );
 }

@@ -15,6 +15,8 @@ import { getImageToolDefs } from '@/services/image-tools'
 import { getApiToolDefs } from '@/services/api-tool'
 import { getSoulToolDefs } from '@/services/soul-tools'
 import { getVisitToolDefs } from '@/services/visit-tools'
+import { getDisabledSystemPlugins } from '@/services/system-plugin-catalog'
+import { COMPUTER_USE_TOOL } from '@/services/computer-use-tool'
 
 /**
  * 按需下发工具定义。
@@ -23,8 +25,8 @@ import { getVisitToolDefs } from '@/services/visit-tools'
  * 而日常聊天一个都用不到。每轮都全量下发会让 prompt 体积翻三倍，
  * 首包延迟和成本都跟着涨。
  *
- * 策略：核心工具（交互、记忆、技能）始终下发；
- * 浏览器 / 桌面 / 终端 / 定时任务 / 摄像头 按本轮用户消息的意图附加。
+ * 策略：核心工具（交互、记忆、技能、终端）始终下发；
+ * 浏览器 / 桌面 / 定时任务 / 摄像头 按本轮用户消息的意图附加。
  */
 interface ToolGroup {
   /** 组名，仅用于调试 */
@@ -48,12 +50,92 @@ const GROUPS: ToolGroup[] = [
       /浏览器|网页|网站|网址|链接|打开.*(网|站|页面)|登录|扫码|验证码|点击|填写|提交|评论区|弹幕/i,
   },
   {
-    name: 'desktop',
-    match: (name) => name.startsWith('desktop_'),
-    // 「图片/照片」本身不拉起整套桌面工具：自拍、看图、换装都不需要读写本地文件，
-    // 只保留真正涉及本地文件/程序的说法，减少每轮工具 schema 的体积。
+    name: 'wechatDesktop',
+    match: (name) => name === 'wechat_send',
     triggers:
-      /文件|文件夹|目录|桌面|截图|文档|表格|pdf|word|excel|本地|硬盘|磁盘|打开|启动|运行|程序|软件|应用|快捷方式|安装|卸载|关掉|退出/i,
+      /微信.*(?:发给|联系人|群名|发送|聊天)|给.{1,30}(?:发|发送).{0,12}微信|微信桌面端/u,
+  },
+  {
+    name: 'desktopGui',
+    match: (name) => name === 'desktop_control',
+    triggers:
+      /微信|wechat|qq|截图|窗口|鼠标|键盘|点击|输入|程序|软件|应用|快捷方式|关掉|退出|电脑|操作.*桌面|给.*发|发.*消息/i,
+  },
+  {
+    name: 'desktopFiles',
+    match: (name) =>
+      [
+        'desktop_list_roots',
+        'desktop_active_file',
+        'desktop_search_files',
+        'desktop_open_path',
+        'desktop_write_file',
+        'desktop_read_file',
+        'desktop_parse_document',
+        'desktop_list_dir',
+      ].includes(name),
+    triggers:
+      /文件|文件夹|目录|文档|表格|pdf|word|excel|本地|硬盘|磁盘|路径|读取|写入|解析|打开.*(?:文件|目录)|最近.*文件/i,
+  },
+  {
+    name: 'desktopSystem',
+    match: (name) =>
+      [
+        'desktop_system_info',
+        'desktop_now_playing',
+        'desktop_system_status',
+        'desktop_running_apps',
+        'desktop_installed_apps',
+      ].includes(name),
+    triggers:
+      /系统信息|配置|内存|cpu|显卡|磁盘|电量|电池|分辨率|运行中|安装了|装着|正在播放|在听什么/i,
+  },
+  {
+    name: 'wechatGateway',
+    match: (name) => name.startsWith('wechat_gateway_'),
+    triggers: /微信.*(?:网关|绑定|轮询|接收)|botclaw|ilink/i,
+  },
+  {
+    name: 'memory',
+    match: (name) =>
+      [
+        'save_agent_learning',
+        'write_local_memory',
+        'read_local_memory',
+      ].includes(name),
+    triggers: /记忆|记住|回忆|长期记忆|学习记录/i,
+  },
+  {
+    name: 'skills',
+    match: (name) => name === 'create_client_skill',
+    triggers: /创建.*技能|新建.*技能|安装.*插件|创建.*插件/i,
+  },
+  {
+    name: 'api',
+    match: (name) => name === 'call_api',
+    triggers: /积分|订单|账单|用户资料|账号资料|角色资料|接口|api|平台数据/i,
+  },
+  {
+    name: 'personal',
+    match: (name) =>
+      [
+        'update_self_soul',
+        'list_visit_targets',
+        'leave_visit',
+        'read_visits',
+        'read_agent_info',
+      ].includes(name),
+    triggers: /灵魂|人设|设定|串门|留言|拜访|其他角色/i,
+  },
+  {
+    name: 'image',
+    match: (name) => name === 'generate_selfie',
+    triggers: /自拍|照片|全身照|换装|试穿|修图|换背景|调色|画你|生图|图片/i,
+  },
+  {
+    name: 'voice',
+    match: (name) => name === 'speak_text',
+    triggers: /朗读|语音|声音|念一下|读一下/i,
   },
   {
     name: 'taskRunner',
@@ -120,6 +202,16 @@ const ALWAYS_ON_WEB = new Set([
   'browser_wait_for',
 ])
 
+/**
+ * 桌面端常驻工具：终端是本机执行的基础通道，不能靠关键词猜。
+ *
+ * 以前 terminal_exec 只在用户消息命中「终端 / 命令行 / shell / cmd…」时才下发，
+ * 用户说「帮我跑一下」「把项目构建一下」经常命中不到，模型就只能回答自己没有终端。
+ * 现在只要客户端有终端桥接就每轮下发；系统权限开关和逐条审批仍然生效，
+ * 模型不主动调用就不会执行任何命令。
+ */
+const ALWAYS_ON_LOCAL = new Set(['terminal_exec', 'run_as_admin'])
+
 export interface DialogueToolOptions {
   /** 策略层判定本轮不需要出图时，直接不下发 generate_selfie */
   allowImage?: boolean
@@ -143,6 +235,7 @@ export function getDialogueToolDefs(
       ? (BROWSER_TOOLS as unknown as unknown[])
       : []),
     ...(getDesktopToolDefs() as unknown as unknown[]),
+    COMPUTER_USE_TOOL as unknown,
     ...(getTerminalToolDefs() as unknown as unknown[]),
     ...(getWechatGatewayToolDefs() as unknown as unknown[]),
     ...(getClientActionToolDefs() as unknown as unknown[]),
@@ -175,12 +268,36 @@ export function getDialogueToolDefs(
     }
   }
 
+  // 系统插件开关：关闭的插件不再下发给模型，决策模型也就不会选到它。
+  const disabledPlugins = getDisabledSystemPlugins()
+  const availableTools =
+    disabledPlugins.size === 0
+      ? tools
+      : tools.filter((tool) => {
+          const name = toolName(tool)
+          if (!name) return true
+          if (
+            disabledPlugins.has('interaction') &&
+            (name === 'request_user_approval' || name === 'ask_user_choice')
+          ) {
+            return false
+          }
+          if (disabledPlugins.has('desktopGui') && name === 'computer_use') {
+            return false
+          }
+          if (disabledPlugins.has('terminal') && name === 'run_as_admin') {
+            return false
+          }
+          const group = GROUPS.find((item) => item.match(name))
+          return !group || !disabledPlugins.has(group.name)
+        })
+
   const filtered = !text
-    ? tools
-    : tools.filter((tool) => {
+    ? availableTools
+    : availableTools.filter((tool) => {
         const name = toolName(tool)
-        // 联网搜索工具常驻，保证任何时候都能查
-        if (ALWAYS_ON_WEB.has(name)) return true
+        // 联网搜索、终端执行常驻，保证任何时候都能用
+        if (ALWAYS_ON_WEB.has(name) || ALWAYS_ON_LOCAL.has(name)) return true
         const group = GROUPS.find((item) => item.match(name))
         // 不属于任何分组的都是核心工具，始终下发
         return !group || enabled.has(group.name)

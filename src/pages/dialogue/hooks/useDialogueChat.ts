@@ -20,6 +20,7 @@ import {
 import {
   executeAgentTool,
 } from "@/services/agent-tools";
+import { finishComputerUseTask } from "@/services/computer-use-recorder";
 import { getDialogueToolDefs, markToolGroupUsed } from "@/services/dialogue-toolset";
 import {
   formatImageStrategy,
@@ -1528,6 +1529,7 @@ export function useDialogueChat({
             const result = await executeAgentTool(call, {
               conversationId,
               agentId: activeAgentId,
+              goal: text,
               agentName: (active as { agentName?: string } | undefined)?.agentName,
               agentAvatar:
                 (active as { agentAvatarUrl?: string } | undefined)?.agentAvatarUrl ||
@@ -1617,6 +1619,7 @@ export function useDialogueChat({
         }
 
         // 自拍兜底：工具已经成功出图，但模型正文里没写 markdown 时补到最后一条回复。
+        finishComputerUseTask(conversationId, "done");
         if (generatedSelfie) {
           const selfie = generatedSelfie;
           setConversations((current) =>

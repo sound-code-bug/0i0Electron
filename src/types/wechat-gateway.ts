@@ -101,6 +101,16 @@ export interface WechatGatewayStatus {
   error: string | null
 }
 
+/** 网关近期收到过消息的微信会话（群/联系人） */
+export interface WechatChatInfo {
+  id: string
+  /** 目前只有微信 ID；群名未在 iLink 协议里返回时为 ID */
+  name: string
+  lastText: string
+  lastTs: number
+  contextToken: string
+}
+
 /** preload 暴露给渲染进程的 window.wechatGateway API */
 export interface WechatGatewayApi {
   /** 获取当前绑定状态 */
@@ -133,6 +143,9 @@ export interface WechatGatewayApi {
     text: string,
     contextToken?: string,
   ): Promise<{ success: boolean; error?: string }>
+
+  /** 列出近期收到过消息的微信会话，用于按 ID/内容定位收件人 */
+  listChats(): Promise<WechatChatInfo[]>
 
   /** 获取绑定凭据（绑定成功后调用，用于后端账号关联） */
   getBindCredentials(): Promise<{ botToken: string; nickname: string | null; avatar: string | null } | null>

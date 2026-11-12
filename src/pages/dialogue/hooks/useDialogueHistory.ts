@@ -19,6 +19,11 @@ import {
 } from "../utils/dialogue-data";
 import { mergeLoadedDialogueMessages } from "../utils/history";
 
+import {
+  MESSAGE_CACHE_TTL_MS,
+  loadCachedMessages,
+} from "@/services/message-cache";
+
 const HISTORY_PAGE_SIZE = 20;
 
 export interface ConversationHistoryState {
@@ -27,6 +32,8 @@ export interface ConversationHistoryState {
   loadingOlder: boolean;
   hasMore: boolean;
   nextBeforeId: number | null;
+  /** 最后一次从接口拉取的时间（本地缓存的新鲜度依据） */
+  fetchedAt?: number;
 }
 
 const EMPTY_HISTORY_STATE: ConversationHistoryState = {
@@ -118,6 +125,33 @@ export function useDialogueHistory({
       );
 
       try {
+        // 先用本地加密缓存出首屏；缓存还在有效期内就不再请求接口。
+        if (initial) {
+          const cached = await loadCachedMessages(conversationId);
+          if (historyRequestSeqRef.current[conversationId] !== seq) return false;
+          if (cached && cached.messages.length > 0) {
+            setConversations((currentConversations) =>
+              currentConversations.map((conversation) =>
+                conversation.id === conversationId
+                  ? { ...conversation, messages: cached.messages }
+                  : conversation,
+              ),
+            );
+            updateHistoryState(conversationId, {
+              loaded: true,
+              loading: false,
+              hasMore: cached.hasMore,
+              nextBeforeId: cached.nextBeforeId,
+              fetchedAt: cached.fetchedAt,
+            });
+            if (Date.now() - cached.fetchedAt < MESSAGE_CACHE_TTL_MS) {
+              return true;
+            }
+            // 缓存过期：保留内容继续静默刷新
+            updateHistoryState(conversationId, { loading: true });
+          }
+        }
+
         const response = await getConversationMessages(conversationId, {
           limit: HISTORY_PAGE_SIZE,
           before_id: beforeId,
@@ -160,6 +194,7 @@ export function useDialogueHistory({
           nextBeforeId:
             response.data?.next_before_id ??
             (typeof oldestId === "number" ? oldestId : null),
+          ...(initial ? { fetchedAt: Date.now() } : {}),
         });
         return initial || sourceMessages.length > 0;
       } catch {

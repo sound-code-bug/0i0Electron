@@ -33,6 +33,12 @@ export default defineConfig(({ command, mode }) => {
   ).replace(/\/$/, '')
 
   return {
+    define: {
+      // 「关于」页展示的版本与打包日期：版本取自 package.json（release:* 会先回写它），
+      // 日期取打包当天；安装包内还会用主进程的 app.getVersion() 覆盖一次。
+      __APP_VERSION__: JSON.stringify(pkg.version),
+      __APP_BUILD_DATE__: JSON.stringify(new Date().toLocaleDateString('sv-SE')),
+    },
     resolve: {
       alias: {
         '@': path.join(__dirname, 'src'),

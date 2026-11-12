@@ -332,7 +332,7 @@ export default function WechatMessageRouter() {
         let toolResults: ToolResultPayload[] | undefined
         let toolRound = 0
         let firstRound = true
-        const MAX_TOOL_ROUNDS = 20
+        const MAX_TOOL_ROUNDS = Number.POSITIVE_INFINITY
 
         // 实时广播当前 SSE 事件：App 内正在查看该会话的 ChatPanel 收到后，
         // 用与普通对话一致的 streamReducer 合成流式气泡 → 微信对话逐字上屏。

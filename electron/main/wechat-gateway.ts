@@ -13,6 +13,7 @@ import path from 'node:path'
 import type {
   RawWechatMessage,
   WechatBindSession,
+  WechatChatInfo,
   WechatConversationMap,
   WechatMessage,
   WechatRawItem,
@@ -44,6 +45,24 @@ let handlersRegistered = false
 
 /** iLink 可能重复投递同一消息，按 message_id 去重，避免重复触发 AI 回复。 */
 const seenMessageIds = new Set<string>()
+
+/** 近期会话缓存：记录最近一条入站消息和回复 token，供主动发送定位收件人 */
+const recentChats = new Map<string, WechatChatInfo>()
+
+function rememberChat(msg: WechatMessage): void {
+  if (!msg.from) return
+  recentChats.set(msg.from, {
+    id: msg.from,
+    name: msg.from_name || msg.from,
+    lastText: msg.text,
+    lastTs: msg.ts,
+    contextToken: msg.context_token,
+  })
+  if (recentChats.size > 200) {
+    const oldest = [...recentChats.values()].sort((a, b) => a.lastTs - b.lastTs)[0]
+    if (oldest) recentChats.delete(oldest.id)
+  }
+}
 
 interface GatewayStore {
   session: WechatBindSession
@@ -101,6 +120,7 @@ function getGatewayStatus() {
 }
 
 function emitMessage(msg: WechatMessage): void {
+  rememberChat(msg)
   for (const win of BrowserWindow.getAllWindows()) {
     win.webContents.send('wechat:message', msg)
   }
@@ -406,6 +426,10 @@ export function registerWechatGatewayHandlers(): void {
   })
 
   ipcMain.handle('wechat:get-status', () => getGatewayStatus())
+
+  ipcMain.handle('wechat:list-chats', () =>
+    [...recentChats.values()].sort((a, b) => b.lastTs - a.lastTs),
+  )
 
   ipcMain.handle('wechat:start-bind', async () => {
     try {

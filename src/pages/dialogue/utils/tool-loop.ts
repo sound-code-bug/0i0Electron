@@ -1,18 +1,16 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
 
 /**
- * 一次用户消息最多连续执行多少轮工具。
+ * 工具轮次不设上限：多步任务（登录 → 找表 → 导出、操作微信等）可能
+ * 需要很多轮，提前掐断会让角色话说到一半就停。
  *
- * 每多一轮，就要把 system + 记忆 + 已有工具结果完整重发一次模型，
- * 所以这个值直接决定单条消息的 token 成本上界。
- *
- * 但轮数压得太低会让多步任务永远做不完：登录 phpMyAdmin → 找表 → 点导出
- * 这种流程要 12~15 次工具调用，4 轮时模型每轮都被掐断，只能在
- * 「工具调用轮次已达上限」里收尾，用户看到的就是话说到一半就停。
- * 真正的成本阀门是 MAX_IDENTICAL_TOOL_CALLS（重复调用拦截）、
- * 工具结果压缩，以及连续失败 3 轮提前收尾，不是把轮数砍到 4。
+ * 成本与死循环由这些阀门控制：
+ * - MAX_IDENTICAL_TOOL_CALLS：完全相同的调用只允许 2 次；
+ * - 连续 3 轮工具全部失败时自动收尾；
+ * - 工具结果压缩。
+ * 轮次本身不再限制。
  */
-export const MAX_TOOL_ROUNDS = 20
+export const MAX_TOOL_ROUNDS = Number.POSITIVE_INFINITY
 export const MAX_IDENTICAL_TOOL_CALLS = 2
 
 /** 单条工具结果回传模型时的字符上限（UI 仍保留完整内容） */

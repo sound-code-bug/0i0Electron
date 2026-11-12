@@ -116,7 +116,8 @@ export function useDialoguePersona(
             importance: 5,
           })
         }
-        return
+        // 不在这里 return：会话状态里的 mood 会被脑区（杏仁核）更新，
+        // 继续读 stateResponse 才能拿到本轮最新的心情。
       }
 
       // 兼容尚未生成关系记忆的旧会话。

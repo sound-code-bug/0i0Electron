@@ -557,7 +557,7 @@ export default function MessageTimeline({
             return (
               <Fragment key={dialogueMessageKey(item)}>
                 {insertThinking ? thinkingNode : null}
-                <div>
+                <div data-message-row>
                   {showTime && item.timestamp ? (
                     <TimeSeparator time={formatTimeSeparator(item.timestamp)} />
                   ) : null}

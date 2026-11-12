@@ -179,7 +179,7 @@ export default function Thinking({
     );
 
   return (
-    <div className="animate-fade-up">
+    <div>
       <div className="flex items-start gap-3">
         {avatarNode}
         <div className="min-w-0 flex-1">
@@ -209,7 +209,7 @@ export default function Thinking({
               return (
                 <div
                   key={row.key}
-                  className="animate-stage-in flex items-start gap-2 text-[11.5px] leading-[1.7]"
+                  className="flex items-start gap-2 text-[11.5px] leading-[1.7]"
                 >
                   <span className="mt-[1px]">
                     <StageNode status={row.status} />

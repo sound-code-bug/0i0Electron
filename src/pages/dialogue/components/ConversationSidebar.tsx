@@ -4,30 +4,46 @@ import { cn } from "@/lib/utils";
 import type { DialogueConversation } from "../data";
 import { filterConversations } from "../utils/search";
 import ConversationItem from "./ConversationItem";
+import ConversationContextMenu from "./ConversationContextMenu";
 import DialogueIconButton from "./DialogueIconButton";
 
 interface ConversationSidebarProps {
   conversations: DialogueConversation[];
   activeId: string;
   wechatUuids: Set<string>;
+  /** 已置顶会话 id：控制图钉与「置顶/取消置顶」文案 */
+  pinnedIds: Set<string>;
   visible: boolean;
   onSelect: (id: string) => void;
   onCreate: () => void;
   onCollapse: () => void;
+  onTogglePin: (id: string) => void;
+  onStartProactive: (id: string) => void;
+  onClearHistory: (id: string) => void;
+  onDelete: (id: string) => void;
 }
 
 export default function ConversationSidebar({
   conversations,
   activeId,
   wechatUuids,
+  pinnedIds,
   visible,
   onSelect,
   onCreate,
   onCollapse,
+  onTogglePin,
+  onStartProactive,
+  onClearHistory,
+  onDelete,
 }: ConversationSidebarProps) {
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const searchRef = useRef<HTMLInputElement>(null);
+  /** 右键菜单：记录目标会话与鼠标位置 */
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(
+    null,
+  );
 
   const filteredConversations = useMemo(
     () => filterConversations(conversations, deferredQuery),
@@ -42,6 +58,11 @@ export default function ConversationSidebar({
     setQuery("");
     searchRef.current?.focus();
   };
+
+  // 面板收起时一并收起右键菜单，避免菜单悬在已隐藏的列表上
+  useEffect(() => {
+    if (!visible) setMenu(null);
+  }, [visible]);
 
   // Ctrl/Cmd + K 聚焦搜索：面板收起时不抢按键，避免对隐藏输入框聚焦。
   useEffect(() => {
@@ -170,7 +191,16 @@ export default function ConversationSidebar({
               conversation={conversation}
               active={conversation.id === activeId}
               wechat={wechatUuids.has(conversation.id)}
+              pinned={pinnedIds.has(conversation.id)}
               onClick={() => onSelect(conversation.id)}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setMenu({
+                  id: conversation.id,
+                  x: event.clientX,
+                  y: event.clientY,
+                });
+              }}
             />
           ))}
 
@@ -195,6 +225,17 @@ export default function ConversationSidebar({
           )}
         </div>
 
+        {menu && (
+          <ConversationContextMenu
+            anchor={menu}
+            pinned={pinnedIds.has(menu.id)}
+            onClose={() => setMenu(null)}
+            onTogglePin={() => onTogglePin(menu.id)}
+            onStartProactive={() => onStartProactive(menu.id)}
+            onClearHistory={() => onClearHistory(menu.id)}
+            onDelete={() => onDelete(menu.id)}
+          />
+        )}
       </aside>
     </div>
   );

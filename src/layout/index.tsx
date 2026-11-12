@@ -35,6 +35,7 @@ import {
   MessageCircle,
   MessagesSquare,
   Minus,
+  Monitor,
   Moon,
   NotebookTabs,
   PanelLeft,
@@ -151,6 +152,13 @@ const DEFAULT_NAV_ITEMS: NavItem[] = [
     section: "workspace",
     shortcut: "Ctrl+3",
   },
+  {
+    key: "computer-use",
+    label: "电脑操作",
+    path: "/computer-use",
+    icon: Monitor,
+    section: "workspace",
+  },
   // {
   //   key: "groups",
   //   label: "群聊空间",
@@ -178,6 +186,13 @@ const DEFAULT_NAV_ITEMS: NavItem[] = [
     label: "图片生成",
     path: "/imageGeneration",
     icon: ImagePlus,
+    section: "create",
+  },
+  {
+    key: "system-plugins",
+    label: "系统插件",
+    path: "/system-plugins",
+    icon: Bot,
     section: "create",
   },
   {
@@ -1380,7 +1395,8 @@ export function PageTransition({ children }: { children: ReactNode }) {
       duration: 320,
       ease: "out(3)",
     });
-  }, [location.pathname, location.search]);
+    // 只跟随路径变化：切换会话只改 ?uuid=，不应该让整个对话页重新做一次入场过渡。
+  }, [location.pathname]);
 
   return (
     <div ref={rootRef} className="h-full">

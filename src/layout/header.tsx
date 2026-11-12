@@ -72,17 +72,30 @@ interface MenuListProps {
   activePath: string;
   onClose: () => void;
   flipLeft?: boolean;
+  /** 这一层是内联子列表：不画面板边框、不弹浮层 */
+  inline?: boolean;
+  /** 子菜单在行下方内联展开，而不是浮层（溢出菜单用） */
+  inlineChildren?: boolean;
 }
 
-function MenuList({ items, activePath, onClose, flipLeft }: MenuListProps) {
+function MenuList({
+  items,
+  activePath,
+  onClose,
+  flipLeft,
+  inline = false,
+  inlineChildren = false,
+}: MenuListProps) {
   const [openSubId, setOpenSubId] = useState<string | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const itemRefs = useRef<Map<string, HTMLLIElement>>(new Map());
   const [subPos, setSubPos] = useState<{ top: number; left: number } | null>(
     null,
   );
+  const expandInline = inline || inlineChildren;
 
   useEffect(() => {
+    if (expandInline) return;
     if (!openSubId) {
       setSubPos(null);
       return;
@@ -91,9 +104,10 @@ function MenuList({ items, activePath, onClose, flipLeft }: MenuListProps) {
     if (!item) return;
     const rect = item.getBoundingClientRect();
     setSubPos({ top: rect.top, left: flipLeft ? rect.left : rect.right + 4 });
-  }, [openSubId, flipLeft]);
+  }, [openSubId, flipLeft, expandInline]);
 
   useEffect(() => {
+    if (inline) return;
     const list = listRef.current;
     if (!list || shouldReduceMotion()) return;
     const entries = Array.from(
@@ -106,7 +120,7 @@ function MenuList({ items, activePath, onClose, flipLeft }: MenuListProps) {
       delay: stagger(18),
       ease: "out(3)",
     });
-  }, [items]);
+  }, [items, inline]);
 
   const openItem = items.find((item) => item.id === openSubId);
   const hasChildren = Boolean(openItem?.children?.length);
@@ -116,7 +130,11 @@ function MenuList({ items, activePath, onClose, flipLeft }: MenuListProps) {
       <ul
         ref={listRef}
         role="menu"
-        className="min-w-56 max-h-[min(70vh,540px)] overflow-y-auto rounded-xl border border-(--color-border) bg-(--color-bg-secondary) py-1.5 shadow-xl"
+        className={
+          inline
+            ? "overflow-y-auto py-0"
+            : "min-w-56 max-h-[min(70vh,540px)] overflow-y-auto rounded-xl border border-(--color-border) bg-(--color-bg-secondary) py-1.5 shadow-xl"
+        }
       >
         {items.map((item) => {
           const isActive = Boolean(
@@ -178,15 +196,32 @@ function MenuList({ items, activePath, onClose, flipLeft }: MenuListProps) {
                   </span>
                 )}
                 {itemHasChildren && (
-                  <ChevronRight className="size-3.5 shrink-0 text-(--color-text-secondary)" />
+                  <ChevronRight
+                    className={`size-3.5 shrink-0 text-(--color-text-secondary) transition-transform ${
+                      expandInline && subOpen ? "rotate-90" : ""
+                    }`}
+                  />
                 )}
               </button>
+
+              {expandInline && itemHasChildren && subOpen && (
+                <div className="ml-3 border-l border-(--color-border) pl-1">
+                  <MenuList
+                    items={item.children!}
+                    activePath={activePath}
+                    onClose={onClose}
+                    flipLeft={flipLeft}
+                    inline
+                    inlineChildren
+                  />
+                </div>
+              )}
             </li>
           );
         })}
       </ul>
 
-      {openSubId && subPos && hasChildren && (
+      {!expandInline && openSubId && subPos && hasChildren && (
         <div
           className="fixed z-50"
           style={{ top: subPos.top, left: subPos.left }}
@@ -394,6 +429,7 @@ export function Header({
               activePath={location.pathname}
               onClose={close}
               flipLeft={isOverflow}
+              inlineChildren={isOverflow}
             />
           </div>
         )}
@@ -405,7 +441,7 @@ export function Header({
     <div
       ref={barRef}
       role="menubar"
-      className="[-webkit-app-region:drag] relative z-50 flex h-9 shrink-0 items-stretch gap-0.5 border-b border-(--color-border) bg-(--color-bg-sidebar) px-2"
+      className="[-webkit-app-region:drag] relative z-[500] flex h-9 shrink-0 items-stretch gap-0.5 border-b border-(--color-border) bg-(--color-bg-sidebar) px-2"
     >
       <div className="flex shrink-0 items-center gap-1.5 pr-3">
         <span className="flex size-6 items-center justify-center rounded-md bg-(--color-accent) text-[9px] font-bold text-white">
@@ -477,3 +513,4 @@ export function Header({
     </div>
   );
 }
+

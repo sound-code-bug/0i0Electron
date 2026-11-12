@@ -660,7 +660,13 @@ export default function MemoryNebula3D({
   const hoveredConnectionRef = useRef(hoveredConnection)
   hoveredConnectionRef.current = hoveredConnection
   const themeRef = useRef(theme)
-  themeRef.current = theme
+  // 以 DOM 上的 .dark 为准：主题切换时 CSS token 会先变，React 的 theme prop
+  // 可能晚一帧甚至不重渲染，星图画布必须跟着实际皮肤走。
+  themeRef.current =
+    typeof document !== 'undefined' &&
+    document.documentElement.classList.contains('dark')
+      ? 'dark'
+      : 'light'
   const accentRef = useRef('#22c55e')
 
   const maturityTarget = Math.min(1, Math.pow(stars.length / 28, 0.55))
@@ -684,12 +690,37 @@ export default function MemoryNebula3D({
   }, [rebuildBackground])
 
   useEffect(() => {
-    const [red, green, blue] = themeAccentRgb(theme)
-    accentRef.current = `#${[red, green, blue]
-      .map((value) => value.toString(16).padStart(2, '0'))
-      .join('')}`
-    rebuildBackground()
+    // React 的子组件 effect 会先于父级 ThemeProvider 执行；主题切换时立刻重建
+    // 会读到切换前的 CSS token（深色界面里出现浅色星图）。放到下一帧，
+    // 等 .dark 类名和 token 生效后再取色重建。
+    const frame = requestAnimationFrame(() => {
+      const [red, green, blue] = themeAccentRgb(theme)
+      accentRef.current = `#${[red, green, blue]
+        .map((value) => value.toString(16).padStart(2, '0'))
+        .join('')}`
+      rebuildBackground()
+    })
+    return () => cancelAnimationFrame(frame)
   }, [theme, rebuildBackground])
+
+  // 兜底：直接监听 <html> 的 class 变化，任何途径切换主题都能重绘画布。
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const root = document.documentElement
+    const sync = () => {
+      const next = root.classList.contains('dark') ? 'dark' : 'light'
+      if (themeRef.current === next) return
+      themeRef.current = next
+      const [red, green, blue] = themeAccentRgb(next)
+      accentRef.current = `#${[red, green, blue]
+        .map((value) => value.toString(16).padStart(2, '0'))
+        .join('')}`
+      rebuildBackground()
+    }
+    const observer = new MutationObserver(sync)
+    observer.observe(root, { attributes: true, attributeFilter: ['class'] })
+    return () => observer.disconnect()
+  }, [rebuildBackground])
 
   useEffect(() => {
     revealStartRef.current = performance.now()

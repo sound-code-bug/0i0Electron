@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   Menu,
@@ -57,6 +58,14 @@ import {
 import { registerNotificationHandlers } from './notifications'
 import { searchDesktopFiles } from './file-search'
 import { readLocalDocument } from './document-reader'
+import { registerMessageCacheHandlers } from './message-cache'
+import { controlDesktop } from './desktop-control'
+import {
+  readInstalledApps,
+  readRunningApps,
+  readSystemStatus,
+} from './system-tools'
+import { runAsAdmin } from './admin-tools'
 
 const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -337,6 +346,7 @@ app.whenReady().then(async () => {
   registerMemoryNoteHandlers()
   registerSettingsStorageHandlers()
   registerPaymentWindowHandlers()
+  registerMessageCacheHandlers()
   registerNotificationHandlers({
     getWindow: () => win,
     showWindow: () => void showMainWindow(),
@@ -429,6 +439,119 @@ ipcMain.handle('window:control', (event, action: 'minimize' | 'maximize' | 'clos
   }
   return false
 })
+
+/** 「关于」页展示的应用版本：开发态读项目 package.json，安装包读打包时写入的 version */
+ipcMain.handle('app:get-version', () => app.getVersion())
+
+/** 复制图片到系统剪贴板（对话内右键「复制图片」调用） */
+ipcMain.handle('clipboard:write-image', async (_event, payload: ArrayBuffer) => {
+  try {
+    const buffer = Buffer.from(payload)
+    const image = nativeImage.createFromBuffer(buffer)
+    if (image.isEmpty()) return { ok: false, error: '图片数据无效' }
+    clipboard.writeImage(image)
+    return { ok: true }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+})
+
+/**
+ * 当前进程是否以管理员身份运行。
+ * Windows 下用 .NET 的 WindowsPrincipal 判断，比 net session 更可靠。
+ */
+async function isProcessElevated(): Promise<boolean> {
+  if (process.platform !== 'win32') return false
+  try {
+    const output = await new Promise<string>((resolve, reject) => {
+      execFile(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-Command',
+          '([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)',
+        ],
+        { windowsHide: true, timeout: 8_000, encoding: 'utf8' },
+        (error, stdout) => {
+          if (error) reject(error)
+          else resolve(String(stdout ?? ''))
+        },
+      )
+    })
+    return /true/i.test(output)
+  } catch {
+    return false
+  }
+}
+
+/** 查询管理员模式状态（设置页「系统权限」用） */
+ipcMain.handle('admin:status', async () => ({
+  ok: true,
+  supported: process.platform === 'win32',
+  packaged: app.isPackaged,
+  elevated: await isProcessElevated(),
+}))
+
+/**
+ * 请求管理员权限并重启：设置页的「开启管理员模式」按钮调用。
+ *
+ * 先释放单实例锁，再通过 UAC 启动一个管理员的自己，成功后退出当前进程；
+ * 用户在 UAC 里点「否」时重新拿回锁并返回错误，不影响正在运行的窗口。
+ */
+ipcMain.handle('admin:elevate', async () => {
+  if (process.platform !== 'win32') {
+    return { ok: false, error: '管理员模式仅支持 Windows' }
+  }
+  if (await isProcessElevated()) {
+    return { ok: true, elevated: true, already: true }
+  }
+
+  const quote = (value: string) => `'${value.replace(/'/g, "''")}'`
+  const args = process.argv.slice(1)
+  const argumentPart = args.length
+    ? ` -ArgumentList @(${args.map(quote).join(',')})`
+    : ''
+  const script = `Start-Process -FilePath ${quote(process.execPath)}${argumentPart} -Verb RunAs`
+
+  app.releaseSingleInstanceLock()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script],
+        { windowsHide: true, timeout: 120_000, encoding: 'utf8' },
+        (error, _stdout, stderr) => {
+          if (error) {
+            const detail = String(stderr ?? '').trim() || error.message
+            reject(new Error(detail))
+          } else {
+            resolve()
+          }
+        },
+      )
+    })
+  } catch (error) {
+    // UAC 被拒绝：恢复单实例锁，当前窗口继续可用
+    app.requestSingleInstanceLock()
+    const message = error instanceof Error ? error.message : String(error)
+    return {
+      ok: false,
+      error: /cancel|取消|1223/i.test(message)
+        ? '已取消管理员授权'
+        : `开启管理员模式失败：${message}`,
+    }
+  }
+
+  setTimeout(() => app.quit(), 500)
+  return { ok: true, started: true }
+})
+
 
 ipcMain.handle('cache:clear', async () => {
   try {
@@ -614,6 +737,52 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
       return { ok: true, data: media }
     }
 
+    if (name === 'desktop_system_status') {
+      return { ok: true, data: await readSystemStatus() }
+    }
+
+    if (name === 'desktop_running_apps') {
+      return { ok: true, data: await readRunningApps() }
+    }
+
+    if (name === 'desktop_installed_apps') {
+      return {
+        ok: true,
+        data: await readInstalledApps(
+          String(args.query ?? ''),
+          Number(args.max_results ?? 100),
+        ),
+      }
+    }
+
+    if (name === 'desktop_control') {
+      return await controlDesktop(args)
+    }
+
+    if (name === 'wechat_send') {
+      return await controlDesktop({
+        action: 'wechat_send',
+        chat: String(args.chat ?? ''),
+        text: String(args.text ?? ''),
+      })
+    }
+
+    if (name === 'run_as_admin') {
+      const result = await runAsAdmin(
+        String(args.command ?? ''),
+        args.cwd ? String(args.cwd) : undefined,
+      )
+      return {
+        ok: result.ok,
+        ...(result.error ? { error: result.error } : {}),
+        data: {
+          exit_code: result.exitCode,
+          stdout: result.stdout ?? '',
+          stderr: result.stderr ?? '',
+        },
+      }
+    }
+
     if (name === 'desktop_get_skill_workspace') {
       const skillName = String(args.skill_name ?? 'skill')
         .replace(/[^a-zA-Z0-9_-]/g, '-')
@@ -662,7 +831,7 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
         const drives = await availableDesktopDrives(allowedCDriveRoots)
         roots = [
           // C 盘从用户主目录开始搜索，覆盖桌面/文档/项目等所有用户文件；
-          // Windows、Program Files、AppData 等系统目录仍由路径策略排除。
+          // 路径不再做产品级白名单/黑名单，能否读写由 Windows 用户权限与 ACL 决定。
           app.getPath('home'),
           ...drives
             .filter((drive) => drive.drive !== 'C:')
@@ -686,13 +855,6 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
 
     if (name === 'desktop_open_path') {
       const target = await resolveAllowedPath(args.path)
-      if (
-        ['.exe', '.bat', '.cmd', '.ps1', '.msi', '.com'].includes(
-          path.extname(target).toLowerCase(),
-        )
-      ) {
-        throw new Error('不能通过“打开路径”启动可执行文件，请使用终端工具并确认')
-      }
       const error = await shell.openPath(target)
       if (error) throw new Error(error)
       await rememberActiveDesktopFile(target)
@@ -1192,7 +1354,7 @@ ipcMain.handle('terminal:tool', async (_, name: string, args: Record<string, any
       invocation.args,
       {
         cwd,
-        timeout: 120_000,
+        timeout: 60_000,
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
         windowsVerbatimArguments:

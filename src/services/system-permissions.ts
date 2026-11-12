@@ -3,6 +3,8 @@ import { useSyncExternalStore } from 'react'
 export const SYSTEM_PERMISSION_KEYS = [
   'filesystem_read',
   'filesystem_write',
+  'system',
+  'system_admin',
   'terminal',
   'browser',
   'camera',
@@ -26,12 +28,22 @@ export const SYSTEM_PERMISSION_OPTIONS: Array<{
   {
     key: 'filesystem_read',
     label: '读取文件',
-    description: '读取桌面、文档、下载中的文件与目录',
+    description: '读取本机文件与目录（C 盘系统目录除外）',
   },
   {
     key: 'filesystem_write',
     label: '写入文件',
-    description: '创建、修改或覆盖本机文件',
+    description: '创建、修改或覆盖本机文件（C 盘系统目录除外）',
+  },
+  {
+    key: 'system',
+    label: '系统信息',
+    description: '读取系统状态、运行中的程序和已安装软件（只读）',
+  },
+  {
+    key: 'system_admin',
+    label: '管理员权限',
+    description: '以管理员身份执行命令（每次弹 UAC 确认）',
   },
   {
     key: 'terminal',
@@ -50,8 +62,8 @@ export const SYSTEM_PERMISSION_OPTIONS: Array<{
   },
   {
     key: 'desktop_control',
-    label: '打开本机内容',
-    description: '调用系统默认程序打开文件或目录',
+    label: '桌面控制',
+    description: '截取屏幕、控制鼠标键盘并操作本机桌面软件',
   },
   {
     key: 'tasks',
@@ -167,6 +179,16 @@ export function permissionForTool(
   toolName: string,
 ): SystemPermissionKey | null {
   if (toolName === 'terminal_exec') return 'terminal'
+  if (toolName === 'run_as_admin') return 'system_admin'
+  if (
+    toolName === 'desktop_system_info' ||
+    toolName === 'desktop_system_status' ||
+    toolName === 'desktop_running_apps' ||
+    toolName === 'desktop_installed_apps' ||
+    toolName === 'desktop_now_playing'
+  ) {
+    return 'system'
+  }
   if (toolName === 'run_script' || toolName === 'run_server_script') {
     return 'execute'
   }
@@ -194,6 +216,9 @@ export function permissionForTool(
     return 'tasks'
   }
   if (toolName === 'desktop_write_file') return 'filesystem_write'
+  if (toolName === 'desktop_control' || toolName === 'wechat_send') {
+    return 'desktop_control'
+  }
   if (toolName === 'desktop_open_path') return 'desktop_control'
   if (
     toolName === 'desktop_read_file' ||
@@ -201,8 +226,6 @@ export function permissionForTool(
     toolName === 'desktop_list_dir' ||
     toolName === 'desktop_search_files' ||
     toolName === 'desktop_list_roots' ||
-    toolName === 'desktop_system_info' ||
-    toolName === 'desktop_now_playing' ||
     toolName === 'desktop_get_skill_workspace'
   ) {
     return 'filesystem_read'

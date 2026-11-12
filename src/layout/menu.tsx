@@ -14,10 +14,10 @@ const SECTIONS: Array<{
   key: NonNullable<NavItem["section"]>;
   label: string;
 }> = [
-  { key: "workspace", label: "工作区" },
-  { key: "create", label: "发现与创作" },
-  { key: "account", label: "账户" },
-];
+    { key: "workspace", label: "工作区" },
+    { key: "create", label: "发现与创作" },
+    { key: "account", label: "账户" },
+  ];
 
 interface SidebarProps {
   items: NavItem[];
@@ -104,15 +104,18 @@ export function Sidebar({
             </span>
           </span>
         </NavLink>
-        <button
-          type="button"
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={onToggle}
-          className="grid size-7 flex-none cursor-pointer place-items-center rounded-[7px] border-0 bg-transparent text-(--color-sidebar-muted) transition-colors duration-150 hover:bg-white/[0.07] hover:text-(--color-sidebar-text) [&>svg]:size-3.5"
-          title={collapsed ? "展开导航" : "收起导航"}
-        >
-          {collapsed ? <ChevronsRight /> : <ChevronsLeft />}
-        </button>
+
+        {/* {
+          collapsed === false ? <button
+            type="button"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onToggle}
+            className="grid size-7 flex-none cursor-pointer place-items-center rounded-[7px] border-0 bg-transparent text-(--color-sidebar-muted) transition-colors duration-150 hover:bg-white/[0.07] hover:text-(--color-sidebar-text) [&>svg]:size-3.5"
+            title={collapsed ? "展开导航" : "收起导航"}
+          >
+            {collapsed ? <ChevronsRight /> : <ChevronsLeft />}
+          </button> : ''
+        } */}
       </div>
 
       <nav className="min-h-0 flex-1 overflow-hidden px-2.5 pb-2 pt-3">
@@ -124,16 +127,16 @@ export function Sidebar({
             if (!sectionItems.length) return null;
             return (
               <div key={section.key} className="[&+&]:mt-4">
-                <p
+                {/* <p
                   className={cn(
                     "mx-2 mb-1.5 text-[9px] font-semibold uppercase tracking-[0.12em] text-(--color-sidebar-muted)",
                     collapsed &&
-                      "my-2 h-px overflow-hidden bg-(--color-sidebar-border) text-transparent max-[900px]:mx-0 max-[900px]:px-3",
+                    "my-2 h-px overflow-hidden bg-(--color-sidebar-border) text-transparent max-[900px]:mx-0 max-[900px]:px-3",
                   )}
                   data-sidebar-label
                 >
                   {section.label}
-                </p>
+                </p> */}
                 <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
                   {sectionItems.map((item) => (
                     <li key={item.key}>
@@ -147,12 +150,12 @@ export function Sidebar({
                           cn(
                             "relative flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 text-xs font-medium text-(--color-sidebar-muted) transition-[color,background-color,transform] duration-150 hover:bg-white/[0.055] hover:text-(--color-sidebar-text) [&>svg]:size-4 [&>svg]:shrink-0",
                             isActive &&
-                              "bg-(--color-sidebar-active-bg) text-(--theme-text) before:absolute before:inset-y-2.5 before:left-0 before:w-0.5 before:rounded-sm before:bg-(--color-accent) before:shadow-[0_0_10px_color-mix(in_srgb,var(--color-accent)_50%,transparent)] before:content-['']",
+                            "bg-(--color-sidebar-active-bg) text-(--theme-text) before:absolute before:inset-y-2.5 before:left-0 before:w-0.5 before:rounded-sm before:bg-(--color-accent) before:shadow-[0_0_10px_color-mix(in_srgb,var(--color-accent)_50%,transparent)] before:content-['']",
                             collapsed &&
-                              "mx-auto min-h-11 w-11 justify-center p-0 max-[900px]:mx-0 max-[900px]:min-h-10 max-[900px]:w-full max-[900px]:justify-start max-[900px]:px-2.5",
+                            "mx-auto min-h-11 w-11 justify-center p-0 max-[900px]:mx-0 max-[900px]:min-h-10 max-[900px]:w-full max-[900px]:justify-start max-[900px]:px-2.5",
                             collapsed &&
-                              isActive &&
-                              "before:inset-y-3 max-[900px]:before:inset-y-2.5",
+                            isActive &&
+                            "before:inset-y-3 max-[900px]:before:inset-y-2.5",
                           )
                         }
                       >

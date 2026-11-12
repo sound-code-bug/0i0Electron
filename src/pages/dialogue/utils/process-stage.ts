@@ -11,6 +11,8 @@ import type { ProcessStage, ProcessStageStatus } from "../types";
 /** 进行中的工具 → 一句话说明（旧版无 stage 事件时的兜底文案）。 */
 export function describeToolActivity(name: string): string {
   if (name === "terminal_exec") return "正在执行命令…";
+  if (name === "desktop_control") return "正在操作你的电脑…";
+  if (name === "wechat_send") return "正在操作微信…";
   if (name.startsWith("browser_") || name === "open_webpage") {
     return "正在操作浏览器…";
   }

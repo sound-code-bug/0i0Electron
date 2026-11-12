@@ -59,7 +59,7 @@ export default function ImageMessage({ imageUrl, plain = false, fileName }: Imag
               onError={() => setFailed(true)}
               className={
                 plain
-                  ? "max-h-[520px] w-auto max-w-full rounded-xl object-contain"
+                  ? "max-h-[360px] w-auto max-w-full rounded-xl object-contain"
                   : "max-h-[520px] w-full object-contain"
               }
             />
