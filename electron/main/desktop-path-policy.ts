@@ -131,10 +131,18 @@ export async function resolveDesktopPath(
   environment: NodeJS.ProcessEnv = process.env,
   options: DesktopPathOptions = {},
 ): Promise<string> {
-  const value = String(input ?? '').trim()
+  const rawValue = String(input ?? '').trim()
   const fallbackRoot =
     options.defaultRoot?.trim() ||
     (await desktopWorkspaceRoot(environment, options.allowedCDriveRoots))
+  const defaultIsDesktop =
+    path.basename(path.resolve(fallbackRoot)).toLowerCase() === 'desktop'
+  // The model commonly writes relative desktop paths as
+  // "桌面/文件名" or "Desktop/文件名". Treat that prefix as the desktop root
+  // itself instead of creating a nested Desktop\桌面 directory.
+  const value = defaultIsDesktop
+    ? rawValue.replace(/^(?:桌面|desktop)[\\/]+/i, '')
+    : rawValue
   const target = path.isAbsolute(value)
     ? path.resolve(value)
     : path.resolve(fallbackRoot, value)

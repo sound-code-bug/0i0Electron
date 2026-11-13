@@ -33,6 +33,21 @@ export const SYSTEM_PLUGIN_CATEGORIES: SystemPluginCategory[] = [
 
 export const SYSTEM_PLUGINS: SystemPluginMeta[] = [
   {
+    key: 'desktopControl',
+    label: '桌面控制',
+    description: '观察屏幕、移动鼠标、点击和输入原生应用；开始后顶部显示操作状态，可随时急停。',
+    tools: [
+      'desktop_control_start',
+      'desktop_windows',
+      'desktop_focus',
+      'desktop_observe',
+      'desktop_act',
+      'desktop_wait',
+    ],
+    category: 'automation',
+    defaultEnabled: true,
+  },
+  {
     key: 'browser',
     label: '浏览器控制',
     description: '打开网页、读取页面、点击/输入/填写表单，适合登录、查资料和后台操作。',

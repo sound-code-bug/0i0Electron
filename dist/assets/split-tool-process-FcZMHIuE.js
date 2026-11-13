@@ -1,0 +1,2 @@
+import{n as e}from"./rolldown-runtime-XKyaHtl9.js";var t=e({splitToolProcess:()=>a}),n=[/^以下内容仅是历史工具数据/,/^本轮说明[:：]/,/^[-•*]\s*[a-z][a-z0-9_]*\s*\[(done|running|error)\]/i,/^参数[:：]\s*\[/,/^结果[:：]\s*\{/],r=/^\s*本轮答复[:：]\s*/;function i(e){return n.some(t=>t.test(e))}function a(e){if(!e)return{reply:``,process:[]};let t=[],n=[];for(let a of e.split(/\r?\n/)){let e=a.trim();e?i(e)?t.push(e):n.push(a.replace(r,``)):n.length>0&&n.push(``)}return{reply:n.join(`
+`).trim(),process:t}}export{t as n,a as t};

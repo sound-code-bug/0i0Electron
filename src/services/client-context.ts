@@ -15,6 +15,7 @@ export interface ClientRuntimeContext {
   image_strategy?: string
   capabilities: {
     desktop_tools: boolean
+    desktop_control: boolean
     browser_tools: boolean
     terminal: boolean
     camera: boolean
@@ -87,6 +88,8 @@ export function getClientRuntimeContext(): ClientRuntimeContext {
     capabilities: {
       desktop_tools:
         typeof window !== 'undefined' && Boolean(window.desktopTools),
+      desktop_control:
+        typeof window !== 'undefined' && Boolean(window.desktopControl),
       browser_tools:
         typeof window !== 'undefined' && Boolean(window.browserView),
       terminal: typeof window !== 'undefined' && Boolean(window.terminalTools),

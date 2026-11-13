@@ -22,7 +22,11 @@ import {
 } from "@/services/agent-tools";
 import { finishComputerUseTask } from "@/services/computer-use-recorder";
 import { isObviousFastChat } from "@/services/fast-chat";
-import { getDialogueToolDefs } from "@/services/dialogue-toolset";
+import {
+  getDialogueToolDefs,
+  isDesktopControlRequest,
+} from "@/services/dialogue-toolset";
+import { DESKTOP_CONTROL_TOOL_NAMES } from "@/services/desktop-control-tools";
 import {
   formatImageStrategy,
   refineImageStrategy,
@@ -92,6 +96,127 @@ import { effectiveBodyProfile } from "@/utils/body-profile";
  */
 const lastUserImagesByConversation = new Map<string, string[]>();
 
+const DESKTOP_CONTINUATION_PATTERN =
+  /^(?:(?:那|你|再|帮我|麻烦)\s*)*(?:可以|行|好|嗯|对(?:的|呀|啊)?|是(?:的|啊)?|没错|继续|再来|再试(?:一次|一下|试)?|试试(?:看)?|重试(?:一次|一下)?|重新(?:打开|试)(?:一次|一下)?|打开|弄一下|修一下|按这个|照这个|就这样)(?:来|做|吧|呀|啊|呢|哦|看看|试试|一次|一下|的|[。！？!?，,\s])*$/i;
+
+const DESKTOP_STOP_PATTERN =
+  /^(?:(?:先|暂时)\s*)?(?:停|停止|停下|结束|取消|算了|不用了|不做了|完成了?|已完成|做好了|可以了)(?:吧|呀|啊|呢|哦|[。！？!?，,\s])*$/i;
+
+const DESKTOP_FOLLOW_UP_PATTERN =
+  /为什么|因为什么|怎么办|怎么回事|怎么会|原因|找不到|没找到|失败|不行|再看看|查一下|确认一下|重新查|重新看/i;
+
+const DESKTOP_TASK_TTL_MS = 60 * 60 * 1000;
+const DESKTOP_TASK_STORAGE_KEY = "0i0.desktop-task-state.v1";
+
+interface DesktopTaskState {
+  goal: string;
+  startedAt: number;
+  updatedAt: number;
+  successfulActions: number;
+}
+
+function isDesktopContinuation(text: string): boolean {
+  return DESKTOP_CONTINUATION_PATTERN.test(String(text ?? "").trim());
+}
+
+function isDesktopStopRequest(text: string): boolean {
+  return DESKTOP_STOP_PATTERN.test(String(text ?? "").trim());
+}
+
+function isDesktopFollowUpQuestion(text: string): boolean {
+  return DESKTOP_FOLLOW_UP_PATTERN.test(String(text ?? "").trim());
+}
+
+function isDesktopExecutionRequest(text: string): boolean {
+  const value = String(text ?? "").trim();
+  if (!isDesktopControlRequest(value)) return false;
+  const asksCapability =
+    /(?:能不能|可不可以|可以|会不会|是否会|能).{0,8}(?:操作|控制).{0,4}(?:电脑|桌面)/i.test(
+      value,
+    );
+  const hasConcreteAction =
+    /打开|启动|运行|点开|唤起|切到|换到|放到|提到|输入|点击|发送|发给|操作一下|帮我操作|你来操作/i.test(
+      value,
+    );
+  return !asksCapability || hasConcreteAction;
+}
+
+function hasToolDefinition(tools: unknown[], name: string): boolean {
+  return tools.some((tool) => {
+    if (!tool || typeof tool !== "object") return false;
+    const fn = (tool as { function?: { name?: unknown } }).function;
+    return String(fn?.name ?? "") === name;
+  });
+}
+
+function toolResultSucceeded(content: string): boolean {
+  try {
+    const payload = JSON.parse(content) as { ok?: unknown };
+    return payload?.ok !== false;
+  } catch {
+    return false;
+  }
+}
+
+function loadDesktopTasks(): Map<string, DesktopTaskState> {
+  const tasks = new Map<string, DesktopTaskState>();
+  if (typeof window === "undefined") return tasks;
+  try {
+    const raw = window.localStorage.getItem(DESKTOP_TASK_STORAGE_KEY);
+    if (!raw) return tasks;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const now = Date.now();
+    for (const [conversationId, value] of Object.entries(parsed)) {
+      if (!conversationId || !value || typeof value !== "object") continue;
+      const row = value as Record<string, unknown>;
+      const updatedAt = Number(row.updatedAt);
+      const startedAt = Number(row.startedAt);
+      if (
+        !Number.isFinite(updatedAt) ||
+        !Number.isFinite(startedAt) ||
+        now - updatedAt > DESKTOP_TASK_TTL_MS
+      ) {
+        continue;
+      }
+      tasks.set(conversationId, {
+        goal: String(row.goal ?? ""),
+        startedAt,
+        updatedAt,
+        successfulActions: Math.max(
+          0,
+          Math.trunc(Number(row.successfulActions) || 0),
+        ),
+      });
+    }
+  } catch {
+    // Corrupt local state must not block chat.
+  }
+  return tasks;
+}
+
+function persistDesktopTasks(tasks: Map<string, DesktopTaskState>): void {
+  if (typeof window === "undefined") return;
+  try {
+    const now = Date.now();
+    const payload: Record<string, DesktopTaskState> = {};
+    for (const [conversationId, task] of tasks) {
+      if (now - task.updatedAt <= DESKTOP_TASK_TTL_MS) {
+        payload[conversationId] = task;
+      }
+    }
+    if (Object.keys(payload).length > 0) {
+      window.localStorage.setItem(
+        DESKTOP_TASK_STORAGE_KEY,
+        JSON.stringify(payload),
+      );
+    } else {
+      window.localStorage.removeItem(DESKTOP_TASK_STORAGE_KEY);
+    }
+  } catch {
+    // Storage quota/privacy errors must not interrupt desktop execution.
+  }
+}
+
 interface QueuedDialogueMessage {
   id: string;
   conversationId: string;
@@ -154,6 +279,21 @@ export function useDialogueChat({
   const [thinkingStages, setThinkingStages] = useState<ProcessStage[]>([]);
   const [thinkingStartedAt, setThinkingStartedAt] = useState<number | null>(null);
   const [sendingIds, setSendingIds] = useState<Set<string>>(() => new Set());
+  const [initialDesktopTasks] = useState(loadDesktopTasks);
+  const desktopTasksRef = useRef<Map<string, DesktopTaskState>>(
+    initialDesktopTasks,
+  );
+  const getActiveDesktopTask = useCallback((conversationId: string) => {
+    if (!conversationId) return null;
+    const task = desktopTasksRef.current.get(conversationId);
+    if (!task) return null;
+    if (Date.now() - task.updatedAt > DESKTOP_TASK_TTL_MS) {
+      desktopTasksRef.current.delete(conversationId);
+      persistDesktopTasks(desktopTasksRef.current);
+      return null;
+    }
+    return task;
+  }, []);
   const isSending = activeId ? sendingIds.has(activeId) : false;
   const markSending = useCallback((conversationId: string) => {
     if (!conversationId) return;
@@ -538,8 +678,17 @@ export function useDialogueChat({
     // 但上一轮刚出过图；继承上一轮的取景/尺寸，不能把图片工具掐掉。
     const lastImageContext = (() => {
       const messages = active?.messages ?? [];
+      let lastUserIndex = -1;
       for (let index = messages.length - 1; index >= 0; index -= 1) {
-        const item = messages[index];
+        if (messages[index].role === "user") {
+          lastUserIndex = index;
+          break;
+        }
+      }
+      // 只认最后一次用户消息之后的回复，旧图片不能污染后续无关追问。
+      const currentTurn = messages.slice(lastUserIndex + 1);
+      for (let index = currentTurn.length - 1; index >= 0; index -= 1) {
+        const item = currentTurn[index];
         if (item.role !== "ai") continue;
         const tool = (item.tools ?? []).find(
           (entry) => entry.name === "generate_selfie",
@@ -569,12 +718,14 @@ export function useDialogueChat({
     const baseImageStrategy = resolveImageStrategy(text, hasUserImage);
     const imageStrategy =
       baseImageStrategy ??
-      resolveImageFollowUp(
-        text,
-        lastImageContext?.framing,
-        lastImageContext?.size,
-        hasUserImage,
-      );
+      (lastImageContext
+        ? resolveImageFollowUp(
+            text,
+            lastImageContext.framing,
+            lastImageContext.size,
+            hasUserImage,
+          )
+        : null);
     // 决策模型 的 image_intent 随 start 事件回来时，用它校正本地策略；
     // 本地判 null 时不加回工具，避免首包已经下发的工具集和实际执行不一致。
     let effectiveImageStrategy = imageStrategy;
@@ -728,11 +879,56 @@ export function useDialogueChat({
           /外部|api|密钥|base_url|grok|lmuai|脚本|run_script/i.test(text);
         const imageOnly =
           imageStrategy?.tool === "generate_selfie" && !externalImageRequest;
+        const currentDesktopTask = getActiveDesktopTask(conversationId);
+        const desktopStopRequest = isDesktopStopRequest(text);
+        const recentDesktopOperation = (active?.messages ?? [])
+          .slice(-16)
+          .some(
+            (item) =>
+              (item.role === "user" &&
+                isDesktopExecutionRequest(item.text)) ||
+              (item.role === "ai" &&
+                Boolean(
+                  item.tools?.some((tool) =>
+                    DESKTOP_CONTROL_TOOL_NAMES.has(tool.name),
+                  ),
+                )),
+          );
+        if (desktopStopRequest) {
+          desktopTasksRef.current.delete(conversationId);
+          void window.desktopControl?.stop().catch(() => undefined);
+        } else if (currentDesktopTask) {
+          desktopTasksRef.current.set(conversationId, {
+            ...currentDesktopTask,
+            goal: isDesktopExecutionRequest(text)
+              ? text
+              : currentDesktopTask.goal,
+            updatedAt: Date.now(),
+            successfulActions: currentDesktopTask.successfulActions,
+          });
+        } else if (
+          isDesktopExecutionRequest(text) ||
+          (recentDesktopOperation &&
+            (isDesktopContinuation(text) || isDesktopFollowUpQuestion(text)))
+        ) {
+          const now = Date.now();
+          desktopTasksRef.current.set(conversationId, {
+            goal: text,
+            startedAt: now,
+            updatedAt: now,
+            successfulActions: 0,
+          });
+        }
+        persistDesktopTasks(desktopTasksRef.current);
+        const desktopTaskActive =
+          !desktopStopRequest &&
+          Boolean(getActiveDesktopTask(conversationId));
         const requestTools = storyMode
           ? []
           : getDialogueToolDefs(activeAgentId, text, {
               allowImage: imageStrategy?.tool === "generate_selfie",
               imageOnly,
+              desktopContinuation: desktopTaskActive,
             });
         let toolResults: ToolResultPayload[] = [];
         let toolRoundReasoning = "";
@@ -902,7 +1098,37 @@ export function useDialogueChat({
               }
             });
 
-          reportClientTiming('request_start', { round })
+          const activeDesktopTask = getActiveDesktopTask(conversationId);
+          const desktopStartAvailable = hasToolDefinition(
+            requestTools,
+            "desktop_control_start",
+          );
+          const modelName = String(active?.textModel ?? "")
+            .trim()
+            .toLowerCase();
+          const supportsForcedToolChoice =
+            /^(?:gpt-|o\d|chatgpt|grok)/.test(modelName);
+          const toolChoice =
+            supportsForcedToolChoice &&
+            activeDesktopTask &&
+            desktopStartAvailable &&
+            !forceFinal
+              ? round === 0 && toolResults.length === 0
+                ? {
+                    type: "function" as const,
+                    function: { name: "desktop_control_start" },
+                  }
+                : ("required" as const)
+              : undefined;
+          reportClientTiming('request_start', {
+            round,
+            desktopTask: Boolean(activeDesktopTask),
+            toolChoice: toolChoice
+              ? typeof toolChoice === "string"
+                ? toolChoice
+                : "function"
+              : "none",
+          })
           const { stream, response } = await streamChat(
             {
               conversationUuid: conversationId,
@@ -932,6 +1158,7 @@ export function useDialogueChat({
                   : undefined,
               tools:
                 requestTools.length && !forceFinal ? requestTools : undefined,
+              toolChoice,
               toolResults: toolResults.length ? toolResults : undefined,
               assistantReasoningContent: toolRoundReasoning || undefined,
               clientContext: {
@@ -1566,25 +1793,63 @@ export function useDialogueChat({
               continue;
             }
 
-            const result = await executeAgentTool(call, {
-              conversationId,
-              agentId: activeAgentId,
-              goal: text,
-              agentName: (active as { agentName?: string } | undefined)?.agentName,
-              agentAvatar:
-                (active as { agentAvatarUrl?: string } | undefined)?.agentAvatarUrl ||
-                (active as { agentAvatar?: string } | undefined)?.agentAvatar,
-              userImages: userImagesForTools,
-              imageStrategy: effectiveImageStrategy ?? undefined,
-              signal: abortController.signal,
-              supportsInteraction: true,
-            });
+            const taskBeforeStop = getActiveDesktopTask(conversationId);
+            const blockedPrematureStop =
+              call.name === "desktop_control_stop" &&
+              Boolean(taskBeforeStop) &&
+              (taskBeforeStop?.successfulActions ?? 0) === 0;
+            const result: ToolResultPayload = blockedPrematureStop
+              ? {
+                  tool_call_id: call.tool_call_id,
+                  name: call.name,
+                  arguments: call.arguments,
+                  content: JSON.stringify({
+                    ok: false,
+                    error:
+                      "TASK_NOT_COMPLETE: 还没有完成任何桌面操作，不能结束任务。请继续 observe/act 直到目标完成。",
+                  }),
+                }
+              : await executeAgentTool(call, {
+                  conversationId,
+                  agentId: activeAgentId,
+                  agentName: (active as { agentName?: string } | undefined)
+                    ?.agentName,
+                  agentAvatar:
+                    (
+                      active as { agentAvatarUrl?: string } | undefined
+                    )?.agentAvatarUrl ||
+                    (active as { agentAvatar?: string } | undefined)
+                      ?.agentAvatar,
+                  userImages: userImagesForTools,
+                  imageStrategy: effectiveImageStrategy ?? undefined,
+                  signal: abortController.signal,
+                  supportsInteraction: true,
+                });
             // 回传模型的工具结果做压缩：网页正文/搜索结果只保留前段，
             // 否则下一轮会把几万字的页面重新塞进 prompt。
             results.push({
               ...result,
               content: compactToolResultContent(result.content),
             });
+            if (DESKTOP_CONTROL_TOOL_NAMES.has(result.name)) {
+              const succeeded = toolResultSucceeded(result.content);
+              if (result.name === "desktop_control_stop" && succeeded) {
+                desktopTasksRef.current.delete(conversationId);
+              } else if (succeeded) {
+                const now = Date.now();
+                const current =
+                  desktopTasksRef.current.get(conversationId);
+                desktopTasksRef.current.set(conversationId, {
+                  goal: current?.goal || text,
+                  startedAt: current?.startedAt || now,
+                  updatedAt: now,
+                  successfulActions:
+                    (current?.successfulActions ?? 0) +
+                    (result.name === "desktop_act" ? 1 : 0),
+                });
+              }
+              persistDesktopTasks(desktopTasksRef.current);
+            }
             if (result.name === "generate_selfie") {
               try {
                 const parsed = JSON.parse(result.content) as {
@@ -1609,10 +1874,13 @@ export function useDialogueChat({
             const index = roundTools.findIndex(
               (tool) => tool.id === result.tool_call_id,
             );
+            const resultStatus = toolResultSucceeded(result.content)
+              ? "done"
+              : "error";
             if (index >= 0) {
               roundTools[index] = {
                 ...roundTools[index],
-                status: "done",
+                status: resultStatus,
                 result: result.content,
               };
             }
@@ -1622,7 +1890,7 @@ export function useDialogueChat({
             if (thinkingIndex >= 0) {
               roundThinkingTools[thinkingIndex] = {
                 ...roundThinkingTools[thinkingIndex],
-                status: "done",
+                status: resultStatus,
                 result: result.content,
               };
             }
@@ -1630,7 +1898,7 @@ export function useDialogueChat({
             setThinkingStages((current) =>
               applyStageEvent(current, {
                 key: `tool:${result.tool_call_id || result.name}`,
-                status: "done",
+                status: resultStatus,
               }),
             );
             commitAssistantText(false);
@@ -1658,8 +1926,8 @@ export function useDialogueChat({
           commitAssistantText(false);
         }
 
-        // 自拍兜底：工具已经成功出图，但模型正文里没写 markdown 时补到最后一条回复。
         finishComputerUseTask(conversationId, "done");
+        // 自拍兜底：工具已经成功出图，但模型正文里没写 markdown 时补到最后一条回复。
         if (generatedSelfie) {
           const selfie = generatedSelfie;
           setConversations((current) =>
@@ -1794,6 +2062,9 @@ export function useDialogueChat({
     // 否则气泡会一直转圈，而且旧流的 finally 会和新一次发送抢状态。
     const stoppedId = activeIdRef.current;
     if (stoppedId) {
+      desktopTasksRef.current.delete(stoppedId);
+      persistDesktopTasks(desktopTasksRef.current);
+      void window.desktopControl?.stop().catch(() => undefined);
       setConversations((current) =>
         current.map((conversation) =>
           conversation.id === stoppedId

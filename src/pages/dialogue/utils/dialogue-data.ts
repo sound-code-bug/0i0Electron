@@ -438,6 +438,7 @@ export function toDialogueConversation(
     return {
       id: item.uuid,
       agentId: item.agent_id,
+      textModel: item.text_model,
       type: "group",
       title: item.title,
       subtitle: `${item.members?.length ?? 0} 位角色`,
@@ -459,6 +460,7 @@ export function toDialogueConversation(
     const conversation: DialogueConversation = {
       id: item.uuid,
       agentId: item.agent_id,
+      textModel: item.text_model,
       type: "story",
       title: item.title,
       subtitle: item.story_name ?? "",
@@ -491,6 +493,7 @@ export function toDialogueConversation(
   return {
     id: item.uuid,
     agentId: item.agent_id,
+    textModel: item.text_model,
     type: "roleplay",
     charId: "su",
     agentName,

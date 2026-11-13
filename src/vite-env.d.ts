@@ -13,6 +13,7 @@ import type { ExternalBrowserApi } from './types/external-browser'
 import type { DataExportApi } from './types/data-export'
 import type { TaskRunnerApi } from './types/task-runner'
 import type { SoulToolsApi } from './types/soul-tools'
+import type { DesktopControlApi } from './types/desktop-control'
 
 declare global {
   /** 构建时注入的应用版本（取自 package.json，见 vite.config.ts 的 define） */
@@ -68,6 +69,11 @@ interface ImportMetaEnv {
      * 聊天 AI 通过 Function Calling 调用，直接读写桌面文件。
      */
     desktopTools?: DesktopToolsApi
+    /**
+     * 桌面控制（Computer Use）API（由 preload 暴露）。
+     * 授权后在主进程显示「0i0 正在操作电脑」，再调用 observe/act。
+     */
+    desktopControl?: DesktopControlApi
     /**
      * 文件工具 API（由 preload 暴露；浏览器环境不存在，需先判空）。
      * 用于把拖拽/上传的 File 对象转换成本机绝对路径。

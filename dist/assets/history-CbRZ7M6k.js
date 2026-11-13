@@ -1,0 +1,2 @@
+import{n as e}from"./rolldown-runtime-XKyaHtl9.js";var t=e({mergeLoadedDialogueMessages:()=>r});function n(e){return e.role===`user`?`user:${e.text}`:e.role===`narration`?`narration:${e.text}`:`ai:${e.lines.join(`
+`)}`}function r(e,t){let r=new Map;for(let t of e){let e=n(t);r.set(e,(r.get(e)??0)+1)}let i=t.filter(e=>typeof e.id==`number`&&e.id<0||e.role!==`user`&&e.streaming===!0),a=[...e];for(let e of i){let t=n(e),i=r.get(t)??0;i>0?r.set(t,i-1):a.push(e)}return a}export{r as n,t};

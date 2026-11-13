@@ -33,7 +33,13 @@
         ]
       }
     ],
-    "artifactName": "0i0_${version}_Setup.${ext}"
+    "artifactName": "0i0_${version}_Setup.${ext}",
+    "extraResources": [
+      {
+        "from": "electron/main/desktop-control/helper/bin/DesktopHelper.exe",
+        "to": "desktop-control/DesktopHelper.exe"
+      }
+    ]
   },
   "nsis": {
     "oneClick": false,

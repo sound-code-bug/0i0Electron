@@ -8,9 +8,9 @@ export const SYSTEM_PERMISSION_KEYS = [
   'system',
   'system_admin',
   'terminal',
+  'desktop_control',
   'browser',
   'camera',
-  'desktop_control',
   'tasks',
   'memory_read',
   'memory_write',
@@ -53,6 +53,11 @@ export const SYSTEM_PERMISSION_OPTIONS: Array<{
     description: '在本机执行命令，仍受终端审批模式限制',
   },
   {
+    key: 'desktop_control',
+    label: '桌面控制',
+    description: '观察屏幕、移动鼠标、点击和输入原生应用（需开启本权限；开始后显示状态条）',
+  },
+  {
     key: 'browser',
     label: '浏览器操作',
     description: '搜索、打开网页、点击和填写页面',
@@ -61,11 +66,6 @@ export const SYSTEM_PERMISSION_OPTIONS: Array<{
     key: 'camera',
     label: '摄像头',
     description: '按需抓取一帧画面，不录像',
-  },
-  {
-    key: 'desktop_control',
-    label: '桌面控制',
-    description: '截取屏幕、控制鼠标键盘并操作本机桌面软件',
   },
   {
     key: 'tasks',
@@ -209,6 +209,16 @@ export function permissionForTool(
 ): SystemPermissionKey | null {
   if (toolName === 'terminal_exec') return 'terminal'
   if (toolName === 'run_as_admin') return 'system_admin'
+  if (toolName.startsWith('desktop_control_')) return 'desktop_control'
+  if (
+    toolName === 'desktop_observe' ||
+    toolName === 'desktop_act' ||
+    toolName === 'desktop_wait' ||
+    toolName === 'desktop_windows' ||
+    toolName === 'desktop_focus'
+  ) {
+    return 'desktop_control'
+  }
   if (
     toolName === 'desktop_system_info' ||
     toolName === 'desktop_system_status' ||
@@ -256,7 +266,7 @@ export function permissionForTool(
   ) {
     return 'desktop_control'
   }
-  if (toolName === 'desktop_open_path') return 'desktop_control'
+  if (toolName === 'desktop_open_path') return 'filesystem_read'
   if (
     toolName === 'desktop_read_file' ||
     toolName === 'desktop_parse_document' ||

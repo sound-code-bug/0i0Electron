@@ -17,6 +17,10 @@ import {
 } from '@/services/interaction-tools'
 import { executeTerminalTool } from '@/services/terminal-tools'
 import {
+  DESKTOP_CONTROL_TOOL_NAMES,
+  executeDesktopControlTool,
+} from '@/services/desktop-control-tools'
+import {
   WECHAT_GATEWAY_TOOL_NAMES,
   executeWechatGatewayTool,
 } from '@/services/wechat-tools'
@@ -42,8 +46,6 @@ import { API_TOOL_NAMES, executeApiTool } from '@/services/api-tool'
 import { SELF_TOOL_NAMES, executeSelfTool } from '@/services/self-tools'
 import { SOUL_TOOL_NAMES, executeSoulTool } from '@/services/soul-tools'
 import { VISIT_TOOL_NAMES, executeVisitTool } from '@/services/visit-tools'
-import { recordComputerUseAction } from '@/services/computer-use-recorder'
-import { executeComputerUseTool } from '@/services/computer-use-tool'
 
 /** 统一 Agent 工具层：客户端工具 schema 与后端 Skill 定义合并后由此分发执行。 */
 const WEB_TOOL_NAMES = new Set(['web_search', 'web_fetch'])
@@ -119,8 +121,6 @@ export interface AgentToolContext {
   userImages?: string[]
   /** 策略层本轮判定的图片策略：决定取景/模板/约束，Agent 只负责执行 */
   imageStrategy?: ImageStrategy
-  /** 当前用户这一轮的目标，用于 Computer Use 任务记录 */
-  goal?: string
   /** 中止信号：对话停止时让挂起的审批/选择立即结束 */
   signal?: AbortSignal
   /** 当前界面是否能渲染审批/选择卡片；无 UI 的入口必须拒绝敏感工具 */
@@ -133,11 +133,14 @@ export function hasAgentTools(): boolean {
   const hasDesktop = typeof window !== 'undefined' && Boolean(window.desktopTools)
   const hasTerminal = typeof window !== 'undefined' && Boolean(window.terminalTools)
   const hasLocalSkills = typeof window !== 'undefined' && Boolean(window.skillTools)
+  const hasDesktopControl =
+    typeof window !== 'undefined' && Boolean(window.desktopControl)
   return (
     hasWeb ||
     hasDesktop ||
     hasTerminal ||
     hasLocalSkills ||
+    hasDesktopControl ||
     isBrowserAvailable() ||
     isVoiceAvailable()
   )
@@ -221,6 +224,10 @@ export async function executeAgentTool(rawCall: {
   })
   if (denied) return denied
 
+  if (DESKTOP_CONTROL_TOOL_NAMES.has(call.name)) {
+    return executeDesktopControlTool(call)
+  }
+
   if (BROWSER_TOOL_NAMES.has(call.name)) {
     return executeBrowserToolWithRetry(call, context?.signal)
   }
@@ -266,14 +273,6 @@ export async function executeAgentTool(rawCall: {
     return executeWechatGatewayTool(call)
   }
   if (WEB_TOOL_NAMES.has(call.name)) return executeWebTool(call)
-  if (call.name === 'computer_use') {
-    return executeComputerUseTool(call, context)
-  }
-  if (call.name === 'desktop_control' || call.name === 'wechat_send') {
-    const result = await executeDesktopTool(call)
-    recordComputerUseAction(call, result, context)
-    return result
-  }
   return executeDesktopTool(call)
 }
 
@@ -296,32 +295,30 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '联网搜索：' + String(args.query ?? '')
     case 'web_fetch':
       return '阅读网页：' + String(args.url ?? '')
+    case 'desktop_control_start':
+      return '请求桌面控制授权'
+    case 'desktop_control_stop':
+      return '停止桌面控制'
+    case 'desktop_observe':
+      return '观察屏幕与前台窗口'
+    case 'desktop_act':
+      return '操作桌面：' + String(args.action ?? '')
+    case 'desktop_wait':
+      return '等待桌面状态：' + String(args.condition ?? 'delay')
+    case 'desktop_windows':
+      return '查看当前窗口'
+    case 'desktop_focus':
+      return '切换窗口：' + String(args.app ?? args.title_contains ?? '')
     case 'desktop_write_file':
       return '写入文件：' + String(args.path ?? '')
     case 'desktop_read_file':
       return '读取文件：' + String(args.path ?? '')
     case 'terminal_exec':
       return '执行命令：' + String(args.command ?? '')
-    case 'wechat_send':
-      return `通过微信界面发送到 ${String(args.chat || '未指定联系人')}：${String(args.text ?? '').slice(0, 40)}`
     case 'wechat_gateway_status':
       return '查看微信网关状态'
     case 'wechat_gateway_list_chats':
       return '查看近期微信会话'
-    case 'desktop_control': {
-      const action = String(args.action ?? '')
-      if (action === 'screenshot') return '截取屏幕'
-      if (action === 'list_windows') return '列出窗口'
-      if (action === 'find_window')
-        return '查找窗口：' + String(args.title ?? args.process ?? '')
-      if (action === 'focus_window') return '激活窗口：' + String(args.title ?? args.pid ?? '')
-      if (action === 'click') return `点击屏幕 (${args.x ?? '?'}, ${args.y ?? '?'})`
-      if (action === 'type') return '输入文字：' + String(args.text ?? '').slice(0, 40)
-      if (action === 'key') return '按键：' + String(args.keys ?? '')
-      if (action === 'wechat_send')
-        return `通过微信界面发送到 ${String(args.chat || '当前会话')}：${String(args.text ?? '').slice(0, 40)}`
-      return '操作桌面'
-    }
     case 'wechat_gateway_start_polling':
       return '启动微信网关接收'
     case 'wechat_gateway_stop_polling':

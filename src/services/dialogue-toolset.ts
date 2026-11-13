@@ -1,7 +1,14 @@
 import { BROWSER_TOOLS, isBrowserAvailable } from '@/services/browser-tools'
 import { getClientActionToolDefs } from '@/services/client-action-tools'
 import { getDesktopToolDefs } from '@/services/desktop-tools'
-import { INTERACTION_TOOLS } from '@/services/interaction-tools'
+import {
+  DESKTOP_CONTROL_TOOL_NAMES,
+  getDesktopControlToolDefs,
+} from '@/services/desktop-control-tools'
+import {
+  INTERACTION_TOOL_NAMES,
+  INTERACTION_TOOLS,
+} from '@/services/interaction-tools'
 import { getTerminalToolDefs } from '@/services/terminal-tools'
 import { getWechatGatewayToolDefs } from '@/services/wechat-tools'
 import { getVoiceToolDefs } from '@/services/voice-tools'
@@ -34,6 +41,10 @@ interface ToolGroup {
 }
 
 const GROUPS: ToolGroup[] = [
+  {
+    name: 'desktopControl',
+    match: (name) => DESKTOP_CONTROL_TOOL_NAMES.has(name),
+  },
   {
     name: 'browser',
     match: (name) =>
@@ -152,6 +163,8 @@ export interface DialogueToolOptions {
   imageOnly?: boolean
   /** 本地技能路由降级时，允许主模型从目录中按需加载正文 */
   allowLocalSkill?: boolean
+  /** 上一轮正在操作电脑时，短确认/重试也应继续使用桌面工具 */
+  desktopContinuation?: boolean
 }
 
 const IMAGE_TURN_TOOL_NAMES = new Set([
@@ -160,12 +173,36 @@ const IMAGE_TURN_TOOL_NAMES = new Set([
   'request_user_approval',
 ])
 
+/**
+ * 明确要求操作真实桌面时，只下发执行这条链路所需的工具。
+ *
+ * 长工具列表会让部分模型忽略桌面控制工具，甚至在请求已经携带 schema 时
+ * 仍回复“没有这个工具”。这里不扩大触发范围，只处理“操作电脑 / 微信发送 /
+ * 点击输入”等明确意图；普通文件和文档任务仍保留原来的工具组合。
+ */
+const DESKTOP_CONTROL_FOCUSED_TRIGGERS =
+  /桌面控制|操作电脑|控制电脑|电脑操作|操作桌面|控制桌面|操作一下|帮我操作|你来操作|你点一下|控制一下|观察屏幕|看屏幕|鼠标|键盘|窗口.*(?:点击|输入|拖拽|操作)|(?:点击|双击|右键|输入文字|键入|拖拽).*(?:屏幕|窗口|软件|应用|程序|微信|QQ)|(?:打开|启动|运行|点开|唤起|切换到|切到|换到|放到|提到|聚焦|回到|调出).{0,20}(?:微信|QQ|记事本|计算器|资源管理器|夸克|quark|chrome|edge|firefox|软件|应用|程序|客户端)|(?:把|将).{0,20}(?:微信|QQ|夸克|chrome|edge|firefox|软件|应用|程序|客户端).{0,16}(?:打开|启动|运行|点开|唤起|切到|换到|放到|提到|切出|弄出来)|(?:微信|QQ|夸克|chrome|edge|firefox).{0,12}(?:打开|启动|运行|点开|唤起|切到|换到|放到|提到|切出|操作|输入|点击)|微信.*(?:发(?:消息|送|给|一条|个|测试|文字|图片|文件)|操作|输入|点击)/i
+
+export function isDesktopControlRequest(text: string): boolean {
+  const value = String(text ?? '').trim()
+  return value.length > 0 && DESKTOP_CONTROL_FOCUSED_TRIGGERS.test(value)
+}
+
+const DESKTOP_CONTROL_TURN_TOOL_NAMES = new Set([
+  ...DESKTOP_CONTROL_TOOL_NAMES,
+  ...INTERACTION_TOOL_NAMES,
+  'send_progress_message',
+])
+
 export function getDialogueToolDefs(
   agentId?: number,
   _userText?: string,
   options?: DialogueToolOptions,
 ): unknown[] {
   const tools = [
+    // 桌面控制放在最前面。部分模型在长工具列表中只会读取前部 schema，
+    // 放到文件工具之后会出现“请求里有 desktop_control，但模型声称没有”。
+    ...(getDesktopControlToolDefs() as unknown as unknown[]),
     ...(isBrowserAvailable()
       ? (BROWSER_TOOLS as unknown as unknown[])
       : []),
@@ -208,9 +245,6 @@ export function getDialogueToolDefs(
           ) {
             return false
           }
-          if (disabledPlugins.has('desktopGui') && name === 'computer_use') {
-            return false
-          }
           if (disabledPlugins.has('terminal') && name === 'run_as_admin') {
             return false
           }
@@ -222,14 +256,23 @@ export function getDialogueToolDefs(
   // 后端决策模型统一选择，避免客户端先按关键词误删 schema，导致路由
   // 模型根本看不到 desktop_gui 等候选。
   const filtered = availableTools
+  const text = String(_userText ?? '').trim()
+
+  const desktopControlOnly =
+    isDesktopControlRequest(text) || options?.desktopContinuation === true
+  const focused = desktopControlOnly
+    ? filtered.filter((tool) =>
+        DESKTOP_CONTROL_TURN_TOOL_NAMES.has(toolName(tool)),
+      )
+    : filtered
 
   // 策略层没判出图片意图时，不下发图片工具，避免 Agent 自己决定出图。
   // 图片轮只保留最小工具集：出图 + 交互，减少 schema 体积和模型分心。
   const policyFiltered = options?.imageOnly
-    ? filtered.filter((tool) => IMAGE_TURN_TOOL_NAMES.has(toolName(tool)))
+    ? focused.filter((tool) => IMAGE_TURN_TOOL_NAMES.has(toolName(tool)))
     : options?.allowImage === false
-      ? filtered.filter((tool) => toolName(tool) !== 'generate_selfie')
-      : filtered
+      ? focused.filter((tool) => toolName(tool) !== 'generate_selfie')
+      : focused
 
   if (!agentId) return policyFiltered
   const permissions = getAgentSystemPermissions(agentId)

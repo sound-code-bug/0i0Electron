@@ -176,6 +176,12 @@ export interface ChatRequest {
   agentId?: number;
   /** 工具定义列表（Function Calling，可选） */
   tools?: unknown[];
+  /** 强制模型进入工具循环；桌面任务未完成时持续要求下一次工具调用 */
+  toolChoice?:
+    | "auto"
+    | "none"
+    | "required"
+    | { type: "function"; function: { name: string } };
   /** 使用后端数据库中的工具集，由后端 LLM 筛选本轮真正需要的工具 */
   useAgentTools?: boolean;
   /** 本地工具执行结果（续传，可选） */
@@ -1163,6 +1169,7 @@ export async function streamChat(
       ...(params.queryValue ? { query_value: params.queryValue } : {}),
       ...(params.agentId ? { agent_id: params.agentId } : {}),
       ...(params.tools && params.tools.length ? { tools: params.tools } : {}),
+      ...(params.toolChoice ? { tool_choice: params.toolChoice } : {}),
       ...(params.useAgentTools ? { use_db_tools: 1 } : {}),
       ...(params.toolResults && params.toolResults.length
         ? {

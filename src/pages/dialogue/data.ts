@@ -33,6 +33,8 @@ interface DialogueConversationBase {
   id: string;
   /** 当前会话主 Agent ID。 */
   agentId?: number;
+  /** 服务端当前使用的文本模型，例如 qwen3.6-plus / deepseek-chat */
+  textModel?: string;
   /**
    * 角色名称 / 会话标题。
    *

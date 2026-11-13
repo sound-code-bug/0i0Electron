@@ -1,1 +1,0 @@
-import{n as e}from"./rolldown-runtime-QTnfLwEv.js";var t=e({extractToolHistoryReply:()=>r}),n=`[本地工具执行记录]`;function r(e){let t=e.replace(/^\s+/,``);if(!t.startsWith(n))return e;for(let e of[`本轮答复：`,`本轮答复:`]){let n=t.indexOf(e);if(n>=0)return t.slice(n+e.length).trimStart()}return``}export{t as n,r as t};

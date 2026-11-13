@@ -3,7 +3,6 @@ import { useSyncExternalStore } from 'react'
 import type { ToolResultPayload } from '@/services/api/client-chat'
 import { reviewTerminalCommand } from '@/services/terminal-command-review'
 import { getTerminalApprovalMode } from '@/services/terminal-approval-mode'
-import { riskForDesktopAction, riskLabel } from '@/services/computer-use-policy'
 
 /**
  * 本地人机交互工具：审批（approval）与选择（choice）。
@@ -86,9 +85,6 @@ export const INTERACTION_TOOL_NAMES = new Set([
 /** 需要人工审批的本地工具。新增有副作用的工具时在这里登记。 */
 export const APPROVAL_REQUIRED_TOOL_NAMES = new Set([
   'desktop_write_file',
-  'desktop_control',
-  'computer_use',
-  'wechat_send',
   'wechat_gateway_send',
   'desktop_open_path',
   'terminal_exec',
@@ -419,93 +415,6 @@ export function buildApprovalRequestForTool(
         ...(args.to ? [{ label: '收件人 ID', value: asString(args.to) }] : []),
         ...(args.chat ? [{ label: '会话', value: asString(args.chat) }] : []),
         { label: '内容', value: asString(args.text), long: true },
-      ],
-      options: [
-        { id: 'deny', label: '拒绝', tone: 'danger' },
-        { id: 'allow', label: '允许一次', tone: 'primary' },
-        { id: 'allow_conversation', label: '本对话允许', tone: 'default' },
-      ],
-      allowCustom: false,
-      createdAt: Date.now(),
-    }
-  }
-
-  if (call.name === 'wechat_send') {
-    return {
-      id: `approval-${toolCallId}`,
-      toolCallId,
-      toolName: call.name,
-      kind: 'approval',
-      title: '发送微信消息',
-      summary: '确认后会操作本机微信桌面端，打开指定联系人并发送一条文字消息。',
-      fields: [
-        { label: '收件人', value: asString(args.chat) },
-        { label: '消息内容', value: asString(args.text), long: true },
-      ],
-      options: [
-        { id: 'deny', label: '拒绝', tone: 'danger' },
-        { id: 'allow', label: '允许一次', tone: 'primary' },
-        { id: 'allow_conversation', label: '本对话允许' },
-      ],
-      allowCustom: false,
-      risk: 'medium',
-      createdAt: Date.now(),
-    }
-  }
-
-  if (call.name === 'computer_use') {
-    const args = parseArgs(call.arguments)
-    return {
-      id: `approval-${toolCallId}`,
-      toolCallId,
-      toolName: call.name,
-      kind: 'approval',
-      title: '自主操作电脑',
-      summary:
-        '0i0 会循环截图、点击、输入并验证结果，可能操作多个窗口。请确认目标与执行范围。',
-      risk: 'high',
-      fields: [
-        { label: '目标', value: asString(args.goal), long: true },
-        {
-          label: '最多步数',
-          value: String(args.max_steps ?? 20),
-        },
-      ],
-      options: [
-        { id: 'deny', label: '拒绝', tone: 'danger' },
-        { id: 'allow', label: '允许一次', tone: 'primary' },
-        { id: 'allow_conversation', label: '本对话允许', tone: 'default' },
-      ],
-      allowCustom: false,
-      createdAt: Date.now(),
-    }
-  }
-
-  if (call.name === 'desktop_control') {
-    const args = parseArgs(call.arguments)
-    const action = asString(args.action)
-    const risk = riskForDesktopAction(action, args)
-    return {
-      id: `approval-${toolCallId}`,
-      toolCallId,
-      toolName: call.name,
-      kind: 'approval',
-      title: '操作本机桌面',
-      summary:
-        `这会控制鼠标键盘或截取屏幕（${riskLabel(risk)}），可能点击/输入到其他窗口。请确认动作和内容。`,
-      risk,
-      fields: [
-        { label: '动作', value: action },
-        { label: '风险', value: riskLabel(risk) },
-        ...(args.text ? [{ label: '输入内容', value: asString(args.text), long: true }] : []),
-        ...(args.chat ? [{ label: '微信会话', value: asString(args.chat) }] : []),
-        ...(action === 'wechat_send' && !args.chat
-          ? [{ label: '微信会话', value: '当前打开的会话' }]
-          : []),
-        ...(args.title ? [{ label: '目标窗口', value: asString(args.title) }] : []),
-        ...(typeof args.x === 'number' && typeof args.y === 'number'
-          ? [{ label: '坐标', value: `${args.x}, ${args.y}` }]
-          : []),
       ],
       options: [
         { id: 'deny', label: '拒绝', tone: 'danger' },

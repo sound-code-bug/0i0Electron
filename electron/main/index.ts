@@ -67,13 +67,17 @@ import { registerNotificationHandlers } from './notifications'
 import { searchDesktopFiles } from './file-search'
 import { readLocalDocument } from './document-reader'
 import { registerMessageCacheHandlers } from './message-cache'
-import { controlDesktop } from './desktop-control'
 import {
   readInstalledApps,
   readRunningApps,
   readSystemStatus,
 } from './system-tools'
 import { runAsAdmin } from './admin-tools'
+import {
+  registerDesktopControlHandlers,
+  disposeDesktopControl,
+} from './desktop-control/index'
+import { openDesktopTarget } from './open-path'
 
 const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -379,6 +383,7 @@ app.whenReady().then(async () => {
   const installing = await installPendingUpdateOnBoot()
   if (installing) return
   createTray()
+  registerDesktopControlHandlers()
   await createWindow()
 })
 
@@ -406,6 +411,7 @@ app.on('before-quit', (event) => {
   skillRegistries.clear()
   skillRegistryStarting.clear()
   isQuitting = true
+  disposeDesktopControl()
   if (quitUpdateHandled) return
 
   // 给已下载的安装包一次可见启动的机会；安装器启动后再继续正常退出。
@@ -861,18 +867,6 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
       }
     }
 
-    if (name === 'desktop_control') {
-      return await controlDesktop(args)
-    }
-
-    if (name === 'wechat_send') {
-      return await controlDesktop({
-        action: 'wechat_send',
-        chat: String(args.chat ?? ''),
-        text: String(args.text ?? ''),
-      })
-    }
-
     if (name === 'run_as_admin') {
       const result = await runAsAdmin(
         String(args.command ?? ''),
@@ -962,10 +956,9 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
     if (name === 'desktop_open_path') {
       const requested = await resolveAllowedPath(args.path)
       const target = await resolveOpenableDesktopPath(requested)
-      const error = await shell.openPath(target)
-      if (error) throw new Error(error)
+      const opened = await openDesktopTarget(target)
       await rememberActiveDesktopFile(target)
-      return { ok: true, data: { path: target } }
+      return { ok: true, data: opened }
     }
 
     if (name === 'desktop_parse_document') {

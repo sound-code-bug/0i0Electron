@@ -1,0 +1,93 @@
+/**
+ * 桌面控制（Computer Use）共享类型。
+ *
+ * 主进程负责会话、授权、overlay 和 helper 生命周期；渲染层只通过这些
+ * IPC 调用观察/动作，不直接接触 native helper。
+ */
+
+export interface DesktopControlResult<T = unknown> {
+  ok: boolean
+  error?: string
+  canceled?: boolean
+  data?: T
+}
+
+export interface DesktopControlStartOptions {
+  duration_minutes?: number
+  note?: string
+}
+
+export interface DesktopControlSessionInfo {
+  active: boolean
+  session_id?: string
+  started_at?: number
+  expires_at?: number
+  paused?: boolean
+  app?: string
+  title?: string
+}
+
+export interface DesktopControlObserveOptions {
+  include_screenshot?: boolean
+  max_elements?: number
+  max_depth?: number
+  raw_walker?: boolean
+}
+
+export interface DesktopControlActOptions {
+  observation_id: string
+  action:
+    | 'click'
+    | 'double_click'
+    | 'right_click'
+    | 'type'
+    | 'key'
+    | 'set_value'
+    | 'scroll'
+    | 'drag'
+    | 'focus'
+    | 'launch'
+  element_id?: string
+  x?: number
+  y?: number
+  to_x?: number
+  to_y?: number
+  end_x?: number
+  end_y?: number
+  text?: string
+  keys?: string[]
+  direction?: 'up' | 'down' | 'left' | 'right'
+  amount?: number
+  app?: string
+  wait_ms?: number
+  observe_after?: boolean
+  raw_walker?: boolean
+}
+
+export interface DesktopControlWaitOptions {
+  condition?: 'delay' | 'window' | 'idle'
+  title_contains?: string
+  timeout_seconds?: number
+}
+
+export interface DesktopControlFocusOptions {
+  app?: string
+  title_contains?: string
+  hwnd?: string
+  include_screenshot?: boolean
+}
+
+export interface DesktopControlApi {
+  start(options?: DesktopControlStartOptions): Promise<DesktopControlResult>
+  stop(): Promise<DesktopControlResult>
+  observe(
+    options?: DesktopControlObserveOptions,
+  ): Promise<DesktopControlResult>
+  act(options: DesktopControlActOptions): Promise<DesktopControlResult>
+  wait(options?: DesktopControlWaitOptions): Promise<DesktopControlResult>
+  windows(): Promise<DesktopControlResult>
+  focus(options: DesktopControlFocusOptions): Promise<DesktopControlResult>
+  status(): Promise<DesktopControlResult<DesktopControlSessionInfo>>
+  pause(): Promise<DesktopControlResult>
+  resume(): Promise<DesktopControlResult>
+}

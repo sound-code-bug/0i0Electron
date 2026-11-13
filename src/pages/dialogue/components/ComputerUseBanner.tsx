@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Monitor } from "lucide-react";
+import { DESKTOP_CONTROL_TOOL_NAMES } from "@/services/desktop-control-tools";
 
 /**
  * "0i0 正在操作你的电脑" 全局横幅。
  *
  * 规则：
- * - 任何一个 desktop_control 或 wechat_send 工具处于 running 时开始显示；
+ * - 本轮出现任意新的桌面控制工具时开始显示，快速完成的动作也要可见；
  * - 所有工具轮结束后延迟 1.5 秒才隐藏，避免轮间间隙闪现；
  * - 整轮对话结束（isSending=false）时立即隐藏。
  */
@@ -16,7 +17,12 @@ interface ComputerUseBannerProps {
   tools: Array<{ name: string; status: string }>;
 }
 
-const DESKTOP_TOOL_NAMES = new Set(["desktop_control", "wechat_send"]);
+const DESKTOP_TOOL_NAMES = new Set([
+  ...DESKTOP_CONTROL_TOOL_NAMES,
+  "computer_use",
+  "desktop_control",
+  "wechat_send",
+]);
 
 export default function ComputerUseBanner({
   isSending,
@@ -26,24 +32,11 @@ export default function ComputerUseBanner({
   const hideTimerRef = useRef<number | null>(null);
   const everTriggeredRef = useRef(false);
 
-  const hasRunningDesktopTool = tools.some(
-    (tool) => DESKTOP_TOOL_NAMES.has(tool.name) && tool.status === "running",
-  );
-  const hasAnyDesktopTool = tools.some((tool) =>
+  const hasDesktopTool = tools.some((tool) =>
     DESKTOP_TOOL_NAMES.has(tool.name),
   );
 
   useEffect(() => {
-    if (hasRunningDesktopTool) {
-      everTriggeredRef.current = true;
-      if (hideTimerRef.current !== null) {
-        window.clearTimeout(hideTimerRef.current);
-        hideTimerRef.current = null;
-      }
-      setVisible(true);
-      return;
-    }
-
     // 不再发送 → 立即隐藏
     if (!isSending) {
       if (hideTimerRef.current !== null) {
@@ -55,15 +48,26 @@ export default function ComputerUseBanner({
       return;
     }
 
-    // 仍在发送但当前没有 running 的桌面工具：延迟隐藏，填补轮间间隙
-    if (everTriggeredRef.current && hasAnyDesktopTool && hideTimerRef.current === null) {
+    // 任一状态都触发，避免极快的工具调用因 running → done 合帧而漏掉提示。
+    if (hasDesktopTool) {
+      everTriggeredRef.current = true;
+      if (hideTimerRef.current !== null) {
+        window.clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+      setVisible(true);
+      return;
+    }
+
+    // 仍在发送但当前没有桌面工具：延迟隐藏，填补轮间间隙
+    if (everTriggeredRef.current && hideTimerRef.current === null) {
       hideTimerRef.current = window.setTimeout(() => {
         hideTimerRef.current = null;
         setVisible(false);
         everTriggeredRef.current = false;
       }, 1500);
     }
-  }, [hasRunningDesktopTool, hasAnyDesktopTool, isSending]);
+  }, [hasDesktopTool, isSending]);
 
   useEffect(
     () => () => {

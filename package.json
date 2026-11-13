@@ -10,10 +10,11 @@
   "main": "dist-electron/main/index.js",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && node scripts/build-desktop.mjs",
-    "release:patch": "vite build && node scripts/build-desktop.mjs --bump patch",
-    "release:minor": "vite build && node scripts/build-desktop.mjs --bump minor",
-    "release:major": "vite build && node scripts/build-desktop.mjs --bump major",
+    "helper:build": "node scripts/build-desktop-helper.mjs",
+    "build": "node scripts/build-desktop-helper.mjs && vite build && node scripts/build-desktop.mjs",
+    "release:patch": "node scripts/build-desktop-helper.mjs && vite build && node scripts/build-desktop.mjs --bump patch",
+    "release:minor": "node scripts/build-desktop-helper.mjs && vite build && node scripts/build-desktop.mjs --bump minor",
+    "release:major": "node scripts/build-desktop-helper.mjs && vite build && node scripts/build-desktop.mjs --bump major",
     "version:show": "node scripts/build-desktop.mjs --print-version",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json"

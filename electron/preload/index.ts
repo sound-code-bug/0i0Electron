@@ -15,6 +15,7 @@ import type { PaymentWindowApi } from '../../src/types/payment-window'
 import type { DataExportApi } from '../../src/types/data-export'
 import type { TaskRunnerApi } from '../../src/types/task-runner'
 import type { SoulToolsApi } from '../../src/types/soul-tools'
+import type { DesktopControlApi } from '../../src/types/desktop-control'
 
 // --------- Expose some API to the Renderer process ---------
 contextBridge.exposeInMainWorld('ipcRenderer', {
@@ -48,6 +49,20 @@ contextBridge.exposeInMainWorld('windowActions', {
 contextBridge.exposeInMainWorld('desktopTools', {
   tool: (name: string, args: unknown) => ipcRenderer.invoke('desktop:tool', name, args),
 })
+
+const desktopControlApi: DesktopControlApi = {
+  start: (options) => ipcRenderer.invoke('desktop-control:start', options),
+  stop: () => ipcRenderer.invoke('desktop-control:stop'),
+  observe: (options) => ipcRenderer.invoke('desktop-control:observe', options),
+  act: (options) => ipcRenderer.invoke('desktop-control:act', options),
+  wait: (options) => ipcRenderer.invoke('desktop-control:wait', options),
+  windows: () => ipcRenderer.invoke('desktop-control:windows'),
+  focus: (options) => ipcRenderer.invoke('desktop-control:focus', options),
+  status: () => ipcRenderer.invoke('desktop-control:status'),
+  pause: () => ipcRenderer.invoke('desktop-control:pause'),
+  resume: () => ipcRenderer.invoke('desktop-control:resume'),
+}
+contextBridge.exposeInMainWorld('desktopControl', desktopControlApi)
 
 const dataExportApi: DataExportApi = {
   save: (payload) => ipcRenderer.invoke('data-export:save', payload),

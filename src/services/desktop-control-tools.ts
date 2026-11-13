@@ -1,0 +1,396 @@
+import type { ToolResultPayload } from '@/services/api/client-chat'
+import type {
+  DesktopControlActOptions,
+  DesktopControlObserveOptions,
+  DesktopControlStartOptions,
+  DesktopControlWaitOptions,
+} from '@/types/desktop-control'
+
+/**
+ * 桌面控制（Computer Use）工具集。
+ *
+ * 模型先调用 desktop_control_start 让用户授权；主进程会显示原生确认框和
+ * 「0i0 正在操作电脑」overlay。之后模型通过 observe → act → observe 闭环
+ * 操作原生应用。所有动作一次只做一步，element_id 优先，坐标兜底。
+ */
+export const DESKTOP_CONTROL_TOOL_NAMES = new Set([
+  'desktop_control_start',
+  'desktop_control_stop',
+  'desktop_observe',
+  'desktop_act',
+  'desktop_wait',
+  'desktop_windows',
+  'desktop_focus',
+])
+
+export const DESKTOP_CONTROL_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'desktop_control_start',
+      description:
+        '开始一次桌面控制会话。开始后屏幕顶部会显示「0i0 正在操作电脑」，' +
+        '按 Ctrl+Alt+Shift+Esc 可立即停止。调用前先用一句话告诉用户要操作哪个应用；' +
+        '用户要求操作原生应用、点击桌面、移动鼠标或输入文字时使用；' +
+        '用户已确认任务后，不能只说明计划或回复“准备好了”，必须继续 observe/act 直到真正完成；' +
+        '任务推进期间不要提前 stop。' +
+        '网页任务请优先使用 browser_* 工具。',
+      parameters: {
+        type: 'object',
+        properties: {
+          duration_minutes: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 60,
+            description: '本次授权时长（分钟），默认 5',
+          },
+          note: {
+            type: 'string',
+            description: '可选：本次要操作的应用或任务，显示在状态条上',
+          },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'desktop_control_stop',
+      description:
+        '结束桌面控制会话，隐藏「0i0 正在操作电脑」提示并停止 helper。' +
+        '只有任务已经实际完成、明确失败，或用户要求停止时才调用；' +
+        '不能因为已经制定计划、已经打开应用或还需要下一步操作就提前调用。',
+      parameters: {
+        type: 'object',
+        properties: {},
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'desktop_windows',
+      description:
+        '列出当前可见的顶层窗口（应用名、标题、pid、bounds）。' +
+        '要操作一个不在前台的应用时，先用本工具找到它，再调用 desktop_focus。',
+      parameters: {
+        type: 'object',
+        properties: {},
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'desktop_focus',
+      description:
+        '把指定的已打开窗口切到前台，并返回新的 observation。' +
+        '微信、浏览器等不在前台的应用，必须先 focus 再 observe/act；' +
+        '不要用键盘盲打切换应用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          app: {
+            type: 'string',
+            description:
+              '应用名，例如“微信” / Weixin.exe / WeChat.exe / notepad.exe；WeChat.exe 会匹配本机 Weixin.exe',
+          },
+          title_contains: {
+            type: 'string',
+            description: '窗口标题包含的文字，例如“文件传输助手”',
+          },
+          hwnd: {
+            type: 'string',
+            description: '可选：desktop_windows 返回的窗口句柄，例如 0x12345',
+          },
+          include_screenshot: {
+            type: 'boolean',
+            description: '切换后是否返回截图，默认 true',
+          },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'desktop_observe',
+      description:
+        '观察当前桌面：返回屏幕尺寸、前台窗口、UIA 可交互元素和可选截图。' +
+        '做任何桌面操作前必须先调用本工具；每次 act 后默认会自动返回新的 observation。' +
+        'element_id 只在本次 observation 内有效。',
+      parameters: {
+        type: 'object',
+        properties: {
+          include_screenshot: {
+            type: 'boolean',
+            description: '是否包含屏幕截图，默认 true',
+          },
+          max_elements: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 200,
+            description: '最多返回多少个 UIA 元素，默认 120',
+          },
+          max_depth: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 10,
+            description: 'UIA 树最大深度，默认 6',
+          },
+          raw_walker: {
+            type: 'boolean',
+            description:
+              '强制使用 RawViewWalker；微信等自绘应用可尝试，但通常仍只暴露窗口框架',
+          },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'desktop_act',
+      description:
+        '对最近一次 desktop_observe 的结果执行一个动作。一次只做一个动作；动作后默认返回新的 observation。' +
+        '优先传 element_id；没有可交互元素时才用 x/y 坐标。' +
+        '打开或启动应用时使用 action=launch，app 传应用显示名、可执行文件名或路径；' +
+        '已运行的微信、夸克等应用会优先聚焦现有窗口，成功结果会返回目标窗口 observation。' +
+        '不要猜坐标；不要输入密码、验证码或支付信息，除非用户明确要求并确认。' +
+        '没有收到成功的工具结果时，禁止声称已经打开、点击或输入。',
+      parameters: {
+        type: 'object',
+        properties: {
+          observation_id: {
+            type: 'string',
+            description: '最近一次 desktop_observe 返回的 observation_id',
+          },
+          action: {
+            type: 'string',
+            enum: [
+              'click',
+              'double_click',
+              'right_click',
+              'type',
+              'key',
+              'set_value',
+              'scroll',
+              'drag',
+              'focus',
+              'launch',
+            ],
+            description: '要执行的动作',
+          },
+          element_id: {
+            type: 'string',
+            description: '要操作的元素 ID，例如 el_3；优先于坐标',
+          },
+          x: {
+            type: 'integer',
+            description: '点击/拖拽起点的屏幕 X 坐标（物理像素）',
+          },
+          y: {
+            type: 'integer',
+            description: '点击/拖拽起点的屏幕 Y 坐标（物理像素）',
+          },
+          to_x: {
+            type: 'integer',
+            description: '拖拽终点的 X 坐标',
+          },
+          to_y: {
+            type: 'integer',
+            description: '拖拽终点的 Y 坐标',
+          },
+          end_x: {
+            type: 'integer',
+            description: '拖拽终点的 X 坐标（to_x 的别名）',
+          },
+          end_y: {
+            type: 'integer',
+            description: '拖拽终点的 Y 坐标（to_y 的别名）',
+          },
+          text: {
+            type: 'string',
+            description: 'type/set_value 要输入的文字',
+          },
+          keys: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'key 动作的按键，例如 ["ctrl","s"] 或 ["enter"]',
+          },
+          direction: {
+            type: 'string',
+            enum: ['up', 'down', 'left', 'right'],
+            description: 'scroll 方向',
+          },
+          amount: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 20,
+            description: 'scroll 次数，默认 3',
+          },
+          app: {
+            type: 'string',
+            description:
+              'launch 动作要打开的应用显示名、可执行文件名、快捷方式或路径，例如“微信”“夸克浏览器”',
+          },
+          wait_ms: {
+            type: 'integer',
+            minimum: 0,
+            maximum: 5000,
+            description: '动作后等待毫秒数，默认 150',
+          },
+          observe_after: {
+            type: 'boolean',
+            description: '动作后是否自动返回新 observation，默认 true',
+          },
+          raw_walker: {
+            type: 'boolean',
+            description: '自动 observation 是否强制 RawViewWalker',
+          },
+        },
+        required: ['observation_id', 'action'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'desktop_wait',
+      description:
+        '等待桌面状态变化：delay 等待固定秒数，window 等待标题包含指定文字的窗口出现，idle 等待短暂空闲。' +
+        '等待结束后会返回新的 observation。',
+      parameters: {
+        type: 'object',
+        properties: {
+          condition: {
+            type: 'string',
+            enum: ['delay', 'window', 'idle'],
+            description: '等待条件，默认 delay',
+          },
+          title_contains: {
+            type: 'string',
+            description: 'condition=window 时，窗口标题需要包含的文字',
+          },
+          timeout_seconds: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 120,
+            description: '超时秒数，默认 2',
+          },
+        },
+        required: [],
+      },
+    },
+  },
+] as const
+
+/** 仅在 Electron 桌面端且 preload 暴露了 desktopControl 时下发。 */
+export function getDesktopControlToolDefs(): unknown[] {
+  if (typeof window === 'undefined' || !window.desktopControl) return []
+  return DESKTOP_CONTROL_TOOLS as unknown as unknown[]
+}
+
+function parseArgs(raw: string): Record<string, unknown> {
+  if (!raw) return {}
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, unknown>)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+function toResult(
+  call: { tool_call_id: string; name: string; arguments: string },
+  payload: unknown,
+): ToolResultPayload {
+  return {
+    tool_call_id: call.tool_call_id,
+    name: call.name,
+    arguments: call.arguments || '{}',
+    content:
+      typeof payload === 'string' ? payload : JSON.stringify(payload),
+  }
+}
+
+export async function executeDesktopControlTool(call: {
+  tool_call_id: string
+  name: string
+  arguments: string
+}): Promise<ToolResultPayload> {
+  const api = typeof window !== 'undefined' ? window.desktopControl : undefined
+  if (!api) {
+    return toResult(call, {
+      ok: false,
+      error: '桌面控制仅在 Electron 桌面客户端可用',
+    })
+  }
+
+  const args = parseArgs(call.arguments)
+  let result: unknown
+
+  try {
+    switch (call.name) {
+      case 'desktop_control_start':
+        result = await api.start({
+          duration_minutes: Number(args.duration_minutes) || undefined,
+          note: typeof args.note === 'string' ? args.note : undefined,
+        } as DesktopControlStartOptions)
+        break
+      case 'desktop_control_stop':
+        result = await api.stop()
+        break
+      case 'desktop_observe':
+        result = await api.observe(args as DesktopControlObserveOptions)
+        break
+      case 'desktop_act':
+        if (typeof args.observation_id !== 'string' || !args.observation_id) {
+          result = {
+            ok: false,
+            error: 'desktop_act 需要 observation_id，请先调用 desktop_observe',
+          }
+          break
+        }
+        result = await api.act(args as unknown as DesktopControlActOptions)
+        break
+      case 'desktop_wait':
+        result = await api.wait(args as DesktopControlWaitOptions)
+        break
+      case 'desktop_windows':
+        result = await api.windows()
+        break
+      case 'desktop_focus':
+        result = await api.focus({
+          app: typeof args.app === 'string' ? args.app : undefined,
+          title_contains:
+            typeof args.title_contains === 'string'
+              ? args.title_contains
+              : undefined,
+          hwnd: typeof args.hwnd === 'string' ? args.hwnd : undefined,
+          include_screenshot:
+            typeof args.include_screenshot === 'boolean'
+              ? args.include_screenshot
+              : undefined,
+        })
+        break
+      default:
+        result = { ok: false, error: `不支持的桌面控制工具：${call.name}` }
+        break
+    }
+  } catch (error) {
+    result = {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+
+  return toResult(call, result)
+}

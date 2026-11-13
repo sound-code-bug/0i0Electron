@@ -28,6 +28,7 @@ import {
   useCameraSession,
 } from "@/services/camera-session";
 import CharacterIdentitySidebar from "./components/CharacterIdentitySidebar";
+import ComputerUseBanner from "./components/ComputerUseBanner";
 import ConversationSidebar from "./components/ConversationSidebar";
 import ContentContextMenu, {
   type ContentMenuItem,
@@ -38,7 +39,6 @@ import DialogueWelcome from "./components/DialogueWelcome";
 import AmbientDecor from "./components/AmbientDecor";
 import DynamicBackground from "./components/DynamicBackground";
 import LiveToolTrace from "./components/LiveToolTrace";
-import ComputerUseBanner from "./components/ComputerUseBanner";
 import MessageTimeline from "./components/MessageTimeline";
 import QueuedMessages from "./components/QueuedMessages";
 import StoryChoices from "./components/StoryChoices";
@@ -990,6 +990,10 @@ export default function Dialogue() {
           />
 
           <AmbientDecor />
+          <ComputerUseBanner
+            isSending={isSending}
+            tools={thinkingTools}
+          />
 
           {/* 窄窗口下两侧栏变成抽屉：加一层可点击关闭的遮罩，避免直接压住对话 */}
           {leftOpen && (
@@ -1247,11 +1251,6 @@ export default function Dialogue() {
           </div>
 
           {confirmDialog.dialog}
-
-          <ComputerUseBanner
-            isSending={isSending}
-            tools={thinkingTools}
-          />
 
           {contentMenu && (
             <ContentContextMenu
