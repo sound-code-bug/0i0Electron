@@ -1,0 +1,23 @@
+{
+  "schema": "0i0.plugin/v1",
+  "id": "memory",
+  "name": "记忆读写",
+  "description": "读写本地记忆笔记、保存 Agent 学习记录，配合记忆页和脑区使用。",
+  "version": "1.0.0",
+  "source": "system",
+  "enabled": true,
+  "tools": [
+    "read_local_memory",
+    "write_local_memory",
+    "save_agent_learning"
+  ],
+  "permissions": [
+    "memory"
+  ],
+  "lifecycle": {
+    "start": "host-managed",
+    "stop": "host-managed",
+    "hotReload": true
+  },
+  "config": {}
+}

@@ -26,6 +26,8 @@ import {
 } from '../utils/tool-loop'
 import { getClientRuntimeContext } from '@/services/client-context'
 import { loadLocalMemoryContext } from '@/services/local-memory-context'
+import { prepareLocalSkillRouting } from '@/services/local-skill-router'
+import { isObviousFastChat } from '@/services/fast-chat'
 import type { ChatOptions, MessageView, MessageVersion } from '../types'
 import type { RealtimeEvent } from '@/services/realtime'
 
@@ -262,11 +264,7 @@ export function useChatStream({
       let assistantReasoningContent = ''
       let sawErrorEvent = false
       let lastReply = ''
-      /**
-       * 第一轮按用户意图只发送候选工具组；工具续轮沿用原始用户消息，
-       * 并叠加 markToolGroupUsed 记录的粘性分组。后端 Skill/插件工具随后
-       * 仍会按决策结果惰性合并，因此不需要每轮发送全部本地工具。
-       */
+      /** 客户端上报完整可用工具目录，由后端插件路由裁剪给主模型。 */
       const agentToolDefsEnabled = hasAgentTools()
       /** 自主工具轮次上限：允许「搜索 → 读页 → 再搜」这类多步研究，同时防止死循环 */
       let toolRound = 0
@@ -274,14 +272,38 @@ export function useChatStream({
       let pendingToolImages: string[] = []
       const toolAttempts = new Map<string, number>()
       let lastToolSignature = ''
+      let localSkillContext: string | undefined
+      let localSkillCatalog: string | undefined
+      let allowLocalSkillTool = false
+      const obviousFastChat = isObviousFastChat(String(opts.message ?? ''))
 
       try {
         console.log('chat uuid:', opts.uuid || conversationIdRef.current || conversationUuid || '(无)')
 
+        // 前置技能路由只分析本轮用户原文，不先调用主模型。
+        // 高置信度直接预加载正文；低置信度/超时则只传目录，让主模型按需读取。
+        if (
+          skillAutoMatch &&
+          !obviousFastChat &&
+          !pendingToolResults &&
+          String(opts.message ?? '').trim()
+        ) {
+          const routed = await prepareLocalSkillRouting(String(opts.message).trim())
+          if (routed.action === 'load') {
+            localSkillContext = routed.context
+          } else if (routed.action === 'fallback') {
+            localSkillCatalog = routed.catalog
+            allowLocalSkillTool = Boolean(localSkillCatalog)
+          }
+        }
+
         // 工具循环：模型自主调用本地工具（联网研究 / 桌面文件）→ 前端执行 → 回传后端继续
         for (;;) {
           const shouldSendTools = agentToolDefsEnabled && !forceFinal
-          const clientMemoryContext = await loadLocalMemoryContext(pendingMessage)
+          const clientMemoryContext =
+            toolRound === 0 && obviousFastChat
+              ? ''
+              : await loadLocalMemoryContext(pendingMessage)
           const { stream, response } = await streamChat(
             {
               message: pendingMessage,
@@ -291,6 +313,8 @@ export function useChatStream({
               skillAutoMatch,
               thinkingMode,
               skillIds: skillIds && skillIds.length ? skillIds : undefined,
+              localSkillContext,
+              localSkillCatalog,
               // 技能实时查询值：把用户消息原文传给后端，由后端技能解析器提取卡号/单号等参数
               queryValue: pendingMessage,
               agentId: agentId && agentId > 0 ? agentId : undefined,
@@ -299,6 +323,7 @@ export function useChatStream({
                 : getDialogueToolDefs(
                     agentId,
                     pendingMessage || opts.message || '',
+                    { allowLocalSkill: allowLocalSkillTool },
                   ),
               useAgentTools: shouldSendTools ? true : undefined,
               toolResults: pendingToolResults,

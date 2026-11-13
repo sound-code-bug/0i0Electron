@@ -1,0 +1,8 @@
+{
+  "schema": "0i0.tool/v1",
+  "name": "update_self_soul",
+  "plugin": "personal",
+  "executor": "client",
+  "managed_by": "system-plugin",
+  "description": "角色互动插件提供的可调用工具"
+}

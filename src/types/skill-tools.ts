@@ -44,6 +44,8 @@ export interface LocalSkillInjection {
 }
 
 export interface SkillRunRequest {
+  /** 当前登录用户 UID；技能只能从该用户的目录执行 */
+  userUid: string
   /** 技能 ID：脚本只能在这个技能目录里执行 */
   skillId?: number
   /** 技能名称：没有 ID 时用它匹配目录 */
@@ -64,20 +66,80 @@ export interface SkillRunResult {
   error?: string
 }
 
+export type LocalSkillStatus = 'available' | 'unavailable'
+export type LocalCapabilityKind = 'skill' | 'plugin'
+
+export interface SkillRegistryEntry {
+  id: string
+  name: string
+  desc: string
+  kind: LocalCapabilityKind
+  path: string
+  directory: string
+  status: LocalSkillStatus
+  error?: string
+  updatedAt: number
+}
+
+export interface LocalSkillRoutingConfig {
+  skillAutoMatch: boolean
+  fallbackToMainModel: boolean
+  confidenceThreshold: number
+  routerTimeoutMs: number
+}
+
+export interface LocalSkillConfig {
+  version: 1
+  uid: string
+  preferences: Record<string, unknown>
+  routing: LocalSkillRoutingConfig
+}
+
+export interface SkillRegistrySnapshot {
+  /** 该注册表所属用户 UID */
+  ownerUid: string
+  root: string
+  revision: number
+  scannedAt: number
+  entries: SkillRegistryEntry[]
+  unavailableCount: number
+  watching: boolean
+  config: LocalSkillConfig
+}
+
+export interface SkillRegistryChange extends SkillRegistrySnapshot {
+  added: string[]
+  changed: string[]
+  unlinked: string[]
+}
+
+export interface LoadedLocalSkill extends SkillRegistryEntry {
+  content: string
+  body: string
+  resources: string[]
+}
+
+export interface SystemPluginSkillPayload {
+  key: string
+  label: string
+  description: string
+  tools: string[]
+}
+
 export interface SkillToolsApi {
   /** 将新建 Skill 写入客户端安装目录下的 skill 文件夹 */
-  saveLocal(payload: LocalSkillPayload): Promise<{
+  saveLocal(payload: LocalSkillPayload, userUid: string): Promise<{
     ok: boolean
     data?: { path: string; root: string }
     error?: string
   }>
-  deleteLocal(skillId: number): Promise<{
+  deleteLocal(skillId: number, userUid: string): Promise<{
     ok: boolean
     data?: { removed: string[] }
     error?: string
   }>
   /** 返回客户端安装目录下的 Skill 根目录 */
-  getRoot(): Promise<{
+  getRoot(userUid: string): Promise<{
     ok: boolean
     data?: { path: string }
     error?: string
@@ -86,6 +148,38 @@ export interface SkillToolsApi {
   run(request: SkillRunRequest): Promise<{
     ok: boolean
     data?: SkillRunResult
+    error?: string
+  }>
+  /** 启动时构建并持续热更新的本地技能注册表 */
+  getRegistry(userUid: string): Promise<{
+    ok: boolean
+    data?: SkillRegistrySnapshot
+    error?: string
+  }>
+  refreshRegistry(userUid: string): Promise<{
+    ok: boolean
+    data?: SkillRegistrySnapshot
+    error?: string
+  }>
+  /** 通过注册表 ID 读取完整 SKILL.md；不可用技能会被拒绝 */
+  loadRegistrySkill(skillId: string, userUid: string): Promise<{
+    ok: boolean
+    data?: LoadedLocalSkill
+    error?: string
+  }>
+  /** 订阅 add / change / unlink 触发的静默索引刷新 */
+  onRegistryChanged(callback: (change: SkillRegistryChange) => void): () => void
+  /** 将当前启用的系统插件同步为当前 UID 下的本地 Skill */
+  syncSystemPlugins(
+    plugins: SystemPluginSkillPayload[],
+    userUid: string,
+  ): Promise<{
+    ok: boolean
+    data?: {
+      paths: string[]
+      removed: string[]
+      registry?: SkillRegistrySnapshot
+    }
     error?: string
   }>
 }

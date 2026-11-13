@@ -43,12 +43,23 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
   const toggleInstall = async (skillId: number) => {
     const installed = installedIds.has(skillId);
     try {
+      let localSaveError = "";
       if (installed) {
-        await toggleSkill(skillId, false);
+        const result = await toggleSkill(skillId, false);
+        localSaveError = result.data?.local_save_error || "";
       } else {
-        await installSkill(skillId);
+        const result = await installSkill(skillId);
+        localSaveError = result.data?.local_save_error || "";
       }
       await reloadInstalled();
+      if (localSaveError) {
+        message.warning(
+          installed
+            ? `服务器已停用，但本地技能目录移除失败：${localSaveError}`
+            : `服务器已安装，但本地技能目录创建失败：${localSaveError}`,
+        );
+        return;
+      }
       message.success(installed ? "Skill 已停用" : "Skill 安装成功");
     } catch (error) {
       message.error(error instanceof Error ? error.message : "操作失败");
@@ -213,6 +224,11 @@ export function SkillCard({
           type="button"
           onClick={onToggleInstall}
           aria-pressed={installed}
+          title={
+            installed
+              ? "点击停用，并移除本地技能目录"
+              : "安装，并在本地 skill 目录生成技能文件夹"
+          }
           className={`
             inline-flex h-8 shrink-0 items-center justify-center gap-1.5
             rounded-lg px-3 text-[10.5px] font-bold transition-colors

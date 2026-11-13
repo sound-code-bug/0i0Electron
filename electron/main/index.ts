@@ -12,6 +12,7 @@ import {
   Tray,
 } from 'electron'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import type { Dirent } from 'node:fs'
 import fs from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
@@ -36,9 +37,16 @@ import {
 } from './terminal-invocation'
 import {
   deleteLocalSkill,
+  syncSystemPluginSkills,
   writeLocalSkill,
   type LocalSkillPayload,
+  type SystemPluginSkillPayload,
 } from './skill-storage'
+import {
+  SkillRegistry,
+  type SkillRegistryChange,
+  type SkillRegistrySnapshot,
+} from './skill-registry'
 import { runSkillScript, type SkillRuntime } from './skill-runner'
 import { runWebTool } from './web-tools'
 import {
@@ -357,7 +365,7 @@ app.whenReady().then(async () => {
   // 两个目录都放在安装目录外侧，升级替换应用文件时不会被覆盖。
   await Promise.all([
     fs.mkdir(localSoulRoot(), { recursive: true }).catch(() => { }),
-    fs.mkdir(localSkillRoot(), { recursive: true }).catch(() => { }),
+    fs.mkdir(localSkillBaseRoot(), { recursive: true }).catch(() => { }),
   ])
   // 历史上的明文 SOUL.md 迁成加密文件；失败会保留明文，下次启动重试。
   try {
@@ -394,6 +402,9 @@ app.on('activate', () => {
 })
 
 app.on('before-quit', (event) => {
+  for (const registry of skillRegistries.values()) registry.stop()
+  skillRegistries.clear()
+  skillRegistryStarting.clear()
   isQuitting = true
   if (quitUpdateHandled) return
 
@@ -663,6 +674,101 @@ async function rememberActiveDesktopFile(target: string): Promise<void> {
   }
 }
 
+/** 打开文件时优先选择的扩展名：同一批候选里优先打开这些常见文档。 */
+const OPENABLE_FILE_EXTENSIONS = [
+  '.docx',
+  '.doc',
+  '.pdf',
+  '.xlsx',
+  '.xls',
+  '.pptx',
+  '.ppt',
+  '.md',
+  '.txt',
+  '.rtf',
+  '.csv',
+  '.json',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.mp4',
+  '.mp3',
+]
+
+function normalizeOpenableName(name: string): string {
+  return name
+    .replace(/\.[a-zA-Z0-9]{1,6}$/, '')
+    .toLowerCase()
+    .replace(/\s+/g, '')
+}
+
+/**
+ * 允许用不完整的文件名打开文件。
+ *
+ * 模型经常把「测试.docx」写成「测试文档」，直接 shell.openPath 会返回
+ * Failed to open path。这里先按原路径精确查找；找不到时在同一目录里按
+ * 「完全同名 → 前缀 → 包含 → 反向包含」匹配，并优先常见文档扩展名。
+ * 同分候选不止一个时返回候选名，让模型改用完整文件名，避免打开错文件。
+ */
+async function resolveOpenableDesktopPath(target: string): Promise<string> {
+  try {
+    await fs.access(target)
+    return target
+  } catch {
+    // 继续按同目录文件名模糊匹配
+  }
+  const dir = path.dirname(target)
+  const key = normalizeOpenableName(path.basename(target))
+  if (!key) throw new Error('路径不能为空')
+  let entries: Dirent[]
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true })
+  } catch {
+    throw new Error(
+      `找不到要打开的文件：${path.basename(target)}（目录 ${dir} 不存在或不可读）`,
+    )
+  }
+  const matches = entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => {
+      const base = normalizeOpenableName(entry.name)
+      const preferred = OPENABLE_FILE_EXTENSIONS.includes(
+        path.extname(entry.name).toLowerCase(),
+      )
+      let tier = 0
+      if (base === key) tier = 4
+      else if (base.startsWith(key)) tier = 3
+      else if (base.includes(key)) tier = 2
+      else if (base.length >= 2 && key.includes(base)) tier = 1
+      return tier > 0 ? { name: entry.name, tier, preferred } : null
+    })
+    .filter(
+      (item): item is { name: string; tier: number; preferred: boolean } =>
+        item !== null,
+    )
+    .sort((a, b) => b.tier - a.tier || Number(b.preferred) - Number(a.preferred))
+  if (matches.length === 0) {
+    throw new Error(
+      `找不到要打开的文件：${path.basename(target)}（可先用 desktop_search_files 在 ${dir} 里搜索）`,
+    )
+  }
+  const topTier = matches[0].tier
+  const sameTier = matches.filter((item) => item.tier === topTier)
+  const preferredTier = sameTier.filter((item) => item.preferred)
+  if (sameTier.length > 1 && preferredTier.length !== 1) {
+    throw new Error(
+      `匹配到多个文件，请改用完整文件名：${sameTier
+        .slice(0, 6)
+        .map((item) => item.name)
+        .join('、')}`,
+    )
+  }
+  const chosen = preferredTier[0] ?? sameTier[0]
+  return path.join(dir, chosen.name)
+}
+
 ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any> = {}) => {
   try {
     const allowedCDriveRoots = [
@@ -854,7 +960,8 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
     }
 
     if (name === 'desktop_open_path') {
-      const target = await resolveAllowedPath(args.path)
+      const requested = await resolveAllowedPath(args.path)
+      const target = await resolveOpenableDesktopPath(requested)
       const error = await shell.openPath(target)
       if (error) throw new Error(error)
       await rememberActiveDesktopFile(target)
@@ -1046,10 +1153,81 @@ ipcMain.handle(
 )
 
 
-function localSkillRoot(): string {
+function localSkillBaseRoot(): string {
   return VITE_DEV_SERVER_URL
     ? path.join(process.env.APP_ROOT!, 'skill')
     : path.join(path.dirname(app.getPath('exe')), 'skill')
+}
+
+function normalizeSkillUserUid(value: unknown): string {
+  const uid = String(value ?? '').trim().normalize('NFKC')
+  if (!/^[a-zA-Z0-9_-]{1,100}$/.test(uid)) {
+    throw new Error('缺少或无效的用户 UID，无法访问本地技能目录')
+  }
+  return uid
+}
+
+function localSkillRoot(userUid: unknown): string {
+  const uid = normalizeSkillUserUid(userUid)
+  return path.join(localSkillBaseRoot(), `uid-${uid}`)
+}
+
+async function ensureLocalSkillRoot(userUid: unknown): Promise<string> {
+  const uid = normalizeSkillUserUid(userUid)
+  const root = localSkillRoot(uid)
+  const legacyRoot = path.join(localSkillBaseRoot(), 'users', uid)
+  const rootExists = await fs.stat(root).then((stat) => stat.isDirectory()).catch(() => false)
+  const legacyExists = await fs
+    .stat(legacyRoot)
+    .then((stat) => stat.isDirectory())
+    .catch(() => false)
+
+  // 兼容上一版短暂的 skill/users/<uid> 结构。只迁移当前 UID 自己的目录。
+  if (!rootExists && legacyExists) {
+    try {
+      await fs.rename(legacyRoot, root)
+    } catch {
+      await fs.cp(legacyRoot, root, { recursive: true, force: false })
+    }
+  }
+  await fs.mkdir(root, { recursive: true })
+  return root
+}
+
+const skillRegistries = new Map<string, SkillRegistry>()
+const skillRegistryStarting = new Map<string, Promise<SkillRegistrySnapshot>>()
+
+function broadcastSkillRegistryChange(
+  ownerUid: string,
+  change: SkillRegistryChange,
+): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) {
+      window.webContents.send('skill-registry:changed', {
+        ...change,
+        ownerUid,
+      })
+    }
+  }
+}
+
+function startSkillRegistry(userUid: unknown): Promise<SkillRegistrySnapshot> {
+  const uid = normalizeSkillUserUid(userUid)
+  const existing = skillRegistryStarting.get(uid)
+  if (existing) return existing
+
+  let registry = skillRegistries.get(uid)
+  const starting = ensureLocalSkillRoot(uid).then(async (root) => {
+    if (!registry) {
+      registry = new SkillRegistry(root, uid)
+      skillRegistries.set(uid, registry)
+    }
+    return registry.start((change) =>
+      broadcastSkillRegistryChange(uid, change),
+    )
+  })
+  skillRegistryStarting.set(uid, starting)
+  return starting
 }
 
 function localSoulRoot(): string {
@@ -1130,17 +1308,110 @@ ipcMain.handle(
   },
 )
 
-ipcMain.handle('skill:get-root', async () => {
-  return { ok: true, data: { path: localSkillRoot() } }
+ipcMain.handle('skill:get-root', async (_, userUid: string) => {
+  try {
+    const root = await ensureLocalSkillRoot(userUid)
+    return { ok: true, data: { path: root } }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+})
+
+ipcMain.on('client-chat-timing', (_event, payload: unknown) => {
+  try {
+    appendDiag(`client-chat-timing ${JSON.stringify(payload)}`)
+  } catch {
+    appendDiag('client-chat-timing <unserializable>')
+  }
+})
+
+ipcMain.handle('skill-registry:get', async (_, userUid: string) => {
+  try {
+    const snapshot = await startSkillRegistry(userUid)
+    const uid = normalizeSkillUserUid(userUid)
+    return { ok: true, data: skillRegistries.get(uid)?.getSnapshot() ?? snapshot }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+})
+
+ipcMain.handle('skill-registry:refresh', async (_, userUid: string) => {
+  try {
+    await startSkillRegistry(userUid)
+    const uid = normalizeSkillUserUid(userUid)
+    return { ok: true, data: await skillRegistries.get(uid)!.refresh() }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
 })
 
 ipcMain.handle(
-  'skill:save-local',
-  async (_, payload: LocalSkillPayload) => {
+  'skill-registry:load',
+  async (_, skillId: string, userUid: string) => {
     try {
-      const saved = await writeLocalSkill(localSkillRoot(), payload)
+      await startSkillRegistry(userUid)
+      const uid = normalizeSkillUserUid(userUid)
+      return {
+        ok: true,
+        data: await skillRegistries.get(uid)!.load(String(skillId ?? '')),
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  },
+)
+
+ipcMain.handle(
+  'skill:save-local',
+  async (_, payload: LocalSkillPayload, userUid: string) => {
+    try {
+      const root = await ensureLocalSkillRoot(userUid)
+      const saved = await writeLocalSkill(path.join(root, 'skills'), payload)
       return { ok: true, data: saved }
     } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  },
+)
+
+ipcMain.handle(
+  'skill:sync-system-plugins',
+  async (_, plugins: SystemPluginSkillPayload[], userUid: string) => {
+    try {
+      appendDiag(`skill:sync-system-plugins start uid=${String(userUid)} count=${Array.isArray(plugins) ? plugins.length : 0}`)
+      const uid = normalizeSkillUserUid(userUid)
+      const root = await ensureLocalSkillRoot(uid)
+      const result = await syncSystemPluginSkills(
+        root,
+        Array.isArray(plugins) ? plugins : [],
+      )
+      await startSkillRegistry(uid)
+      const snapshot = await skillRegistries.get(uid)?.refresh()
+      appendDiag(`skill:sync-system-plugins done written=${result.paths.length} removed=${result.removed.length}`)
+      return {
+        ok: true,
+        data: {
+          ...result,
+          registry: snapshot,
+        },
+      }
+    } catch (error) {
+      appendDiag(`skill:sync-system-plugins error ${error instanceof Error ? error.message : String(error)}`)
       return {
         ok: false,
         error: error instanceof Error ? error.message : String(error),
@@ -1162,6 +1433,7 @@ ipcMain.handle(
     raw: {
       skillId?: number
       skillName?: string
+      userUid?: string
       entrypoint?: string
       runtime?: SkillRuntime
       args?: unknown[]
@@ -1177,7 +1449,9 @@ ipcMain.handle(
         return { ok: false, error: '缺少 entrypoint' }
       }
 
-      const root = localSkillRoot()
+      const userUid = normalizeSkillUserUid(raw?.userUid)
+      const userRoot = await ensureLocalSkillRoot(userUid)
+      const root = path.join(userRoot, 'skills')
       const dirs = await fs
         .readdir(root, { withFileTypes: true })
         .then((entries) =>
@@ -1231,6 +1505,7 @@ ipcMain.handle(
           IDENTITY_STATE_DIR: path.join(
             app.getPath('userData'),
             'skill-state',
+            userUid,
             directory,
           ),
         },
@@ -1249,17 +1524,21 @@ ipcMain.handle(
   },
 )
 
-ipcMain.handle('skill:delete-local', async (_, skillId: number) => {
-  try {
-    const removed = await deleteLocalSkill(localSkillRoot(), skillId)
-    return { ok: true, data: { removed } }
-  } catch (error) {
-    return {
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
+ipcMain.handle(
+  'skill:delete-local',
+  async (_, skillId: number, userUid: string) => {
+    try {
+      const root = await ensureLocalSkillRoot(userUid)
+      const removed = await deleteLocalSkill(path.join(root, 'skills'), skillId)
+      return { ok: true, data: { removed } }
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
     }
-  }
-})
+  },
+)
 
 ipcMain.handle(
   'web:tool',

@@ -44,7 +44,7 @@ export const SYSTEM_PLUGINS: SystemPluginMeta[] = [
     key: 'desktopGui',
     label: '桌面界面操作',
     description: '截图、找窗口、激活窗口、鼠标点击、键盘输入；可操作微信等桌面软件。',
-    tools: ['desktop_control'],
+    tools: ['desktop_control', 'computer_use'],
     category: 'desktop',
     defaultEnabled: true,
   },

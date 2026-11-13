@@ -3,6 +3,7 @@ import { Dialog } from '@base-ui/react/dialog'
 import { Menu, X } from 'lucide-react'
 import SettingsMenu from './components/SettingsMenu'
 import SystemPanel from './components/SystemPanel'
+import PluginsPanel from './components/PluginsPanel'
 import AccountPanel from './components/AccountPanel'
 import MemoryPanel from './components/MemoryPanel'
 import DataPanel from './components/DataPanel'
@@ -18,6 +19,7 @@ import { message } from '@/components/ui/message'
 function buildPanels(props: SettingsPanelProps): Record<SettingsKey, React.ReactNode> {
   return {
     system: <SystemPanel {...props} />,
+    plugins: <PluginsPanel />,
     account: <AccountPanel {...props} />,
     memory: <MemoryPanel {...props} />,
     data: <DataPanel {...props} />,

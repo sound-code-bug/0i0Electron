@@ -1,0 +1,8 @@
+{
+  "schema": "0i0.tool/v1",
+  "name": "browser_click",
+  "plugin": "browser",
+  "executor": "client",
+  "managed_by": "system-plugin",
+  "description": "浏览器控制插件提供的可调用工具"
+}

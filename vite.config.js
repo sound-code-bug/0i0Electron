@@ -8,6 +8,10 @@ import { electronSimple } from 'vite-plugin-electron/multi-env';
 import { notBundle } from 'vite-plugin-electron/plugin';
 import pkg from './package.json';
 const external = Object.keys('dependencies' in pkg ? pkg.dependencies : {});
+const runtimeWatchRoots = ['agent', 'logs', 'skill', 'soul'].flatMap((name) => {
+    const absolute = path.resolve(__dirname, name);
+    return [absolute, `${absolute}/**`];
+});
 // https://vitejs.dev/config/
 export default defineConfig(({ command, mode }) => {
     rmSync('dist-electron', { recursive: true, force: true });
@@ -30,7 +34,14 @@ export default defineConfig(({ command, mode }) => {
             // 仅排除项目根目录下应用运行时自写的目录（智能体记忆 soul.md、本地技能 skill 等），避免误触发整页刷新。
             // 注意：不能写成 '**/agent/**' 这类通配，否则会连带忽略 src/pages 下的同名源码目录，导致路由无法热更新。
             watch: {
-                ignored: ['agent/**', 'logs/**', 'skill/**'],
+                ignored: [
+                    ...runtimeWatchRoots,
+                    '**/agent/**',
+                    '**/logs/**',
+                    '**/skill/**',
+                    '**/soul/**',
+                    '**/dist-electron/**',
+                ],
             },
             proxy: {
                 '/Api': {
@@ -38,6 +49,8 @@ export default defineConfig(({ command, mode }) => {
                     rewrite: (path) => path.replace(/^\/Api/, ''),
                     target: apiProxyTarget,
                     ws: true,
+                    timeout: 0,
+                    proxyTimeout: 0,
                     configure: (proxy) => {
                         proxy.on('proxyReq', (proxyReq, req) => {
                             // Apache + mod_fcgid 会丢弃 chunked 请求体，导致后端读不到 JSON。
@@ -52,8 +65,10 @@ export default defineConfig(({ command, mode }) => {
                             // SSE 响应禁止代理缓冲，确保实时转发
                             const ct = proxyRes.headers['content-type'] ?? '';
                             if (ct.includes('text/event-stream')) {
+                                proxyRes.headers['content-encoding'] = 'identity';
                                 Object.assign(proxyRes.headers, {
                                     'Cache-Control': 'no-cache, no-transform',
+                                    Connection: 'keep-alive',
                                     'X-Accel-Buffering': 'no',
                                 });
                             }

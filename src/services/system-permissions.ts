@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
+import { getTerminalApprovalMode } from '@/services/terminal-approval-mode'
+
 export const SYSTEM_PERMISSION_KEYS = [
   'filesystem_read',
   'filesystem_write',
@@ -100,11 +102,14 @@ export const SYSTEM_PERMISSION_OPTIONS: Array<{
 const STORAGE_PREFIX = '0i0.agent-system-permissions.v1:'
 const listeners = new Set<() => void>()
 const cache = new Map<number, AgentSystemPermissions>()
+const FULL_ACCESS_PERMISSIONS = Object.freeze(
+  Object.fromEntries(
+    SYSTEM_PERMISSION_KEYS.map((key) => [key, true]),
+  ) as AgentSystemPermissions,
+)
 
 function defaults(): AgentSystemPermissions {
-  return Object.fromEntries(
-    SYSTEM_PERMISSION_KEYS.map((key) => [key, true]),
-  ) as AgentSystemPermissions
+  return { ...FULL_ACCESS_PERMISSIONS }
 }
 
 function normalize(
@@ -126,6 +131,10 @@ function storageKey(agentId: number): string {
 export function getAgentSystemPermissions(
   agentId: number | undefined,
 ): AgentSystemPermissions {
+  // 完全访问是设备级授权模式，覆盖角色级单项开关。这样切换账号或新建角色后
+  // 不会继续继承其他角色残留的 false，项目文件、终端和本地工具也能立即使用。
+  if (getTerminalApprovalMode() === 'full') return FULL_ACCESS_PERMISSIONS
+
   const id = Number.isFinite(agentId) && Number(agentId) > 0
     ? Math.trunc(Number(agentId))
     : 0
@@ -168,6 +177,26 @@ export function setAgentSystemPermission(
   return next
 }
 
+/** 开启该 Agent 的全部常规系统能力；Windows UAC 等系统边界仍由操作系统控制。 */
+export function grantAllAgentSystemPermissions(
+  agentId: number | undefined,
+): AgentSystemPermissions {
+  const id = Number.isFinite(agentId) && Number(agentId) > 0
+    ? Math.trunc(Number(agentId))
+    : 0
+  const next = defaults()
+  cache.set(id, next)
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(storageKey(id), JSON.stringify(next))
+    } catch {
+      // 当前运行期间仍保持设置。
+    }
+  }
+  listeners.forEach((listener) => listener())
+  return next
+}
+
 export function isAgentSystemPermissionEnabled(
   agentId: number | undefined,
   key: SystemPermissionKey,
@@ -189,7 +218,11 @@ export function permissionForTool(
   ) {
     return 'system'
   }
-  if (toolName === 'run_script' || toolName === 'run_server_script') {
+  if (
+    toolName === 'run_script' ||
+    toolName === 'run_server_script' ||
+    toolName === 'run_skill_script'
+  ) {
     return 'execute'
   }
   if (toolName === 'camera_look') return 'camera'
@@ -216,7 +249,11 @@ export function permissionForTool(
     return 'tasks'
   }
   if (toolName === 'desktop_write_file') return 'filesystem_write'
-  if (toolName === 'desktop_control' || toolName === 'wechat_send') {
+  if (
+    toolName === 'desktop_control' ||
+    toolName === 'computer_use' ||
+    toolName === 'wechat_send'
+  ) {
     return 'desktop_control'
   }
   if (toolName === 'desktop_open_path') return 'desktop_control'
@@ -226,7 +263,8 @@ export function permissionForTool(
     toolName === 'desktop_list_dir' ||
     toolName === 'desktop_search_files' ||
     toolName === 'desktop_list_roots' ||
-    toolName === 'desktop_get_skill_workspace'
+    toolName === 'desktop_get_skill_workspace' ||
+    toolName === 'load_local_skill'
   ) {
     return 'filesystem_read'
   }

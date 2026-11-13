@@ -39,6 +39,13 @@ export interface LocalSkillEntrypoint {
   description?: string
 }
 
+export interface SystemPluginSkillPayload {
+  key: string
+  label: string
+  description: string
+  tools: string[]
+}
+
 /** 把相对路径安全地拼到技能目录下，拒绝绝对路径与 ../ 越界 */
 export function resolveSkillFile(root: string, relative: string): string {
   const cleaned = String(relative ?? '')
@@ -67,6 +74,14 @@ function safeSlug(value: string): string {
 
 function yamlString(value: string): string {
   return JSON.stringify(value)
+}
+
+async function writeTextIfChanged(file: string, content: string): Promise<boolean> {
+  const current = await fs.readFile(file, 'utf8').catch(() => null)
+  if (current === content) return false
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(file, content, 'utf8')
+  return true
 }
 
 export function buildSkillMarkdown(payload: LocalSkillPayload): string {
@@ -186,33 +201,46 @@ export async function writeLocalSkill(
   }
 
   await fs.mkdir(directory, { recursive: true })
-  await fs.writeFile(skillFile, buildSkillMarkdown(payload), 'utf8')
+  await writeTextIfChanged(skillFile, buildSkillMarkdown(payload))
 
   // 附带文件（参考资料、模板、脚本）：写进技能目录，模型按需读取或执行。
   // 路径统一走 resolveSkillFile，拒绝绝对路径与 ../ 越界。
   const writtenFiles: string[] = [skillFile]
   for (const resource of payload.resources ?? []) {
     const target = resolveSkillFile(directory, resource.path)
-    await fs.mkdir(path.dirname(target), { recursive: true })
-    await fs.writeFile(target, String(resource.content ?? ''), 'utf8')
+    await writeTextIfChanged(target, String(resource.content ?? ''))
     writtenFiles.push(target)
   }
 
-  await fs.writeFile(
-    metadataFile,
-    JSON.stringify(
-      {
-        ...payload,
-        skill_id: id,
-        local_path: skillFile,
-        files: writtenFiles.map((file) => path.relative(directory, file) || path.basename(file)),
-        saved_at: new Date().toISOString(),
-      },
-      null,
-      2,
-    ),
-    'utf8',
-  )
+  const metadata = {
+    ...payload,
+    skill_id: id,
+    local_path: skillFile,
+    files: writtenFiles.map((file) => path.relative(directory, file) || path.basename(file)),
+  }
+  const existingMetadata = await fs
+    .readFile(metadataFile, 'utf8')
+    .then((content) => JSON.parse(content) as Record<string, unknown>)
+    .catch(() => null)
+  const stableMetadata = JSON.stringify(metadata)
+  const stableExisting = existingMetadata
+    ? JSON.stringify(
+        Object.fromEntries(
+          Object.entries(existingMetadata).filter(([key]) => key !== 'saved_at'),
+        ),
+      )
+    : ''
+  if (!existingMetadata || stableExisting !== stableMetadata) {
+    await fs.writeFile(
+      metadataFile,
+      JSON.stringify(
+        { ...metadata, saved_at: new Date().toISOString() },
+        null,
+        2,
+      ),
+      'utf8',
+    )
+  }
   return { path: skillFile, root }
 }
 
@@ -240,4 +268,124 @@ export async function deleteLocalSkill(
     removed.push(target)
   }
   return removed
+}
+
+/**
+ * 同步系统插件清单与工具定义。
+ *
+ * plugin.json 描述插件能力、权限和生命周期；tools/*.json 只声明工具，
+ * 不把插件伪装成 SKILL.md。
+ */
+export async function syncSystemPluginSkills(
+  root: string,
+  plugins: SystemPluginSkillPayload[],
+): Promise<{ paths: string[]; removed: string[] }> {
+  const pluginsRoot = path.join(root, 'plugins')
+  const toolsRoot = path.join(root, 'tools')
+  await Promise.all([
+    fs.mkdir(pluginsRoot, { recursive: true }),
+    fs.mkdir(toolsRoot, { recursive: true }),
+  ])
+  const expectedPlugins = new Set<string>()
+  const expectedTools = new Set<string>()
+  const paths: string[] = []
+
+  for (const plugin of plugins) {
+    const key = safeSlug(String(plugin.key ?? '').trim())
+    if (!key) continue
+    expectedPlugins.add(key)
+    const directory = path.join(pluginsRoot, key)
+    const manifestFile = path.join(directory, 'plugin.json')
+    const name = String(plugin.label ?? '').trim() || key
+    const description =
+      String(plugin.description ?? '').trim() || `系统插件：${name}`
+    const tools = Array.isArray(plugin.tools)
+      ? plugin.tools.map(String).filter(Boolean)
+      : []
+    const manifest = {
+      schema: '0i0.plugin/v1',
+      id: key,
+      name,
+      description,
+      version: '1.0.0',
+      source: 'system',
+      enabled: true,
+      tools,
+      permissions: [key],
+      lifecycle: {
+        start: 'host-managed',
+        stop: 'host-managed',
+        hotReload: true,
+      },
+      config: {},
+    }
+    await writeTextIfChanged(
+      manifestFile,
+      `${JSON.stringify(manifest, null, 2)}\n`,
+    )
+    paths.push(manifestFile)
+
+    for (const tool of tools) {
+      const toolFile = path.join(toolsRoot, `${safeSlug(tool)}.json`)
+      expectedTools.add(path.basename(toolFile))
+      await writeTextIfChanged(
+        toolFile,
+        `${JSON.stringify(
+          {
+            schema: '0i0.tool/v1',
+            name: tool,
+            plugin: key,
+            executor: 'client',
+            managed_by: 'system-plugin',
+            description: `${name}插件提供的可调用工具`,
+          },
+          null,
+          2,
+        )}\n`,
+      )
+      paths.push(toolFile)
+    }
+  }
+
+  const removed: string[] = []
+  const pluginEntries = await fs
+    .readdir(pluginsRoot, { withFileTypes: true })
+    .catch(() => [])
+  for (const entry of pluginEntries) {
+    if (
+      !entry.isDirectory() ||
+      expectedPlugins.has(entry.name)
+    ) {
+      continue
+    }
+    const target = path.join(pluginsRoot, entry.name)
+    const manifest = await fs
+      .readFile(path.join(target, 'plugin.json'), 'utf8')
+      .then((content) => JSON.parse(content) as { source?: string })
+      .catch(() => null)
+    if (manifest?.source !== 'system') continue
+    await fs.rm(target, { recursive: true, force: true })
+    removed.push(target)
+  }
+
+  const toolEntries = await fs.readdir(toolsRoot, { withFileTypes: true }).catch(() => [])
+  for (const entry of toolEntries) {
+    if (
+      !entry.isFile() ||
+      !entry.name.endsWith('.json') ||
+      expectedTools.has(entry.name)
+    ) {
+      continue
+    }
+    const target = path.join(toolsRoot, entry.name)
+    const manifest = await fs
+      .readFile(target, 'utf8')
+      .then((content) => JSON.parse(content) as { managed_by?: string })
+      .catch(() => null)
+    if (manifest?.managed_by !== 'system-plugin') continue
+    await fs.rm(target, { force: true })
+    removed.push(target)
+  }
+
+  return { paths, removed }
 }

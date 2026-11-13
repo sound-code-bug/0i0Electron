@@ -16,8 +16,10 @@
 import { del, get, post, put, upload } from '@/utils/request'
 import {
   deleteLocalSkill,
+  refreshLocalSkillRegistry,
   saveLocalSkill,
 } from '@/services/local-skills'
+import { getActiveSkillUserUid } from '@/services/local-skill-identity'
 
 /** 后端统一响应包装（status=200 成功） */
 export interface ApiResp<T> {
@@ -322,6 +324,24 @@ export interface InstalledSkill {
   version?: string
   /** 是否启用 */
   is_enabled: boolean
+  /** 安装/启用后本地 SKILL.md 路径 */
+  local_path?: string
+  /** 远端安装成功但本地目录写入失败的原因 */
+  local_save_error?: string
+}
+
+export interface InstalledSkillPackage extends InstalledSkill {
+  display_name?: string
+  call_name?: string
+  body: string
+  when_to_use?: string
+  required_tools?: string[]
+  allowed_tools?: string[]
+  scripts?: Array<{
+    path: string
+    content: string
+    runtime?: 'node' | 'python' | 'powershell' | 'shell'
+  }>
 }
 
 /** 我创建的技能（算作个人作品，不等同于已安装技能） */
@@ -344,9 +364,11 @@ export interface CreatedSkill {
   category?: string
   remark?: string
   description?: string
+  when_to_use?: string
   icon?: string
   body?: string
   allowed_tools?: string[]
+  required_tools?: string[]
   owner?: string
   source?: string
   version?: string
@@ -433,20 +455,166 @@ export function getAgentTools(): Promise<ApiResp<{ tools: AgentToolDef[] }>> {
   return get('/client/agent-tools', undefined, { repeatable: true })
 }
 
-/** 安装技能：创建/恢复用户与技能的绑定并默认启用 */
-export function installSkill(skillId: number): Promise<ApiResp<InstalledSkill>> {
-  return post('/client/skills/install', { skill_id: skillId })
+/** 获取已安装技能的正文与脚本，用于桌面端补建本地目录 */
+export function getInstalledSkillPackage(
+  skillId: number,
+): Promise<ApiResp<InstalledSkillPackage>> {
+  return get(`/client/skills/${skillId}/package`, undefined, {
+    repeatable: true,
+    skipErrorToast: true,
+  })
 }
 
-/** 开关已安装技能 */
-export function toggleSkill(
+function runtimeFromPath(path: string): 'node' | 'python' | 'powershell' | 'shell' {
+  const value = path.toLowerCase()
+  if (value.endsWith('.py')) return 'python'
+  if (value.endsWith('.ps1')) return 'powershell'
+  if (/\.(sh|bat|cmd)$/.test(value)) return 'shell'
+  return 'node'
+}
+
+function localPayloadFromPackage(pkg: InstalledSkillPackage) {
+  return {
+    skillId: pkg.skill_id,
+    name: pkg.name || pkg.call_name || String(pkg.skill_id),
+    description: pkg.description || pkg.remark,
+    whenToUse: pkg.when_to_use,
+    category: pkg.category,
+    version: pkg.version,
+    body: pkg.body || pkg.description || pkg.remark,
+    allowedTools: pkg.allowed_tools,
+    tags: pkg.tags,
+    source: pkg.source || 'custom',
+    resources: (pkg.scripts ?? []).map((script) => ({
+      path: script.path,
+      content: script.content,
+    })),
+    entrypoints: (pkg.scripts ?? []).map((script) => ({
+      path: script.path,
+      runtime: script.runtime || runtimeFromPath(script.path),
+    })),
+  }
+}
+
+async function saveInstalledSkill(
+  pkg: InstalledSkillPackage,
+): Promise<{ path?: string; error?: string }> {
+  const result = await saveLocalSkill(localPayloadFromPackage(pkg))
+  if (result.path) await refreshLocalSkillRegistry()
+  return result
+}
+
+/** 安装技能：创建服务器绑定，并立即写入桌面端 skill/ 目录 */
+export async function installSkill(
+  skillId: number,
+): Promise<ApiResp<InstalledSkill>> {
+  const response = await post<ApiResp<InstalledSkillPackage>>(
+    '/client/skills/install',
+    { skill_id: skillId },
+  )
+  if (response.status !== 200 || !response.data?.skill_id) return response
+
+  const local = await saveInstalledSkill(response.data)
+  return {
+    ...response,
+    data: {
+      ...response.data,
+      ...(local.path ? { local_path: local.path } : {}),
+      ...(local.error ? { local_save_error: local.error } : {}),
+    },
+  }
+}
+
+/** 开关已安装技能；启用时补建本地目录，停用时移除本地副本 */
+export async function toggleSkill(
   skillId: number,
   enabled: boolean,
 ): Promise<ApiResp<InstalledSkill>> {
-  return put('/client/skills/toggle', {
+  const response = await put<ApiResp<InstalledSkill>>('/client/skills/toggle', {
     skill_id: skillId,
     enabled: enabled ? 1 : 0,
   })
+  if (response.status !== 200 || !response.data?.skill_id) return response
+
+  if (!enabled) {
+    const localError = await deleteLocalSkill(skillId)
+    if (!localError) await refreshLocalSkillRegistry()
+    return {
+      ...response,
+      data: {
+        ...response.data,
+        ...(localError ? { local_save_error: localError } : {}),
+      },
+    }
+  }
+
+  const packageResponse = await getInstalledSkillPackage(skillId)
+  const local =
+    packageResponse.status === 200 && packageResponse.data
+      ? await saveInstalledSkill(packageResponse.data)
+      : { error: packageResponse.info || '读取技能包失败' }
+  return {
+    ...response,
+    data: {
+      ...response.data,
+      ...(local.path ? { local_path: local.path } : {}),
+      ...(local.error ? { local_save_error: local.error } : {}),
+    },
+  }
+}
+
+/**
+ * 登录后和历史版本安装过的技能补建本地目录。
+ * 已停用的技能会同时清掉本地副本，避免注册表仍把停用技能纳入路由。
+ */
+export async function syncInstalledSkillsToLocal(force = false): Promise<{
+  synced: number
+  removed: number
+  errors: string[]
+}> {
+  const userUid = getActiveSkillUserUid()
+  if (!userUid) {
+    return { synced: 0, removed: 0, errors: ['当前用户 UID 尚未就绪'] }
+  }
+  const syncKey = `0i0:installed-skill-sync:${userUid}`
+  if (
+    !force &&
+    typeof sessionStorage !== 'undefined' &&
+    sessionStorage.getItem(syncKey) === 'done'
+  ) {
+    return { synced: 0, removed: 0, errors: [] }
+  }
+
+  const response = await getMySkills()
+  const installed = response.data?.data ?? []
+  let synced = 0
+  let removed = 0
+  const errors: string[] = []
+
+  for (const skill of installed) {
+    if (!skill.is_enabled) {
+      const localError = await deleteLocalSkill(skill.skill_id)
+      if (!localError) await refreshLocalSkillRegistry()
+      if (localError) errors.push(`${skill.name}: ${localError}`)
+      else removed += 1
+      continue
+    }
+
+    const packageResponse = await getInstalledSkillPackage(skill.skill_id)
+    if (packageResponse.status !== 200 || !packageResponse.data) {
+      errors.push(`${skill.name}: ${packageResponse.info || '读取技能包失败'}`)
+      continue
+    }
+    const local = await saveInstalledSkill(packageResponse.data)
+    if (local.error) errors.push(`${skill.name}: ${local.error}`)
+    else synced += 1
+  }
+
+  await refreshLocalSkillRegistry()
+  if (typeof sessionStorage !== 'undefined' && errors.length === 0) {
+    sessionStorage.setItem(syncKey, 'done')
+  }
+  return { synced, removed, errors }
 }
 
 /**
@@ -456,6 +624,7 @@ export function toggleSkill(
 export function createAgent(data: {
   name: string
   description?: string
+  when_to_use?: string
   icon?: string
   category?: number
   identity?: string
@@ -632,11 +801,13 @@ export function createSkill(data: {
   agent_id?: number
   conversation_id?: string
   description?: string
+  when_to_use?: string
   icon?: string
   category?: string
   version?: string
   body?: string
   allowed_tools?: string[]
+  required_tools?: string[]
   points?: number
   tags?: string[]
 }): Promise<ApiResp<CreatedSkill>> {
@@ -649,10 +820,15 @@ export function createSkill(data: {
         response.data.created_by_agent_id ?? data.agent_id,
       name: response.data.name || data.name,
       description: response.data.description || data.description,
+      whenToUse: response.data.when_to_use || data.when_to_use,
       category: response.data.category || data.category,
       version: response.data.version || data.version,
       body: response.data.body || data.body,
-      allowedTools: response.data.allowed_tools || data.allowed_tools,
+      allowedTools:
+        response.data.required_tools ||
+        response.data.allowed_tools ||
+        data.required_tools ||
+        data.allowed_tools,
       tags: response.data.tags || data.tags,
       source: response.data.source || 'custom',
       // 技能脚本：写进本地 skills 目录，run_skill_script 才能执行
@@ -678,11 +854,13 @@ export function updateMyCreatedSkill(
   data: {
     name?: string
     description?: string
+    when_to_use?: string
     icon?: string
     category?: string
     version?: string
     body?: string
     allowed_tools?: string[]
+    required_tools?: string[]
     tags?: string[]
   },
 ): Promise<ApiResp<CreatedSkill>> {
@@ -695,10 +873,15 @@ export function updateMyCreatedSkill(
         createdByAgentId: response.data.created_by_agent_id ?? undefined,
         name: response.data.name || data.name || '',
         description: response.data.description || data.description,
+        whenToUse: response.data.when_to_use || data.when_to_use,
         category: response.data.category || data.category,
         version: response.data.version || data.version,
         body: response.data.body || data.body,
-        allowedTools: response.data.allowed_tools || data.allowed_tools,
+        allowedTools:
+          response.data.required_tools ||
+          response.data.allowed_tools ||
+          data.required_tools ||
+          data.allowed_tools,
         tags: response.data.tags || data.tags,
         source: response.data.source || 'custom',
         resources: (response.data.scripts ?? []).map((script) => ({

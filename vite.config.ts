@@ -11,6 +11,10 @@ import pkg from './package.json'
 const external = Object.keys(
   'dependencies' in pkg ? (pkg.dependencies as Record<string, string>) : {},
 )
+const runtimeWatchRoots = ['agent', 'logs', 'skill', 'soul'].flatMap((name) => {
+  const absolute = path.resolve(__dirname, name)
+  return [absolute, `${absolute}/**`]
+})
 
 // https://vitejs.dev/config/
 export default defineConfig(({ command, mode }) => {
@@ -54,6 +58,7 @@ export default defineConfig(({ command, mode }) => {
       // 写成 'skill/**' 这种相对形式匹配不到，必须带 '**/' 前缀才生效。
       watch: {
         ignored: [
+          ...runtimeWatchRoots,
           '**/agent/**',
           '**/logs/**',
           '**/skill/**',
@@ -67,6 +72,8 @@ export default defineConfig(({ command, mode }) => {
           rewrite: (path) => path.replace(/^\/Api/, ''),
           target: apiProxyTarget,
           ws: true,
+          timeout: 0,
+          proxyTimeout: 0,
           configure: (proxy) => {
             proxy.on('proxyReq', (proxyReq, req) => {
               // Apache + mod_fcgid 会丢弃 chunked 请求体，导致后端读不到 JSON。
@@ -81,8 +88,10 @@ export default defineConfig(({ command, mode }) => {
               // SSE 响应禁止代理缓冲，确保实时转发
               const ct = proxyRes.headers['content-type'] ?? '';
               if (ct.includes('text/event-stream')) {
+                proxyRes.headers['content-encoding'] = 'identity';
                 Object.assign(proxyRes.headers, {
                   'Cache-Control': 'no-cache, no-transform',
+                  Connection: 'keep-alive',
                   'X-Accel-Buffering': 'no',
                 });
               }

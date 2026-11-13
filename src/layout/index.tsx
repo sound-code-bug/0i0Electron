@@ -35,7 +35,6 @@ import {
   MessageCircle,
   MessagesSquare,
   Minus,
-  Monitor,
   Moon,
   NotebookTabs,
   PanelLeft,
@@ -70,6 +69,12 @@ import { message } from "@/components/ui/message";
 import { checkUpdateNow } from "@/components/update";
 import { useTheme } from "@/contexts/ThemeContext";
 import type { ClientMenuItem } from "@/services/api/client-menu";
+import { syncInstalledSkillsToLocal } from "@/services/api/client-characters";
+import {
+  normalizeSkillUserUid,
+  setActiveSkillUserUid,
+} from "@/services/local-skill-identity";
+import { syncSystemPluginSkillsToLocal } from "@/services/system-plugin-skills";
 import { bindWechatBot, unbindWechatBot } from "@/services/api/client-user";
 import { selectIsLoggedIn, useAuthStore } from "@/stores/authStore";
 import { useMenuStore } from "@/stores/menuStore";
@@ -152,13 +157,6 @@ const DEFAULT_NAV_ITEMS: NavItem[] = [
     section: "workspace",
     shortcut: "Ctrl+3",
   },
-  {
-    key: "computer-use",
-    label: "电脑操作",
-    path: "/computer-use",
-    icon: Monitor,
-    section: "workspace",
-  },
   // {
   //   key: "groups",
   //   label: "群聊空间",
@@ -186,13 +184,6 @@ const DEFAULT_NAV_ITEMS: NavItem[] = [
     label: "图片生成",
     path: "/imageGeneration",
     icon: ImagePlus,
-    section: "create",
-  },
-  {
-    key: "system-plugins",
-    label: "系统插件",
-    path: "/system-plugins",
-    icon: Bot,
     section: "create",
   },
   {
@@ -511,6 +502,12 @@ export function buildMenuTree(ctx: MenuContext): TopMenu[] {
       label: "工具",
       mnemonic: "t",
       items: [
+        {
+          id: "tools.plugins",
+          label: "插件与能力",
+          icon: Bot,
+          onSelect: () => ctx.openSettings("plugins"),
+        },
         {
           id: "tools.data",
           label: "数据管理",
@@ -1421,6 +1418,9 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
   const location = useLocation();
   const { theme, toggleTheme } = useTheme();
   const isLoggedIn = useAuthStore(selectIsLoggedIn);
+  const skillUserUid = useAuthStore((state) =>
+    normalizeSkillUserUid(state.userInfo?.uid),
+  );
   const loadConfig = useSystemConfigStore((state) => state.loadConfig);
   const menus = useMenuStore((state) => state.menus);
   const loadMenus = useMenuStore((state) => state.loadMenus);
@@ -1435,12 +1435,34 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
     void loadMenus();
   }, [loadConfig, loadMenus]);
 
+  // 历史版本的「安装」只写服务器绑定。登录后静默把已启用技能补建到本地，
+  // 这样 npm run dev 启动后即使 skill/ 被清空，也能恢复用户安装的技能目录。
+  useEffect(() => {
+    setActiveSkillUserUid(skillUserUid);
+    if (!isLoggedIn || !skillUserUid || !window.skillTools) return;
+    void syncSystemPluginSkillsToLocal().then((result) => {
+      if (result.error) {
+        console.warn("[local-skills] system plugin sync failed", result.error);
+      }
+    });
+    void syncInstalledSkillsToLocal()
+      .then((result) => {
+        if (result.errors.length > 0) {
+          console.warn('[local-skills] installed skill sync incomplete', result.errors);
+        }
+      })
+      .catch((error) => {
+        console.warn('[local-skills] installed skill sync failed', error);
+      });
+  }, [isLoggedIn, skillUserUid]);
+
   const openSettings = useCallback((key: SettingsKey = "system") => {
     setSettingsKey(key);
     setSettingsOpen(true);
   }, []);
 
   const handleLogout = useCallback(() => {
+    setActiveSkillUserUid("");
     useAuthStore.getState().clearSession();
     navigate("/login");
   }, [navigate]);
@@ -1465,7 +1487,12 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
     const seen = new Set<string>();
     return [
       ...defaults,
-      ...remote.filter((item) => !defaultPaths.has(item.path)),
+      ...remote.filter(
+        (item) =>
+          !defaultPaths.has(item.path) &&
+          item.path !== "/system-plugins" &&
+          item.path !== "/computer-use",
+      ),
     ].filter((item) => {
       const identity = item.path || item.key;
       if (seen.has(identity)) return false;

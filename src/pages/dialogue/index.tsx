@@ -57,6 +57,7 @@ import {
   setTerminalApprovalMode,
   useTerminalApprovalMode,
 } from "@/services/terminal-approval-mode";
+import { grantAllAgentSystemPermissions } from "@/services/system-permissions";
 import { useDialogueHistory } from "./hooks/useDialogueHistory";
 import { useWechatConversationUuids } from "./hooks/useWechatConversations";
 import { useProactiveSchedule } from "./hooks/useProactiveSchedule";
@@ -456,6 +457,11 @@ export default function Dialogue() {
     [conversations, pinnedIds],
   );
   useAgentMemory(active?.agentName, active?.agentId);
+
+  useEffect(() => {
+    if (terminalApprovalMode !== "full") return;
+    grantAllAgentSystemPermissions(active?.agentId);
+  }, [active?.agentId, terminalApprovalMode]);
 
   /** 右键菜单：置顶 / 取消置顶 */
   const handleTogglePin = useCallback(

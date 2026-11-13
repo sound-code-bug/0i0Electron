@@ -188,6 +188,10 @@ export interface ChatRequest {
   splitReply?: boolean;
   /** 技能自动匹配（默认开启；关闭后只使用手动选中的 skillIds） */
   skillAutoMatch?: boolean;
+  /** 前置路由高置信度命中后预加载的完整本地 SKILL.md 上下文 */
+  localSkillContext?: string;
+  /** 前置路由低置信度或超时时交给主模型按需选择的本地技能目录 */
+  localSkillCatalog?: string;
   /** 首页选择的角色、剧情或技能，仅作为当前轮附加资源 */
   contextBindings?: HomeContextBinding[];
   /** 用户上传的图片：http(s) URL 或 data:image base64（可选，最多 4 张） */
@@ -1149,6 +1153,12 @@ export async function streamChat(
       ...(params.skillId ? { skill_id: params.skillId } : {}),
       ...(params.skillIds && params.skillIds.length
         ? { skill_ids: params.skillIds }
+        : {}),
+      ...(params.localSkillContext
+        ? { local_skill_context: params.localSkillContext }
+        : {}),
+      ...(params.localSkillCatalog
+        ? { local_skill_catalog: params.localSkillCatalog }
         : {}),
       ...(params.queryValue ? { query_value: params.queryValue } : {}),
       ...(params.agentId ? { agent_id: params.agentId } : {}),

@@ -1,6 +1,10 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron') as typeof import('electron')
 import type { WechatGatewayApi } from '../../src/types/wechat-gateway'
-import type { LocalSkillPayload } from '../../src/types/skill-tools'
+import type {
+  LocalSkillPayload,
+  SkillRegistryChange,
+  SystemPluginSkillPayload,
+} from '../../src/types/skill-tools'
 import type { ExternalBrowserApi } from '../../src/types/external-browser'
 import type {
   MemoryNotesApi,
@@ -105,12 +109,28 @@ const settingsStorageApi: SettingsStorageApi = {
 contextBridge.exposeInMainWorld('settingsStorage', settingsStorageApi)
 
 contextBridge.exposeInMainWorld('skillTools', {
-  saveLocal: (payload: LocalSkillPayload) =>
-    ipcRenderer.invoke('skill:save-local', payload),
-  deleteLocal: (skillId: number) =>
-    ipcRenderer.invoke('skill:delete-local', skillId),
-  getRoot: () => ipcRenderer.invoke('skill:get-root'),
+  saveLocal: (payload: LocalSkillPayload, userUid: string) =>
+    ipcRenderer.invoke('skill:save-local', payload, userUid),
+  deleteLocal: (skillId: number, userUid: string) =>
+    ipcRenderer.invoke('skill:delete-local', skillId, userUid),
+  getRoot: (userUid: string) => ipcRenderer.invoke('skill:get-root', userUid),
   run: (request: unknown) => ipcRenderer.invoke('skill:run', request),
+  getRegistry: (userUid: string) =>
+    ipcRenderer.invoke('skill-registry:get', userUid),
+  refreshRegistry: (userUid: string) =>
+    ipcRenderer.invoke('skill-registry:refresh', userUid),
+  loadRegistrySkill: (skillId: string, userUid: string) =>
+    ipcRenderer.invoke('skill-registry:load', skillId, userUid),
+  onRegistryChanged: (callback: (change: SkillRegistryChange) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, change: SkillRegistryChange) =>
+      callback(change)
+    ipcRenderer.on('skill-registry:changed', listener)
+    return () => ipcRenderer.off('skill-registry:changed', listener)
+  },
+  syncSystemPlugins: (
+    plugins: SystemPluginSkillPayload[],
+    userUid: string,
+  ) => ipcRenderer.invoke('skill:sync-system-plugins', plugins, userUid),
 })
 
 contextBridge.exposeInMainWorld('webTools', {

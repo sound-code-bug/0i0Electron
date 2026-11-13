@@ -1,0 +1,24 @@
+{
+  "schema": "0i0.plugin/v1",
+  "id": "desktopFiles",
+  "name": "本地文件",
+  "description": "列目录、搜索、读取、写入、解析文档；支持本地盘和 UNC 路径。",
+  "version": "1.0.0",
+  "source": "system",
+  "enabled": true,
+  "tools": [
+    "desktop_list_dir",
+    "desktop_read_file",
+    "desktop_write_file",
+    "desktop_search_files"
+  ],
+  "permissions": [
+    "desktopFiles"
+  ],
+  "lifecycle": {
+    "start": "host-managed",
+    "stop": "host-managed",
+    "hotReload": true
+  },
+  "config": {}
+}

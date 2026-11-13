@@ -312,7 +312,14 @@ export async function withComputerUseOverlayHidden<T>(
   try {
     return await task()
   } finally {
-    if (wasVisible && overlay && !overlay.isDestroyed()) {
+    // 任务期间会话可能已被 Esc 取消（hideOverlay 已执行）。
+    // 没有活动会话时不能再把提示重新显示，否则会永久停留在屏幕上。
+    if (
+      wasVisible
+      && activeSession
+      && overlay
+      && !overlay.isDestroyed()
+    ) {
       positionOverlay(overlay)
       overlay.showInactive()
     }

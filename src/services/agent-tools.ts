@@ -3,6 +3,7 @@ import type { ImageStrategy } from '@/services/image-strategy'
 
 import { executeDesktopTool } from '@/services/desktop-tools'
 import { executeSkillScript } from '@/services/skill-runtime'
+import { executeLoadLocalSkillTool } from '@/services/local-skill-router'
 import {
   BROWSER_TOOL_NAMES,
   executeBrowserTool,
@@ -47,6 +48,15 @@ import { executeComputerUseTool } from '@/services/computer-use-tool'
 /** 统一 Agent 工具层：客户端工具 schema 与后端 Skill 定义合并后由此分发执行。 */
 const WEB_TOOL_NAMES = new Set(['web_search', 'web_fetch'])
 const TERMINAL_TOOL_NAMES = new Set(['terminal_exec'])
+const TOOL_NAME_ALIASES: Record<string, string> = {
+  list_dir: 'desktop_list_dir',
+  read_file: 'desktop_read_file',
+  write_file: 'desktop_write_file',
+  search_files: 'desktop_search_files',
+  open_path: 'desktop_open_path',
+  parse_document: 'desktop_parse_document',
+  active_file: 'desktop_active_file',
+}
 const RETRYABLE_BROWSER_TOOLS = new Set([
   'open_webpage',
   'browser_search',
@@ -122,10 +132,12 @@ export function hasAgentTools(): boolean {
   const hasWeb = typeof window !== 'undefined' && Boolean(window.webTools)
   const hasDesktop = typeof window !== 'undefined' && Boolean(window.desktopTools)
   const hasTerminal = typeof window !== 'undefined' && Boolean(window.terminalTools)
+  const hasLocalSkills = typeof window !== 'undefined' && Boolean(window.skillTools)
   return (
     hasWeb ||
     hasDesktop ||
     hasTerminal ||
+    hasLocalSkills ||
     isBrowserAvailable() ||
     isVoiceAvailable()
   )
@@ -170,11 +182,13 @@ async function executeWebTool(call: {
  * 按工具名分派到对应本地执行器。
  * 未知工具也返回结构化错误，让模型能自行改用别的方式，而不是整轮失败。
  */
-export async function executeAgentTool(call: {
+export async function executeAgentTool(rawCall: {
   tool_call_id: string
   name: string
   arguments: string
 }, context?: AgentToolContext): Promise<ToolResultPayload> {
+  const alias = TOOL_NAME_ALIASES[rawCall.name]
+  const call = alias ? { ...rawCall, name: alias } : rawCall
   const supportsInteraction = context?.supportsInteraction === true
   if (INTERACTION_TOOL_NAMES.has(call.name)) {
     return executeInteractionTool(call, {
@@ -237,6 +251,9 @@ export async function executeAgentTool(call: {
 
   if (call.name === 'run_skill_script') {
     return executeSkillScript(call)
+  }
+  if (call.name === 'load_local_skill') {
+    return executeLoadLocalSkillTool(call)
   }
   if (VOICE_TOOL_NAMES.has(call.name)) {
     return executeVoiceTool(call, context?.signal)
@@ -358,6 +375,8 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '生成自拍：' + String(args.scene ?? '').slice(0, 40)
     case 'call_api':
       return '查询接口：' + String(args.path ?? '')
+    case 'load_local_skill':
+      return '加载本地技能：' + String(args.skill_id ?? '')
     case 'record_self_growth':
       return '记录变化：' + String(args.note ?? '').slice(0, 40)
     case 'update_self_soul':

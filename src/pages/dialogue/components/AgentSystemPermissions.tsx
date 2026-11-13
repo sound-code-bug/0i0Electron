@@ -23,7 +23,7 @@ export default function AgentSystemPermissions({
         系统权限
       </div>
       <p className="mt-1 text-[9px] leading-relaxed text-(--dlg-text-faint)">
-        关闭后角色无法调用对应能力；敏感操作仍会单独请求确认。
+        关闭后角色无法调用对应能力；输入区选择“完全访问”时会临时覆盖这些单项开关。
       </p>
       <div className="mt-2 space-y-2">
         {SYSTEM_PERMISSION_OPTIONS.map((option) => (

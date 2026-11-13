@@ -21,7 +21,8 @@ import {
   executeAgentTool,
 } from "@/services/agent-tools";
 import { finishComputerUseTask } from "@/services/computer-use-recorder";
-import { getDialogueToolDefs, markToolGroupUsed } from "@/services/dialogue-toolset";
+import { isObviousFastChat } from "@/services/fast-chat";
+import { getDialogueToolDefs } from "@/services/dialogue-toolset";
 import {
   formatImageStrategy,
   refineImageStrategy,
@@ -49,7 +50,11 @@ import {
   toDialogueReplyLines,
 } from "../utils/dialogue-data";
 import { toRunningRecord } from "../utils/sse-reducer";
-import { createDsmlStreamFilter, splitDsmlText } from "@/utils/dsml";
+import {
+  createDsmlStreamFilter,
+  createLegacyToolCallStreamFilter,
+  splitDsmlText,
+} from "@/utils/dsml";
 import { extractToolHistoryReply } from "../utils/tool-history";
 import {
   applyStageEvent,
@@ -450,6 +455,17 @@ export function useDialogueChat({
     isSendingRef.current = true;
     const abortController = new AbortController();
     abortRef.current = abortController;
+    const clientTurnStartedAt = performance.now();
+    const reportClientTiming = (
+      stage: string,
+      details: Record<string, unknown> = {},
+    ) => {
+      window.ipcRenderer?.send?.('client-chat-timing', {
+        stage,
+        ms: Math.round(performance.now() - clientTurnStartedAt),
+        ...details,
+      })
+    }
 
     let images: string[] = [];
     try {
@@ -463,6 +479,7 @@ export function useDialogueChat({
       );
       return;
     }
+    reportClientTiming('images_ready', { imageCount: images.length })
 
     let conversationKeyframe: string | undefined;
     if (getCameraSessionSnapshot().status === "active") {
@@ -482,6 +499,7 @@ export function useDialogueChat({
           ?.replace(/<!--[\s\S]*?-->/g, "")
           .trim() || "";
     }
+    reportClientTiming('soul_ready', { soulChars: clientSoul.length })
 
     let conversationId = activeId;
     const startActiveId = activeId;
@@ -500,6 +518,7 @@ export function useDialogueChat({
       message.warning("请先选择会话或从角色广场进入对话");
       return;
     }
+    reportClientTiming('conversation_ready', { hasConversation: Boolean(conversationId) })
     sendingConversationIdRef.current = conversationId;
     markSending(conversationId);
 
@@ -731,11 +750,22 @@ export function useDialogueChat({
         let generatedSelfie: { markdown: string; fileName: string } | null = null;
         // 本地记忆上下文与工具轮无关：一次发送只读一次，避免每个工具轮都
         // 重新扫描整个记忆库（笔记多的时候这一步本身就要几百毫秒）。
-        const clientMemoryContext = await loadLocalMemoryContext(text);
+        const obviousFastChat = isObviousFastChat(text);
+        const clientMemoryContext = obviousFastChat
+          ? ""
+          : await loadLocalMemoryContext(text);
         // 虚拟生命开关按会话独立配置
         const lifeEnabledNow = lifeEnabledRef.current;
         // 身份状态：每轮自动带上，不需要用户提醒
-        const identityContext = lifeEnabledNow ? await loadIdentityContext() : "";
+        const identityContext =
+          lifeEnabledNow && !obviousFastChat
+            ? await loadIdentityContext()
+            : "";
+        reportClientTiming('context_ready', {
+          fastChat: obviousFastChat,
+          memoryChars: clientMemoryContext.length,
+          identityChars: identityContext.length,
+        })
         for (let round = 0; round <= MAX_TOOL_ROUNDS + 1; round += 1) {
           // 每次请求使用独立气泡，保留工具轮次里的文字、思考和工具状态，
           // 不能复用并清空上一条消息，否则中间内容会全部消失。
@@ -760,6 +790,7 @@ export function useDialogueChat({
           }> = [];
           // 模型把工具调用写成 DSML 文本时的兜底：扣住标记，不让它进气泡。
           const dsmlFilter = createDsmlStreamFilter();
+          const legacyToolCallFilter = createLegacyToolCallStreamFilter();
           const roundTools: ToolRecord[] = [];
           // 实时活动区只承载当前轮。上一轮已经由消息气泡保存，不能让它的
           // 思考和工具在下一轮的等待阶段再次出现。
@@ -871,6 +902,7 @@ export function useDialogueChat({
               }
             });
 
+          reportClientTiming('request_start', { round })
           const { stream, response } = await streamChat(
             {
               conversationUuid: conversationId,
@@ -922,6 +954,7 @@ export function useDialogueChat({
               stream,
               (event, payload) => {
                 if (event === "start") {
+                  reportClientTiming('sse_start', { round })
                   // 决策模型 的图片辅助判断随首包回来：本地判出图片意图时才校正，
                   // 不改首包已经下发的工具集。
                   const analysis = payload.intent_analysis as
@@ -1202,7 +1235,8 @@ export function useDialogueChat({
                   );
                 }
                 if (event === "chunk" && typeof payload.content === "string") {
-                  const visibleChunk = dsmlFilter.push(payload.content);
+                  const legacyVisible = legacyToolCallFilter.push(payload.content);
+                  const visibleChunk = dsmlFilter.push(legacyVisible);
                   if (visibleChunk !== "") {
                     assistantText += visibleChunk;
                     queueAssistantText(visibleChunk);
@@ -1240,9 +1274,6 @@ export function useDialogueChat({
                     name: String(payload.name ?? ""),
                     arguments: String(payload.arguments ?? "{}"),
                   };
-                  // 用过的工具组在本次会话里保持可用：
-                  // 否则「打开它」「再试一次」这类追问会丢掉桌面/终端工具。
-                  markToolGroupUsed(toolCall.name);
                   // 同一次调用可能被重复下发（重试 / 事件重放）：按 id 去重，
                   // 否则同一个审批卡片会在气泡里渲染两三遍。
                   if (
@@ -1364,13 +1395,22 @@ export function useDialogueChat({
 
           // 流结束：交出被扣住的尾部正文，并把 DSML 文本工具调用升级成真正的工具调用。
           // 后端新版本已经解析过一遍；这里保证老后端 / 代理改写时也不会把标记显示成气泡。
-          const dsmlTail = dsmlFilter.flush();
+          const legacyTail = legacyToolCallFilter.flush();
+          const dsmlTail =
+            dsmlFilter.push(legacyTail) + dsmlFilter.flush();
           if (dsmlTail !== "") {
             assistantText += dsmlTail;
             queueAssistantText(dsmlTail);
           }
-          let dsmlCalls = dsmlFilter.takeCalls();
-          if (dsmlCalls.length === 0 && assistantText.includes("<||DSML||")) {
+          let dsmlCalls = [
+            ...legacyToolCallFilter.takeCalls(),
+            ...dsmlFilter.takeCalls(),
+          ];
+          if (
+            dsmlCalls.length === 0 &&
+            (assistantText.includes("<||DSML||") ||
+              assistantText.includes("<tool_call>"))
+          ) {
             const split = splitDsmlText(assistantText);
             assistantText = split.text;
             dsmlCalls = split.calls;

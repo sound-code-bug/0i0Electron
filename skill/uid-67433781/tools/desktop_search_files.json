@@ -1,0 +1,8 @@
+{
+  "schema": "0i0.tool/v1",
+  "name": "desktop_search_files",
+  "plugin": "desktopFiles",
+  "executor": "client",
+  "managed_by": "system-plugin",
+  "description": "本地文件插件提供的可调用工具"
+}

@@ -1,4 +1,5 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
+import { getActiveSkillUserUid } from '@/services/local-skill-identity'
 
 /**
  * 技能脚本执行（Agent Skills 的 scripts/ 约定）。
@@ -50,22 +51,30 @@ export const SKILL_SCRIPT_TOOL_NAME = 'run_skill_script'
  * 用户不需要说「查一下你的身份」——她自己带着这套状态开口。
  * 读取失败不阻塞对话，只是这一轮没有身份块。
  */
-let identityCache: { at: number; block: string } | null = null
+let identityCache: { uid: string; at: number; block: string } | null = null
 /** 连续失败就暂时跳过，避免每条消息都等一次超时 */
-let identityFailures = 0
+const identityFailures = new Map<string, number>()
 
 export async function loadIdentityContext(): Promise<string> {
   const api = typeof window === 'undefined' ? undefined : window.skillTools
   if (!api?.run) return ''
-  if (identityFailures >= 3) return ''
+  const userUid = getActiveSkillUserUid()
+  if (!userUid) return ''
+  if ((identityFailures.get(userUid) ?? 0) >= 3) return ''
 
   const now = Date.now()
-  if (identityCache && now - identityCache.at < 60_000) return identityCache.block
+  if (
+    identityCache?.uid === userUid &&
+    now - identityCache.at < 60_000
+  ) {
+    return identityCache.block
+  }
 
   try {
     // 硬超时：身份注入是锦上添花，不能拖慢或打断发送
     const result = await Promise.race([
       api.run({
+        userUid,
         skillName: 'identity',
         entrypoint: 'scripts/identity.mjs',
         args: ['inject'],
@@ -74,11 +83,11 @@ export async function loadIdentityContext(): Promise<string> {
       new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1200)),
     ])
     if (!result) {
-      identityFailures += 1
+      identityFailures.set(userUid, (identityFailures.get(userUid) ?? 0) + 1)
       return ''
     }
     if (!result.ok || !result.data) {
-      identityFailures += 1
+      identityFailures.set(userUid, (identityFailures.get(userUid) ?? 0) + 1)
       return ''
     }
     const parsed = JSON.parse(result.data.stdout) as { ok?: boolean; block?: string }
@@ -87,11 +96,11 @@ export async function loadIdentityContext(): Promise<string> {
       parsed?.ok && parsed.block
         ? parsed.block.trim()
         : '（还没有积累的记忆或 traits，这是刚开始的状态）'
-    identityFailures = 0
-    identityCache = { at: now, block }
+    identityFailures.set(userUid, 0)
+    identityCache = { uid: userUid, at: now, block }
     return block
   } catch {
-    identityFailures += 1
+    identityFailures.set(userUid, (identityFailures.get(userUid) ?? 0) + 1)
     return ''
   }
 }
@@ -137,6 +146,13 @@ export async function executeSkillScript(call: {
       error: '当前客户端不支持执行技能脚本（需要 Electron 桌面端）',
     })
   }
+  const userUid = getActiveSkillUserUid()
+  if (!userUid) {
+    return done({
+      ok: false,
+      error: '当前用户 UID 尚未就绪，无法执行技能脚本',
+    })
+  }
 
   const numeric = Number(skill)
   const timeoutSeconds = Math.min(
@@ -146,6 +162,7 @@ export async function executeSkillScript(call: {
 
   try {
     const result = await api.run({
+      userUid,
       skillId: Number.isFinite(numeric) && numeric > 0 ? numeric : undefined,
       skillName: Number.isFinite(numeric) && numeric > 0 ? undefined : skill,
       entrypoint,

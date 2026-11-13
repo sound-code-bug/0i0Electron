@@ -98,6 +98,107 @@ export interface DsmlStreamFilter {
   takeCalls(): DsmlToolCall[]
 }
 
+function markerPrefixLengthFor(buffer: string, markers: string[]): number {
+  let longest = 0
+  for (const marker of markers) {
+    for (let size = Math.min(marker.length - 1, buffer.length); size > 0; size -= 1) {
+      if (buffer.endsWith(marker.slice(0, size))) {
+        longest = Math.max(longest, size)
+        break
+      }
+    }
+  }
+  return longest
+}
+
+function parseLegacyToolCallBlocks(blocks: string[]): DsmlToolCall[] {
+  const calls: DsmlToolCall[] = []
+  for (const block of blocks) {
+    const raw = block
+      .replace(/^<tool_call>/i, '')
+      .replace(/<\/tool_call>$/i, '')
+      .trim()
+    try {
+      const parsed = JSON.parse(raw) as {
+        name?: unknown
+        arguments?: unknown
+      }
+      const name = String(parsed.name ?? '').trim()
+      if (!name) continue
+      const args =
+        typeof parsed.arguments === 'string'
+          ? parsed.arguments
+          : JSON.stringify(parsed.arguments ?? {})
+      calls.push({
+        tool_call_id: `text_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+        name,
+        arguments: args,
+      })
+    } catch {
+      // 非法 JSON 不执行，交给模型下一轮重新生成。
+    }
+  }
+  return calls
+}
+
+export function createLegacyToolCallStreamFilter(): DsmlStreamFilter {
+  const openMarker = '<tool_call>'
+  const closeMarker = '</tool_call>'
+  const markers = [openMarker, closeMarker]
+  let pending = ''
+  let open = false
+  const blocks: string[] = []
+
+  return {
+    push(chunk: string): string {
+      pending += chunk
+      let out = ''
+      for (;;) {
+        if (!open) {
+          const index = pending.toLowerCase().indexOf(openMarker)
+          if (index < 0) {
+            const hold = markerPrefixLengthFor(pending, markers)
+            out += pending.slice(0, pending.length - hold)
+            pending = pending.slice(pending.length - hold)
+            break
+          }
+          out += pending.slice(0, index)
+          pending = pending.slice(index)
+          open = true
+          continue
+        }
+
+        const close = pending.toLowerCase().indexOf(closeMarker)
+        if (close < 0) {
+          if (pending.length > 32768) {
+            out += pending
+            pending = ''
+            open = false
+          }
+          break
+        }
+        const end = close + closeMarker.length
+        blocks.push(pending.slice(0, end))
+        pending = pending.slice(end)
+        open = false
+      }
+      return out
+    },
+    flush(): string {
+      if (open) {
+        pending = ''
+        return ''
+      }
+      const rest = pending
+      pending = ''
+      return rest
+    },
+    takeCalls(): DsmlToolCall[] {
+      return parseLegacyToolCallBlocks(blocks.splice(0, blocks.length))
+    },
+  }
+}
+
 export function createDsmlStreamFilter(): DsmlStreamFilter {
   let pending = ''
   let open = false
@@ -161,7 +262,16 @@ export function createDsmlStreamFilter(): DsmlStreamFilter {
 /** 一次性清洗整段文本（非流式响应用）。 */
 export function splitDsmlText(text: string): { text: string; calls: DsmlToolCall[] } {
   const normalized = normalizeDsmlMarkup(text)
-  if (!normalized.includes(OPEN)) return { text, calls: [] }
+  if (!normalized.includes(OPEN)) {
+    const legacyBlocks =
+      normalized.match(/<tool_call>[\s\S]*?<\/tool_call>/gi) ?? []
+    return {
+      text: normalized
+        .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '')
+        .trim(),
+      calls: parseLegacyToolCallBlocks(legacyBlocks),
+    }
+  }
 
   const blocks = normalized.match(/<\|{2}DSML\|{2}[\s\S]*?<\/\|{2}DSML\|{2}\s*calls\s*>/g) ?? []
   const calls = parseBlocks(blocks)

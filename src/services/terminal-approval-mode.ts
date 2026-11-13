@@ -20,18 +20,20 @@ export const TERMINAL_APPROVAL_MODE_OPTIONS: Array<{
   {
     value: 'full',
     label: '完全访问',
-    description: '所有终端命令直接执行，不再询问',
+    description: '所有终端命令、项目文件和本地工具直接执行，不再逐项询问',
   },
 ]
 
 const STORAGE_KEY = 'terminal-approval-mode'
 const listeners = new Set<() => void>()
-let fallbackMode: TerminalApprovalMode = 'auto'
+// 默认完全访问：角色可直接使用终端、文件、桌面、微信等本地工具，
+// 不再逐次弹审批卡片；用户仍可在输入区手动切回手动/自动审核。
+let fallbackMode: TerminalApprovalMode = 'full'
 
 function normalizeMode(value: unknown): TerminalApprovalMode {
   return value === 'manual' || value === 'full' || value === 'auto'
     ? value
-    : 'auto'
+    : 'full'
 }
 
 export function getTerminalApprovalMode(): TerminalApprovalMode {
@@ -65,6 +67,6 @@ export function useTerminalApprovalMode(): TerminalApprovalMode {
   return useSyncExternalStore(
     subscribe,
     getTerminalApprovalMode,
-    () => 'auto',
+    () => 'full',
   )
 }

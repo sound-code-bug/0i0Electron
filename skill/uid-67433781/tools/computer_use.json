@@ -1,0 +1,8 @@
+{
+  "schema": "0i0.tool/v1",
+  "name": "computer_use",
+  "plugin": "desktopGui",
+  "executor": "client",
+  "managed_by": "system-plugin",
+  "description": "桌面界面操作插件提供的可调用工具"
+}
