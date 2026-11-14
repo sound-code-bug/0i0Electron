@@ -375,13 +375,6 @@ export default function MessageTimeline({
       unrepresentedThinkingTools,
       hasLiveProcessContent,
     );
-  // 当前任务的「决策 / 思考 / 工具」面板固定在最后一条用户消息之后。
-  // 后续工具轮和模型气泡都属于这一轮，不能把过程面板继续排到它们下面。
-  const lastUserIndex = displayMessages.findLastIndex(
-    (message) => message.role === "user",
-  );
-  const thinkingAnchorIndex =
-    lastUserIndex >= 0 ? lastUserIndex + 1 : displayMessages.length;
   const thinkingNode =
     showThinking && thinking ? (
       <Thinking
@@ -578,11 +571,8 @@ export default function MessageTimeline({
               previous?.timestamp,
               item.timestamp,
             )
-            const insertThinking =
-              Boolean(thinkingNode) && index === thinkingAnchorIndex
             return (
               <Fragment key={dialogueMessageKey(item)}>
-                {insertThinking ? thinkingNode : null}
                 <div data-message-row>
                   {showTime && item.timestamp ? (
                     <TimeSeparator time={formatTimeSeparator(item.timestamp)} />
@@ -612,9 +602,7 @@ export default function MessageTimeline({
               />
             </div>
           )}
-          {thinkingNode &&
-            thinkingAnchorIndex >= displayMessages.length &&
-            thinkingNode}
+          {thinkingNode}
         </div>
       </div>
 
