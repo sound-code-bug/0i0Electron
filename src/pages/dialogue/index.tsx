@@ -28,7 +28,6 @@ import {
   useCameraSession,
 } from "@/services/camera-session";
 import CharacterIdentitySidebar from "./components/CharacterIdentitySidebar";
-import ComputerUseBanner from "./components/ComputerUseBanner";
 import ConversationSidebar from "./components/ConversationSidebar";
 import ContentContextMenu, {
   type ContentMenuItem,
@@ -560,7 +559,15 @@ export default function Dialogue() {
     async (id: string) => {
       if (id === activeId) {
         // 当前会话走 hook，顶栏开关同步更新
-        await proactiveSchedule.toggle(true);
+        const enabled = await proactiveSchedule.toggle(true);
+        if (!enabled) return;
+        setConversations((current) =>
+          current.map((conversation) =>
+            conversation.id === id
+              ? { ...conversation, proactiveEnabled: true }
+              : conversation,
+          ),
+        );
         return;
       }
       try {
@@ -568,6 +575,13 @@ export default function Dialogue() {
         if (response.status !== 200) {
           throw new Error(response.info || "开启主动回复失败");
         }
+        setConversations((current) =>
+          current.map((conversation) =>
+            conversation.id === id
+              ? { ...conversation, proactiveEnabled: true }
+              : conversation,
+          ),
+        );
         message.success("已开启主动回复，TA 会择机主动联系你");
       } catch (error) {
         message.error(
@@ -575,7 +589,7 @@ export default function Dialogue() {
         );
       }
     },
-    [activeId, proactiveSchedule],
+    [activeId, proactiveSchedule, setConversations],
   );
 
   /** 图片复制到系统剪贴板 */
@@ -707,7 +721,11 @@ export default function Dialogue() {
       setConversations((current) =>
         current.map((conversation) =>
           conversation.id === active.id
-            ? { ...conversation, virtualLifeEnabled: next }
+            ? {
+                ...conversation,
+                virtualLifeEnabled: next,
+                proactiveEnabled: next,
+              }
             : conversation,
         ),
       );
@@ -843,13 +861,16 @@ export default function Dialogue() {
     editMessage,
     stop,
     isSending,
+    waitingForInteraction,
     thinking,
     thinkingReasoning,
     thinkingTools,
     thinkingStages,
     thinkingStartedAt,
     queuedMessages,
+    updateQueuedMessage,
     removeQueuedMessage,
+    sendQueuedMessageNow,
     clearQueuedMessages,
     followSignal,
     personaSnapshot,
@@ -962,20 +983,30 @@ export default function Dialogue() {
   // 虚拟生命只补充 availability（睡着了/忙）。只有 agent 还没有反思版本时才回落到生命快照。
   const agentPersona =
     persona.persona.version > 0 ? persona.persona : null;
+  // 虚拟生命开启时，页头和关系卡片必须使用同一份实时生命快照；
+  // 否则会出现页头显示“想找你说话”、关系卡却还停留在旧心情的分裂状态。
+  const displayPersona = useMemo(
+    () =>
+      lifeEnabled && personaSnapshot
+        ? {
+            ...persona.persona,
+            stage: personaSnapshot.stage || persona.persona.stage,
+            mood: personaSnapshot.mood || persona.persona.mood,
+            scene: personaSnapshot.scene || persona.persona.scene,
+          }
+        : persona.persona,
+    [lifeEnabled, persona.persona, personaSnapshot],
+  );
   const headerPersona = active
     ? {
-        stage:
-          agentPersona?.stage ||
-          personaSnapshot?.stage ||
-          persona.persona.stage,
-        mood:
-          agentPersona?.mood ||
-          personaSnapshot?.mood ||
-          persona.persona.mood,
+        stage: displayPersona.stage,
+        mood: displayPersona.mood,
         availability: personaSnapshot?.availability,
         scene: personaSnapshot?.scene,
         sceneNote: personaSnapshot?.sceneNote,
         sceneText: personaSnapshot?.sceneText,
+        conversationScene:
+          lifeEnabled ? undefined : agentPersona?.scene?.trim() || undefined,
       }
     : undefined;
 
@@ -990,11 +1021,6 @@ export default function Dialogue() {
           />
 
           <AmbientDecor />
-          <ComputerUseBanner
-            isSending={isSending}
-            tools={thinkingTools}
-          />
-
           {/* 窄窗口下两侧栏变成抽屉：加一层可点击关闭的遮罩，避免直接压住对话 */}
           {leftOpen && (
             <div
@@ -1034,7 +1060,7 @@ export default function Dialogue() {
             sceneProgress={active?.type === "story" ? active.scene.progress : 0}
             agentId={active?.agentId}
             roleplayCharacter={roleplayCharacter}
-            personaState={persona.persona}
+            personaState={displayPersona}
             lifeEnabled={lifeEnabled}
             onToggleLife={() => void toggleLife()}
             requestedTab="config"
@@ -1106,7 +1132,7 @@ export default function Dialogue() {
                 onOpenLink={openLinkInSidebar}
                 onSelectChoice={(text) => void send(text)}
                 onEditMessage={editMessage}
-                editDisabled={isSending}
+                editDisabled={isSending || waitingForInteraction}
               />
               {!active && (
                 <DialogueWelcome
@@ -1122,8 +1148,9 @@ export default function Dialogue() {
               <div className="mx-auto w-full max-w-[780px] px-6 pb-5 pt-3">
                 <QueuedMessages
                   items={queuedMessages}
+                  onEdit={updateQueuedMessage}
                   onRemove={removeQueuedMessage}
-                  onClear={clearQueuedMessages}
+                  onSendNow={sendQueuedMessageNow}
                 />
                 {/* 工具执行过程：只要还在跑就一直显示在输入框上方 */}
                 <LiveToolTrace tools={thinkingTools} />
@@ -1202,6 +1229,7 @@ export default function Dialogue() {
                   responderName={responderName}
                   showHints={showHints}
                   sending={isSending}
+                  waitingForInteraction={waitingForInteraction}
                   onShowHintsChange={setShowHints}
                   onSend={send}
                   onStop={stop}
@@ -1209,7 +1237,16 @@ export default function Dialogue() {
                   proactiveLoading={proactiveSchedule.loading}
                   onToggleProactive={(enabled) => {
                     if (proactiveSchedule.loading) return;
-                    void proactiveSchedule.toggle(enabled);
+                    void proactiveSchedule.toggle(enabled).then((saved) => {
+                      if (!saved) return;
+                      setConversations((current) =>
+                        current.map((conversation) =>
+                          conversation.id === activeId
+                            ? { ...conversation, proactiveEnabled: enabled }
+                            : conversation,
+                        ),
+                      );
+                    });
                   }}
                   cameraSessionActive={cameraSession.status === "active"}
                   terminalApprovalMode={terminalApprovalMode}

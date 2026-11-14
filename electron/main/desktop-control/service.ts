@@ -196,7 +196,42 @@ export class DesktopControlService {
       ) {
         request.expected_hwnd = this.session.targetHwnd
       }
-      const result = await this.requireHelper().request('act', request, 30_000)
+      const helper = this.requireHelper()
+      let result: unknown
+      try {
+        result = await helper.request('act', request, 30_000)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (
+          action === 'launch' ||
+          !this.session?.targetHwnd ||
+          !message.includes('FOREGROUND_CHANGED')
+        ) {
+          throw error
+        }
+
+        // 模型观察与真正点击之间可能被通知窗口或用户操作抢走前台。
+        // 对同一个已授权目标重新聚焦并生成新观察，然后只重试一次。
+        await helper.request(
+          'focus',
+          {
+            hwnd: this.session.targetHwnd,
+            include_screenshot: false,
+          },
+          10_000,
+        )
+        const observation = (await helper.request(
+          'observe',
+          {
+            include_screenshot: false,
+            max_elements: 120,
+          },
+          15_000,
+        )) as HelperResult<{ observation_id?: string }>
+        const observationId = String(observation.data?.observation_id ?? '')
+        if (observationId) request.observation_id = observationId
+        result = await helper.request('act', request, 30_000)
+      }
       this.applyAct(options, result)
       return { ok: true, data: (result as HelperResult).data }
     } catch (error) {
@@ -431,9 +466,29 @@ export class DesktopControlService {
     const observation = (result as {
       data?: { observation?: Record<string, unknown> }
     })?.data?.observation
+    const target = (result as {
+      data?: { target?: Record<string, unknown> }
+    })?.data?.target
+    const targetParts: string[] = []
+    if (action === "launch" && typeof target?.app === "string") {
+      targetParts.push(target.app)
+    } else if (
+      typeof target?.x === "number" &&
+      typeof target?.y === "number"
+    ) {
+      targetParts.push(`目标 (${target.x}, ${target.y})`)
+    } else if (typeof target?.element_id === "string") {
+      targetParts.push(`目标 ${target.element_id}`)
+    }
+    if (
+      (action === "type" || action === "set_value") &&
+      typeof params.text === "string"
+    ) {
+      targetParts.push(`${Array.from(params.text).length} 字`)
+    }
     if (observation) this.applyObservation({ data: observation })
     this.overlay.update({
-      text: labels[action] ?? '正在操作',
+      text: [labels[action] ?? "正在操作", ...targetParts].join(" · "),
       app: this.session?.app,
       title: this.session?.title,
       paused: this.session?.paused,

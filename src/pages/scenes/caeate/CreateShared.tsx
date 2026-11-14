@@ -7,18 +7,9 @@ import { ImageUpload } from "@/components/ui/image-upload";
    共享类型 & 常量
    ───────────────────────────────────────────── */
 
-export type CreateType = "role" | "plot" | "skill";
+export type CreateType = "role" | "plot";
 
-/** 技能的三种来源 */
-export type SkillSource = "md" | "zip" | "custom";
-
-/** 技能导入时选中的文件（仅用于展示） */
-export interface SkillFile {
-  name: string;
-  size: number;
-}
-
-/** 创建 / 编辑表单的全部字段 */
+/** 创建 / 编辑表单的全部字段（技能走「扩展中心 → 新建扩展」独立页面） */
 export interface CreateForm {
   name: string;
   categoryName: string;
@@ -35,14 +26,6 @@ export interface CreateForm {
   openingLinesText: string;
   participantAgentIds: number[];
   prompt: string;
-  /* 技能专属 */
-  skillSource: SkillSource;
-  skillType: string;
-  skillCategory: string;
-  version: string;
-  triggers: string[];
-  /** 英文调用名：程序按这个名字引用；中文名用 name 字段 */
-  callName: string;
 }
 
 export const INITIAL_FORM: CreateForm = {
@@ -60,12 +43,6 @@ export const INITIAL_FORM: CreateForm = {
   openingLinesText: "",
   participantAgentIds: [],
   prompt: "",
-  skillSource: "md",
-  skillType: "主动",
-  skillCategory: "",
-  version: "v1.0",
-  triggers: [],
-  callName: "",
 };
 
 export const LIMITS = {
@@ -79,7 +56,6 @@ export const LIMITS = {
   narration: 10000,
   openingLines: 500,
   prompt: 2000,
-  callName: 40,
 };
 
 /** 三个创建组件共用的 props */

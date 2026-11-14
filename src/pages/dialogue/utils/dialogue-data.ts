@@ -450,6 +450,7 @@ export function toDialogueConversation(
       unread: item.unread_count ?? 0,
       messages: [],
       virtualLifeEnabled: Boolean(item.virtual_life_enabled),
+      proactiveEnabled: Boolean(item.proactive_enabled),
     };
   }
 
@@ -478,6 +479,7 @@ export function toDialogueConversation(
       },
       messages: [],
       virtualLifeEnabled: Boolean(item.virtual_life_enabled),
+      proactiveEnabled: Boolean(item.proactive_enabled),
     };
 
     return applyStoryState(conversation, item.story_state);
@@ -506,6 +508,7 @@ export function toDialogueConversation(
     unread: item.unread_count ?? 0,
     messages: [],
     virtualLifeEnabled: Boolean(item.virtual_life_enabled),
+    proactiveEnabled: Boolean(item.proactive_enabled),
   };
 }
 
@@ -516,7 +519,9 @@ export function toDialogueMessages(
   // 旧数据里同一次工具调用可能同时挂在「等待工具」和「最终回答」两条消息上，
   // 这里按 tool_call_id 去重，避免历史消息渲染出重复的审批/工具卡片。
   const seenToolIds = new Set<string>();
-  return normalizeDialogueHistory(messages).flatMap((message) => {
+  // 历史缓存、分页和实时校正可能以不同顺序拼接；数据库消息 ID 是唯一稳定顺序。
+  const chronological = [...messages].sort((left, right) => left.id - right.id);
+  return normalizeDialogueHistory(chronological).flatMap((message) => {
     const memoryUsed = Number(message.metadata?.agent_memory_used ?? 0);
     const timestamp = parseTime(message.created_at);
     if (message.msg_type === "narration") {
@@ -644,10 +649,9 @@ export function toDialogueMessages(
         }),
         memoryUsed: memoryUsed > 0 ? memoryUsed : undefined,
         pointsConsumed:
-          typeof message.points_consumed === "number" &&
-          message.points_consumed > 0
+          typeof message.points_consumed === "number"
             ? message.points_consumed
-            : undefined,
+            : 0,
       },
     ];
   });

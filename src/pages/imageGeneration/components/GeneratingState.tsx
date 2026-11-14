@@ -8,7 +8,7 @@ interface Props {
 
 export default function GeneratingState({ ratio, count }: Props) {
   const item = RATIOS.find((option) => option.value === ratio)
-  const aspectRatio = item ? `${item.w} / ${item.h}` : '1 / 1'
+  const aspectRatio = item ? `${item.w} / ${item.h}` : '4 / 3'
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col items-center">

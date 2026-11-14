@@ -183,6 +183,7 @@ export const DESKTOP_CONTROL_TOOLS = [
               'drag',
               'focus',
               'launch',
+              'open_path',
             ],
             description: '要执行的动作',
           },
@@ -238,6 +239,11 @@ export const DESKTOP_CONTROL_TOOLS = [
             type: 'string',
             description:
               'launch 动作要打开的应用显示名、可执行文件名、快捷方式或路径，例如“微信”“夸克浏览器”',
+          },
+          path: {
+            type: 'string',
+            description:
+              'open_path 动作要打开的文件绝对路径；也可以直接用 desktop_open_path',
           },
           wait_ms: {
             type: 'integer',
@@ -321,6 +327,62 @@ function toResult(
   }
 }
 
+/**
+ * helper 只接受最近一次 observe 返回的真实 observation_id。部分模型会
+ * 把它简写成 obs_1 / obs_2，导致每次动作都报 STALE_OBSERVATION。
+ * 渲染层记住真实 ID，并在模型传入占位符时自动纠正。
+ */
+let latestObservationId = ''
+
+function rememberObservationId(payload: unknown): void {
+  if (!payload || typeof payload !== 'object') return
+  const row = payload as {
+    data?: {
+      observation_id?: unknown
+      observation?: { observation_id?: unknown }
+    }
+  }
+  const id = String(
+    row.data?.observation_id ??
+      row.data?.observation?.observation_id ??
+      '',
+  ).trim()
+  if (id) latestObservationId = id
+}
+
+function isPlaceholderObservationId(value: string): boolean {
+  // helper 生成的是 32 位十六进制 ID；模型常见的 obs_1 / obs_latest /
+  // 空字符串都视为占位符，统一替换成最近一次真实观察。
+  return !value || !/^[a-f0-9]{32}$/i.test(value)
+}
+
+function collectDesktopScreenshots(value: unknown, out: string[] = []): string[] {
+  if (out.length >= 4 || !value || typeof value !== 'object') return out
+  if (Array.isArray(value)) {
+    for (const item of value) collectDesktopScreenshots(item, out)
+    return out
+  }
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (
+      (key === 'screenshot' || key === 'image') &&
+      typeof item === 'string' &&
+      /^data:image\//i.test(item)
+    ) {
+      if (!out.includes(item)) out.push(item)
+      continue
+    }
+    if (item && typeof item === 'object') {
+      collectDesktopScreenshots(item, out)
+      if (out.length >= 4) break
+    }
+  }
+  return out
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 export async function executeDesktopControlTool(call: {
   tool_call_id: string
   name: string
@@ -340,6 +402,7 @@ export async function executeDesktopControlTool(call: {
   try {
     switch (call.name) {
       case 'desktop_control_start':
+        latestObservationId = ''
         result = await api.start({
           duration_minutes: Number(args.duration_minutes) || undefined,
           note: typeof args.note === 'string' ? args.note : undefined,
@@ -347,22 +410,121 @@ export async function executeDesktopControlTool(call: {
         break
       case 'desktop_control_stop':
         result = await api.stop()
+        latestObservationId = ''
         break
       case 'desktop_observe':
         result = await api.observe(args as DesktopControlObserveOptions)
+        rememberObservationId(result)
         break
       case 'desktop_act':
-        if (typeof args.observation_id !== 'string' || !args.observation_id) {
-          result = {
-            ok: false,
-            error: 'desktop_act 需要 observation_id，请先调用 desktop_observe',
+        // 兼容模型把“打开文件”误写成 desktop_act(action=open_path)。
+        // 打开文件本来就有独立且更安全的 desktop_open_path。
+        if (args.action === 'open_path' && typeof args.path === 'string') {
+          const desktopApi =
+            typeof window !== 'undefined' ? window.desktopTools : undefined
+          const opened = desktopApi
+            ? await desktopApi.tool('desktop_open_path', {
+                path: args.path,
+              })
+            : { ok: false, error: '打开本地文件仅在 Electron 桌面客户端可用' }
+          const openedOk =
+            !opened ||
+            typeof opened !== 'object' ||
+            (opened as { ok?: unknown }).ok !== false
+          if (openedOk) {
+            const targetTitle = String(args.path)
+              .split(/[\\/]/)
+              .filter(Boolean)
+              .pop() ?? ''
+            let observed: unknown
+            // ShellExecute 返回时目标窗口往往还没出现。最多等待约 6 秒，
+            // 找到文件窗口后主动 focus 并返回该窗口的新观察；否则后续
+            // act 很容易撞上 FOREGROUND_CHANGED。
+            for (let attempt = 0; attempt < 15; attempt += 1) {
+              await sleep(400)
+              const listed = await api.windows()
+              const visibleWindows =
+                listed &&
+                typeof listed === 'object' &&
+                Array.isArray(
+                  (listed as { data?: { windows?: unknown } }).data?.windows,
+                )
+                  ? (
+                      listed as {
+                        data: { windows: Array<{ title?: unknown }> }
+                      }
+                    ).data.windows
+                  : []
+              if (
+                targetTitle &&
+                visibleWindows.some((window) =>
+                  String(window.title ?? '').includes(targetTitle),
+                )
+              ) {
+                observed = await api.focus({
+                  title_contains: targetTitle,
+                  include_screenshot: true,
+                })
+                break
+              }
+            }
+            if (!observed) {
+              observed = await api.observe({
+                include_screenshot: true,
+                max_elements: 120,
+              })
+            }
+            rememberObservationId(observed)
+            const openedRow =
+              opened && typeof opened === 'object'
+                ? (opened as Record<string, unknown>)
+                : { ok: true, data: opened }
+            result = {
+              ...openedRow,
+              data: {
+                ...(openedRow.data && typeof openedRow.data === 'object'
+                  ? (openedRow.data as Record<string, unknown>)
+                  : {}),
+                observation:
+                  observed && typeof observed === 'object'
+                    ? (observed as { data?: unknown }).data
+                    : undefined,
+              },
+            }
+          } else {
+            result = opened
           }
           break
         }
+        if (args.action !== 'launch') {
+          const requestedObservationId =
+            typeof args.observation_id === 'string'
+              ? args.observation_id.trim()
+              : ''
+          if (isPlaceholderObservationId(requestedObservationId)) {
+            if (latestObservationId) {
+              args.observation_id = latestObservationId
+            } else {
+              result = {
+                ok: false,
+                error:
+                  '没有可用的 observation_id，请先调用 desktop_observe',
+              }
+              break
+            }
+          } else {
+            args.observation_id = requestedObservationId
+          }
+        } else {
+          // launch 不依赖现有 observation，启动成功后会返回新的观察结果。
+          delete args.observation_id
+        }
         result = await api.act(args as unknown as DesktopControlActOptions)
+        rememberObservationId(result)
         break
       case 'desktop_wait':
         result = await api.wait(args as DesktopControlWaitOptions)
+        rememberObservationId(result)
         break
       case 'desktop_windows':
         result = await api.windows()
@@ -380,6 +542,7 @@ export async function executeDesktopControlTool(call: {
               ? args.include_screenshot
               : undefined,
         })
+        rememberObservationId(result)
         break
       default:
         result = { ok: false, error: `不支持的桌面控制工具：${call.name}` }
@@ -392,5 +555,7 @@ export async function executeDesktopControlTool(call: {
     }
   }
 
-  return toResult(call, result)
+  const toolResult = toResult(call, result)
+  const screenshots = collectDesktopScreenshots(result)
+  return screenshots.length ? { ...toolResult, clientImages: screenshots } : toolResult
 }

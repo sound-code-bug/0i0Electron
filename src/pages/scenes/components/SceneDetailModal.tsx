@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ImageIcon, Loader2, X } from "lucide-react";
 
 import { LABEL, type SceneItem } from "@/stores/scenesStore";
+import { skillCategoryLabel } from "@/services/capability-label";
 import { attachUrl } from "@/utils/attach";
 
 const GENDER_LABEL: Record<string, string> = {
@@ -254,7 +255,7 @@ export default function SceneDetailModal({
 
             {isSkill && (
               <>
-                <Row label="分类">{item.skillCategory || "未分类"}</Row>
+                <Row label="分类">{skillCategoryLabel(item.skillCategory)}</Row>
                 <Row label="版本">{item.version || "v1.0"}</Row>
                 <Row label="触发词">
                   <Tags items={item.triggers} />

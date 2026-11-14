@@ -9,6 +9,7 @@ import {
 import {
   BACKGROUND_NEGATIVE_PROMPT,
   enhanceBackground,
+  isPlainBackgroundRequest,
 } from '@/services/image-scene'
 import {
   prepareBodyReference,
@@ -61,7 +62,7 @@ const FRAMING_PROMPTS: Record<SelfieFraming, string> = {
   close_up: '近景头肩取景，突出面部、表情与领口细节；人物穿着完整',
 }
 
-/** 允许的比例：1:1、4:3 横/竖、16:9；尺寸由 Agent 自己按构图选 */
+/** 默认 4:3 横图；用户明确指定时才使用 1:1、3:4 或 16:9。 */
 const ALLOWED_SIZES = new Set([
   '1024x1024',
   '1024x768',
@@ -148,10 +149,10 @@ export const IMAGE_TOOLS = [
             type: 'string',
             enum: ['1024x1024', '1024x768', '768x1024', '1344x768'],
             description:
-              '必须由你按构图选择：1:1 用 1024x1024（头像/半身/近景）；4:3 横用 1024x768；4:3 竖用 768x1024（全身/站姿）；16:9 用 1344x768（环境/双人/横构图）。不要固定一个比例',
+              '默认使用 4:3 横图 1024x768；只有用户明确要求 1:1、3:4 竖图或 16:9 时才改。不要擅自使用 1:1',
           },
         },
-        required: ['scene', 'size'],
+        required: ['scene'],
       },
     },
   },
@@ -226,12 +227,12 @@ export async function executeImageTool(
     strategy?.sizeHint && ALLOWED_SIZES.has(strategy.sizeHint)
       ? strategy.sizeHint
       : ''
-  const effectiveSize = strategySizeHint || requestedSize
+  const effectiveSize = strategySizeHint || requestedSize || '1024x768'
   if (!ALLOWED_SIZES.has(effectiveSize)) {
     return fail({
       ok: false,
       error:
-        '必须自己传 size，并从这些比例中选择：1:1 1024x1024、4:3 横 1024x768、4:3 竖 768x1024、16:9 1344x768；不要固定一个比例',
+        '默认使用 4:3 横图 1024x768；只有用户明确指定时才使用 1:1 1024x1024、3:4 竖图 768x1024 或 16:9 1344x768',
     })
   }
   const scene = String(args.scene ?? '').trim()
@@ -243,7 +244,9 @@ export async function executeImageTool(
     readFraming(args.framing) ||
     (/半身|上身|腰部以上|胸部以上|胸以上|头肩/.test(`${scene} ${customPrompt}`)
       ? 'upper_body'
-      : '')
+      : /特写|近景|脸部|面部/.test(`${scene} ${customPrompt}`)
+        ? 'close_up'
+        : '')
   // 取景由策略层决定；Agent 传的 framing 只在没有策略时兜底。
   const framing = strategy ? strategy.framing : modelFraming
   if (!scene && !customPrompt) {
@@ -302,6 +305,8 @@ export async function executeImageTool(
         : strategy?.intent === 'outfit'
           ? '换装策略：优先展示服装版型和上身效果，保持同一张脸、发型和体型；不要为了展示衣服拉长身体。'
           : ''
+  const backgroundSource = `${scene} ${customPrompt} ${background}`
+  const plainBackground = isPlainBackgroundRequest(backgroundSource)
   const backgroundPrompt = enhanceBackground(
     `${scene} ${customPrompt}`,
     background,
@@ -354,7 +359,7 @@ export async function executeImageTool(
     style === 'realistic'
       ? '动漫、插画、二次元、3D渲染、CG、卡通、塑料皮肤、过度磨皮、绘画感、游戏建模、手办'
       : '',
-    BACKGROUND_NEGATIVE_PROMPT,
+    plainBackground ? '' : BACKGROUND_NEGATIVE_PROMPT,
   ]
     .filter(Boolean)
     .join('，')

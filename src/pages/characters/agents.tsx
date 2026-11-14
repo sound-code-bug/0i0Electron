@@ -21,14 +21,11 @@ import {
   getAgentDetail,
   getAgentStats,
   getFavoriteAgents,
-  getSkills,
   unfavoriteAgent,
   type Agent,
   type AgentStats,
-  type Skill as ApiSkill,
 } from "@/services/api/client-characters";
 import { AgentsView } from "./agent";
-import { SkillsView } from "./skill";
 
 /* ============================================================
  *  全局图片
@@ -814,7 +811,6 @@ export default function Agents() {
   const [activeTab, setActiveTab] = useState("agents");
   const [apiAgents, setApiAgents] = useState<Agent[]>([]);
   const [apiStories, setApiStories] = useState<Agent[]>([]);
-  const [apiSkills, setApiSkills] = useState<ApiSkill[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<Set<number>>(new Set());
   // 角色详情弹窗：左封面 + 右介绍，点进去聊之前先看详情
   const [activeAgentId, setActiveAgentId] = useState<number | null>(null);
@@ -824,7 +820,6 @@ export default function Agents() {
   >({
     agents: { page: 1, total: 0, hasMore: false },
     stories: { page: 1, total: 0, hasMore: false },
-    skills: { page: 1, total: 0, hasMore: false },
   });
   const [loadingMoreTab, setLoadingMoreTab] = useState<string | null>(null);
   const loadedTabsRef = useRef<Set<string>>(new Set());
@@ -875,9 +870,6 @@ export default function Agents() {
               hasMore: page * LIST_PAGE_SIZE < total,
             },
           }));
-        } else if (tab === "skills") {
-          const response = await getSkills({ page, pageSize: 60 });
-          setApiSkills(response.data?.data ?? []);
         }
         loadedTabsRef.current.add(tab);
       } catch {
@@ -949,18 +941,6 @@ export default function Agents() {
     };
   });
 
-  const skillCards = apiSkills.map((skill) => ({
-    id: skill.id,
-    name: skill.name,
-    category: skill.category,
-    remark: skill.remark ?? skill.description,
-    owner: skill.owner,
-    source: skill.source,
-    installed_count: skill.installed_count,
-    rating: skill.rating,
-    version: skill.version,
-  }));
-
   const tabs = [
     {
       key: "agents",
@@ -971,11 +951,6 @@ export default function Agents() {
       key: "stories",
       label: "剧情",
       count: agentStats?.story ?? storyCards.length,
-    },
-    {
-      key: "skills",
-      label: "技能",
-      count: agentStats?.skills ?? skillCards.length,
     },
   ];
 
@@ -1017,17 +992,11 @@ export default function Agents() {
           title: "角色广场",
           description: "发现有个性、有背景故事的角色，开始一段对话",
         }
-      : activeTab === "skills"
-        ? {
-            eyebrow: "Abilities",
-            title: "技能库",
-            description: "浏览并安装技能，构建自己的 Skill 技能库",
-          }
-        : {
-            eyebrow: "Narrative",
-            title: "剧情广场",
-            description: "从一段世界观出发，走进属于你的分支故事",
-          };
+      : {
+          eyebrow: "Narrative",
+          title: "剧情广场",
+          description: "从一段世界观出发，走进属于你的分支故事",
+        };
 
   useEffect(() => {
     const root = contentRef.current;
@@ -1123,9 +1092,6 @@ export default function Agents() {
               loadingMore={loadingMoreTab === "stories"}
               onLoadMore={() => loadMore("stories")}
             />
-          )}
-          {activeTab === "skills" && (
-            <SkillsView skills={skillCards} />
           )}
         </div>
       </div>

@@ -21,10 +21,27 @@ import {
 import type { GeneratedImage, RefKey, RefSlot } from './types'
 import { downloadImageFile, fileToDataUrl } from './utils'
 
+function ratioFromSize(size: string | null | undefined): ImageRatio {
+  if (!size) return '4:3'
+  const direct = RATIOS.find((item) => item.value === size)
+  if (direct) return direct.value
+  const match = size.match(/^(\d{2,5})\s*[x×*]\s*(\d{2,5})$/i)
+  if (!match) return '4:3'
+  const width = Number(match[1])
+  const height = Number(match[2])
+  if (!(width > 0 && height > 0)) return '4:3'
+  const actual = width / height
+  return RATIOS.reduce((best, item) =>
+    Math.abs(item.w / item.h - actual) < Math.abs(best.w / best.h - actual)
+      ? item
+      : best,
+  ).value
+}
+
 export function useImageGeneration() {
   const [prompt, setPrompt] = useState('')
   const [negative, setNegative] = useState('')
-  const [ratio, setRatio] = useState<ImageRatio>('1:1')
+  const [ratio, setRatio] = useState<ImageRatio>('4:3')
   const [style, setStyle] = useState<ImageStyle>('none')
   const [count, setCount] = useState(1)
   const [generating, setGenerating] = useState(false)
@@ -71,7 +88,7 @@ export function useImageGeneration() {
               logId: item.id,
               url: attachUrl(item.image_url ?? ''),
               prompt: item.prompt,
-              ratio: item.size ?? '1:1',
+              ratio: ratioFromSize(item.size),
               style: 'none',
               createdAt: item.created_at
                 ? new Date(item.created_at).getTime()
@@ -97,19 +114,29 @@ export function useImageGeneration() {
         size: size ? `${size.w * scale}x${size.h * scale}` : undefined,
         n: count,
         style,
-        images: editSource ? [editSource.url] : undefined,
-        references: REF_TYPES.flatMap(({ key }) => {
-          const slot = refs[key]
-          return slot.dataUrl
+        references: [
+          ...(editSource
             ? [
                 {
-                  type: key,
-                  image: slot.dataUrl,
-                  weight: slot.weight,
+                  type: 'source' as const,
+                  image: editSource.url,
+                  weight: 1,
                 },
               ]
-            : []
-        }),
+            : []),
+          ...REF_TYPES.flatMap(({ key }) => {
+            const slot = refs[key]
+            return slot.dataUrl
+              ? [
+                  {
+                    type: key,
+                    image: slot.dataUrl,
+                    weight: slot.weight,
+                  },
+                ]
+              : []
+          }),
+        ],
       })
       const imageUrls =
         response.data?.image_urls?.filter(Boolean) ??
@@ -182,10 +209,7 @@ export function useImageGeneration() {
     setCurrent(image)
     setPrompt(image.prompt)
 
-    const matchedRatio = RATIOS.find(
-      (item) => item.value === image.ratio || `${item.w}x${item.h}` === image.ratio,
-    )
-    if (matchedRatio) setRatio(matchedRatio.value)
+    setRatio(ratioFromSize(image.ratio))
 
     if (STYLES.some((item) => item.value === image.style)) {
       setStyle(image.style as ImageStyle)

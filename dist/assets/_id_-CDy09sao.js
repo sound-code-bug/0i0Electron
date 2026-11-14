@@ -1,0 +1,1 @@
+import{$t as e,gr as t,vr as n}from"./index-CHJOagNn.js";var r=e();function i(){let{id:e}=n(),i=e&&/^\d+$/.test(e)?e:``;return(0,r.jsx)(t,{to:i?`/dialogue?agent=${encodeURIComponent(i)}`:`/dialogue`,replace:!0})}export{i as default};

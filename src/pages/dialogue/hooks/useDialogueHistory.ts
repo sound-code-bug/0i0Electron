@@ -14,15 +14,13 @@ import {
 import type { DialogueConversation } from "../data";
 import {
   dialogueMessageKey,
+  endDialogueStreaming,
   toDialogueMessages,
   toStoryChoices,
 } from "../utils/dialogue-data";
 import { mergeLoadedDialogueMessages } from "../utils/history";
 
-import {
-  MESSAGE_CACHE_TTL_MS,
-  loadCachedMessages,
-} from "@/services/message-cache";
+import { loadCachedMessages } from "@/services/message-cache";
 
 const HISTORY_PAGE_SIZE = 20;
 
@@ -130,10 +128,11 @@ export function useDialogueHistory({
           const cached = await loadCachedMessages(conversationId);
           if (historyRequestSeqRef.current[conversationId] !== seq) return false;
           if (cached && cached.messages.length > 0) {
+            const cachedMessages = endDialogueStreaming(cached.messages);
             setConversations((currentConversations) =>
               currentConversations.map((conversation) =>
                 conversation.id === conversationId
-                  ? { ...conversation, messages: cached.messages }
+                  ? { ...conversation, messages: cachedMessages }
                   : conversation,
               ),
             );
@@ -144,10 +143,8 @@ export function useDialogueHistory({
               nextBeforeId: cached.nextBeforeId,
               fetchedAt: cached.fetchedAt,
             });
-            if (Date.now() - cached.fetchedAt < MESSAGE_CACHE_TTL_MS) {
-              return true;
-            }
-            // 缓存过期：保留内容继续静默刷新
+            // 缓存只负责首屏。历史接口必须继续请求并在后台静默校正，
+            // 否则一旦缓存里写入过错误的工具/消息合并顺序，过期前刷新也会一直复现。
             updateHistoryState(conversationId, { loading: true });
           }
         }

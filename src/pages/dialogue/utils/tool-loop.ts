@@ -1,16 +1,16 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
 
 /**
- * 工具轮次不设上限：多步任务（登录 → 找表 → 导出、操作微信等）可能
- * 需要很多轮，提前掐断会让角色话说到一半就停。
+ * 工具轮次有硬上限：多步任务允许连续执行，但必须防止模型在无进展时
+ * 无限调用工具。达到上限后会回传结构化失败并要求模型收尾。
  *
  * 成本与死循环由这些阀门控制：
  * - MAX_IDENTICAL_TOOL_CALLS：完全相同的调用只允许 2 次；
  * - 连续 3 轮工具全部失败时自动收尾；
  * - 工具结果压缩。
- * 轮次本身不再限制。
+ * 兜底硬上限：16 轮。
  */
-export const MAX_TOOL_ROUNDS = Number.POSITIVE_INFINITY
+export const MAX_TOOL_ROUNDS = 16
 export const MAX_IDENTICAL_TOOL_CALLS = 2
 
 /** 单条工具结果回传模型时的字符上限（UI 仍保留完整内容） */
@@ -108,4 +108,35 @@ export function repeatedToolCallResult(call: ToolCallLike): ToolResultPayload {
       hint: '重复拦截不是能力限制，不要因此结束任务或声称客户端缺少点击、输入、登录能力。',
     }),
   }
+}
+
+/**
+ * 工具轮屏障：返回前保证每个 pending tool_call 都有一条结果。
+ *
+ * 正常情况下执行器已经逐个产出结果；这里专门兜住执行器异常、旧工具
+ * 没有分派实现等边界。缺少结果的调用会得到结构化失败，避免发起下一轮
+ * 请求后上一轮仍停留在 pending_tool_calls=true。
+ */
+export function completePendingToolResults(
+  pendingCalls: readonly ToolCallLike[],
+  results: readonly ToolResultPayload[],
+): ToolResultPayload[] {
+  const completed = [...results];
+  const resultIds = new Set(completed.map((item) => item.tool_call_id))
+
+  for (const call of pendingCalls) {
+    if (resultIds.has(call.tool_call_id)) continue
+    completed.push({
+      tool_call_id: call.tool_call_id,
+      name: call.name,
+      arguments: call.arguments,
+      content: JSON.stringify({
+        ok: false,
+        error: '工具执行未生成结果，已结束本工具轮',
+      }),
+    })
+    resultIds.add(call.tool_call_id)
+  }
+
+  return completed
 }

@@ -7,7 +7,7 @@ import { DEFAULT_ERROR_MESSAGES, type ErrorMessages } from './error'
  *
  * - baseURL 优先读取环境变量 `VITE_API_BASE_URL`（不同环境通过 .env.development / .env.production 切换），
  *   Web 使用同源 `/Api`，Electron 自动转换为正式域名下的 `/Api`。
- * - timeout 优先读取 `VITE_REQUEST_TIMEOUT`（毫秒），默认 15 秒。
+ * - timeout 优先读取 `VITE_REQUEST_TIMEOUT`（毫秒），默认 60 秒。
  */
 export interface RequestConfig {
   baseURL: string
@@ -20,7 +20,7 @@ export interface RequestConfig {
 
 export const defaultConfig: RequestConfig = {
   baseURL: resolveApiBaseURL(),
-  timeout: Number(import.meta.env.VITE_REQUEST_TIMEOUT ?? 15000),
+  timeout: Number(import.meta.env.VITE_REQUEST_TIMEOUT ?? 60_000),
   headers: {
     'Content-Type': 'application/json',
   },

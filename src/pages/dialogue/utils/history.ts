@@ -22,9 +22,16 @@ export function mergeLoadedDialogueMessages(
   localMessages: DialogueMessage[],
 ): DialogueMessage[] {
   const loadedCounts = new Map<string, number>();
+  let latestLoadedTimestamp = 0;
   for (const message of loadedMessages) {
     const key = messageKey(message);
     loadedCounts.set(key, (loadedCounts.get(key) ?? 0) + 1);
+    if (
+      typeof message.timestamp === "number" &&
+      Number.isFinite(message.timestamp)
+    ) {
+      latestLoadedTimestamp = Math.max(latestLoadedTimestamp, message.timestamp);
+    }
   }
 
   // 乐观用户消息用负数 id；正在流式输出的 AI 气泡用 Date.now() 量级的正数 id，
@@ -32,7 +39,13 @@ export function mergeLoadedDialogueMessages(
   const pendingMessages = localMessages.filter(
     (message) =>
       (typeof message.id === "number" && message.id < 0) ||
-      (message.role !== "user" && message.streaming === true),
+      (message.role !== "user" &&
+        message.streaming === true &&
+        (
+          latestLoadedTimestamp === 0 ||
+          typeof message.timestamp !== "number" ||
+          message.timestamp > latestLoadedTimestamp
+        )),
   );
   const merged = [...loadedMessages];
   for (const message of pendingMessages) {

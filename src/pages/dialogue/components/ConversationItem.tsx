@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import { Pin } from "lucide-react";
+import { BellRing, Pin } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { DialogueConversation } from "../data";
 import { getConversationDisplay, getConversationPreview } from "../utils/conversation-display";
@@ -97,6 +97,16 @@ export default function ConversationItem({
           <p className="min-w-0 flex-1 truncate text-[11px] leading-4 text-(--dlg-text-muted)">
             {preview}
           </p>
+          {conversation.proactiveEnabled && (
+            <span
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-(--color-accent)/10 px-1.5 py-px text-[9px] font-medium text-(--color-accent)"
+              title="主动回复已开启"
+              aria-label="主动回复已开启"
+            >
+              <BellRing className="size-2.5" strokeWidth={2} aria-hidden="true" />
+              主动回复
+            </span>
+          )}
           {unread > 0 && (
             <span className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-(--color-accent) px-1 text-[9px] font-semibold tabular-nums leading-none text-white">
               {unread > 99 ? "99+" : unread}

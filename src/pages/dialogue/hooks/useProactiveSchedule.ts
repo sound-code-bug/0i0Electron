@@ -38,8 +38,8 @@ export function useProactiveSchedule(conversationId: string) {
   }, [conversationId])
 
   const toggle = useCallback(
-    async (nextEnabled: boolean) => {
-      if (!conversationId || loading) return
+    async (nextEnabled: boolean): Promise<boolean> => {
+      if (!conversationId || loading) return false
       setLoading(true)
       setEnabled(nextEnabled)
       try {
@@ -54,11 +54,13 @@ export function useProactiveSchedule(conversationId: string) {
             ? '已开启心跳主动消息，角色会按心情择机联系你'
             : '已关闭心跳主动消息',
         )
+        return true
       } catch (error) {
         setEnabled(!nextEnabled)
         toast.error(
           error instanceof Error ? error.message : '保存主动消息设置失败',
         )
+        return false
       } finally {
         setLoading(false)
       }

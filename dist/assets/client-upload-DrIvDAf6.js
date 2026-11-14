@@ -1,1 +1,0 @@
-import{u as e}from"./request-CU-ScQQq.js";function t(t){return e(`/client/upload`,t,{fieldName:`file`})}export{t};

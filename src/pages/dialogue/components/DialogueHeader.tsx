@@ -21,6 +21,7 @@ interface DialogueHeaderProps {
     scene?: string;
     sceneNote?: string;
     sceneText?: string;
+    conversationScene?: string;
   } | null;
   roleplayCharacter?: DialogueCharacter;
   /** 角色头像缺失时的兜底文字 */
@@ -90,6 +91,7 @@ export default function DialogueHeader({
   const personaText = [
     persona?.stage,
     persona?.mood,
+    persona?.conversationScene,
     lifeScene,
   ]
     .filter(Boolean)

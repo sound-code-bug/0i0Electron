@@ -9,7 +9,7 @@
   "type": "module",
   "main": "dist-electron/main/index.js",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/build-desktop-helper.mjs && vite",
     "helper:build": "node scripts/build-desktop-helper.mjs",
     "build": "node scripts/build-desktop-helper.mjs && vite build && node scripts/build-desktop.mjs",
     "release:patch": "node scripts/build-desktop-helper.mjs && vite build && node scripts/build-desktop.mjs --bump patch",

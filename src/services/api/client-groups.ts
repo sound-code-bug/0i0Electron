@@ -70,7 +70,12 @@ export function getGroupMessages(
 export function pollGroupMessages(
   uuid: string,
 ): Promise<ApiResp<{ messages: GroupMessage[] }>> {
-  return get(`/client/groups/${uuid}/poll`, undefined, { repeatable: true })
+  return get(`/client/groups/${uuid}/poll`, undefined, {
+    repeatable: true,
+    skipErrorToast: true,
+    skipReport: true,
+    timeout: 60_000,
+  })
 }
 
 /** 群聊图片结果落库 */

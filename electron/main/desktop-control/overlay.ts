@@ -9,8 +9,6 @@ export interface DesktopOverlayStatus {
 
 const STATUS_WIDTH = 480
 const STATUS_HEIGHT = 76
-const CURSOR_SIZE = 64
-const CURSOR_CENTER = 22
 
 function dataUrl(html: string): string {
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`
@@ -74,37 +72,35 @@ const BORDER_HTML = `<!doctype html>
     position: fixed; inset: 0; box-sizing: border-box;
     border: 2px solid rgba(239, 68, 68, 0.9);
     box-shadow: inset 0 0 70px rgba(239, 68, 68, 0.14);
+    animation: control-breath 2.8s ease-in-out infinite;
   }
-  body.paused .frame { border-color: rgba(245, 158, 11, 0.9); box-shadow: inset 0 0 70px rgba(245, 158, 11, 0.12); }
+  @keyframes control-breath {
+    0%, 100% {
+      border-color: rgba(239, 68, 68, 0.62);
+      box-shadow: inset 0 0 42px rgba(239, 68, 68, 0.08);
+    }
+    50% {
+      border-color: rgba(239, 68, 68, 1);
+      box-shadow: inset 0 0 88px rgba(239, 68, 68, 0.2);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .frame { animation: none; }
+  }
+  body.paused .frame {
+    animation: none;
+    border-color: rgba(245, 158, 11, 0.9);
+    box-shadow: inset 0 0 70px rgba(245, 158, 11, 0.12);
+  }
 </style></head>
 <body><div class="frame"></div>
 <script>
   window.__setPaused = function (paused) { document.body.classList.toggle('paused', !!paused); };
 </script></body></html>`
 
-const CURSOR_HTML = `<!doctype html>
-<html><head><meta charset="utf-8"><style>
-  html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
-  .ring {
-    position: absolute; left: 8px; top: 8px; width: 28px; height: 28px;
-    border: 2px solid rgba(239, 68, 68, 0.95); border-radius: 50%;
-    box-shadow: 0 0 14px rgba(239, 68, 68, 0.65), inset 0 0 8px rgba(239, 68, 68, 0.25);
-  }
-  .dot {
-    position: absolute; left: 20px; top: 20px; width: 4px; height: 4px;
-    border-radius: 50%; background: #ef4444;
-  }
-  .label {
-    position: absolute; left: 36px; top: 34px; font-size: 9px; font-weight: 700;
-    color: #ef4444; text-shadow: 0 1px 2px #000; font-family: "Segoe UI", system-ui, sans-serif;
-  }
-</style></head>
-<body><div class="ring"></div><div class="dot"></div><div class="label">0i0</div></body></html>`
-
 function createOverlayWindow(
   bounds: Electron.Rectangle,
   html: string,
-  protectFromCapture: boolean,
 ): BrowserWindow {
   const window = new BrowserWindow({
     ...bounds,
@@ -120,6 +116,8 @@ function createOverlayWindow(
     alwaysOnTop: true,
     focusable: false,
     hasShadow: false,
+    roundedCorners: false,
+    thickFrame: false,
     backgroundColor: '#00000000',
     webPreferences: {
       contextIsolation: true,
@@ -130,16 +128,6 @@ function createOverlayWindow(
 
   window.setAlwaysOnTop(true, 'screen-saver')
   window.setIgnoreMouseEvents(true, { forward: true })
-  if (protectFromCapture) {
-    try {
-      // Keep only the synthetic cursor out of model screenshots. The status
-      // strip and red frame must remain visible to screen sharing tools so
-      // users can always tell when desktop control is active.
-      window.setContentProtection(true)
-    } catch {
-      // Older Windows builds do not support display affinity.
-    }
-  }
   try {
     window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   } catch {
@@ -150,7 +138,10 @@ function createOverlayWindow(
     if (!window.isDestroyed()) window.showInactive()
   })
   window.webContents.once('did-finish-load', () => {
-    if (!window.isDestroyed()) window.showInactive()
+    if (!window.isDestroyed()) {
+      window.setBounds(bounds, false)
+      window.showInactive()
+    }
   })
   setTimeout(() => {
     if (!window.isDestroyed() && !window.isVisible()) {
@@ -165,15 +156,13 @@ function createOverlayWindow(
  * 可见的桌面控制层：
  * - 顶部状态条「0i0 正在操作电脑」
  * - 全屏红色边框
- * - 跟随真实鼠标的 0i0 光标环
+ * - 不绘制合成鼠标，直接使用系统原生光标
  *
  * 所有窗口都是 click-through，不抢焦点、不挡用户操作。
  */
 export class DesktopControlOverlay {
   private statusWindow: BrowserWindow | null = null
   private borderWindows: BrowserWindow[] = []
-  private cursorWindow: BrowserWindow | null = null
-  private cursorTimer: NodeJS.Timeout | null = null
   private keepVisibleTimer: NodeJS.Timeout | null = null
   private status: DesktopOverlayStatus = {}
 
@@ -185,7 +174,6 @@ export class DesktopControlOverlay {
     this.status = { ...status }
     this.ensureWindows()
     this.update(this.status)
-    this.startCursorTracking()
     this.startKeepVisible()
   }
 
@@ -220,12 +208,10 @@ export class DesktopControlOverlay {
   }
 
   hide(): void {
-    this.stopCursorTracking()
     this.stopKeepVisible()
     for (const window of [
       this.statusWindow,
       ...this.borderWindows,
-      this.cursorWindow,
     ]) {
       if (window && !window.isDestroyed()) {
         try {
@@ -237,7 +223,6 @@ export class DesktopControlOverlay {
     }
     this.statusWindow = null
     this.borderWindows = []
-    this.cursorWindow = null
     this.status = {}
   }
 
@@ -254,18 +239,8 @@ export class DesktopControlOverlay {
       height: STATUS_HEIGHT,
     }
 
-    this.statusWindow = createOverlayWindow(statusBounds, STATUS_HTML, false)
+    this.statusWindow = createOverlayWindow(statusBounds, STATUS_HTML)
     this.syncBorderWindows()
-    this.cursorWindow = createOverlayWindow(
-      {
-        x: cursorPoint.x - CURSOR_CENTER,
-        y: cursorPoint.y - CURSOR_CENTER,
-        width: CURSOR_SIZE,
-        height: CURSOR_SIZE,
-      },
-      CURSOR_HTML,
-      true,
-    )
 
     this.statusWindow.webContents.once('did-finish-load', () => {
       if (this.statusWindow && !this.statusWindow.isDestroyed()) {
@@ -281,52 +256,39 @@ export class DesktopControlOverlay {
 
   private syncBorderWindows(): void {
     const displays = screen.getAllDisplays()
-    const existingBounds = this.borderWindows
-      .filter((window) => !window.isDestroyed())
-      .map((window) => window.getBounds())
-      .sort((left, right) => left.x - right.x || left.y - right.y)
-    const displayBounds = displays
-      .map((display) => display.bounds)
-      .sort((left, right) => left.x - right.x || left.y - right.y)
-    const matches =
-      existingBounds.length === displayBounds.length &&
-      displayBounds.every((bounds, index) => {
-        const existing = existingBounds[index]
-        return (
-          existing.x === bounds.x &&
-          existing.y === bounds.y &&
-          existing.width === bounds.width &&
-          existing.height === bounds.height
-        )
-      })
-
-    if (matches) return
-
-    for (const window of this.borderWindows) {
-      if (!window.isDestroyed()) window.destroy()
-    }
-    this.borderWindows = displays.map((display) =>
-      createOverlayWindow(display.bounds, BORDER_HTML, false),
+    const liveWindows = this.borderWindows.filter(
+      (window) => !window.isDestroyed(),
     )
-  }
+    if (liveWindows.length !== displays.length) {
+      for (const window of liveWindows) window.destroy()
+      this.borderWindows = displays.map((display) =>
+        createOverlayWindow({ ...display.bounds }, BORDER_HTML),
+      )
+      return
+    }
 
-  private startCursorTracking(): void {
-    if (this.cursorTimer) return
-    this.cursorTimer = setInterval(() => {
-      if (!this.cursorWindow || this.cursorWindow.isDestroyed()) return
-      const point = screen.getCursorScreenPoint()
-      try {
-        // setPosition is cheaper than setBounds and reduces the flicker of a
-        // moving transparent window.
-        this.cursorWindow.setPosition(
-          point.x - CURSOR_CENTER,
-          point.y - CURSOR_CENTER,
-          false,
-        )
-      } catch {
-        // A display change can momentarily invalidate the position.
+    const orderedWindows = [...liveWindows].sort((left, right) => {
+      const a = left.getBounds()
+      const b = right.getBounds()
+      return a.x - b.x || a.y - b.y
+    })
+    const orderedDisplays = [...displays].sort(
+      (left, right) =>
+        left.bounds.x - right.bounds.x ||
+        left.bounds.y - right.bounds.y,
+    )
+    orderedWindows.forEach((window, index) => {
+      const bounds = orderedDisplays[index].bounds
+      const current = window.getBounds()
+      if (
+        current.x !== bounds.x ||
+        current.y !== bounds.y ||
+        current.width !== bounds.width ||
+        current.height !== bounds.height
+      ) {
+        window.setBounds({ ...bounds }, false)
       }
-    }, 16)
+    })
   }
 
   private startKeepVisible(): void {
@@ -342,7 +304,6 @@ export class DesktopControlOverlay {
       for (const window of [
         this.statusWindow,
         ...this.borderWindows,
-        this.cursorWindow,
       ]) {
         if (!window || window.isDestroyed()) continue
         try {
@@ -353,7 +314,7 @@ export class DesktopControlOverlay {
           // Window may be closing.
         }
       }
-    }, 1000)
+    }, 2000)
   }
 
   private stopKeepVisible(): void {
@@ -379,10 +340,4 @@ export class DesktopControlOverlay {
     }
   }
 
-  private stopCursorTracking(): void {
-    if (this.cursorTimer) {
-      clearInterval(this.cursorTimer)
-      this.cursorTimer = null
-    }
-  }
 }

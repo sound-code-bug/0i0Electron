@@ -50,6 +50,8 @@ interface DialogueConversationBase {
   messages: DialogueMessage[];
   /** 该会话是否开启虚拟生命（每个会话独立） */
   virtualLifeEnabled?: boolean;
+  /** 是否开启心跳主动消息（会话级） */
+  proactiveEnabled?: boolean;
 }
 
 export interface RoleplayConversation extends DialogueConversationBase {

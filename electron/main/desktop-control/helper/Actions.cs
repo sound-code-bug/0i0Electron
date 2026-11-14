@@ -250,15 +250,6 @@ namespace DesktopHelper
             string elementId;
             AutomationElement element = GetElement(parameters, out elementId);
 
-            if (element != null
-                && action == "click"
-                && TryInvoke(element))
-            {
-                target["method"] = "InvokePattern";
-                target["element_id"] = elementId;
-                return;
-            }
-
             Point point;
             if (element != null)
             {
@@ -295,6 +286,9 @@ namespace DesktopHelper
             AutomationElement element = GetElement(parameters, out elementId);
             if (element != null)
             {
+                // Move the real cursor first so the user can see which control
+                // receives focus before text is inserted.
+                MoveMouseToElement(element);
                 FocusElement(element);
                 target["element_id"] = elementId;
             }
@@ -332,6 +326,7 @@ namespace DesktopHelper
             string text = GetString(parameters, "text", "");
             target["element_id"] = elementId;
             target["length"] = text.Length;
+            MoveMouseToElement(element);
 
             try
             {
@@ -384,6 +379,7 @@ namespace DesktopHelper
                     object pattern;
                     if (element.TryGetCurrentPattern(ScrollPattern.Pattern, out pattern))
                     {
+                        MoveMouseToElement(element);
                         var scroll = (ScrollPattern)pattern;
                         ScrollAmount horizontal = ScrollAmount.NoAmount;
                         ScrollAmount vertical = ScrollAmount.NoAmount;
@@ -513,6 +509,7 @@ namespace DesktopHelper
                     "element_id is required for focus");
             }
 
+            MoveMouseToElement(element);
             FocusElement(element);
             target["method"] = "SetFocus";
             target["element_id"] = elementId;
@@ -1058,6 +1055,22 @@ namespace DesktopHelper
             return new Point(
                 (int)Math.Round(rect.X + rect.Width / 2.0),
                 (int)Math.Round(rect.Y + rect.Height / 2.0));
+        }
+
+        /**
+         * UI Automation can invoke a control without moving the physical cursor.
+         * Move the cursor first so every element-based action is visible to the
+         * user and the operated target can be followed on screen.
+         */
+        private static void MoveMouseToElement(AutomationElement element)
+        {
+            if (element == null)
+            {
+                return;
+            }
+            Point point = GetElementCenter(element);
+            MoveMouseSmooth(point.X, point.Y, 14, 10);
+            Thread.Sleep(35);
         }
 
         private static Point GetRequiredPoint(

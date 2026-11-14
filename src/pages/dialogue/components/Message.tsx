@@ -32,6 +32,7 @@ import { parseSelfReport } from "@/services/persona/self-report";
 import { normalizeMarkdownSource, SAFE_REHYPE_PLUGINS } from "@/utils/markdown";
 import { attachUrl } from "@/utils/attach";
 import { copyText } from "@/utils/clipboard";
+import { formatTimeSeconds } from "../utils/format";
 import { extractToolHistoryReply } from "../utils/tool-history";
 import { useStreamingText } from "@/hooks/use-streaming-text";
 import { useDialogueCharactersContext } from "../contexts/DialogueCharactersContext";
@@ -318,7 +319,7 @@ export default function Message({
       <div className="flex justify-center">
         <div className="w-fit max-w-[80%]">
           <div
-            className={`rounded-xl px-5 py-2 text-center text-[13px] italic leading-loose tracking-wide text-(--dlg-text-muted) ${canCollapse && !narrationExpanded
+            className={`rounded-xl px-5 py-2 text-center text-[13px] leading-loose tracking-wide text-(--dlg-text-muted) ${canCollapse && !narrationExpanded
               ? "max-h-32 overflow-hidden"
               : ""
               }`}
@@ -454,7 +455,7 @@ export default function Message({
             </div>
           )}
           {editing ? (
-            <div className="rounded-2xl rounded-br-md border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-3 py-2 shadow-[var(--dlg-bubble-user-shadow)]">
+            <div className="rounded-2xl border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-3 py-2 shadow-[var(--dlg-bubble-user-shadow)]">
               <textarea
                 autoFocus
                 value={draft}
@@ -502,7 +503,7 @@ export default function Message({
             </div>
           ) : (
             item.text && (
-              <div className="rounded-2xl rounded-br-md border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] text-(--dlg-text) shadow-[var(--dlg-bubble-user-shadow)]">
+              <div className="rounded-2xl border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] text-(--dlg-text) shadow-[var(--dlg-bubble-user-shadow)]">
                 <p className="whitespace-pre-wrap">
                   {splitActionSegments(item.text).map((segment, index) =>
                     segment.type === "action" ? (
@@ -516,27 +517,32 @@ export default function Message({
             )
           )}
           {!editing && (
-            // 操作按钮放在气泡下方（右侧对齐），不再压在左侧外边距上
-            <div className="absolute right-0 top-full z-10 mt-1 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-              <DialogueIconButton
-                icon={copied ? Check : Copy}
-                label={
-                  copyFailed ? "复制失败" : copied ? "已复制" : "复制消息"
-                }
-                active={copied}
-                onClick={() => void copy()}
-                size="sm"
-                className="border border-(--dlg-border) bg-(--dlg-surface)"
-              />
-              {canEdit && (
+            // 时间与操作按钮组成一个紧凑组，整体贴齐气泡右侧。
+            <div className="absolute right-0 top-full z-10 mt-1 flex items-center gap-2 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+              <span className="text-[10.5px] tabular-nums text-(--dlg-text-faint)">
+                {formatTimeSeconds(item.timestamp).slice(0, 5)}
+              </span>
+              <div className="flex gap-0.5">
                 <DialogueIconButton
-                  icon={Pencil}
-                  label="编辑消息"
-                  onClick={startEditing}
+                  icon={copied ? Check : Copy}
+                  label={
+                    copyFailed ? "复制失败" : copied ? "已复制" : "复制消息"
+                  }
+                  active={copied}
+                  onClick={() => void copy()}
                   size="sm"
-                  className="border border-(--dlg-border) bg-(--dlg-surface)"
+                  className="hover:bg-transparent active:bg-transparent"
                 />
-              )}
+                {canEdit && (
+                  <DialogueIconButton
+                    icon={Pencil}
+                    label="编辑消息"
+                    onClick={startEditing}
+                    size="sm"
+                    className="hover:bg-transparent active:bg-transparent"
+                  />
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -562,12 +568,15 @@ export default function Message({
     avatarUrl: item.speakerAvatarUrl,
   };
   // 去重：后端会在后续消息里重复带上同一轮的工具记录，且每次重试的 tool_call_id
-  // 都不同。只按 id 去重会渲染出多张一模一样的卡片，所以按「工具名 + 参数」归并，
-  // 保留最后一条（最新状态）。同一条消息里出现两次相同调用，本来就是同一次调用。
+  // 都不同。按 tool_call_id 归并同一执行，保留最后一条最新状态；没有 id 的旧记录
+  // 才回退到「工具名 + 参数」。不同 id 的同类调用是独立的真实执行，不能误合并。
   const toolList = (() => {
     const byKey = new Map<string, ToolRecord>();
     for (const tool of item.tools ?? []) {
-      byKey.set(`${tool.name}\u0000${tool.args}`, tool);
+      const key = tool.id
+        ? `id:${tool.id}`
+        : `${tool.name}\u0000${tool.args}`;
+      byKey.set(key, tool);
     }
     return Array.from(byKey.values());
   })();
@@ -583,11 +592,11 @@ export default function Message({
         src={attachUrl(character.avatarUrl)}
         alt={character.name}
         onError={() => setAvatarFailed(true)}
-        className="size-8 shrink-0 rounded-full border border-(--dlg-border) object-cover"
+        className="h-10 w-10 max-w-none shrink-0 aspect-square rounded-full border border-(--dlg-border) object-cover"
       />
     ) : (
       <span
-        className="flex size-8 shrink-0 items-center justify-center rounded-full border border-(--dlg-border) text-[13px] font-medium text-white"
+        className="flex size-10 shrink-0 items-center justify-center rounded-full border border-(--dlg-border) text-[13px] font-medium text-white"
         style={{ background: character.color }}
         aria-hidden="true"
       >
@@ -611,87 +620,59 @@ export default function Message({
       : item.streaming
         ? [""]
         : [];
-  /**
-   * imageUrl 与 lines/tools 在数据层并不互斥（后端可能既回图又回说明）。
-   * 因此图片块不能独占整条消息：只有本条没有正文也没有工具时，
-   * 图片块才自带头像和名字，否则会和文字气泡各渲染一份标题。
-   */
-  const imageOwnsHeader = visibleLines.length === 0 && chipTools.length === 0;
+  /** 每条正文先拆工具日志、自评与图片，渲染时再统一排版 */
+  const renderedLines = visibleLines.map((line, index) => {
+    // 工具日志与正文分开渲染：判据见 utils/split-tool-process
+    const { reply: rawReply, process: processLines } = splitToolProcess(line);
+    // 自评标签只给引擎用，不展示（流式时连未闭合的尾巴一起切掉）
+    const { clean: replyText } = parseSelfReport(rawReply, {
+      streaming: item.streaming,
+    });
+    // 图片从正文里拆出来：文字气泡只放文字，图片单独一块。
+    const { text: reply, images: replyImages } = extractMarkdownImages(replyText);
+    const showBubble =
+      reply.length > 0 ||
+      (item.streaming && index === visibleLines.length - 1 && replyImages.length === 0);
+    return { index, processLines, reply, replyImages, showBubble };
+  });
 
   return (
     <>
-      <div>
-      <div className="space-y-2">
-        {visibleLines.map((line, index) => {
-          const isFirstBubble = index === 0;
-          // 工具日志与正文分开渲染：判据见 utils/split-tool-process
-          const { reply: rawReply, process: processLines } = splitToolProcess(line);
-          // 自评标签只给引擎用，不展示（流式时连未闭合的尾巴一起切掉）
-          const { clean: replyText } = parseSelfReport(rawReply, {
-            streaming: item.streaming,
-          });
-          // 图片从正文里拆出来：文字气泡只放文字，图片单独一块。
-          const { text: reply, images: replyImages } = extractMarkdownImages(replyText);
-          const showBubble =
-            reply.length > 0 ||
-            (item.streaming && index === visibleLines.length - 1 && replyImages.length === 0);
-          return (
-            <div
-              key={`${item.id}-${index}`}
-              className="flex items-start gap-3"
+      <div className="flex w-full items-start gap-3">
+        {avatarNode}
+        <div className="min-w-0 flex-1">
+          {/* 名字、记忆与气泡共用同一条左边缘，头像和标题并排 */}
+          <div className="flex min-h-5 flex-wrap items-center gap-2">
+            <span
+              className="text-[11.5px] font-medium"
+              style={{ color: character.color }}
             >
-              {isFirstBubble ? (
-                avatarNode
-              ) : (
-                <span className="size-8 shrink-0" aria-hidden="true" />
-              )}
-              <div className="min-w-0 flex-1 space-y-2">
-                {isFirstBubble && (
-                  <div className="flex min-h-8 items-center gap-3">
-                    <span
-                      className="text-[11px] font-medium tracking-[0.12em]"
-                      style={{ color: character.color }}
-                    >
-                      {character.name}
-                    </span>
-                    <MemoryBadge count={item.memoryUsed} />
-                    {typeof item.pointsConsumed === "number" &&
-                      item.pointsConsumed > 0 && (
-                        <span
-                          title={
-                            typeof item.remainingPoints === "number"
-                              ? `扣费后剩余 ${item.remainingPoints} 积分`
-                              : undefined
-                          }
-                          className="inline-flex items-center gap-0.5 rounded-full border border-(--dlg-border) px-1.5 py-0.5 text-[10px] leading-none text-(--dlg-text-muted)"
-                        >
-                          <Coins className="size-2.5" strokeWidth={1.8} />
-                          消耗 {item.pointsConsumed} 积分
-                        </span>
-                      )}
-                  </div>
-                )}
-                {isFirstBubble && item.reasoning && (
-                  <ReasoningBlock
-                    messageId={String(item.id)}
-                    reasoning={item.reasoning}
-                    expanded={reasoningExpanded}
-                    onToggle={() => setReasoningExpanded((value) => !value)}
-                  />
-                )}
+              {character.name}
+            </span>
+            <MemoryBadge count={item.memoryUsed} />
+          </div>
+
+          <div className="mt-1.5 space-y-2">
+            {item.reasoning && (
+              <ReasoningBlock
+                messageId={String(item.id)}
+                reasoning={item.reasoning}
+                expanded={reasoningExpanded}
+                onToggle={() => setReasoningExpanded((value) => !value)}
+              />
+            )}
+
+            {renderedLines.map(({ index, processLines, reply, replyImages, showBubble }) => (
+              <div key={`${item.id}-${index}`} className="space-y-2">
                 {processLines.length > 0 && (
                   <ToolProcessBlock lines={processLines} />
                 )}
                 {/* 工具执行记录放在气泡上方：先看做了什么，再看说了什么 */}
-                {isFirstBubble && chipTools.length > 0 && (
+                {index === 0 && chipTools.length > 0 && (
                   <ToolChips tools={chipTools} />
                 )}
                 {showBubble && (
-                  <div
-                    className={`markdown-body w-fit max-w-[85%] rounded-2xl border border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)] ${
-                      isFirstBubble ? "rounded-tl-md" : ""
-                    }`}
-                  >
+                  <div className="markdown-body w-fit max-w-[85%] rounded-2xl border border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
                     {reply && (
                       <StreamingMarkdown
                         text={markActionSpans(reply)}
@@ -712,101 +693,60 @@ export default function Message({
                   />
                 ))}
               </div>
-            </div>
-          );
-        })}
-        {/* 等待用户操作时给一条明确的对话气泡，避免只剩一个转圈的工具卡片 */}
-        {waitingForUser && (
-          <div className="flex items-start gap-3">
-            {avatarNode}
-            <div className="min-w-0 flex-1 space-y-2">
-              <div className="flex min-h-8 items-center gap-3">
-                <span
-                  className="text-[11px] font-medium tracking-[0.12em]"
-                  style={{ color: character.color }}
-                >
-                  {character.name}
-                </span>
-              </div>
-              <div className="w-fit max-w-[85%] rounded-2xl rounded-tl-md border border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
+            ))}
+            {/* 等待用户操作时给一条明确的对话气泡，避免只剩一个转圈的工具卡片 */}
+            {waitingForUser && (
+              <div className="w-fit max-w-[85%] rounded-2xl border border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
                 <p>需要你在浏览器里登录一下，我就在这儿等着。</p>
                 <p className="mt-1 text-[12px] font-normal text-(--dlg-text-muted)">
                   登录好了我会自己继续，你不用特意叫我。
                 </p>
               </div>
-            </div>
-          </div>
-        )}
-        {/* 纯工具轮（没有正文）也要显示工具执行记录，否则实时流里看不到，
-            刷新后历史消息合并了正文才出现。 */}
-        {visibleLines.length === 0 && chipTools.length > 0 && (
-          <div className="flex items-start gap-3">
-            {avatarNode}
-            <div className="min-w-0 flex-1 space-y-2">
-              <div className="flex min-h-8 items-center gap-3">
-                <span
-                  className="text-[11px] font-medium tracking-[0.12em]"
-                  style={{ color: character.color }}
-                >
-                  {character.name}
-                </span>
-                <MemoryBadge count={item.memoryUsed} />
-              </div>
-              {/* 只有工具、没有正文的轮次同样可能带推理内容：
-                  此前 reasoning 只挂在文字气泡里，这类消息的思考过程会整段消失。 */}
-              {item.reasoning && (
-                <ReasoningBlock
-                  messageId={`${item.id}-tool`}
-                  reasoning={item.reasoning}
-                  expanded={reasoningExpanded}
-                  onToggle={() => setReasoningExpanded((value) => !value)}
-                />
-              )}
-              <ToolChips tools={chipTools} />
-            </div>
-          </div>
-        )}
-        {item.imageUrl && (
-          <div className="flex items-start gap-3">
-            {imageOwnsHeader ? (
-              avatarNode
-            ) : (
-              // 正文/工具已经占用了头像与标题，这里只对齐缩进，避免重复标题
-              <span className="size-8 shrink-0" aria-hidden="true" />
             )}
-            <div className="min-w-0 flex-1 space-y-2">
-              {imageOwnsHeader && (
-                <div className="flex min-h-8 items-center gap-3">
-                  <span
-                    className="text-[11px] uppercase tracking-[0.3em]"
-                    style={{ color: character.color }}
-                  >
-                    {character.name}
+
+            {/* 纯工具轮（没有正文）也要显示工具执行记录，否则实时流里看不到，
+                刷新后历史消息合并了正文才出现。 */}
+            {visibleLines.length === 0 && chipTools.length > 0 && (
+              <ToolChips tools={chipTools} />
+            )}
+
+            {item.imageUrl && <ImageMessage imageUrl={item.imageUrl} plain />}
+            {/* 只渲染「工具条没覆盖的那些」。此前用全量 toolList，审批类工具
+                （terminal_exec 等，不在 INTERACTION_TOOL_NAMES 里）会同时出现在
+                工具条和结果卡中；刷新后交互快照清空，同一次调用就被渲染两遍。 */}
+            {toolList
+              .filter((tool) => !chipTools.includes(tool))
+              .map((tool) => (
+                <InteractionCard
+                  key={tool.id || `${tool.name}:${tool.args}`}
+                  tool={tool}
+                />
+              ))}
+            {item.role === "ai" && (
+              <div className="flex items-center gap-1.5 text-[11px] text-(--dlg-text-muted)">
+                <Coins className="size-3" strokeWidth={1.8} />
+                <span>
+                  {typeof item.pointsConsumed === "number"
+                    ? `本次消耗 ${item.pointsConsumed} 积分`
+                    : item.streaming
+                      ? "积分结算中…"
+                      : "本次消耗 0 积分"}
+                </span>
+                {typeof item.remainingPoints === "number" && (
+                  <span className="text-(--dlg-text-faint)">
+                    · 剩余 {item.remainingPoints} 积分
                   </span>
-                  <MemoryBadge count={item.memoryUsed} />
-                </div>
-              )}
-              <ImageMessage imageUrl={item.imageUrl} plain />
-            </div>
+                )}
+              </div>
+            )}
+            {fallbackChoice && onSelectChoice && (
+              <FallbackChoiceCard
+                choice={fallbackChoice}
+                onSelect={onSelectChoice}
+              />
+            )}
           </div>
-        )}
-        {/* 只渲染「工具条没覆盖的那些」。此前用全量 toolList，审批类工具
-            （terminal_exec 等，不在 INTERACTION_TOOL_NAMES 里）会同时出现在
-            工具条和结果卡中；刷新后交互快照清空，同一次调用就被渲染两遍。 */}
-        {toolList
-          .filter((tool) => !chipTools.includes(tool))
-          .map((tool) => (
-            <div key={tool.id || `${tool.name}:${tool.args}`} className="ml-11">
-              <InteractionCard tool={tool} />
-            </div>
-          ))}
-        {fallbackChoice && onSelectChoice && (
-          <FallbackChoiceCard
-            choice={fallbackChoice}
-            onSelect={onSelectChoice}
-          />
-        )}
-      </div>
+        </div>
       </div>
 
       {previewImage && (

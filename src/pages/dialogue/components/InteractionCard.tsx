@@ -98,6 +98,10 @@ export default function InteractionCard({
   const request = live?.request ?? fallbackRequest
   const result = live?.result ?? fallbackResult
   const pending = Boolean(live && !live.result)
+  // Choice cards always support free-form input. approval cards keep their
+  // explicit approve/deny options and do not gain a custom text field.
+  const supportsCustom =
+    request?.kind === 'choice' || request?.allowCustom === true
 
   const choose = (option: InteractionOption) => {
     if (!request) return
@@ -119,6 +123,16 @@ export default function InteractionCard({
       kind: 'choice',
       label: text,
       customText: text,
+    })
+  }
+
+  const cancelChoice = () => {
+    if (!request) return
+    answerInteraction(request.toolCallId, {
+      ok: false,
+      kind: request.kind,
+      cancelled: true,
+      reason: '用户取消了选择',
     })
   }
 
@@ -154,13 +168,13 @@ export default function InteractionCard({
       }
 
       const optionCount = request.options.length
-      const total = optionCount + (request.allowCustom ? 1 : 0)
+      const total = optionCount + (supportsCustom ? 1 : 0)
       if (event.key >= '1' && event.key <= '9') {
         const index = Number(event.key) - 1
         if (index < optionCount) {
           event.preventDefault()
           choose(request.options[index])
-        } else if (request.allowCustom && index === optionCount) {
+        } else if (supportsCustom && index === optionCount) {
           event.preventDefault()
           setActiveIndex(index)
           setCustomOpen(true)
@@ -180,7 +194,7 @@ export default function InteractionCard({
       if (event.key === 'Enter') {
         event.preventDefault()
         if (activeIndex < optionCount) choose(request.options[activeIndex])
-        else if (request.allowCustom) setCustomOpen(true)
+        else if (supportsCustom) setCustomOpen(true)
         return
       }
       if (event.key === 'Escape') {
@@ -194,12 +208,15 @@ export default function InteractionCard({
         } else if (customOpen) {
           event.preventDefault()
           setCustomOpen(false)
+        } else {
+          event.preventDefault()
+          cancelChoice()
         }
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [activeIndex, customOpen, pending, request])
+  }, [activeIndex, customOpen, pending, request, supportsCustom])
 
   if (!request) return null
   if (result) return <ResultCard request={request} result={result} />
@@ -216,12 +233,12 @@ export default function InteractionCard({
 
   return (
     <div
-      className={`w-full max-w-[560px] rounded-xl border border-(--dlg-border) bg-(--dlg-panel) p-3 shadow-lg backdrop-blur-xl ${className}`}
+      className={`w-full max-w-[460px] rounded-xl border border-(--dlg-border) bg-(--dlg-panel) p-4 shadow-lg backdrop-blur-xl ${className}`}
       data-interaction-card
     >
       {/* 标题 + 风险 */}
       <div className="flex items-baseline gap-2">
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-(--dlg-text)">
+        <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-(--dlg-text)">
           {request.title}
         </span>
         {risk && (
@@ -232,7 +249,7 @@ export default function InteractionCard({
       </div>
 
       {description && (
-        <p className="mt-1 line-clamp-2 whitespace-pre-wrap text-[12px] leading-[1.6] text-(--dlg-text-muted)">
+        <p className="mt-1.5 line-clamp-2 whitespace-pre-wrap text-[12px] leading-[1.65] text-(--dlg-text-muted)">
           {description}
         </p>
       )}
@@ -289,7 +306,7 @@ export default function InteractionCard({
       )}
 
       {/* 选项 */}
-      <div className="mt-2 space-y-px">
+      <div className="mt-3 space-y-1">
         {request.options.map((option, index) => {
           const active = activeIndex === index
           const danger = option.tone === 'danger'
@@ -300,44 +317,48 @@ export default function InteractionCard({
               type="button"
               onMouseEnter={() => setActiveIndex(index)}
               onClick={() => choose(option)}
-              className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--dlg-accent-text)/30 ${
+              className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--dlg-accent-text)/30 ${
                 active ? 'bg-(--dlg-accent-text)/10' : 'hover:bg-(--dlg-hover)'
               }`}
             >
               <span
-                className={`size-4 shrink-0 text-center text-[10px] tabular-nums ${
-                  active ? 'text-(--dlg-accent-text)' : 'text-(--dlg-text-faint)'
+                className={`mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border text-[10px] tabular-nums ${
+                  active
+                    ? 'border-(--dlg-accent-text)/40 bg-(--dlg-accent-text)/10 text-(--dlg-accent-text)'
+                    : 'border-(--dlg-border) text-(--dlg-text-faint)'
                 }`}
                 aria-hidden="true"
               >
                 {index + 1}
               </span>
-              <span
-                className={`min-w-0 flex-1 truncate text-[13px] ${
-                  danger
-                    ? 'text-red-500'
-                    : primary
-                      ? 'font-medium text-(--dlg-accent-text)'
-                      : 'text-(--dlg-text)'
-                }`}
-              >
-                {option.label}
-                {option.recommended && (
-                  <span className="ml-1.5 text-[10px] text-(--dlg-accent-text)">
-                    推荐
+              <span className="min-w-0 flex-1">
+                <span
+                  className={`block text-[13px] leading-[1.45] ${
+                    danger
+                      ? 'text-red-500'
+                      : primary
+                        ? 'font-medium text-(--dlg-accent-text)'
+                        : 'text-(--dlg-text)'
+                  }`}
+                >
+                  {option.label}
+                  {option.recommended && (
+                    <span className="ml-1.5 text-[10px] text-(--dlg-accent-text)">
+                      推荐
+                    </span>
+                  )}
+                </span>
+                {option.description && (
+                  <span className="mt-0.5 block text-[11px] leading-[1.5] text-(--dlg-text-faint)">
+                    {option.description}
                   </span>
                 )}
               </span>
-              {option.description && (
-                <span className="hidden shrink-0 text-[11px] text-(--dlg-text-faint) sm:block">
-                  {option.description}
-                </span>
-              )}
             </button>
           )
         })}
 
-        {request.allowCustom && (
+        {supportsCustom && (
           <div>
             <button
               type="button"
@@ -346,46 +367,51 @@ export default function InteractionCard({
                 setActiveIndex(optionCount)
                 setCustomOpen((open) => !open)
               }}
-              className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
+              className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
                 activeIndex === optionCount
                   ? 'bg-(--dlg-accent-text)/10'
                   : 'hover:bg-(--dlg-hover)'
               }`}
             >
               <span
-                className={`size-4 shrink-0 text-center text-[10px] tabular-nums ${
+                className={`mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border text-[10px] tabular-nums ${
                   activeIndex === optionCount
-                    ? 'text-(--dlg-accent-text)'
-                    : 'text-(--dlg-text-faint)'
+                    ? 'border-(--dlg-accent-text)/40 bg-(--dlg-accent-text)/10 text-(--dlg-accent-text)'
+                    : 'border-(--dlg-border) text-(--dlg-text-faint)'
                 }`}
                 aria-hidden="true"
               >
                 {optionCount + 1}
               </span>
-              <span className="min-w-0 flex-1 text-[13px] text-(--dlg-text)">
-                其他（自己输入）
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] leading-[1.45] text-(--dlg-text)">
+                  自己输入
+                </span>
+                <span className="mt-0.5 block text-[11px] leading-[1.5] text-(--dlg-text-faint)">
+                  直接告诉我想让你做什么
+                </span>
               </span>
             </button>
             {customOpen && (
               <form
-                className="px-2 pb-1 pl-8"
+                className="mb-1 ml-8 mr-2.5 mt-1"
                 onSubmit={(event) => {
                   event.preventDefault()
                   submitCustom()
                 }}
               >
-                <div className="flex items-center gap-1.5">
+                <div className="flex overflow-hidden rounded-lg border border-(--dlg-border) bg-(--dlg-bg) focus-within:border-(--dlg-accent-text)">
                   <input
                     ref={inputRef}
                     value={customText}
                     onChange={(event) => setCustomText(event.target.value)}
                     placeholder={request.customPlaceholder}
-                    className="h-8 min-w-0 flex-1 rounded-md border border-(--dlg-border) bg-(--dlg-bg) px-2.5 text-[12px] text-(--dlg-text) outline-none placeholder:text-(--dlg-text-faint) focus:border-(--dlg-accent-text)"
+                    className="h-9 min-w-0 flex-1 bg-transparent px-3 text-[12px] text-(--dlg-text) outline-none placeholder:text-(--dlg-text-faint)"
                   />
                   <button
                     type="submit"
                     disabled={!customText.trim()}
-                    className="h-8 shrink-0 rounded-md px-2 text-[12px] text-(--dlg-accent-text) transition-colors hover:bg-(--dlg-accent-text)/10 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="h-9 shrink-0 border-l border-(--dlg-border) px-3 text-[12px] font-medium text-(--dlg-accent-text) transition-colors hover:bg-(--dlg-accent-text)/10 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     继续
                   </button>
@@ -395,6 +421,17 @@ export default function InteractionCard({
           </div>
         )}
       </div>
+      {request.kind === 'choice' && (
+        <div className="mt-3 flex justify-end border-t border-(--dlg-border) pt-2.5">
+          <button
+            type="button"
+            onClick={cancelChoice}
+            className="rounded-md px-3 py-1.5 text-[12px] text-(--dlg-text-muted) transition-colors hover:bg-(--dlg-hover) hover:text-red-500"
+          >
+            取消
+          </button>
+        </div>
+      )}
     </div>
   )
 }

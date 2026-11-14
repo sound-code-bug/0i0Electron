@@ -155,8 +155,10 @@ namespace DesktopHelper
             string button,
             int count)
         {
-            MoveMouseSmooth(x, y);
-            Thread.Sleep(10);
+            // Element clicks must visibly travel across the desktop. This is
+            // intentionally slower than the old instant UIA InvokePattern path.
+            MoveMouseSmooth(x, y, 16, 12);
+            Thread.Sleep(25);
 
             uint downFlag;
             uint upFlag;

@@ -1,4 +1,5 @@
 import type { ToolRecord } from "../types";
+import { isInteractionTool } from "@/services/interaction-tools";
 
 /**
  * 实时活动条：贴在输入框上方，显示当前正在执行的工具与目标。
@@ -8,10 +9,13 @@ import type { ToolRecord } from "../types";
  * - 这条只要还有工具在跑就一直显示，负责「正在查哪个网页 / 搜什么词」。
  */
 export default function LiveToolTrace({ tools }: { tools: ToolRecord[] }) {
-  if (!tools.length) return null;
+  // Choice/approval cards are not background work: the agent is intentionally
+  // paused until the user answers. The card carries the waiting state itself.
+  const visibleTools = tools.filter((tool) => !isInteractionTool(tool.name));
+  if (!visibleTools.length) return null;
 
-  const running = tools.filter((tool) => tool.status === "running");
-  const list = running.length > 0 ? running : tools;
+  const running = visibleTools.filter((tool) => tool.status === "running");
+  const list = running.length > 0 ? running : visibleTools;
   const latest = list[list.length - 1];
   const failed = latest.status === "error";
 

@@ -44,6 +44,10 @@ export interface ProactivePollMessage {
   /** 与历史接口相同的聊天消息 ID，用于实时追加后保持去重。 */
   chat_message_id?: number | null
   content: string
+  /** 生成这条主动消息实际消耗的积分 */
+  points_consumed?: number
+  /** 扣费后的可用积分 */
+  remaining_points?: number
   trigger_type: string
   /** 发送这条主动消息时角色的心情 */
   mood?: string
@@ -116,7 +120,7 @@ export function pollProactive(conversationId?: string): Promise<ProactiveRespons
       repeatable: true,
       skipErrorToast: true,
       skipReport: true,
-      timeout: 30_000,
+      timeout: 60_000,
     },
   )
 }
@@ -138,7 +142,11 @@ export interface AckBatchResult {
 
 /** 批量确认某对话的所有未读消息（微信式已读，静默，不弹提示） */
 export function ackBatchProactive(conversationId: string): Promise<ProactiveResponse<AckBatchResult>> {
-  return post('/client/proactive/ack-batch', { conversation_id: conversationId }, { skipErrorToast: true })
+  return post(
+    '/client/proactive/ack-batch',
+    { conversation_id: conversationId },
+    { skipErrorToast: true, skipReport: true, timeout: 60_000 },
+  )
 }
 
 /** 未读汇总 */

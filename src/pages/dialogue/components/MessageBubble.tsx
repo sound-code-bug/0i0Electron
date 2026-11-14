@@ -191,17 +191,28 @@ function interruptedKind(tool: ToolRecord): 'superseded' | 'aborted' | null {
  * 这里统一用结果判定，避免"实时红叉、刷新变绿"。
  */
 function effectiveToolStatus(tool: ToolRecord): 'running' | 'error' | 'done' {
-  if (tool.status === 'running') return 'running'
-  if (!tool.result) return tool.status === 'error' ? 'error' : 'done'
-  try {
-    const parsed = JSON.parse(tool.result) as { ok?: unknown; interrupted?: unknown }
-    if (parsed?.interrupted === true) return 'error'
-    if (parsed?.ok === true) return 'done'
-    if (parsed?.ok === false) return 'error'
-  } catch {
-    /* 不是 JSON（纯文本结果）就当成功 */
+  // A stale `running` flag must not outrank an actual result. This happens when
+  // an interaction tool pauses the loop after earlier tools in the same round
+  // have already completed; otherwise those completed tools spin forever.
+  if (tool.result) {
+    try {
+      const parsed = JSON.parse(tool.result) as {
+        ok?: unknown
+        interrupted?: unknown
+      }
+      if (parsed?.interrupted === true) return 'error'
+      if (parsed?.ok === true) return 'done'
+      if (parsed?.ok === false) return 'error'
+    } catch {
+      /* 非 JSON 结果按完成处理 */
+    }
+    return 'done'
   }
-  return 'done'
+  return tool.status === 'running'
+    ? 'running'
+    : tool.status === 'error'
+      ? 'error'
+      : 'done'
 }
 
 function summarizeTools(tools: ToolRecord[]): string {
@@ -551,7 +562,7 @@ export default memo(function MessageBubble({
   if (m.role === 'narration') {
     return (
       <div className="flex w-full justify-center py-1">
-        <div className="max-w-[75%] rounded-xl bg-(--color-bg-secondary)/60 px-5 py-3 text-center text-[13px] italic leading-relaxed tracking-wide text-(--color-text-secondary) whitespace-pre-wrap ring-1 ring-(--color-border)">
+        <div className="max-w-[75%] rounded-xl bg-(--color-bg-secondary)/60 px-5 py-3 text-center text-[13px] leading-relaxed tracking-wide text-(--color-text-secondary) whitespace-pre-wrap ring-1 ring-(--color-border)">
           {m.content}
         </div>
       </div>
@@ -604,33 +615,50 @@ export default memo(function MessageBubble({
 
   return (
     <div className={`bubble-row flex w-full flex-col gap-1.5 ${isUser ? 'items-end' : 'items-start'}`}>
-      <div className={`flex w-full gap-3 ${isUser ? 'flex-row-reverse' : ''}`}>
-        {/* 头像 */}
-        {isUser && userAvatar ? (
-          <img
-            src={attachUrl(userAvatar)}
-            alt=""
-            className="size-8 shrink-0 rounded-full object-cover"
-          />
-        ) : !isUser && resolvedAvatarUrl ? (
-          <img
-            src={attachUrl(resolvedAvatarUrl)}
-            alt=""
-            className="size-8 shrink-0 rounded-full object-cover"
-          />
-        ) : !isUser ? (
-          <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-(--color-bg-secondary) text-xs text-(--color-text-secondary)">
-            {speakerLabel.slice(0, 1) || avatarText.slice(0, 1)}
+      <div
+        className={`grid w-full items-start gap-x-3 gap-y-1.5 ${
+          isUser
+            ? 'grid-cols-[minmax(0,1fr)_2rem]'
+            : 'grid-cols-[2rem_minmax(0,1fr)]'
+        }`}
+      >
+        {!isUser && speakerLabel && (
+          <div className="col-start-2 row-start-1 text-[11px] font-medium text-(--color-text-secondary)">
+            {speakerLabel}
           </div>
-        ) : ""}
+        )}
+        {/* 头像 */}
+        <div
+          className={
+            isUser
+              ? 'col-start-2 row-start-1'
+              : speakerLabel
+                ? 'col-start-1 row-start-1'
+                : 'col-start-1 row-start-2'
+          }
+        >
+          {isUser && userAvatar ? (
+            <img
+              src={attachUrl(userAvatar)}
+              alt=""
+              className="h-8 w-8 max-w-none shrink-0 aspect-square rounded-full object-cover"
+            />
+          ) : !isUser && resolvedAvatarUrl ? (
+            <img
+              src={attachUrl(resolvedAvatarUrl)}
+              alt=""
+              className="h-8 w-8 max-w-none shrink-0 aspect-square rounded-full object-cover"
+            />
+          ) : !isUser ? (
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-(--color-bg-secondary) text-xs text-(--color-text-secondary)">
+              {speakerLabel.slice(0, 1) || avatarText.slice(0, 1)}
+            </div>
+          ) : null}
+        </div>
 
         <div className={`group flex max-w-[75%] flex-col gap-1 bubble relative
+          ${isUser ? 'col-start-1 row-start-1' : 'col-start-2 row-start-2'}
           ${isUser ? 'items-end' : 'items-start'}`}>
-          {!isUser && speakerLabel && (
-            <div className="px-1 text-[11px] font-medium text-(--color-text-secondary)">
-              {speakerLabel}
-            </div>
-          )}
           {!isUser && m.reasoning && (
             <ReasoningBlock
               messageId={m.id}

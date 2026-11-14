@@ -26,7 +26,6 @@ import {
 } from '../utils/tool-loop'
 import { getClientRuntimeContext } from '@/services/client-context'
 import { loadLocalMemoryContext } from '@/services/local-memory-context'
-import { prepareLocalSkillRouting } from '@/services/local-skill-router'
 import { isObviousFastChat } from '@/services/fast-chat'
 import type { ChatOptions, MessageView, MessageVersion } from '../types'
 import type { RealtimeEvent } from '@/services/realtime'
@@ -272,30 +271,10 @@ export function useChatStream({
       let pendingToolImages: string[] = []
       const toolAttempts = new Map<string, number>()
       let lastToolSignature = ''
-      let localSkillContext: string | undefined
-      let localSkillCatalog: string | undefined
-      let allowLocalSkillTool = false
       const obviousFastChat = isObviousFastChat(String(opts.message ?? ''))
 
       try {
         console.log('chat uuid:', opts.uuid || conversationIdRef.current || conversationUuid || '(无)')
-
-        // 前置技能路由只分析本轮用户原文，不先调用主模型。
-        // 高置信度直接预加载正文；低置信度/超时则只传目录，让主模型按需读取。
-        if (
-          skillAutoMatch &&
-          !obviousFastChat &&
-          !pendingToolResults &&
-          String(opts.message ?? '').trim()
-        ) {
-          const routed = await prepareLocalSkillRouting(String(opts.message).trim())
-          if (routed.action === 'load') {
-            localSkillContext = routed.context
-          } else if (routed.action === 'fallback') {
-            localSkillCatalog = routed.catalog
-            allowLocalSkillTool = Boolean(localSkillCatalog)
-          }
-        }
 
         // 工具循环：模型自主调用本地工具（联网研究 / 桌面文件）→ 前端执行 → 回传后端继续
         for (;;) {
@@ -313,18 +292,12 @@ export function useChatStream({
               skillAutoMatch,
               thinkingMode,
               skillIds: skillIds && skillIds.length ? skillIds : undefined,
-              localSkillContext,
-              localSkillCatalog,
               // 技能实时查询值：把用户消息原文传给后端，由后端技能解析器提取卡号/单号等参数
               queryValue: pendingMessage,
               agentId: agentId && agentId > 0 ? agentId : undefined,
               tools: forceFinal
                 ? undefined
-                : getDialogueToolDefs(
-                    agentId,
-                    pendingMessage || opts.message || '',
-                    { allowLocalSkill: allowLocalSkillTool },
-                  ),
+                : getDialogueToolDefs(agentId),
               useAgentTools: shouldSendTools ? true : undefined,
               toolResults: pendingToolResults,
               images:

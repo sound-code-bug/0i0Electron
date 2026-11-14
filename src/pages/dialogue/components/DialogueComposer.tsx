@@ -84,6 +84,8 @@ interface DialogueComposerProps {
   /** disabled 时的输入框提示文案（默认是微信会话提示） */
   disabledHint?: string;
   sending?: boolean;
+  /** The current tool is paused until the user answers an interaction card. */
+  waitingForInteraction?: boolean;
   onShowHintsChange: (visible: boolean) => void;
   onSend: (text: string, attachments: ComposerAttachment[]) => void;
   onStop: () => void;
@@ -105,6 +107,7 @@ export default function DialogueComposer({
   disabled = false,
   disabledHint,
   sending = false,
+  waitingForInteraction = false,
   onShowHintsChange,
   onSend,
   onStop,
@@ -406,7 +409,9 @@ export default function DialogueComposer({
               disabled
                 ? (disabledHint ??
                     "该会话来自微信 ClawBot，请直接在微信中发送消息")
-                : sending
+                : waitingForInteraction
+                  ? "等待你完成上方选择…"
+                  : sending
                   ? "生成中，Enter 可排队发送下一条…"
                   : getComposerPlaceholder({
                     isGroup,

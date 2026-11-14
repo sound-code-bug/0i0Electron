@@ -3,7 +3,7 @@
  *
  * 关键词仍由模型提供（scene / background / mood）；这里只做三件事：
  * 1. 模型连续复用「窗边/卧室/沙发」这类默认背景时，按最近使用记录换一个地点；
- * 2. 给已有背景补前景/中景/背景层次，避免纯色或棚拍白墙；
+ * 2. 给已有背景补前景/中景/背景层次；用户明确要纯色/白底时尊重原要求；
  * 3. 每轮轮换色调、光线、氛围，避免每张都是暖光/柔光/低对比。
  *
  * 用户明确指定的具体地点或氛围不会被覆盖，只补缺失的层次。
@@ -460,6 +460,16 @@ function depthHint(framing: 'close_up' | 'upper_body' | 'full_body' | undefined)
   return '背景有景深，人物清晰，环境细节可辨认，不要纯色或棚拍白墙'
 }
 
+const PLAIN_BACKGROUND_RE =
+  /纯色背景|纯白背景|纯黑(?:色)?(?:背景|布景|幕墙)|黑色(?:背景|幕墙)|黑底|白底|白墙|单色背景|简洁背景|干净背景|透明背景|证件照/i
+const NEGATED_PLAIN_BACKGROUND_RE =
+  /(?:不要|别用|避免)\s*(?:纯色背景|纯白背景|纯黑(?:色)?(?:背景|布景|幕墙)|黑色(?:背景|幕墙)|黑底|白底|白墙|单色背景|简洁背景|干净背景|透明背景|证件照)/i
+
+export function isPlainBackgroundRequest(text: string): boolean {
+  const value = String(text ?? '').trim()
+  return PLAIN_BACKGROUND_RE.test(value) && !NEGATED_PLAIN_BACKGROUND_RE.test(value)
+}
+
 function atmosphereLine(moodText: string): string {
   return `色调/光线/氛围：${moodText}`
 }
@@ -481,6 +491,9 @@ export function enhanceBackground(
   const recent = getRecent(conversationId)
   const explicitBackground = background.trim()
   const explicitMood = moodOverride.trim()
+  const plainBackground = isPlainBackgroundRequest(
+    `${explicitBackground} ${sceneText}`
+  )
   const detected = detectBackgroundKey(`${background} ${sceneText}`)
   const type = detectSceneType(`${background} ${sceneText}`, detected)
   const time = detectSceneTime(`${background} ${sceneText}`)
@@ -499,6 +512,14 @@ export function enhanceBackground(
   const pickedMood = pickMood(seedBase, recent, moodType, moodTime, moodSceneKey)
   const moodText = explicitMood !== '' ? explicitMood : pickedMood.text
   const moodToken = explicitMood !== '' ? 'mood:custom' : `mood:${pickedMood.key}`
+
+  if (plainBackground) {
+    const requestedLabel =
+      `${explicitBackground} ${sceneText}`.match(PLAIN_BACKGROUND_RE)?.[0] ?? ''
+    remember(conversationId, [moodToken])
+    return `环境背景：${explicitBackground || requestedLabel || '简洁纯色背景'}；`
+      + `保持背景干净、无多余物件；${atmosphereLine(moodText)}。`
+  }
 
   if (explicitBackground !== '') {
     remember(conversationId, [

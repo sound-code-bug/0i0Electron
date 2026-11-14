@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import type { DialogueCharacter } from "../data";
-import ReasoningBlock from "./ReasoningBlock";
 import InteractionCard from "./InteractionCard";
 import type { ProcessStage, ToolRecord } from "../types";
 import {
@@ -74,8 +73,6 @@ export default function Thinking({
   startedAt = null,
 }: ThinkingProps) {
   const listRef = useRef<HTMLDivElement>(null);
-  // 思考摘要默认收起：过程行已经能说明进展，长推理只在用户主动查看时展开。
-  const [reasoningExpanded, setReasoningExpanded] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const interactionSnapshot = useInteractionSnapshot();
 
@@ -138,6 +135,19 @@ export default function Thinking({
   const latestThinkKey = [...rows]
     .reverse()
     .find((row) => row.key.split(":")[0] === "think")?.key;
+  // 思考区保持简洁：只显示当前步骤、异常和决策结果。
+  // 已完成的准备/思考/回复步骤由最终答案和工具卡片承载。
+  const compactRows = useMemo(
+    () =>
+      rows.filter(
+        (row) =>
+          row.key === "decision" ||
+          row.status === "active" ||
+          row.status === "error" ||
+          (row.key === latestThinkKey && Boolean(reasoning)),
+      ),
+    [rows, latestThinkKey, reasoning],
+  );
   // 等待用户选择/确认时，模型已经停了；时间不应继续往上走，否则会误以为还在生成。
   const waitingOnUser =
     waitingForUser ||
@@ -154,7 +164,9 @@ export default function Thinking({
     return from !== null ? formatStageDuration(Math.max(0, now - from)) : "";
   };
 
-  const rowSignature = rows.map((row) => `${row.key}:${row.status}`).join("|");
+  const rowSignature = compactRows
+    .map((row) => `${row.key}:${row.status}`)
+    .join("|");
   useEffect(() => {
     const list = listRef.current;
     if (list) list.scrollTop = list.scrollHeight;
@@ -204,8 +216,26 @@ export default function Thinking({
             className="scrollbar-hide mt-1 flex max-h-44 flex-col gap-1.5 overflow-y-auto"
             aria-label="回复生成过程"
           >
-            {rows.map((row) => {
+            {compactRows.map((row) => {
               const duration = stageElapsed(row);
+              if (row.key === "decision") {
+                return (
+                  <div
+                    key={row.key}
+                    className="rounded-lg border border-(--dlg-border) bg-(--dlg-surface)/55 px-3 py-2"
+                  >
+                    <div className="flex items-center gap-2 text-[11.5px] font-medium text-(--dlg-text)">
+                      <StageNode status={row.status} />
+                      <span>{row.label}</span>
+                    </div>
+                    {row.detail ? (
+                      <div className="mt-1.5 whitespace-pre-line text-[11px] leading-[1.65] text-(--dlg-text-muted)">
+                        {row.detail}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              }
               return (
                 <div
                   key={row.key}
@@ -232,21 +262,6 @@ export default function Thinking({
                       </span>
                     ) : null}
                   </span>
-                  {row.key === latestThinkKey && reasoning ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setReasoningExpanded((value) => !value)
-                      }
-                      className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 pl-1 text-[10.5px] text-(--dlg-accent-text) hover:underline"
-                    >
-                      {reasoningExpanded ? "收起摘要" : "查看摘要"}
-                      <ChevronDown
-                        className={`size-3 transition-transform ${reasoningExpanded ? "" : "-rotate-90"}`}
-                        aria-hidden="true"
-                      />
-                    </button>
-                  ) : null}
                   {duration ? (
                     <span className="shrink-0 pl-1 text-[10.5px] tabular-nums text-(--dlg-text-faint)">
                       {duration}
@@ -256,18 +271,6 @@ export default function Thinking({
               );
             })}
           </div>
-          {/* 有推理文本就提供入口；默认展开与否由思考模式决定 */}
-          {reasoning && (
-            <div className="mt-3">
-              <ReasoningBlock
-                messageId="dialogue-thinking"
-                reasoning={reasoning}
-                streaming
-                expanded={reasoningExpanded}
-                onToggle={() => setReasoningExpanded((value) => !value)}
-              />
-            </div>
-          )}
           {uniqueTools.length > 0 && (
             <div className="mt-3 flex flex-col gap-2">
               {uniqueTools.map((tool) => (

@@ -56,27 +56,9 @@ class MessageErrorBoundary extends Component<
 }
 
 function toolRecordKey(tool: ToolRecord): string {
-  return tool.name + ':' + tool.args
-}
-
-/** 中文按二元组比较：两段话是不是在说同一件事 */
-function textSimilarity(a: string, b: string): number {
-  const grams = (text: string) => {
-    const flat = text.replace(/[\s，。！？、,.!?~～…；;：:（）()]/g, '')
-    const set = new Set<string>()
-    for (let i = 0; i + 1 < flat.length; i += 1) set.add(flat.slice(i, i + 2))
-    return set
-  }
-  const A = grams(a)
-  const B = grams(b)
-  if (A.size === 0 || B.size === 0) return 0
-  let hit = 0
-  for (const gram of A) if (B.has(gram)) hit += 1
-  return hit / Math.min(A.size, B.size)
-}
-
-function toolSignatureKey(tool: ToolRecord): string {
-  return `${tool.name}\u0000${tool.args}`
+  // tool_call_id 是执行事实的唯一标识。不同 id 的相同参数可能是合法重复操作
+  // （例如连续 desktop_observe），不能仅按参数把它们错误合并。
+  return tool.id ? `id:${tool.id}` : `call:${tool.name}:${tool.args}`
 }
 
 export function filterThinkingToolsByMessages(
@@ -87,15 +69,10 @@ export function filterThinkingToolsByMessages(
   for (const message of messages) {
     if (message.role !== "ai") continue
     for (const tool of message.tools ?? []) {
-      if (tool.id) represented.add(`id:${tool.id}`)
-      represented.add(`call:${toolSignatureKey(tool)}`)
+      represented.add(toolRecordKey(tool))
     }
   }
-  return tools.filter(
-    (tool) =>
-      (!tool.id || !represented.has(`id:${tool.id}`)) &&
-      !represented.has(`call:${toolSignatureKey(tool)}`),
-  )
+  return tools.filter((tool) => !represented.has(toolRecordKey(tool)))
 }
 
 export function filterThinkingReasoningByMessages(
@@ -142,10 +119,12 @@ export function mergeAdjacentToolMessages(
     ) {
       const previousText = previous.lines.join('\n').trim()
       const currentText = message.lines.join('\n').trim()
+      const previousHasTools = (previous.tools?.length ?? 0) > 0
+      const currentHasTools = (message.tools?.length ?? 0) > 0
       if (
-        previousText &&
         previousText === currentText &&
-        ((previous.tools?.length ?? 0) > 0 || (message.tools?.length ?? 0) > 0)
+        (previousText || (previousHasTools && currentHasTools)) &&
+        (previousHasTools || currentHasTools)
       ) {
         const latest = message as AiMessage
         const older = previous as AiMessage
@@ -194,14 +173,17 @@ export function shouldShowThinkingPanel(
   thinking: DialogueCharacterId | null,
   hasStreamingContent: boolean,
   thinkingTools: readonly ToolRecord[],
+  hasProcessContent = true,
 ): boolean {
   if (!thinking || hasStreamingContent) return false
   const uniqueTools = Array.from(
     new Map(thinkingTools.map((tool) => [tool.id || `${tool.name}:${tool.args}`, tool])).values(),
   )
-  if (uniqueTools.length === 0) return true
   // 已完成的工具已经由消息气泡展示；实时面板只负责正在执行或等待确认的工具。
-  return uniqueTools.some((tool) => tool.status === 'running')
+  return (
+    hasProcessContent ||
+    uniqueTools.some((tool) => tool.status === 'running')
+  )
 }
 
 export default function MessageTimeline({
@@ -248,48 +230,85 @@ export default function MessageTimeline({
    */
   const displayMessages = useMemo(() => {
     const result: DialogueMessage[] = [];
-    let carried: AiMessage | null = null;
+    let assistantRun: AiMessage[] = [];
+    // 实时流、历史同步和中断恢复可能把同一 tool_call_id 放进多条本地消息。
+    // 在整个时间线只允许它出现一次；不同 tool_call_id 即使参数相同也保留，
+    // 因为连续 observe / wait 等调用本身就是合法的重复动作。
+    const representedToolKeys = new Set<string>();
+    const claimTools = (tools: ToolRecord[] | undefined): ToolRecord[] => {
+      const claimed: ToolRecord[] = [];
+      for (const tool of tools ?? []) {
+        const key = toolRecordKey(tool);
+        if (representedToolKeys.has(key)) continue;
+        representedToolKeys.add(key);
+        claimed.push(tool);
+      }
+      return claimed;
+    };
+
+    const flushAssistantRun = () => {
+      if (assistantRun.length === 0) return;
+      const hasTools = assistantRun.some(
+        (message) => (message.tools?.length ?? 0) > 0,
+      );
+      // 没有工具的连续 AI 消息可能是正常的分段回复，保持原样。
+      if (!hasTools) {
+        result.push(...assistantRun);
+        assistantRun = [];
+        return;
+      }
+
+      const tools = claimTools(
+        assistantRun.flatMap((message) => message.tools ?? []),
+      );
+      // 工具轮中的「我先看看…」是过程旁白，不能逐轮堆成多个聊天气泡。
+      // 只显示工具结束后的最终正文；还没产生最终正文时才用最新一条过程文本兜底。
+      const finalTextMessages = assistantRun.filter(
+        (message) =>
+          (message.tools?.length ?? 0) === 0 &&
+          message.lines.join("").trim() !== "",
+      );
+      const latestWithText = [...assistantRun]
+        .reverse()
+        .find((message) => message.lines.join("").trim() !== "");
+      const owner =
+        finalTextMessages[finalTextMessages.length - 1] ??
+        latestWithText ??
+        assistantRun[assistantRun.length - 1];
+      const latestReasoning = [...assistantRun]
+        .reverse()
+        .find((message) => message.reasoning?.trim());
+      const latestImage = [...assistantRun]
+        .reverse()
+        .find((message) => message.imageUrl);
+      const finalLines = finalTextMessages.length > 0
+        ? finalTextMessages.flatMap((message) => message.lines)
+        : owner.lines;
+      const memoryUsed = [...assistantRun]
+        .reverse()
+        .find((message) => (message.memoryUsed ?? 0) > 0)?.memoryUsed;
+
+      result.push({
+        ...owner,
+        lines: finalLines,
+        tools: tools.length > 0 ? tools : undefined,
+        reasoning: latestReasoning?.reasoning ?? owner.reasoning,
+        imageUrl: latestImage?.imageUrl ?? owner.imageUrl,
+        memoryUsed: memoryUsed ?? owner.memoryUsed,
+        streaming: assistantRun.some((message) => message.streaming === true),
+      });
+      assistantRun = [];
+    };
+
     for (const message of visibleMessages) {
-      // 工具轮：正文为空，或者只是「边做边说」的一句。
-      // 有工具就挂起，等下一轮正文决定是合并还是单独显示。
-      if (message.role === "ai" && (message.tools?.length ?? 0) > 0) {
-        if (carried) {
-          const previous: AiMessage = carried;
-          carried = {
-            ...previous,
-            lines: [...previous.lines, ...message.lines],
-            tools: [...(previous.tools ?? []), ...(message.tools ?? [])],
-          };
-        } else {
-          carried = message;
-        }
-        continue;
+      if (message.role === "ai") {
+        assistantRun.push(message);
+      } else {
+        flushAssistantRun();
+        result.push(message);
       }
-      if (carried) {
-        if (message.role === "ai") {
-          // 模型经常在工具轮说一遍、拿到结果后换个说法再说一遍。
-          // 相似就只保留最终那条，工具记录挂上去；不相似才各显示各的。
-          const spoken = carried.lines.join("").trim();
-          const answer = message.lines.join("").trim();
-          const duplicated =
-            spoken !== "" && answer !== "" && textSimilarity(spoken, answer) >= 0.5;
-          if (!duplicated) {
-            result.push(carried);
-          }
-          result.push({
-            ...message,
-            tools: [...(carried.tools ?? []), ...(message.tools ?? [])],
-          });
-        } else {
-          result.push(carried);
-          result.push(message);
-        }
-        carried = null;
-        continue;
-      }
-      result.push(message);
     }
-    if (carried) result.push(carried);
+    flushAssistantRun();
     return result;
   }, [visibleMessages]);
   /**
@@ -312,6 +331,14 @@ export default function MessageTimeline({
     () => filterThinkingReasoningByMessages(thinkingReasoning, visibleMessages),
     [thinkingReasoning, visibleMessages],
   );
+  const hasLiveProcessContent =
+    unrepresentedThinkingReasoning.trim() !== "" ||
+    thinkingStages.some(
+      (stage) =>
+        stage.key === "decision" ||
+        stage.status === "active" ||
+        stage.status === "error",
+    );
   // 已被消息气泡接管的工具不再进入底部面板，避免同一 tool_call_id 被渲染两份。
   const hasResolvedStages = thinkingStages.some(
     (stage) =>
@@ -346,14 +373,15 @@ export default function MessageTimeline({
       thinking,
       hasStreamingContent,
       unrepresentedThinkingTools,
+      hasLiveProcessContent,
     );
-  // 纯工具卡片消息（没有正文）把过程面板渲染在它上面：
-  // 先看到「角色名 + 到哪一步了」，再看到需要操作的卡片，顺序才符合阅读习惯。
-  const lastMessage = displayMessages[displayMessages.length - 1];
-  const lastIsToolCardOnly =
-    lastMessage?.role === "ai" &&
-    (lastMessage.tools?.length ?? 0) > 0 &&
-    lastMessage.lines.join("").trim() === "";
+  // 当前任务的「决策 / 思考 / 工具」面板固定在最后一条用户消息之后。
+  // 后续工具轮和模型气泡都属于这一轮，不能把过程面板继续排到它们下面。
+  const lastUserIndex = displayMessages.findLastIndex(
+    (message) => message.role === "user",
+  );
+  const thinkingAnchorIndex =
+    lastUserIndex >= 0 ? lastUserIndex + 1 : displayMessages.length;
   const thinkingNode =
     showThinking && thinking ? (
       <Thinking
@@ -551,9 +579,7 @@ export default function MessageTimeline({
               item.timestamp,
             )
             const insertThinking =
-              Boolean(thinkingNode) &&
-              lastIsToolCardOnly &&
-              index === displayMessages.length - 1
+              Boolean(thinkingNode) && index === thinkingAnchorIndex
             return (
               <Fragment key={dialogueMessageKey(item)}>
                 {insertThinking ? thinkingNode : null}
@@ -586,7 +612,9 @@ export default function MessageTimeline({
               />
             </div>
           )}
-          {thinkingNode && !lastIsToolCardOnly && thinkingNode}
+          {thinkingNode &&
+            thinkingAnchorIndex >= displayMessages.length &&
+            thinkingNode}
         </div>
       </div>
 

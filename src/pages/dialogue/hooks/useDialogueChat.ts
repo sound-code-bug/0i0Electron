@@ -9,6 +9,7 @@ import {
 import { message } from "@/components/ui/message";
 import { getClientToken } from "@/services/api";
 import {
+  getConversationMessages,
   getConversations,
   getLifeActivity,
   parseSSEStream,
@@ -51,6 +52,7 @@ import {
   buildStoryMessages,
   dialogueMessageText,
   endDialogueStreaming,
+  toDialogueMessages,
   toDialogueReplyLines,
 } from "../utils/dialogue-data";
 import { toRunningRecord } from "../utils/sse-reducer";
@@ -70,6 +72,7 @@ import {
 import type { ProcessStage, ToolRecord } from "../types";
 import {
   compactToolResultContent,
+  completePendingToolResults,
   MAX_IDENTICAL_TOOL_CALLS,
   MAX_TOOL_ROUNDS,
   repeatedToolCallResult,
@@ -86,6 +89,7 @@ import {
   captureCameraSessionFrame,
   getCameraSessionSnapshot,
 } from "@/services/camera-session";
+import { useInteractionSnapshot } from "@/services/interaction-tools";
 import { loadLocalMemoryContext } from "@/services/local-memory-context";
 import { loadIdentityContext } from "@/services/skill-runtime";
 import { effectiveBodyProfile } from "@/utils/body-profile";
@@ -139,14 +143,6 @@ function isDesktopExecutionRequest(text: string): boolean {
       value,
     );
   return !asksCapability || hasConcreteAction;
-}
-
-function hasToolDefinition(tools: unknown[], name: string): boolean {
-  return tools.some((tool) => {
-    if (!tool || typeof tool !== "object") return false;
-    const fn = (tool as { function?: { name?: unknown } }).function;
-    return String(fn?.name ?? "") === name;
-  });
 }
 
 function toolResultSucceeded(content: string): boolean {
@@ -295,6 +291,20 @@ export function useDialogueChat({
     return task;
   }, []);
   const isSending = activeId ? sendingIds.has(activeId) : false;
+  const hasActiveConversationStatus =
+    Boolean(activeId) && thinkingConversationId === activeId;
+  const activeThinkingTools = hasActiveConversationStatus
+    ? thinkingTools
+    : [];
+  const interactionSnapshot = useInteractionSnapshot();
+  const waitingForInteraction =
+    Object.values(interactionSnapshot.pending).some(
+      (request) =>
+        !request.conversationId || request.conversationId === activeId,
+    );
+  // The agent loop stays alive so it can continue after the answer, but the
+  // composer must leave the "generating" state while waiting for the user.
+  const isSendingVisual = isSending && !waitingForInteraction;
   const markSending = useCallback((conversationId: string) => {
     if (!conversationId) return;
     setSendingIds((current) => {
@@ -485,12 +495,39 @@ export function useDialogueChat({
           content?: string;
           conversationUuid?: string;
           triggerType?: string;
+          mood?: string;
+          pointsConsumed?: number;
+          remainingPoints?: number;
         }>
       ).detail;
       const id = Number(detail?.id);
       const content = String(detail?.content ?? "").trim();
       const conversationId = String(detail?.conversationUuid ?? "").trim();
       if (!Number.isFinite(id) || !content || !conversationId) return;
+
+      if (
+        lifeEnabledRef.current &&
+        activeIdRef.current === conversationId
+      ) {
+        setPersonaSnapshot((current) => ({
+          ...current,
+          mood:
+            typeof detail?.mood === "string" && detail.mood.trim()
+              ? detail.mood.trim()
+              : current?.mood,
+          scene: "等你回应",
+          sceneNote: "刚刚主动找过你",
+          sceneText: "刚刚主动找过你",
+        }));
+      }
+      if (Number.isFinite(Number(detail?.remainingPoints))) {
+        const remaining = Number(detail?.remainingPoints);
+        const store = useAuthStore.getState();
+        const info = store.userInfo;
+        if (info && info.points !== remaining) {
+          store.setUserInfo({ ...info, points: remaining });
+        }
+      }
 
       setConversations((current) =>
         current.map((conversation) => {
@@ -513,6 +550,13 @@ export function useDialogueChat({
                   trigger_type: detail?.triggerType,
                 }),
                 timestamp: Date.now(),
+                pointsConsumed: Math.max(
+                  0,
+                  Math.trunc(Number(detail?.pointsConsumed) || 0),
+                ),
+                remainingPoints: Number.isFinite(Number(detail?.remainingPoints))
+                  ? Number(detail?.remainingPoints)
+                  : undefined,
               },
             ],
             last: content,
@@ -524,6 +568,42 @@ export function useDialogueChat({
           };
         }),
       );
+
+      // 主动消息在后台生成时，扣费可能比轮询首包晚一瞬。
+      // 首包没拿到积分时再静默回填一次持久化结果，避免长期显示 0。
+      if (!(Number(detail?.pointsConsumed) > 0)) {
+        window.setTimeout(async () => {
+          try {
+            const response = await getConversationMessages(conversationId, {
+              limit: 20,
+            });
+            const persisted = response.data?.messages?.find(
+              (message) => message.id === id,
+            );
+            if (!persisted) return;
+            setConversations((current) =>
+              current.map((conversation) =>
+                conversation.id === conversationId
+                  ? {
+                      ...conversation,
+                      messages: conversation.messages.map((message) =>
+                        message.id === id
+                          ? {
+                              ...message,
+                              pointsConsumed:
+                                Number(persisted.points_consumed) || 0,
+                            }
+                          : message,
+                      ),
+                    }
+                  : conversation,
+              ),
+            );
+          } catch {
+            // 回填失败时保留实时气泡，不额外打扰用户。
+          }
+        }, 1500);
+      }
     };
 
     window.addEventListener("proactive-message", handleProactive);
@@ -730,6 +810,11 @@ export function useDialogueChat({
     // 本地判 null 时不加回工具，避免首包已经下发的工具集和实际执行不一致。
     let effectiveImageStrategy = imageStrategy;
 
+    // ID 必须在 state updater 外生成。React StrictMode 会重复执行 updater，
+    // 在 updater 内自减 ref 会让同一条乐观消息拿到不稳定/重复的负数 ID，
+    // 触发 React 的重复 key 警告。
+    const optimisticId = optimisticMessageIdRef.current--;
+    const optimisticTimestamp = Date.now();
     setConversations((current) =>
       current.map((conversation) => {
         if (conversation.id !== conversationId) return conversation;
@@ -760,10 +845,10 @@ export function useDialogueChat({
           messages: [
             ...conversation.messages,
             {
-              id: optimisticMessageIdRef.current--,
+              id: optimisticId,
               role: "user",
               text: displayText,
-              timestamp: Date.now(),
+              timestamp: optimisticTimestamp,
               attachments: attachments.length
                 ? attachments.map((item) => ({
                     name: item.name,
@@ -875,10 +960,6 @@ export function useDialogueChat({
 
     void (async () => {
       try {
-        const externalImageRequest =
-          /外部|api|密钥|base_url|grok|lmuai|脚本|run_script/i.test(text);
-        const imageOnly =
-          imageStrategy?.tool === "generate_selfie" && !externalImageRequest;
         const currentDesktopTask = getActiveDesktopTask(conversationId);
         const desktopStopRequest = isDesktopStopRequest(text);
         const recentDesktopOperation = (active?.messages ?? [])
@@ -920,16 +1001,9 @@ export function useDialogueChat({
           });
         }
         persistDesktopTasks(desktopTasksRef.current);
-        const desktopTaskActive =
-          !desktopStopRequest &&
-          Boolean(getActiveDesktopTask(conversationId));
         const requestTools = storyMode
           ? []
-          : getDialogueToolDefs(activeAgentId, text, {
-              allowImage: imageStrategy?.tool === "generate_selfie",
-              imageOnly,
-              desktopContinuation: desktopTaskActive,
-            });
+          : getDialogueToolDefs(activeAgentId);
         let toolResults: ToolResultPayload[] = [];
         let toolRoundReasoning = "";
         let forceFinal = false;
@@ -972,6 +1046,7 @@ export function useDialogueChat({
           let assistantReasoning = "";
           let visibleAssistantText = "";
           let chargedPoints = 0;
+          let pointsSettled = false;
           let remainingPoints: number | undefined;
           let pendingAssistantText = "";
           let streamTimer: number | null = null;
@@ -1040,7 +1115,7 @@ export function useDialogueChat({
                     : undefined,
                   streaming,
                   memoryUsed: memoryUsed > 0 ? memoryUsed : undefined,
-                  pointsConsumed: chargedPoints > 0 ? chargedPoints : undefined,
+                  pointsConsumed: pointsSettled ? chargedPoints : undefined,
                   remainingPoints,
                 };
                 const last = messages[messages.length - 1];
@@ -1056,6 +1131,51 @@ export function useDialogueChat({
                 };
               }),
             );
+          };
+
+          const syncPersistedReplyPoints = (
+            localMessageId: number,
+            replyText: string,
+          ) => {
+            const expected = replyText.trim();
+            if (!expected) return;
+            window.setTimeout(async () => {
+              try {
+                const response = await getConversationMessages(conversationId, {
+                  limit: 20,
+                });
+                const persisted = [...(response.data?.messages ?? [])]
+                  .reverse()
+                  .find(
+                    (message) =>
+                      message.role === "assistant" &&
+                      message.content.trim() === expected,
+                  );
+                if (!persisted) return;
+                setConversations((current) =>
+                  current.map((conversation) =>
+                    conversation.id === conversationId
+                      ? {
+                          ...conversation,
+                          messages: conversation.messages.map((message) =>
+                            message.id === localMessageId &&
+                            message.role === "ai"
+                              ? {
+                                  ...message,
+                                  pointsConsumed:
+                                    Number(persisted.points_consumed) || 0,
+                                }
+                              : message,
+                          ),
+                        }
+                      : conversation,
+                  ),
+                );
+                void useAuthStore.getState().fetchUserInfo();
+              } catch {
+                // 积分回填失败时保留实时气泡，不影响继续聊天。
+              }
+            }, 1800);
           };
 
           const drainAssistantText = () => {
@@ -1098,36 +1218,10 @@ export function useDialogueChat({
               }
             });
 
-          const activeDesktopTask = getActiveDesktopTask(conversationId);
-          const desktopStartAvailable = hasToolDefinition(
-            requestTools,
-            "desktop_control_start",
-          );
-          const modelName = String(active?.textModel ?? "")
-            .trim()
-            .toLowerCase();
-          const supportsForcedToolChoice =
-            /^(?:gpt-|o\d|chatgpt|grok)/.test(modelName);
-          const toolChoice =
-            supportsForcedToolChoice &&
-            activeDesktopTask &&
-            desktopStartAvailable &&
-            !forceFinal
-              ? round === 0 && toolResults.length === 0
-                ? {
-                    type: "function" as const,
-                    function: { name: "desktop_control_start" },
-                  }
-                : ("required" as const)
-              : undefined;
           reportClientTiming('request_start', {
             round,
-            desktopTask: Boolean(activeDesktopTask),
-            toolChoice: toolChoice
-              ? typeof toolChoice === "string"
-                ? toolChoice
-                : "function"
-              : "none",
+            // 工具选择由后端决策模型完成，客户端不强制指定插件或工具。
+            toolChoice: "decision-model",
           })
           const { stream, response } = await streamChat(
             {
@@ -1151,14 +1245,15 @@ export function useDialogueChat({
               // 只有用户打开「思考模式」才请求推理；只开流式对话时不做思考
               thinkingMode: thinkingMode ? "enabled" : "disabled",
               skillIds,
-              skillAutoMatch: skillIds.length === 0 && !imageOnly,
+              // 是否加载 Skill 由后端决策模型决定；客户端只转达用户是否
+              // 已经显式选择了 Skill，不再按图片/关键词模式提前禁用。
+              skillAutoMatch: skillIds.length === 0,
               contextBindings:
                 round === 0 && contextBindings.length
                   ? contextBindings
                   : undefined,
               tools:
                 requestTools.length && !forceFinal ? requestTools : undefined,
-              toolChoice,
               toolResults: toolResults.length ? toolResults : undefined,
               assistantReasoningContent: toolRoundReasoning || undefined,
               clientContext: {
@@ -1371,7 +1466,14 @@ export function useDialogueChat({
                     applyMemoryUsage(used);
                   }
                   // 后端扣费结果：本轮消耗 + 剩余积分
-                  const charged = Number(payload.points_consumed ?? 0);
+                  const hasChargedPoints =
+                    Object.prototype.hasOwnProperty.call(
+                      payload,
+                      "points_consumed",
+                    );
+                  const charged = hasChargedPoints
+                    ? Math.max(0, Math.trunc(Number(payload.points_consumed) || 0))
+                    : 0;
                   const remainingRaw = Number(payload.remaining_points ?? NaN);
                   if (Number.isFinite(remainingRaw)) {
                     remainingPoints = remainingRaw;
@@ -1388,8 +1490,9 @@ export function useDialogueChat({
                       }),
                     );
                   }
-                  if (charged > 0) {
+                  if (hasChargedPoints || Number.isFinite(remainingRaw)) {
                     chargedPoints = charged;
+                    pointsSettled = true;
                     commitAssistantText(false);
                     // 旧后端没有 remaining_points 时兜底拉一次最新余额
                     if (!Number.isFinite(remainingRaw)) {
@@ -1679,6 +1782,7 @@ export function useDialogueChat({
             );
             setThinking(null);
             setThinkingConversationId(null);
+            syncPersistedReplyPoints(streamingMessageId, finalReplyText);
             break;
           }
           if (forceFinal) {
@@ -1798,18 +1902,21 @@ export function useDialogueChat({
               call.name === "desktop_control_stop" &&
               Boolean(taskBeforeStop) &&
               (taskBeforeStop?.successfulActions ?? 0) === 0;
-            const result: ToolResultPayload = blockedPrematureStop
-              ? {
-                  tool_call_id: call.tool_call_id,
-                  name: call.name,
-                  arguments: call.arguments,
-                  content: JSON.stringify({
-                    ok: false,
-                    error:
-                      "TASK_NOT_COMPLETE: 还没有完成任何桌面操作，不能结束任务。请继续 observe/act 直到目标完成。",
-                  }),
-                }
-              : await executeAgentTool(call, {
+            let result: ToolResultPayload;
+            if (blockedPrematureStop) {
+              result = {
+                tool_call_id: call.tool_call_id,
+                name: call.name,
+                arguments: call.arguments,
+                content: JSON.stringify({
+                  ok: false,
+                  error:
+                    "TASK_NOT_COMPLETE: 还没有完成任何桌面操作，不能结束任务。请继续 observe/act 直到目标完成。",
+                }),
+              };
+            } else {
+              try {
+                result = await executeAgentTool(call, {
                   conversationId,
                   agentId: activeAgentId,
                   agentName: (active as { agentName?: string } | undefined)
@@ -1825,6 +1932,21 @@ export function useDialogueChat({
                   signal: abortController.signal,
                   supportsInteraction: true,
                 });
+              } catch (error) {
+                // 工具异常也必须形成一条结果。否则这一轮会一直停在
+                // pending_tool_calls=true，下一条任务也会被误判为“接管旧轮次”。
+                result = {
+                  tool_call_id: call.tool_call_id,
+                  name: call.name,
+                  arguments: call.arguments,
+                  content: JSON.stringify({
+                    ok: false,
+                    error:
+                      error instanceof Error ? error.message : String(error),
+                  }),
+                };
+              }
+            }
             // 回传模型的工具结果做压缩：网页正文/搜索结果只保留前段，
             // 否则下一轮会把几万字的页面重新塞进 prompt。
             results.push({
@@ -1905,7 +2027,11 @@ export function useDialogueChat({
           }
           toolRoundReasoning = assistantReasoning;
           // 每轮只回传当前 pending tool_calls 的结果；历史轮次由后端按消息 ID 读取。
-          toolResults = results;
+          // 工具轮是严格屏障：本轮全部结果产生前，绝不发起下一轮请求或下一条任务。
+          toolResults = completePendingToolResults(
+            pendingToolCalls,
+            results,
+          );
 
           // 连续多轮工具全部失败时不要再让模型换参数重试：
           // 典型场景是结果始终没回传，模型会一直重试同一个动作。
@@ -1989,12 +2115,39 @@ export function useDialogueChat({
         setThinkingTools([]);
         setThinkingStages([]);
         setThinkingStartedAt(null);
-        const response = await getConversations(1, 200);
-        mergeServerConversations(response.data?.data ?? []);
-        // 仅当用户仍停留在本次发送的会话时才切回，避免把已切换会话的用户拉回旧会话
-        if (activeIdRef.current === startActiveId) {
-          setActiveId(conversationId);
-        }
+        // 最终回答已经完成，列表刷新和历史校正属于后台同步，不能阻塞
+        // “生成中”状态结束，否则答案已出现但停止按钮仍会持续显示。
+        void (async () => {
+          try {
+            const response = await getConversations(1, 200);
+            mergeServerConversations(response.data?.data ?? []);
+
+            const synced = await getConversationMessages(conversationId, {
+              limit: 200,
+            });
+            const serverMessages = synced.data?.messages ?? [];
+            if (serverMessages.length > 0) {
+              const mappedMessages = toDialogueMessages(
+                serverMessages,
+                activeAgentId,
+              );
+              setConversations((current) =>
+                current.map((conversation) =>
+                  conversation.id === conversationId
+                    ? { ...conversation, messages: mappedMessages }
+                    : conversation,
+                ),
+              );
+            }
+          } catch {
+            // 后台校正失败不能覆盖已经完成的正常回复。
+          } finally {
+            // 仅当用户仍停留在本次发送的会话时才切回。
+            if (activeIdRef.current === startActiveId) {
+              setActiveId(conversationId);
+            }
+          }
+        })();
       } catch (error) {
         if (
           abortController.signal.aborted ||
@@ -2046,7 +2199,7 @@ export function useDialogueChat({
     void send(value, [], [], [], { editMessageId: messageId });
   };
 
-  const stop = () => {
+  const stop = (options: { drainQueue?: boolean } = {}) => {
     // 只允许停止「当前会话」的请求；切到别的会话时不能把后台会话 abort 掉。
     const currentSendingId = sendingConversationIdRef.current;
     if (!currentSendingId || currentSendingId !== activeIdRef.current) {
@@ -2082,13 +2235,48 @@ export function useDialogueChat({
     setThinkingTools([]);
     setThinkingStages([]);
     setThinkingStartedAt(null);
-    // 停止当前生成后，队列里的下一条继续发送；不想继续可在队列面板移除。
-    drainQueue();
+    // 默认停止后继续下一条；插队发送会显式关闭自动续发，先移除目标再单独发送。
+    if (options.drainQueue !== false) {
+      drainQueue();
+    }
+  };
+
+  const updateQueuedMessage = (id: string, text: string) => {
+    queuedRef.current = queuedRef.current.map((entry) =>
+      entry.id === id ? { ...entry, text } : entry,
+    );
+    syncQueuedView();
   };
 
   const removeQueuedMessage = (id: string) => {
     queuedRef.current = queuedRef.current.filter((entry) => entry.id !== id);
     syncQueuedView();
+  };
+
+  const sendQueuedMessageNow = (id: string) => {
+    const index = queuedRef.current.findIndex((entry) => entry.id === id);
+    if (index < 0) return;
+    const [target] = queuedRef.current.splice(index, 1);
+    syncQueuedView();
+    if (!target) return;
+
+    const start = () =>
+      sendRef.current?.(
+        target.text,
+        target.attachments,
+        target.skillIds,
+        target.contextBindings,
+        { fromQueue: true },
+      );
+
+    if (isSendingRef.current) {
+      stop({ drainQueue: false });
+      // Give AbortController and tool cancellation one turn to settle before
+      // starting the intercepted message, keeping the single-stream barrier.
+      window.setTimeout(() => void start(), 120);
+      return;
+    }
+    void start();
   };
 
   const clearQueuedMessages = () => {
@@ -2102,18 +2290,21 @@ export function useDialogueChat({
     send,
     editMessage,
     stop,
-    isSending,
+    isSending: isSendingVisual,
+    waitingForInteraction,
     queuedMessages,
+    updateQueuedMessage,
     removeQueuedMessage,
+    sendQueuedMessageNow,
     clearQueuedMessages,
     /** 服务端虚拟生命快照（关系阶段/心情），用于页头展示 */
     personaSnapshot,
     // 生成态绑定到发起它的会话，切换会话时自动隐藏，避免旧会话动画残留。
-    thinking: thinkingConversationId === activeId ? thinking : null,
-    thinkingReasoning,
-    thinkingTools,
-    thinkingStages,
-    thinkingStartedAt,
+    thinking: hasActiveConversationStatus ? thinking : null,
+    thinkingReasoning: hasActiveConversationStatus ? thinkingReasoning : "",
+    thinkingTools: activeThinkingTools,
+    thinkingStages: hasActiveConversationStatus ? thinkingStages : [],
+    thinkingStartedAt: hasActiveConversationStatus ? thinkingStartedAt : null,
     followSignal,
   };
 }

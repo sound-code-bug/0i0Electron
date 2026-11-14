@@ -14,7 +14,6 @@ import {
   RotateCcw,
   Send,
   Sparkles,
-  Swords,
   User,
   Wand2,
   X,
@@ -26,19 +25,15 @@ import { Button } from "@/components/ui/button";
 import { useScenesStore, type SceneItem } from "@/stores/scenesStore";
 import {
   createAgent,
-  createSkill,
   getMyAgentDetail,
   getMyAgents,
-  getMyCreatedSkillDetail,
   testAgentConfig,
   updateMyAgent,
-  updateMyCreatedSkill,
 } from "@/services/api/client-characters";
 import { message } from "@/components/ui/message";
 import { attachUrl } from "@/utils/attach";
 import { PlotCreate } from "./caeate/PlotCreate";
 import { RoleCreate } from "./caeate/RoleCreate";
-import { SkillCreate } from "./caeate/SkillCreate";
 import { INITIAL_FORM } from "./caeate/CreateShared";
 import type { CreateForm, CreateType } from "./caeate/CreateShared";
 
@@ -64,12 +59,6 @@ const TYPE_TABS: {
     icon: BookOpen,
     hint: "带世界观的互动故事",
   },
-  {
-    type: "skill",
-    label: "技能",
-    icon: Swords,
-    hint: "可复用的能力模块",
-  },
 ];
 
 /** 一键填充示例，直接对应表单字段 */
@@ -90,16 +79,6 @@ const EXAMPLES: Record<CreateType, Partial<CreateForm>> = {
     userSetting:
       "你是一名在列车上工作的乘务员，见过无数乘客上车又下车。你熟悉每一节车厢，也知道每个乘客的故事。你的语气温和，但话里总带着一点距离感。",
   },
-  skill: {
-    name: "双月斩",
-    description: "在月圆之夜挥出的双刃攻击。",
-    skillType: "主动",
-    skillCategory: "战斗",
-    version: "v1.0",
-    triggers: ["月圆", "双刃", "月光"],
-    prompt:
-      "当对话中满足触发条件时，用两段式描写发动「双月斩」：先写起手式与刀光，再写命中后的效果与代价。保持简短，不超过 80 字。",
-  },
 };
 
 const CREATE_TIPS: Record<CreateType, string[]> = {
@@ -112,11 +91,6 @@ const CREATE_TIPS: Record<CreateType, string[]> = {
     "世界观交代时代、地点与冲突",
     "用户设定决定代入感，写清「你是谁」",
     "旁白负责开场气氛，开场白负责第一句话",
-  ],
-  skill: [
-    "调用名使用英文，避免与其他技能冲突",
-    "触发词写用户可能说到的词",
-    "技能说明写执行步骤，不要写世界观",
   ],
 };
 
@@ -156,11 +130,8 @@ export default function SceneCreate() {
   const scrollerRef = useRef<HTMLElement | Window | null>(null);
 
   const isRole = type === "role";
-  const isPlot = type === "plot";
-  const isSkill = type === "skill";
-  const showTest = isRole || isPlot;
   const example = EXAMPLES[type];
-  const typeLabel = isRole ? "角色" : isPlot ? "剧情" : "技能";
+  const typeLabel = isRole ? "角色" : "剧情";
 
   /** 更新表单字段 */
   const patch = (next: Partial<CreateForm>) =>
@@ -257,13 +228,10 @@ export default function SceneCreate() {
     let cancelled = false;
 
     const syncForm = (src: SceneItem) => {
-      setType(
-        src.category === 2 ? "plot" : src.category === 3 ? "skill" : "role",
-      );
+      setType(src.category === 2 ? "plot" : "role");
       setForm({
         ...INITIAL_FORM,
         name: (src.display_name as string) ?? src.name ?? "",
-        callName: (src.call_name as string) ?? "",
         description: src.description ?? "",
         gender: src.gender ?? "",
         avatar: src.avatar ?? "",
@@ -277,16 +245,18 @@ export default function SceneCreate() {
         categoryName: src.categoryName ?? "",
         participantAgentIds: src.participantAgentIds ?? [],
         prompt: src.prompt ?? "",
-        skillType: src.skillType ?? INITIAL_FORM.skillType,
-        skillCategory: src.skillCategory ?? "",
-        version: src.version ?? "v1.0",
-        triggers: src.triggers ?? [],
-        skillSource: src.importSource ?? "custom",
       });
     };
 
     const existing = items.find((item) => item.id === editingId);
     if (existing) {
+      // 技能改在「扩展中心 → 编辑扩展」页面维护
+      if (existing.category === 3) {
+        navigate(`/extensions/create?id=${editingId}&from=scenes`, {
+          replace: true,
+        });
+        return;
+      }
       syncForm(existing);
       return;
     }
@@ -348,37 +318,10 @@ export default function SceneCreate() {
         return;
       }
 
-      const skillResponse = await getMyCreatedSkillDetail(editingId).catch(
-        () => null,
-      );
-      if (cancelled) return;
-      if (skillResponse?.status !== 200 || !skillResponse.data) return;
-      const skill = skillResponse.data;
-      const item: SceneItem = {
-        id: skill.skill_id,
-        name: skill.name,
-        categoryName: skill.category ?? "",
-        description: skill.description ?? skill.remark ?? "",
-        image: skill.icon ? attachUrl(skill.icon) : undefined,
-        category: 3,
-        useCount: skill.installed_count ?? 0,
-        auditStatus: skill.audit_status,
-        skillCategory: skill.category ?? "",
-        version: skill.version,
-        triggers: skill.tags ?? [],
-        prompt: skill.body ?? "",
-        importSource: "custom",
-        skillOrigin:
-          skill.origin ?? (skill.created_by_agent_id ? "agent" : "user"),
-        canSubmit: skill.can_submit ?? false,
-      };
-      setItems([
-        item,
-        ...useScenesStore
-          .getState()
-          .items.filter((current) => current.id !== item.id),
-      ]);
-      syncForm(item);
+      // 不是 Agent 作品，按技能处理，转到扩展编辑页
+      navigate(`/extensions/create?id=${editingId}&from=scenes`, {
+        replace: true,
+      });
     })();
 
     return () => {
@@ -434,105 +377,52 @@ export default function SceneCreate() {
       gender: isRole ? form.gender || undefined : undefined,
       avatar: form.avatar || undefined,
       cover: form.cover || undefined,
-      category: (isRole ? 1 : isPlot ? 2 : 3) as 1 | 2 | 3,
+      category: (isRole ? 1 : 2) as 1 | 2,
       identity: form.identity.trim() || undefined,
       personality: isRole ? form.personality.trim() || undefined : undefined,
-      storySetting: isPlot ? form.storySetting.trim() || undefined : undefined,
-      userSetting: isPlot ? form.userSetting.trim() || undefined : undefined,
+      storySetting: isRole ? undefined : form.storySetting.trim() || undefined,
+      userSetting: isRole ? undefined : form.userSetting.trim() || undefined,
       narration: form.narration.trim() || undefined,
       openingLinesText: form.openingLinesText,
       participantAgentIds: form.participantAgentIds,
       prompt: form.prompt.trim() || undefined,
-      skillType: isSkill ? form.skillType : undefined,
-      skillCategory: isSkill
-        ? form.skillCategory.trim() || undefined
-        : undefined,
-      version: isSkill ? form.version.trim() || undefined : undefined,
-      triggers:
-        isSkill && form.triggers.length > 0 ? form.triggers : undefined,
-      importSource: isSkill ? form.skillSource : undefined,
     };
     try {
-      if (isSkill) {
-        const callName =
-          form.callName.trim() || `skill-${Date.now().toString(36)}`;
-        const skillPayload = {
-          name: callName,
-          display_name: form.name.trim(),
-          call_name: callName,
-          description: payload.description,
-          icon: payload.cover,
-          category: payload.skillCategory,
-          version: payload.version,
-          body: payload.prompt,
-          tags: payload.triggers,
-        };
-        if (isEditing && editingId != null) {
-          await updateMyCreatedSkill(editingId, skillPayload);
-          const isAgentSkill =
-            useScenesStore
-              .getState()
-              .items.find((item) => item.id === editingId)?.skillOrigin ===
-            "agent";
-          updateItem(editingId, {
-            ...payload,
-            auditStatus: isAgentSkill ? 1 : -2,
-            skillOrigin: isAgentSkill ? "agent" : "user",
-            canSubmit: !isAgentSkill,
-          } as any);
-        } else {
-          const result = await createSkill(skillPayload);
-          if (result.data.local_save_error) {
-            message.warning(
-              `Skill 已创建，但本地副本保存失败：${result.data.local_save_error}`,
-            );
-          }
-          addItem({
-            ...payload,
-            id: result.data.skill_id,
-            useCount: 0,
-            auditStatus: -2,
-            skillOrigin: "user",
-            canSubmit: true,
-          } as any);
-        }
+      const agentPayload = {
+        name: payload.name,
+        description: payload.description,
+        gender: payload.gender,
+        avatar: payload.avatar,
+        icon: payload.cover,
+        category: payload.category,
+        identity: payload.identity,
+        personality: payload.personality,
+        story_setting: payload.storySetting,
+        user_setting: payload.userSetting,
+        prompt: payload.prompt,
+        narration: payload.narration || undefined,
+        participant_agent_ids: payload.participantAgentIds,
+        category_name: payload.categoryName,
+        tags: payload.categoryName ? [payload.categoryName] : [],
+        opening_lines: payload.openingLinesText
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean),
+      };
+      if (isEditing && editingId != null) {
+        await updateMyAgent(editingId, agentPayload);
+        updateItem(editingId, {
+          ...payload,
+          auditStatus: 0,
+        } as any);
       } else {
-        const agentPayload = {
-          name: payload.name,
-          description: payload.description,
-          gender: payload.gender,
-          avatar: payload.avatar,
-          icon: payload.cover,
-          category: payload.category,
-          identity: payload.identity,
-          personality: payload.personality,
-          story_setting: payload.storySetting,
-          user_setting: payload.userSetting,
-          prompt: payload.prompt,
-          narration: payload.narration || undefined,
-          participant_agent_ids: payload.participantAgentIds,
-          category_name: payload.categoryName,
-          tags: payload.categoryName ? [payload.categoryName] : [],
-          opening_lines: payload.openingLinesText
-            .split(/\r?\n/)
-            .map((line) => line.trim())
-            .filter(Boolean),
-        };
-        if (isEditing && editingId != null) {
-          await updateMyAgent(editingId, agentPayload);
-          updateItem(editingId, {
-            ...payload,
-            auditStatus: 0,
-          } as any);
-        } else {
-          const result = await createAgent(agentPayload);
-          addItem({
-            ...payload,
-            id: result.data.id,
-            useCount: 0,
-            auditStatus: 0,
-          } as any);
-        }
+        const result = await createAgent(agentPayload);
+        addItem({
+          ...payload,
+          id: result.data.id,
+          useCount: 0,
+          auditStatus: 0,
+        } as any);
       }
       setSubmitted(true);
       setTimeout(() => {
@@ -586,17 +476,15 @@ export default function SceneCreate() {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            {showTest && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="gap-1.5"
-                onClick={openTest}
-              >
-                <Sparkles className="size-3.5" />
-                <span className="hidden sm:inline">测试一下</span>
-              </Button>
-            )}
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              onClick={openTest}
+            >
+              <Sparkles className="size-3.5" />
+              <span className="hidden sm:inline">测试一下</span>
+            </Button>
             <Button
               size="sm"
               className={`gap-1.5 bg-(--color-accent-strong) text-(--color-accent-fg) hover:bg-(--color-accent-hover) ${
@@ -616,13 +504,7 @@ export default function SceneCreate() {
       </header>
 
       {/* ═════════ 主体 ═════════ */}
-      <main
-        className={`relative mx-auto grid max-w-6xl gap-8 px-5 pb-20 pt-8 sm:px-8 ${
-          isSkill
-            ? "lg:max-w-5xl lg:grid-cols-1"
-            : "lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-10"
-        }`}
-      >
+      <main className="relative mx-auto grid max-w-6xl gap-8 px-5 pb-20 pt-8 sm:px-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-10">
         <div className="min-w-0">
           {/* 类型选择 */}
           <div className="mb-3 flex items-end justify-between gap-3">
@@ -644,7 +526,7 @@ export default function SceneCreate() {
             )}
           </div>
 
-          <div className="mb-8 grid grid-cols-3 gap-2.5">
+          <div className="mb-8 grid grid-cols-2 gap-2.5">
             {TYPE_TABS.map(({ type: t, label, icon: Icon, hint }) => {
               const active = type === t;
               return (
@@ -692,7 +574,7 @@ export default function SceneCreate() {
               {isRole && (
                 <RoleCreate form={form} patch={patch} example={example} />
               )}
-              {isPlot && (
+              {!isRole && (
                 <PlotCreate
                   form={form}
                   patch={patch}
@@ -700,21 +582,12 @@ export default function SceneCreate() {
                   participants={participantAgents}
                 />
               )}
-              {isSkill && (
-                <SkillCreate
-                  form={form}
-                  patch={patch}
-                  example={example}
-                  editing={isEditing}
-                />
-              )}
             </div>
           </div>
         </div>
 
-        {/* 右侧预览（技能页由 SkillCreate 自带侧栏，避免三栏拥挤） */}
-        {!isSkill && (
-          <aside className="hidden lg:block">
+        {/* 右侧预览与写作提示 */}
+        <aside className="hidden lg:block">
           <div className="sticky top-24 space-y-3">
             <PreviewPanel type={type} form={form} />
 
@@ -736,24 +609,20 @@ export default function SceneCreate() {
               </ul>
             </div>
 
-            {showTest && (
-              <button
-                type="button"
-                onClick={openTest}
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-(--color-border) bg-(--color-bg-secondary)/40 py-2.5 text-[11.5px] text-(--color-text-secondary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-text-primary)"
-              >
-                <Sparkles className="size-3.5" />
-                用当前设定试聊一段
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={openTest}
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-(--color-border) bg-(--color-bg-secondary)/40 py-2.5 text-[11.5px] text-(--color-text-secondary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-text-primary)"
+            >
+              <Sparkles className="size-3.5" />
+              用当前设定试聊一段
+            </button>
           </div>
-          </aside>
-        )}
+        </aside>
       </main>
 
       {/* ═════════ 测试抽屉 ═════════ */}
-      {showTest &&
-        testMounted &&
+      {testMounted &&
         createPortal(
           <>
             <div
@@ -829,37 +698,26 @@ function PreviewPanel({
   type: CreateType;
   form: CreateForm;
 }) {
-  const isSkill = type === "skill";
   const cover = form.cover || form.avatar;
   const name = form.name.trim() || "未命名";
-  const typeLabel = type === "role" ? "角色" : type === "plot" ? "剧情" : "技能";
+  const typeLabel = type === "role" ? "角色" : "剧情";
   const category = form.categoryName.trim() || typeLabel;
 
-  const checks = isSkill
-    ? [
-        {
-          label: "名称与调用名",
-          ok: Boolean(form.name.trim() && form.callName.trim()),
-        },
-        { label: "描述", ok: Boolean(form.description.trim()) },
-        { label: "技能说明", ok: Boolean(form.prompt.trim()) },
-        { label: "触发词", ok: form.triggers.length > 0 },
-      ]
-    : [
-        { label: "名称", ok: Boolean(form.name.trim()) },
-        { label: "描述", ok: Boolean(form.description.trim()) },
-        {
-          label: type === "role" ? "身份与性格" : "世界观与用户设定",
-          ok:
-            type === "role"
-              ? Boolean(form.identity.trim() && form.personality.trim())
-              : Boolean(form.storySetting.trim() && form.userSetting.trim()),
-        },
-        {
-          label: "旁白或开场白",
-          ok: Boolean(form.narration.trim() || form.openingLinesText.trim()),
-        },
-      ];
+  const checks = [
+    { label: "名称", ok: Boolean(form.name.trim()) },
+    { label: "描述", ok: Boolean(form.description.trim()) },
+    {
+      label: type === "role" ? "身份与性格" : "世界观与用户设定",
+      ok:
+        type === "role"
+          ? Boolean(form.identity.trim() && form.personality.trim())
+          : Boolean(form.storySetting.trim() && form.userSetting.trim()),
+    },
+    {
+      label: "旁白或开场白",
+      ok: Boolean(form.narration.trim() || form.openingLinesText.trim()),
+    },
+  ];
   const done = checks.filter((item) => item.ok).length;
 
   return (
@@ -871,45 +729,31 @@ function PreviewPanel({
         </span>
       </div>
 
-      {isSkill ? (
-        <div className="flex flex-col items-center justify-center border-b border-(--color-border)/60 bg-(--color-surface-muted)/40 px-4 py-7">
-          <div className="flex size-12 items-center justify-center rounded-2xl bg-(--color-bg-primary) text-(--color-text-secondary)">
-            <Swords className="size-5" />
+      <div className="relative aspect-[4/5] overflow-hidden bg-(--color-surface-muted)">
+        {cover ? (
+          <img
+            src={attachUrl(cover)}
+            alt={name}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center">
+            {type === "role" ? (
+              <User className="size-8 text-(--color-text-secondary)/40" />
+            ) : (
+              <BookOpen className="size-8 text-(--color-text-secondary)/40" />
+            )}
           </div>
-          <p className="mt-3 max-w-full truncate text-[13.5px] font-semibold">
+        )}
+        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-3.5">
+          <p className="truncate text-[13.5px] font-semibold text-white">
             {name}
           </p>
-          <p className="mt-0.5 text-[10.5px] text-(--color-text-secondary)">
+          <p className="mt-0.5 truncate text-[10.5px] text-white/70">
             {category}
           </p>
         </div>
-      ) : (
-        <div className="relative aspect-[4/5] overflow-hidden bg-(--color-surface-muted)">
-          {cover ? (
-            <img
-              src={attachUrl(cover)}
-              alt={name}
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center">
-              {type === "role" ? (
-                <User className="size-8 text-(--color-text-secondary)/40" />
-              ) : (
-                <BookOpen className="size-8 text-(--color-text-secondary)/40" />
-              )}
-            </div>
-          )}
-          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-3.5">
-            <p className="truncate text-[13.5px] font-semibold text-white">
-              {name}
-            </p>
-            <p className="mt-0.5 truncate text-[10.5px] text-white/70">
-              {category}
-            </p>
-          </div>
-        </div>
-      )}
+      </div>
 
       <p className="line-clamp-3 px-4 pt-3 text-[11.5px] leading-relaxed text-(--color-text-secondary)">
         {form.description.trim() || "还没有描述"}

@@ -17,8 +17,10 @@ function resolveWebSocketUrl(): string {
 
   // 浏览器页面始终走同源 WebSocket，避免 HTTPS 页面连接不安全的 ws://。
   if (pageHost && (pageProtocol === 'http:' || pageProtocol === 'https:')) {
-    const path =
-      configured && configured.startsWith('/') ? configured : '/ws'
+    // 本地开发默认依靠主动消息轮询。没有显式配置 WS 时不反复尝试一个不存在的
+    // 本地 WebSocket，避免控制台持续出现断线和重连错误。
+    if (!configured && import.meta.env.DEV) return ''
+    const path = configured && configured.startsWith('/') ? configured : '/ws'
     const protocol = pageProtocol === 'https:' ? 'wss:' : 'ws:'
     return `${protocol}//${pageHost}${path}`
   }
@@ -45,6 +47,8 @@ class RealtimeClient {
   connect(): void {
     const token = getClientToken()
     if (!token || typeof WebSocket === 'undefined') return
+    const url = resolveWebSocketUrl()
+    if (!url) return
 
     this.stopped = false
     this.clearReconnect()
@@ -56,7 +60,7 @@ class RealtimeClient {
       return
     }
 
-    const socket = new WebSocket(resolveWebSocketUrl())
+    const socket = new WebSocket(url)
     this.socket = socket
 
     socket.addEventListener('open', () => {

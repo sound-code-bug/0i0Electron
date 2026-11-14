@@ -3,11 +3,13 @@
   contain-intrinsic-size: auto 80px;
 }
 
-/* 括号里的动作 / 指令：和对白区分开，但不抢戏 */
+/* 括号里的动作 / 指令：和对白区分开，但不抢戏。
+   中文没有真正的斜体，font-style: italic 会触发合成倾斜，字形发虚，
+   这里改用「弱化颜色 + 略小字号」来区分。 */
 .rp-action {
   color: var(--dlg-text-muted);
-  font-style: italic;
-  opacity: 0.92;
+  font-size: 0.95em;
+  opacity: 0.95;
 }
 
 .bubble {

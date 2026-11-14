@@ -99,6 +99,8 @@ export function ProactivePollPump() {
               mood: msg.mood,
               storyName: msg.story_name,
               triggerType: msg.trigger_type,
+              pointsConsumed: msg.points_consumed,
+              remainingPoints: msg.remaining_points,
             },
           }),
         )

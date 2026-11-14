@@ -11,7 +11,7 @@ import { animate, stagger } from "animejs";
 import {
   Bell,
   BellRing,
-  Bot,
+  Blocks,
   CalendarClock,
   Check,
   ChevronRight,
@@ -70,11 +70,11 @@ import { checkUpdateNow } from "@/components/update";
 import { useTheme } from "@/contexts/ThemeContext";
 import type { ClientMenuItem } from "@/services/api/client-menu";
 import { syncInstalledSkillsToLocal } from "@/services/api/client-characters";
+import { loadCustomToolRegistry } from "@/services/custom-tool-registry";
 import {
   normalizeSkillUserUid,
   setActiveSkillUserUid,
 } from "@/services/local-skill-identity";
-import { syncSystemPluginSkillsToLocal } from "@/services/system-plugin-skills";
 import { bindWechatBot, unbindWechatBot } from "@/services/api/client-user";
 import { selectIsLoggedIn, useAuthStore } from "@/stores/authStore";
 import { useMenuStore } from "@/stores/menuStore";
@@ -127,9 +127,9 @@ const ICONS: Record<string, LucideIcon> = {
   WalletCards,
   MoneyCollect: WalletCards,
   Sparkles,
-  Bot,
   Compass,
   CalendarClock,
+  Blocks,
 };
 
 const DEFAULT_NAV_ITEMS: NavItem[] = [
@@ -170,6 +170,13 @@ const DEFAULT_NAV_ITEMS: NavItem[] = [
     label: "角色广场",
     path: "/characters/agents",
     icon: Compass,
+    section: "create",
+  },
+  {
+    key: "extensions",
+    label: "扩展中心",
+    path: "/extensions",
+    icon: Blocks,
     section: "create",
   },
   {
@@ -226,6 +233,7 @@ function sectionForPath(path: string): NavItem["section"] {
   }
   if (
     path.startsWith("/chat/characters") ||
+    path.startsWith("/extensions") ||
     path === "/scenes" ||
     path === "/imageGeneration"
   ) {
@@ -237,6 +245,7 @@ function sectionForPath(path: string): NavItem["section"] {
 /** 二级页面在移动端顶栏显示的板块标题 */
 function mobileSectionTitle(path: string): string {
   if (path.startsWith("/characters")) return "角色广场";
+  if (path.startsWith("/extensions")) return "扩展中心";
   if (path.startsWith("/groups")) return "群聊空间";
   if (path.startsWith("/notifications")) return "消息通知";
   if (path.startsWith("/chat")) return "对话";
@@ -502,12 +511,6 @@ export function buildMenuTree(ctx: MenuContext): TopMenu[] {
       label: "工具",
       mnemonic: "t",
       items: [
-        {
-          id: "tools.plugins",
-          label: "插件与能力",
-          icon: Bot,
-          onSelect: () => ctx.openSettings("plugins"),
-        },
         {
           id: "tools.data",
           label: "数据管理",
@@ -1439,12 +1442,11 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
   // 这样 npm run dev 启动后即使 skill/ 被清空，也能恢复用户安装的技能目录。
   useEffect(() => {
     setActiveSkillUserUid(skillUserUid);
-    if (!isLoggedIn || !skillUserUid || !window.skillTools) return;
-    void syncSystemPluginSkillsToLocal().then((result) => {
-      if (result.error) {
-        console.warn("[local-skills] system plugin sync failed", result.error);
-      }
+    if (!isLoggedIn || !skillUserUid) return;
+    void loadCustomToolRegistry().catch((error) => {
+      console.warn("[custom-tools] runtime registry load failed", error);
     });
+    if (!window.skillTools) return;
     void syncInstalledSkillsToLocal()
       .then((result) => {
         if (result.errors.length > 0) {

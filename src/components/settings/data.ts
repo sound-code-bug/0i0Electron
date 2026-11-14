@@ -1,5 +1,4 @@
 import {
-  Bot,
   Brain,
   CircleHelp,
   Database,
@@ -13,7 +12,6 @@ import {
 /** 设置项标识 */
 export type SettingsKey =
   | 'system'
-  | 'plugins'
   | 'account'
   | 'memory'
   | 'data'
@@ -42,7 +40,6 @@ export const SETTINGS_MENU_GROUPS: { label: string; items: SettingsMenuItem[] }[
     label: '偏好',
     items: [
       { key: 'system', label: '通用', icon: Settings },
-      { key: 'plugins', label: '插件与能力', icon: Bot },
       { key: 'memory', label: '记忆', icon: Brain },
       { key: 'data', label: '数据', icon: Database },
     ],

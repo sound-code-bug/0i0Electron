@@ -46,6 +46,11 @@ import { API_TOOL_NAMES, executeApiTool } from '@/services/api-tool'
 import { SELF_TOOL_NAMES, executeSelfTool } from '@/services/self-tools'
 import { SOUL_TOOL_NAMES, executeSoulTool } from '@/services/soul-tools'
 import { VISIT_TOOL_NAMES, executeVisitTool } from '@/services/visit-tools'
+import { executeComputerUseTool } from '@/services/computer-use-tool'
+import {
+  describeCustomTool,
+  executeCustomTool,
+} from '@/services/custom-tool-registry'
 
 /** 统一 Agent 工具层：客户端工具 schema 与后端 Skill 定义合并后由此分发执行。 */
 const WEB_TOOL_NAMES = new Set(['web_search', 'web_fetch'])
@@ -58,6 +63,7 @@ const TOOL_NAME_ALIASES: Record<string, string> = {
   open_path: 'desktop_open_path',
   parse_document: 'desktop_parse_document',
   active_file: 'desktop_active_file',
+  run_command: 'terminal_exec',
 }
 const RETRYABLE_BROWSER_TOOLS = new Set([
   'open_webpage',
@@ -153,6 +159,44 @@ function parseArgs(raw: string): Record<string, unknown> {
     const parsed = JSON.parse(raw) as unknown
     return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {}
   } catch {
+    // 一些 OpenAI 兼容网关会在完整 JSON 后重复追加结尾片段，例如
+    // {"capability_keys":["desktop"]}窗口"}。优先恢复第一个完整对象，
+    // 否则能力选择会被静默解析成空参数，模型看起来执行了却没有真实动作。
+    const start = raw.indexOf('{')
+    if (start < 0) return {}
+    let depth = 0
+    let inString = false
+    let escaped = false
+    for (let index = start; index < raw.length; index += 1) {
+      const char = raw[index]
+      if (inString) {
+        if (escaped) {
+          escaped = false
+        } else if (char === '\\') {
+          escaped = true
+        } else if (char === '"') {
+          inString = false
+        }
+        continue
+      }
+      if (char === '"') {
+        inString = true
+      } else if (char === '{') {
+        depth += 1
+      } else if (char === '}') {
+        depth -= 1
+        if (depth === 0) {
+          try {
+            const parsed = JSON.parse(raw.slice(start, index + 1)) as unknown
+            return parsed && typeof parsed === 'object'
+              ? (parsed as Record<string, unknown>)
+              : {}
+          } catch {
+            return {}
+          }
+        }
+      }
+    }
     return {}
   }
 }
@@ -224,8 +268,42 @@ export async function executeAgentTool(rawCall: {
   })
   if (denied) return denied
 
+  if (call.name === 'select_capability') {
+    const args = parseArgs(call.arguments)
+    const capabilityKeys = Array.isArray(args.capability_keys)
+      ? args.capability_keys
+          .map((value) => String(value).trim())
+          .filter(Boolean)
+      : []
+    const skillIds = Array.isArray(args.skill_ids)
+      ? args.skill_ids
+          .map((value) => Number(value))
+          .filter((value) => Number.isFinite(value) && value > 0)
+      : []
+    return {
+      tool_call_id: call.tool_call_id,
+      name: call.name,
+      arguments: call.arguments || '{}',
+      content: JSON.stringify({
+        ok: true,
+        type: 'capability_selection',
+        capability_keys: capabilityKeys,
+        skill_ids: skillIds,
+        reason: String(args.reason ?? ''),
+      }),
+    }
+  }
+
   if (DESKTOP_CONTROL_TOOL_NAMES.has(call.name)) {
     return executeDesktopControlTool(call)
+  }
+
+  if (call.name === 'computer_use') {
+    return executeComputerUseTool(call, {
+      conversationId: context?.conversationId,
+      agentId: context?.agentId,
+      signal: context?.signal,
+    })
   }
 
   if (BROWSER_TOOL_NAMES.has(call.name)) {
@@ -273,12 +351,16 @@ export async function executeAgentTool(rawCall: {
     return executeWechatGatewayTool(call)
   }
   if (WEB_TOOL_NAMES.has(call.name)) return executeWebTool(call)
+  const customResult = await executeCustomTool(call, context)
+  if (customResult) return customResult
   return executeDesktopTool(call)
 }
 
 /** 工具执行中展示给用户的中文说明（对应 Codex 里「正在搜索…」的进度感） */
 export function describeToolCall(name: string, rawArgs: string): string {
   const args = parseArgs(rawArgs)
+  const customDescription = describeCustomTool(name, rawArgs)
+  if (customDescription) return customDescription
   switch (name) {
     case 'open_webpage':
     case 'browser_search':
@@ -390,6 +472,12 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '等待选择：' + String(args.title ?? args.question ?? '')
     case 'request_user_approval':
       return '等待确认：' + String(args.title ?? '')
+    case 'select_capability':
+      return '选择能力：' + (
+        Array.isArray(args.capability_keys)
+          ? args.capability_keys.map(String).join('、')
+          : '自动'
+      )
     default:
       return name
   }

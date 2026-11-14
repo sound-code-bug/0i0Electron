@@ -285,6 +285,11 @@ export default function CharacterIdentitySidebar({
                     心情 · {personaState.mood}
                   </span>
                 </div>
+                {personaState.scene && (
+                  <p className="mt-2 truncate text-[9.5px] text-(--dlg-text-faint)">
+                    场景 · {personaState.scene}
+                  </p>
+                )}
                 <div className="mt-3 space-y-2">
                   {[
                     ["熟悉度", personaState.familiarity],

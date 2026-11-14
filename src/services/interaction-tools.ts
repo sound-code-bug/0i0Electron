@@ -35,6 +35,8 @@ export interface InteractionRequest {
   id: string
   toolCallId: string
   toolName: string
+  /** Conversation that owns the suspended tool call. */
+  conversationId?: string
   kind: InteractionKind
   title: string
   question?: string
@@ -740,6 +742,7 @@ export async function executeInteractionTool(
         '交互参数无效：ask_user_choice 至少需要一个选项，request_user_approval 需要 title。',
     })
   }
+  request.conversationId = context?.conversationId
 
   const result = await createInteraction(request, context?.signal)
   if (request.kind === 'approval' && result.approved && request.targetTool) {
@@ -775,6 +778,7 @@ export async function ensureToolApproval(
 
   const request = buildApprovalRequestForTool(call)
   if (!request) return null
+  request.conversationId = context?.conversationId
   const result = await createInteraction(request, context?.signal)
 
   if (result.optionId === 'allow_conversation') {

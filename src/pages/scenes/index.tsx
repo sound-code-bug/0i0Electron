@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   BookOpen,
+  ChevronDown,
   ImageIcon,
   MessageCircle,
   Pencil,
@@ -12,6 +13,7 @@ import {
   Upload,
   User,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 
 import { LABEL, useScenesStore, type SceneItem } from "@/stores/scenesStore";
 import {
@@ -25,6 +27,7 @@ import {
   type CreatedSkill,
   type MyAgent,
 } from "@/services/api/client-characters";
+import { skillCategoryLabel } from "@/services/capability-label";
 import { message } from "@/components/ui/message";
 import { attachUrl } from "@/utils/attach";
 import SceneDetailModal from "./components/SceneDetailModal";
@@ -86,10 +89,13 @@ function toSceneItem(agent: MyAgent): SceneItem {
 }
 
 function toSkillSceneItem(skill: CreatedSkill): SceneItem {
+  const category = (skill.category ?? "").trim();
   return {
     id: skill.skill_id,
     name: skill.name,
-    categoryName: skill.category ?? "",
+    display_name: skill.display_name,
+    call_name: skill.call_name,
+    categoryName: category ? skillCategoryLabel(category) : "技能",
     description: skill.description ?? skill.remark ?? "",
     // Skill 没有封面，列表用统一占位图，不展示 icon 作为封面
     image: undefined,
@@ -97,7 +103,7 @@ function toSkillSceneItem(skill: CreatedSkill): SceneItem {
     useCount: skill.installed_count ?? 0,
     auditStatus: skill.audit_status,
     auditReason: skill.audit_reason ?? "",
-    skillCategory: skill.category ?? "",
+    skillCategory: category,
     version: skill.version,
     triggers: skill.tags ?? [],
     prompt: skill.body ?? "",
@@ -115,6 +121,28 @@ function toSkillSceneItem(skill: CreatedSkill): SceneItem {
 
 export default function Scenes() {
   const navigate = useNavigate();
+
+  /** 「创建」入口：角色 / 剧情与扩展分两个页面 */
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const createMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!createMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (!createMenuRef.current?.contains(event.target as Node)) {
+        setCreateMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setCreateMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [createMenuOpen]);
 
   const [category, setCategory] = useState<CategoryKey>("all");
   // 默认只加载用户自己创建的技能；Agent 创建的技能切到对应筛选才显示
@@ -457,14 +485,49 @@ export default function Scenes() {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={goCreate}
-            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-(--color-surface-muted) px-3.5 text-[12px] font-medium text-(--color-text-primary) transition-colors hover:bg-(--color-sidebar-hover)"
-          >
-            <Plus className="size-3.5" />
-            创建
-          </button>
+          <div ref={createMenuRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setCreateMenuOpen((open) => !open)}
+              aria-haspopup="menu"
+              aria-expanded={createMenuOpen}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-(--color-surface-muted) px-3.5 text-[12px] font-medium text-(--color-text-primary) transition-colors hover:bg-(--color-sidebar-hover)"
+            >
+              <Plus className="size-3.5" />
+              创建
+              <ChevronDown
+                className={`size-3 text-(--color-text-secondary) transition-transform ${
+                  createMenuOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+
+            {createMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 top-full z-30 mt-1.5 w-60 overflow-hidden rounded-xl border border-(--color-border) bg-(--color-bg-secondary) p-1 shadow-[var(--shadow-panel)]"
+              >
+                <CreateMenuItem
+                  icon={User}
+                  title="角色 / 剧情"
+                  description="对话人格与互动故事"
+                  onSelect={() => {
+                    setCreateMenuOpen(false);
+                    navigate("/scenes/create");
+                  }}
+                />
+                <CreateMenuItem
+                  icon={Swords}
+                  title="扩展"
+                  description="可安装的技能，给 Agent 增加方法"
+                  onSelect={() => {
+                    setCreateMenuOpen(false);
+                    navigate("/extensions/create?from=scenes");
+                  }}
+                />
+              </div>
+            )}
+          </div>
         </header>
 
         {/* ───── 工具栏 ───── */}
@@ -546,14 +609,22 @@ export default function Scenes() {
                 key={item.id}
                 item={item}
                 onClick={() => openDetail(item)}
-                onEdit={() => goEdit(item.id)}
+                onEdit={() =>
+                  item.category === 3
+                    ? navigate(`/extensions/create?id=${item.id}&from=scenes`)
+                    : goEdit(item.id)
+                }
                 onDelete={() => void remove(item.id)}
                 onUpload={() => void submitSkill(item.id)}
               />
             ))}
           </div>
         ) : (
-          <Empty keyword={keyword} onAction={goCreate} />
+          <Empty
+            keyword={keyword}
+            onAction={goCreate}
+            onExtension={() => navigate("/extensions/create?from=scenes")}
+          />
         )}
         <div ref={loadMoreRef} className="h-1" aria-hidden="true" />
         {loadingMore && (
@@ -727,23 +798,70 @@ function Skeleton() {
 function Empty({
   keyword,
   onAction,
+  onExtension,
 }: {
   keyword: string;
   onAction: () => void;
+  onExtension: () => void;
 }) {
   return (
     <div className="flex flex-col items-center justify-center py-32 text-center">
       <p className="text-[13px] text-(--color-text-secondary)">
         {keyword ? "没有找到匹配的创作" : "还没有创作"}
       </p>
-      <button
-        type="button"
-        onClick={onAction}
-        className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-full bg-(--color-surface-muted) px-3.5 text-[12px] font-medium text-(--color-text-primary) transition-colors hover:bg-(--color-sidebar-hover)"
-      >
-        <Plus className="size-3.5" />
-        开始创作
-      </button>
+      <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+        <button
+          type="button"
+          onClick={onAction}
+          className="inline-flex h-8 items-center gap-1.5 rounded-full bg-(--color-surface-muted) px-3.5 text-[12px] font-medium text-(--color-text-primary) transition-colors hover:bg-(--color-sidebar-hover)"
+        >
+          <Plus className="size-3.5" />
+          创建角色 / 剧情
+        </button>
+        <button
+          type="button"
+          onClick={onExtension}
+          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-(--color-border) px-3.5 text-[12px] font-medium text-(--color-text-primary) transition-colors hover:bg-(--color-surface-muted)"
+        >
+          <Swords className="size-3.5" />
+          新建扩展
+        </button>
+      </div>
     </div>
+  );
+}
+
+/* ───────── 创建菜单项 ───────── */
+
+function CreateMenuItem({
+  icon: Icon,
+  title,
+  description,
+  onSelect,
+}: {
+  icon: LucideIcon;
+  title: string;
+  description: string;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={onSelect}
+      className="flex w-full items-start gap-2.5 rounded-lg p-2 text-left transition-colors hover:bg-(--color-surface-muted)"
+    >
+      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-(--color-accent)/10 text-(--color-accent-text)">
+        <Icon className="size-3.5" />
+      </span>
+      <span className="min-w-0">
+        <span className="block text-[12px] font-medium text-(--color-text-primary)">
+          {title}
+        </span>
+        <span className="mt-0.5 block text-[10.5px] leading-relaxed text-(--color-text-secondary)">
+          {description}
+        </span>
+      </span>
+    </button>
   );
 }

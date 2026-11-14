@@ -28,6 +28,11 @@ import type { MenuNode, TopMenu } from "./types";
 const APP_LOGO = "0i0";
 const APP_NAME = "0i0";
 const MORE_BUTTON_WIDTH = 64;
+const SUBMENU_MIN_WIDTH = 224;
+const SUBMENU_GAP = 4;
+const VIEWPORT_GAP = 8;
+const OVERFLOW_MENU_WIDTH = 144;
+const OVERFLOW_SUBMENU_WIDTH = 188;
 
 function hasEditableFocus(): boolean {
   const el = document.activeElement as HTMLElement | null;
@@ -71,20 +76,19 @@ interface MenuListProps {
   items: MenuNode[];
   activePath: string;
   onClose: () => void;
-  flipLeft?: boolean;
   /** 这一层是内联子列表：不画面板边框、不弹浮层 */
   inline?: boolean;
-  /** 子菜单在行下方内联展开，而不是浮层（溢出菜单用） */
-  inlineChildren?: boolean;
+  menuWidth?: number;
+  submenuWidth?: number;
 }
 
 function MenuList({
   items,
   activePath,
   onClose,
-  flipLeft,
   inline = false,
-  inlineChildren = false,
+  menuWidth = SUBMENU_MIN_WIDTH,
+  submenuWidth = SUBMENU_MIN_WIDTH,
 }: MenuListProps) {
   const [openSubId, setOpenSubId] = useState<string | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -92,9 +96,11 @@ function MenuList({
   const [subPos, setSubPos] = useState<{ top: number; left: number } | null>(
     null,
   );
-  const expandInline = inline || inlineChildren;
+  const expandInline = inline;
+  const openItem = items.find((item) => item.id === openSubId);
+  const hasChildren = Boolean(openItem?.children?.length);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (expandInline) return;
     if (!openSubId) {
       setSubPos(null);
@@ -103,8 +109,27 @@ function MenuList({
     const item = itemRefs.current.get(openSubId);
     if (!item) return;
     const rect = item.getBoundingClientRect();
-    setSubPos({ top: rect.top, left: flipLeft ? rect.left : rect.right + 4 });
-  }, [openSubId, flipLeft, expandInline]);
+    const estimatedHeight = Math.min(
+      540,
+      Math.max(44, (openItem?.children?.length ?? 1) * 30 + 16),
+    );
+    const top = Math.max(
+      VIEWPORT_GAP,
+      Math.min(rect.top, window.innerHeight - estimatedHeight - VIEWPORT_GAP),
+    );
+    const rightLeft = rect.right + SUBMENU_GAP;
+    const fitsRight =
+      rightLeft + submenuWidth + VIEWPORT_GAP <= window.innerWidth;
+    const left = fitsRight
+      ? rightLeft
+      : Math.max(VIEWPORT_GAP, rect.left - submenuWidth - SUBMENU_GAP);
+    setSubPos({ top, left });
+  }, [
+    openSubId,
+    expandInline,
+    openItem?.children?.length,
+    submenuWidth,
+  ]);
 
   useEffect(() => {
     if (inline) return;
@@ -122,18 +147,16 @@ function MenuList({
     });
   }, [items, inline]);
 
-  const openItem = items.find((item) => item.id === openSubId);
-  const hasChildren = Boolean(openItem?.children?.length);
-
   return (
     <>
       <ul
         ref={listRef}
         role="menu"
+        style={inline ? undefined : { width: menuWidth }}
         className={
           inline
             ? "overflow-y-auto py-0"
-            : "min-w-56 max-h-[min(70vh,540px)] overflow-y-auto rounded-xl border border-(--color-border) bg-(--color-bg-secondary) py-1.5 shadow-xl"
+            : "max-h-[min(70vh,540px)] overflow-y-auto rounded-xl border border-(--color-border) bg-(--color-bg-secondary) py-1.5 shadow-xl"
         }
       >
         {items.map((item) => {
@@ -210,9 +233,9 @@ function MenuList({
                     items={item.children!}
                     activePath={activePath}
                     onClose={onClose}
-                    flipLeft={flipLeft}
                     inline
-                    inlineChildren
+                    menuWidth={submenuWidth}
+                    submenuWidth={submenuWidth}
                   />
                 </div>
               )}
@@ -231,7 +254,8 @@ function MenuList({
             items={openItem!.children!}
             activePath={activePath}
             onClose={onClose}
-            flipLeft={flipLeft}
+            menuWidth={submenuWidth}
+            submenuWidth={submenuWidth}
           />
         </div>
       )}
@@ -261,10 +285,40 @@ export function Header({
   const isLoggedIn = useAuthStore(selectIsLoggedIn);
   const [openId, setOpenId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(menus.length);
+  const [overflowMenuPos, setOverflowMenuPos] = useState<{
+    left: number;
+    top: number;
+  } | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const overflowAnchorRef = useRef<HTMLDivElement>(null);
   const widthsRef = useRef<Map<string, number>>(new Map());
   const close = useCallback(() => setOpenId(null), []);
+
+  useLayoutEffect(() => {
+    if (openId !== "overflow") {
+      setOverflowMenuPos(null);
+      return;
+    }
+    const updatePosition = () => {
+      const anchor = overflowAnchorRef.current;
+      if (!anchor) return;
+      const rect = anchor.getBoundingClientRect();
+      const maxLeft =
+        window.innerWidth -
+        OVERFLOW_MENU_WIDTH -
+        SUBMENU_GAP -
+        OVERFLOW_SUBMENU_WIDTH -
+        VIEWPORT_GAP;
+      setOverflowMenuPos({
+        left: Math.max(VIEWPORT_GAP, Math.min(rect.left, maxLeft)),
+        top: rect.bottom + SUBMENU_GAP,
+      });
+    };
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    return () => window.removeEventListener("resize", updatePosition);
+  }, [openId]);
 
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -399,6 +453,7 @@ export function Header({
     return (
       <div
         key={menu.id}
+        ref={isOverflow ? overflowAnchorRef : undefined}
         data-menu-id={menu.id}
         className="relative shrink-0 [-webkit-app-region:no-drag]"
       >
@@ -418,18 +473,32 @@ export function Header({
           {isOverflow && <MoreHorizontal className="size-3.5" />}
           {!isOverflow && menu.label}
         </button>
-        {isOpen && (
+        {isOpen && (!isOverflow || overflowMenuPos) && (
           <div
-            className={`absolute top-full z-40 mt-1 ${
-              isOverflow ? "right-0" : "left-0"
-            }`}
+            className={
+              isOverflow
+                ? "fixed z-40"
+                : "absolute left-0 top-full z-40 mt-1"
+            }
+            style={
+              isOverflow && overflowMenuPos
+                ? {
+                    left: overflowMenuPos.left,
+                    top: overflowMenuPos.top,
+                  }
+                : undefined
+            }
           >
             <MenuList
               items={menu.items}
               activePath={location.pathname}
               onClose={close}
-              flipLeft={isOverflow}
-              inlineChildren={isOverflow}
+              menuWidth={
+                isOverflow ? OVERFLOW_MENU_WIDTH : SUBMENU_MIN_WIDTH
+              }
+              submenuWidth={
+                isOverflow ? OVERFLOW_SUBMENU_WIDTH : SUBMENU_MIN_WIDTH
+              }
             />
           </div>
         )}

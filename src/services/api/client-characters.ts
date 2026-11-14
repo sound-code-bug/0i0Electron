@@ -105,11 +105,17 @@ export interface AgentDetail {
   }>
 }
 
-/** 技能（后端返回 id/name/category/remark，无图片） */
+/** 客户端扩展：Tool 与 Skill 对外可见，Plugin 不会出现在此接口。 */
 export interface Skill {
   id: number
+  extension_key?: string
+  extension_type?: 'skill' | 'tool'
   name: string
+  display_name?: string
+  call_name?: string
+  icon?: string
   image?: string
+  when_to_use?: string
   description?: string
   owner?: string
   points?: number
@@ -123,6 +129,8 @@ export interface Skill {
   tags?: string[]
   version?: string
   created_at?: string
+  owned?: boolean
+  publish_status?: string
 }
 
 /** 专家/角色列表（data 内层包裹 { data: [...] }）
@@ -298,6 +306,112 @@ export function getHomeAssistant(): Promise<ApiResp<Agent>> {
 /** 技能列表（data 内层包裹 { data: [...] }） */
 export function getSkills(params?: Record<string, unknown>): Promise<ApiResp<{ data: Skill[] }>> {
   return get('/client/skills', params, { repeatable: true })
+}
+
+/** 扩展目录：同时返回工具与技能。 */
+export function getExtensions(
+  params?: Record<string, unknown>,
+): Promise<ApiResp<{ data: Skill[] }>> {
+  return get('/client/extensions', params, { repeatable: true })
+}
+
+export function getExtensionCategories(): Promise<ApiResp<string[]>> {
+  return get('/client/extensions/categories', undefined, { repeatable: true })
+}
+
+export function getMyCreatedExtensions(): Promise<ApiResp<{ data: Skill[] }>> {
+  return get('/client/extensions/mine', undefined, { repeatable: true })
+}
+
+export interface RuntimeToolDefinition {
+  id: number
+  name: string
+  display_name: string
+  description: string
+  parameters: Record<string, unknown>
+  execution_config: {
+    method?: string
+    api_url?: string
+    http_method?: string
+    headers?: Record<string, unknown>
+    request_parameters?: Record<string, unknown>
+    auth_type?: string
+  }
+  execution_control?: {
+    timeout_seconds?: number
+    max_retries?: number
+    requires_approval?: boolean
+  }
+}
+
+export function getRuntimeToolDefinitions(): Promise<
+  ApiResp<{ data: RuntimeToolDefinition[] }>
+> {
+  return get('/client/extensions/runtime-tools', undefined, {
+    repeatable: true,
+  })
+}
+
+export interface InstalledClientTool {
+  tool_id: number
+  is_enabled: boolean
+  created_at?: string
+}
+
+export function getInstalledClientTools(): Promise<
+  ApiResp<{ data: InstalledClientTool[] }>
+> {
+  return get('/client/extensions/tools/installed', undefined, {
+    repeatable: true,
+  })
+}
+
+export function installClientTool(
+  toolId: number,
+): Promise<ApiResp<InstalledClientTool>> {
+  return post('/client/extensions/tools/install', { tool_id: toolId })
+}
+
+export function uninstallClientTool(
+  toolId: number,
+): Promise<ApiResp<InstalledClientTool>> {
+  return post('/client/extensions/tools/uninstall', { tool_id: toolId })
+}
+
+export interface ClientToolCreatePayload {
+  name: string
+  display_name: string
+  icon?: string
+  description: string
+  category: string
+  input_parameters: Array<{
+    id: string
+    name: string
+    type: string
+    description: string
+    required: boolean
+  }>
+  output_config: Record<string, unknown>
+  execution_config: {
+    method: 'http_api'
+    api_url: string
+    http_method: string
+    headers: Record<string, unknown>
+    request_parameters: Record<string, unknown>
+    auth_type: string
+  }
+  permissions: Record<string, boolean>
+  execution_control: {
+    timeout_seconds: number
+    max_retries: number
+  }
+  error_handling: Record<string, unknown>
+}
+
+export function createClientTool(
+  data: ClientToolCreatePayload,
+): Promise<ApiResp<Record<string, unknown>>> {
+  return post('/client/extensions/tools', data)
 }
 
 /** 技能分类列表（去重，data 为字符串数组） */
@@ -798,6 +912,8 @@ export function testAgentConfig(
  */
 export function createSkill(data: {
   name: string
+  display_name?: string
+  call_name?: string
   agent_id?: number
   conversation_id?: string
   description?: string
@@ -853,6 +969,8 @@ export function updateMyCreatedSkill(
   id: number | string,
   data: {
     name?: string
+    display_name?: string
+    call_name?: string
     description?: string
     when_to_use?: string
     icon?: string

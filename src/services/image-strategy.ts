@@ -50,12 +50,19 @@ const OUTFIT_RE =
   /换衣|换装|换一件|换一套|换条|换身|换一身|试穿|这身|这件|这条|这套|上衣|裤子|裙子|外套|毛衣|t恤|T恤|衬衫|穿搭|搭配|上身|服装|衣服/i
 const FULL_BODY_RE = /全身|全身照|身高|站姿|腿长|长腿|整体比例/i
 const SELFIE_RE =
-  /自拍|自拍照|照片|拍张|拍一张|发张|发一张|再发一张|再来一张|再拍一张|半身|看看你|你长什么样|你的样子|长相|样子|让我看看你/i
+  /自拍|自拍照|照片|拍张|拍一张|发张|发一张|再发一张|再来一张|再拍一张|半身|看看你|你长什么样|你的样子|长相|样子|让我看看你|(?:脸部|面部).{0,4}(?:近景|特写)|头肩照/i
 const CLOSE_UP_RE = /特写|近景|脸部|脸|头肩/i
 
 /** 图片追问：改比例、重试、重拍、调整，不重复说“自拍/照片”也要继承图片意图 */
 const FOLLOW_UP_RE =
   /比例|尺寸|4\s*[:：比]\s*3|3\s*[:：比]\s*4|16\s*[:：比]\s*9|1\s*[:：比]\s*1|横|竖|再试|重试|再来|重新|换一张|不是这张|调整|重拍/i
+
+const NEGATED_IMAGE_TERM_RE =
+  /(?:不要|别用|别做|避免|不是|非|无需|不用)\s*(?:1\s*[:：比]\s*1|4\s*[:：比]\s*3|3\s*[:：比]\s*4|16\s*[:：比]\s*9|动漫|二次元|油画|水彩|像素|3d|建模|模型风|修图|修片|p图|换装|换衣|试穿|全身照?|自拍|照片)/gi
+
+function stripNegatedImageTerms(text: string): string {
+  return text.replace(NEGATED_IMAGE_TERM_RE, ' ')
+}
 
 const ALLOWED_SIZE_HINTS = new Set([
   '1024x1024',
@@ -67,9 +74,8 @@ const ALLOWED_SIZE_HINTS = new Set([
 function parseSizeHint(text: string): string | undefined {
   if (/16\s*[:：比]\s*9/.test(text)) return '1344x768'
   if (/1\s*[:：比]\s*1/.test(text)) return '1024x1024'
-  if (/4\s*[:：比]\s*3|3\s*[:：比]\s*4/.test(text)) {
-    return /横|宽|风景|环境/.test(text) ? '1024x768' : '768x1024'
-  }
+  if (/4\s*[:：比]\s*3/.test(text)) return '1024x768'
+  if (/3\s*[:：比]\s*4/.test(text)) return '768x1024'
   return undefined
 }
 
@@ -94,6 +100,13 @@ function detectStyle(text: string): ImageStyle {
   if (/像素|pixel/i.test(text)) return 'pixel'
   if (/3d|3D|建模|模型风/.test(text)) return '3d'
   return 'realistic'
+}
+
+function detectSelfieFraming(text: string): ImageFraming {
+  if (/半身|上身|腰部以上|胸部以上|胸以上|头肩/.test(text)) {
+    return 'upper_body'
+  }
+  return CLOSE_UP_RE.test(text) ? 'close_up' : 'upper_body'
 }
 
 /** 由类型 + 画风构造完整策略，本地规则和 决策模型 校正共用 */
@@ -127,7 +140,7 @@ function makeStrategy(
       bodyStrict: outfitFraming === 'full_body',
       useUserImage: hasUserImage,
       style,
-      sizeHint,
+      sizeHint: sizeHint ?? '1024x768',
       tool: 'generate_selfie',
       directive:
         '本轮是换装：服装优先，用户图只作服装参考；默认半身展示上身，用户明确说全身时才用全身构图；保持同一张脸、发型和体型。',
@@ -142,7 +155,7 @@ function makeStrategy(
       bodyStrict: true,
       useUserImage: false,
       style,
-      sizeHint,
+      sizeHint: sizeHint ?? '1024x768',
       tool: 'generate_selfie',
       directive:
         '本轮是全身照：全身完整入镜，人物占画面约75-80%，头顶和脚下留自然留白；严格按体型模板，脚要完整，禁止九头身和夸张长腿。',
@@ -156,7 +169,7 @@ function makeStrategy(
     bodyStrict: false,
     useUserImage: false,
     style,
-    sizeHint,
+    sizeHint: sizeHint ?? '1024x768',
     tool: 'generate_selfie',
     directive:
       '本轮是自拍：近景/半身优先，脸部优先，保持头部与五官比例自然；全身比例在这里不强制，不要为了头身比拉长身体或缩小头。',
@@ -173,16 +186,17 @@ export function resolveImageStrategy(
 ): ImageStrategy | null {
   const raw = String(text ?? '').trim()
   if (!raw) return null
-  const style = detectStyle(raw)
-  const sizeHint = parseSizeHint(raw)
+  const intentText = stripNegatedImageTerms(raw)
+  const style = detectStyle(intentText)
+  const sizeHint = parseSizeHint(intentText)
 
-  if (RETOUCH_RE.test(raw)) {
+  if (RETOUCH_RE.test(intentText)) {
     return makeStrategy('retouch', style, hasUserImage)
   }
 
-  const wantsFull = FULL_BODY_RE.test(raw)
+  const wantsFull = FULL_BODY_RE.test(intentText)
 
-  if (OUTFIT_RE.test(raw)) {
+  if (OUTFIT_RE.test(intentText)) {
     return makeStrategy(
       'outfit',
       style,
@@ -196,12 +210,12 @@ export function resolveImageStrategy(
     return makeStrategy('full_body', style, hasUserImage, undefined, sizeHint)
   }
 
-  if (SELFIE_RE.test(raw)) {
+  if (SELFIE_RE.test(intentText)) {
     return makeStrategy(
       'selfie',
       style,
       hasUserImage,
-      CLOSE_UP_RE.test(raw) ? 'close_up' : 'upper_body',
+        detectSelfieFraming(intentText),
       sizeHint,
     )
   }
@@ -221,6 +235,7 @@ export function resolveImageFollowUp(
 ): ImageStrategy | null {
   const raw = String(text ?? '').trim()
   if (!raw || !FOLLOW_UP_RE.test(raw)) return null
+  const intentText = stripNegatedImageTerms(raw)
   const framing: ImageFraming =
     lastFraming === 'full_body'
       ? 'full_body'
@@ -228,10 +243,10 @@ export function resolveImageFollowUp(
         ? 'close_up'
         : 'upper_body'
   const intent: ImageIntent = framing === 'full_body' ? 'full_body' : 'selfie'
-  const style = detectStyle(raw)
+  const style = detectStyle(intentText)
   const lastAllowed =
     lastSize && ALLOWED_SIZE_HINTS.has(lastSize) ? lastSize : undefined
-  const sizeHint = parseSizeHint(raw) ?? lastAllowed
+  const sizeHint = parseSizeHint(intentText) ?? lastAllowed
 
   return makeStrategy(intent, style, hasUserImage, framing, sizeHint)
 }

@@ -108,6 +108,8 @@ export interface Conversation {
   unread_count: number;
   /** 该会话是否开启虚拟生命（每个会话独立配置） */
   virtual_life_enabled?: boolean | number;
+  /** 该会话是否开启心跳主动消息 */
+  proactive_enabled?: boolean | number;
   /** 会话类型：1=普通对话 2=群聊 */
   conv_type?: number;
   /** 群聊/剧情成员：兼容后端返回成员 ID 或成员对象 */
@@ -265,7 +267,7 @@ export interface EditMessageRequest {
 
 /** 文生图 / 图改图请求 */
 export interface ImageReference {
-  type: "face" | "character" | "action" | "garment" | "body";
+  type: "source" | "face" | "character" | "action" | "garment" | "body";
   image: string;
   weight?: number;
 }
@@ -273,7 +275,7 @@ export interface ImageReference {
 export interface ImageGenerateRequest {
   /** 画面描述（必填） */
   prompt: string;
-  /** 尺寸，如 1024x1024（可选，缺省用模型配置） */
+  /** 尺寸，如 1024x768（可选，默认 4:3） */
   size?: string;
   /** 指定图片生成模型（可选，匹配 iot_ai_model 的 model/name；缺省用后台默认文生图模型） */
   model?: string;
@@ -720,6 +722,8 @@ export interface DialoguePersonaState {
   familiarity: number;
   trust: number;
   mood: string;
+  /** 当前对话发生的具体场景或共同活动 */
+  scene?: string;
   traits: string[];
   communication_style: string[];
   recent_reflection: string;
@@ -849,6 +853,9 @@ export function getConversationMessages(
     {
       limit: params?.limit ?? 20,
       ...(params?.before_id ? { before_id: params.before_id } : {}),
+      // History is mutable (tool results, edits, interruption recovery). Prevent
+      // browser/proxy caches from reusing an older ordering after refresh.
+      _ts: Date.now(),
     },
     { repeatable: true, skipErrorToast: true },
   );
