@@ -1,3 +1,4 @@
+import { app } from 'electron'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -5,16 +6,184 @@ import path from 'node:path'
 export type DesktopPathOptions = {
   allowedCDriveRoots?: string[]
   defaultRoot?: string
+  /** 写操作（落盘 / 启动外部程序）传 true，会额外拦截系统与凭据目录。 */
+  forWrite?: boolean
+}
+
+/** 展开模型常见的 Windows 路径写法；未知变量保持原样，由文件系统准确报错。 */
+export function expandDesktopPathInput(
+  input: string,
+  environment: NodeJS.ProcessEnv = process.env,
+  homeDirectory: string = os.homedir(),
+): string {
+  const readEnv = (name: string): string => {
+    if (environment[name] !== undefined) return String(environment[name])
+    const key = Object.keys(environment).find(
+      (item) => item.toLowerCase() === name.toLowerCase(),
+    )
+    return key ? String(environment[key] ?? '') : ''
+  }
+
+  let value = String(input ?? '').trim()
+  value = value.replace(/%([^%]+)%/g, (match, name: string) => {
+    const resolved = readEnv(name.trim())
+    return resolved || match
+  })
+  value = value.replace(
+    /\$env:([A-Za-z_][A-Za-z0-9_]*)/gi,
+    (match, name: string) => readEnv(name) || match,
+  )
+  if (value === '~') return homeDirectory
+  if (/^~[\\/]/.test(value)) {
+    return path.join(homeDirectory, value.slice(2))
+  }
+  return value
+}
+
+function readEnvironmentValue(name: string): string {
+  if (process.env[name] !== undefined) return String(process.env[name])
+  const key = Object.keys(process.env).find(
+    (item) => item.toLowerCase() === name.toLowerCase(),
+  )
+  return key ? String(process.env[key] ?? '') : ''
 }
 
 /**
- * 路径策略：除 Windows 自身 ACL 之外不再做产品级拦截。
+ * 写操作禁止进入的敏感目录。
+ *
+ * 产品仍然「不限制盘符」，但以下位置是系统 / 凭据 / 开机自启 / 浏览器配置，
+ * 不应由模型通过 desktop_write_file、数据导出或 openDesktopTarget 改动：
+ * 一旦被写入就会变成持久化后门或凭据泄露。
+ */
+function sensitiveWriteRoots(): string[] {
+  const home = os.homedir()
+  const windowsRoot = readEnvironmentValue('SystemRoot') || 'C:\\Windows'
+  const programFiles = readEnvironmentValue('ProgramFiles') || 'C:\\Program Files'
+  const programFilesX86 =
+    readEnvironmentValue('ProgramFiles(x86)') || 'C:\\Program Files (x86)'
+  const appData =
+    readEnvironmentValue('APPDATA') ||
+    path.join(home, 'AppData', 'Roaming')
+  const localAppData =
+    readEnvironmentValue('LOCALAPPDATA') ||
+    path.join(home, 'AppData', 'Local')
+
+  const roots = [
+    windowsRoot,
+    programFiles,
+    programFilesX86,
+    readEnvironmentValue('ProgramW6432'),
+    // 开机自启动：写入这里等于持久化。
+    path.join(
+      appData,
+      'Microsoft',
+      'Windows',
+      'Start Menu',
+      'Programs',
+      'Startup',
+    ),
+    // 本应用自己的状态目录（登录态、缓存、更新包）。
+    (() => {
+      try {
+        return app.getPath('userData')
+      } catch {
+        return ''
+      }
+    })(),
+    // 常见凭据 / 云 CLI 配置目录。
+    path.join(home, '.ssh'),
+    path.join(home, '.aws'),
+    path.join(home, '.config'),
+    // 浏览器配置目录（Cookie、保存的密码）。
+    path.join(localAppData, 'Google', 'Chrome', 'User Data'),
+    path.join(localAppData, 'Microsoft', 'Edge', 'User Data'),
+  ]
+
+  return roots.filter((item): item is string => Boolean(item && item.trim()))
+}
+
+/**
+ * 读操作也禁止进入的凭据目录。
+ *
+ * 写黑名单防持久化，读黑名单防把 SSH 私钥、云厂商凭据、浏览器 Cookie/密码
+ * 读出来发给模型（提示注入最常见的横向移动第一步）。
+ */
+function sensitiveReadRoots(): string[] {
+  const home = os.homedir()
+  const appData =
+    readEnvironmentValue('APPDATA') ||
+    path.join(home, 'AppData', 'Roaming')
+  const localAppData =
+    readEnvironmentValue('LOCALAPPDATA') ||
+    path.join(home, 'AppData', 'Local')
+
+  return [
+    path.join(home, '.ssh'),
+    path.join(home, '.aws'),
+    path.join(home, '.config'),
+    path.join(appData, 'Microsoft', 'Credentials'),
+    path.join(localAppData, 'Microsoft', 'Credentials'),
+    path.join(localAppData, 'Google', 'Chrome', 'User Data'),
+    path.join(localAppData, 'Microsoft', 'Edge', 'User Data'),
+    (() => {
+      try {
+        return app.getPath('userData')
+      } catch {
+        return ''
+      }
+    })(),
+  ].filter((item): item is string => Boolean(item && item.trim()))
+}
+
+export function matchedSensitiveReadRoot(target: string): string {
+  const value = String(target ?? '').trim()
+  if (!value) return ''
+  for (const root of sensitiveReadRoots()) {
+    if (isSameOrInsidePath(value, root)) return root
+  }
+  return ''
+}
+
+function comparablePath(target: string): string {
+  const resolved = path
+    .resolve(target)
+    .replace(/[\\/]+/g, '\\')
+    .replace(/\\+$/, '')
+  // Windows 路径大小写不敏感，其余平台保持原样。
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+function isSameOrInsidePath(target: string, root: string): boolean {
+  const child = comparablePath(target)
+  const parent = comparablePath(root)
+  if (!parent) return false
+  if (child === parent) return true
+  const separator = process.platform === 'win32' ? '\\' : '/'
+  return child.startsWith(`${parent}${separator}`)
+}
+
+/**
+ * 返回命中的敏感目录；未命中返回 ''。仅用于写操作。
+ */
+export function matchedSensitiveWriteRoot(target: string): string {
+  const value = String(target ?? '').trim()
+  if (!value) return ''
+  for (const root of sensitiveWriteRoots()) {
+    if (isSameOrInsidePath(value, root)) return root
+  }
+  return ''
+}
+
+/**
+ * 路径策略：除 Windows 自身 ACL 之外不再做产品级读写白名单。
  *
  * 产品定位是「把当前 Windows 用户能操作的权限全部交给 0i0」：
  * - 本地磁盘、映射盘、UNC 网络路径都允许；
  * - 读写是否成功由 Windows 用户权限、文件锁和 ACL 决定，
  *   需要管理员的动作（Program Files、System32、HKLM 等）走 run_as_admin 提权；
- * - 这里只负责把相对路径解析成绝对路径。
+ * - 这里只负责把相对路径解析成绝对路径，并对「写操作」增加敏感目录黑名单。
+ *
+ * 读操作（列表、读文件、搜索）仍然允许进入这些目录，避免只读排查被误拦。
  */
 export function defaultAllowedCDriveRoots(): string[] {
   // 保留给「工作区/搜索起点」使用：这是用户常用的内容目录，不是访问白名单。
@@ -34,25 +203,44 @@ export function desktopDriveLetter(target: string): string {
 
 export function assertDesktopPathAllowed(
   target: string,
-  // 保留参数以兼容现有调用；当前不再按目录做白名单/黑名单。
+  // 保留参数以兼容现有调用；当前不再按目录做读写白名单。
   _allowedCDriveRoots: string[] = defaultAllowedCDriveRoots(),
+  forWrite = false,
 ): void {
-  if (!String(target ?? '').trim()) {
+  const value = String(target ?? '').trim()
+  if (!value) {
     throw new Error('路径不能为空')
+  }
+  if (!forWrite) {
+    const blockedRead = matchedSensitiveReadRoot(value)
+    if (blockedRead) {
+      throw new Error(`禁止读取凭据目录：${blockedRead}`)
+    }
+    return
+  }
+
+  const blocked = matchedSensitiveWriteRoot(value)
+  if (blocked) {
+    throw new Error(
+      `该路径受保护，禁止写入：${value}（命中敏感目录 ${blocked}）`,
+    )
   }
 }
 
 export async function assertResolvedDesktopPathAllowed(
   target: string,
   allowedCDriveRoots: string[] = defaultAllowedCDriveRoots(),
+  forWrite = false,
 ): Promise<void> {
-  assertDesktopPathAllowed(target, allowedCDriveRoots)
+  assertDesktopPathAllowed(target, allowedCDriveRoots, forWrite)
 
   // 解析符号链接/目录联接，最终是否可读写仍交给系统权限判断。
   let probe = path.resolve(target)
   while (true) {
     try {
-      await fs.realpath(probe)
+      const real = await fs.realpath(probe)
+      // 目录联接可能指向受保护目录，写操作再校验一次真实路径。
+      if (forWrite) assertDesktopPathAllowed(real, allowedCDriveRoots, true)
       return
     } catch (error: any) {
       if (error?.code !== 'ENOENT') throw error
@@ -131,7 +319,7 @@ export async function resolveDesktopPath(
   environment: NodeJS.ProcessEnv = process.env,
   options: DesktopPathOptions = {},
 ): Promise<string> {
-  const rawValue = String(input ?? '').trim()
+  const rawValue = expandDesktopPathInput(String(input ?? ''), environment)
   const fallbackRoot =
     options.defaultRoot?.trim() ||
     (await desktopWorkspaceRoot(environment, options.allowedCDriveRoots))
@@ -149,6 +337,7 @@ export async function resolveDesktopPath(
   await assertResolvedDesktopPathAllowed(
     target,
     options.allowedCDriveRoots,
+    options.forWrite === true,
   )
   return target
 }

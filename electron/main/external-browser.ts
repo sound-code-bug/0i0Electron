@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import fs from 'node:fs/promises'
+import net from 'node:net'
 import path from 'node:path'
 import { app } from 'electron'
 import {
@@ -11,14 +12,42 @@ import {
   type Page,
 } from 'playwright-core'
 
-const DEBUG_PORT = 9333
-const ENDPOINT = `http://127.0.0.1:${DEBUG_PORT}`
+const DEBUG_HOST = '127.0.0.1'
 const INTERACTIVE_SELECTOR =
   'a[href],button,input,textarea,select,[role="button"],[tabindex],[contenteditable]'
 const MAX_SNAPSHOT_ITEMS = 120
 
+/**
+ * CDP 调试端口。
+ *
+ * 不再固定 9333：固定端口等于把「可被本地任意程序连接的调试入口」暴露出去
+ *（本机其他进程连上就能完全控制浏览器）。这里每次启动挑一个随机空闲端口，
+ * 只绑定 127.0.0.1，并且端口只保存在本进程内存里，不写盘、不暴露给渲染层。
+ */
+let debugPort: number | null = null
+
 let browserPromise: Promise<Browser> | null = null
 let activePage: Page | null = null
+
+function endpointUrl(): string {
+  return debugPort ? `http://${DEBUG_HOST}:${debugPort}` : ''
+}
+
+/** 向系统申请一个随机可用端口，随后立刻释放，交给 Chromium 绑定。 */
+async function pickFreeLoopbackPort(): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    const server = net.createServer()
+    server.once('error', reject)
+    server.listen({ host: DEBUG_HOST, port: 0, exclusive: true }, () => {
+      const address = server.address()
+      const port = typeof address === 'object' && address ? address.port : 0
+      server.close(() => {
+        if (port > 0) resolve(port)
+        else reject(new Error('无法分配本地调试端口'))
+      })
+    })
+  })
+}
 
 function browserExecutable(): string {
   const candidates = [
@@ -70,8 +99,10 @@ function browserExecutable(): string {
 }
 
 async function endpointReady(): Promise<boolean> {
+  const url = endpointUrl()
+  if (!url) return false
   try {
-    const response = await fetch(`${ENDPOINT}/json/version`, {
+    const response = await fetch(`${url}/json/version`, {
       signal: AbortSignal.timeout(800),
     })
     return response.ok
@@ -86,6 +117,8 @@ async function waitForEndpoint(): Promise<void> {
     if (await endpointReady()) return
     await new Promise((resolve) => setTimeout(resolve, 250))
   }
+  // 端口不可用就丢弃，下次启动重新选一个。
+  debugPort = null
   throw new Error('AI 桌面浏览器启动超时，请确认已安装 Chrome 或 Microsoft Edge')
 }
 
@@ -97,10 +130,12 @@ async function launchDedicatedEdge(): Promise<void> {
 
   const profileDir = path.join(app.getPath('userData'), 'ai-browser-profile')
   await fs.mkdir(profileDir, { recursive: true })
+  debugPort = await pickFreeLoopbackPort()
   const child = spawn(
     executable,
     [
-      `--remote-debugging-port=${DEBUG_PORT}`,
+      `--remote-debugging-port=${debugPort}`,
+      `--remote-debugging-address=${DEBUG_HOST}`,
       `--user-data-dir=${profileDir}`,
       '--no-first-run',
       '--no-default-browser-check',
@@ -118,13 +153,19 @@ async function launchDedicatedEdge(): Promise<void> {
 
 async function getBrowser(): Promise<Browser> {
   if (browserPromise) {
-    const connected = await browserPromise
-    if (connected.isConnected()) return connected
+    try {
+      const connected = await browserPromise
+      if (connected.isConnected()) return connected
+    } catch {
+      // 上一次启动失败（端口被抢等）：清掉缓存的 Promise，允许重试。
+    }
     browserPromise = null
   }
   browserPromise = (async () => {
     await launchDedicatedEdge()
-    return chromium.connectOverCDP(ENDPOINT)
+    const endpoint = endpointUrl()
+    if (!endpoint) throw new Error('AI 桌面浏览器调试端口不可用')
+    return chromium.connectOverCDP(endpoint)
   })()
   return browserPromise
 }
@@ -162,7 +203,7 @@ export async function executeExternalBrowser(
   try {
     if (action === 'status') {
       return ok({
-        endpoint: ENDPOINT,
+        endpoint: endpointUrl(),
         connected: await endpointReady(),
       })
     }
@@ -321,6 +362,20 @@ export async function executeExternalBrowser(
       case 'eval': {
         const script = String(args.script ?? '')
         if (!script) throw new Error('script 不能为空')
+        // 只允许在真实网页（http/https）里执行脚本。
+        // file://、about:blank、devtools://、data: 等页面可能承载本地文件或内部上下文。
+        const currentUrl = page.url()
+        let protocol = ''
+        try {
+          protocol = new URL(currentUrl).protocol.toLowerCase()
+        } catch {
+          protocol = ''
+        }
+        if (protocol !== 'http:' && protocol !== 'https:') {
+          throw new Error(
+            `eval 只允许在 http/https 页面执行，当前页面：${currentUrl || 'about:blank'}`,
+          )
+        }
         const value = await page.evaluate((source) => {
           return (0, eval)(source)
         }, script)

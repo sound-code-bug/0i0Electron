@@ -89,6 +89,14 @@ const STRUCT_PREFIX = '0i0:dialogue:body:struct:'
 const TEXT_PREFIX = '0i0:dialogue:body:text:'
 const IMAGE_PREFIX = '0i0:dialogue:body:image:'
 
+/** 单张参考图（data URL）上限：400KB，避免 localStorage 被一张图写爆 */
+export const MAX_BODY_REFERENCE_BYTES = 400 * 1024
+
+/** data URL 的 base64 长度换算成字节数（含前缀的保守上界） */
+function dataUrlBytes(dataUrl: string): number {
+  return Math.ceil(dataUrl.length * 0.75)
+}
+
 function storageKey(prefix: string, agentId?: number): string {
   const id = Number.isFinite(Number(agentId)) ? Math.trunc(Number(agentId)) : 0
   return `${prefix}${id}`
@@ -219,21 +227,67 @@ export async function fileToBodyReference(file: File): Promise<string> {
       img.onerror = () => reject(new Error('图片加载失败'))
       img.src = objectUrl
     })
-    const TW = 768
-    const TH = 1024
+    // 由大到小逐级压缩，直到编码后的 data URL 不超过 400KB。
+    const sizes: Array<[number, number]> = [
+      [768, 1024],
+      [640, 853],
+      [512, 683],
+      [384, 512],
+      [256, 341],
+    ]
+    const qualities = [0.86, 0.78, 0.7, 0.6]
     const canvas = document.createElement('canvas')
-    canvas.width = TW
-    canvas.height = TH
     const ctx = canvas.getContext('2d')
     if (!ctx) throw new Error('canvas 不可用')
-    ctx.fillStyle = '#ffffff'
-    ctx.fillRect(0, 0, TW, TH)
-    const scale = Math.min(TW / img.naturalWidth, TH / img.naturalHeight)
-    const w = img.naturalWidth * scale
-    const h = img.naturalHeight * scale
-    ctx.drawImage(img, (TW - w) / 2, (TH - h) / 2, w, h)
-    return canvas.toDataURL('image/jpeg', 0.86)
+
+    let smallest = ''
+    for (const [TW, TH] of sizes) {
+      for (const quality of qualities) {
+        canvas.width = TW
+        canvas.height = TH
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, TW, TH)
+        const scale = Math.min(TW / img.naturalWidth, TH / img.naturalHeight)
+        const w = img.naturalWidth * scale
+        const h = img.naturalHeight * scale
+        ctx.drawImage(img, (TW - w) / 2, (TH - h) / 2, w, h)
+        const dataUrl = canvas.toDataURL('image/jpeg', quality)
+        if (!smallest || dataUrl.length < smallest.length) smallest = dataUrl
+        if (dataUrlBytes(dataUrl) <= MAX_BODY_REFERENCE_BYTES) return dataUrl
+      }
+    }
+    // 压缩到最小尺寸仍超限：拒绝保存，由调用方提示用户换图。
+    if (!smallest || dataUrlBytes(smallest) > MAX_BODY_REFERENCE_BYTES) {
+      throw new Error('参考图过大（上限 400KB），请压缩后重试')
+    }
+    return smallest
   } finally {
     URL.revokeObjectURL(objectUrl)
   }
 }
+
+/**
+ * 清理本机保存的全部体型设定与参考图（登出时调用）。
+ * 体型设定按 agent 隔离存储，登出时必须整体移除，避免下一个账号继承。
+ */
+export function clearAllBodyProfiles(): void {
+  if (typeof window === 'undefined') return
+  try {
+    const keys: string[] = []
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index)
+      if (!key) continue
+      if (
+        key.startsWith(STRUCT_PREFIX) ||
+        key.startsWith(TEXT_PREFIX) ||
+        key.startsWith(IMAGE_PREFIX)
+      ) {
+        keys.push(key)
+      }
+    }
+    for (const key of keys) window.localStorage.removeItem(key)
+  } catch {
+    /* 本地存储不可用时忽略 */
+  }
+}
+

@@ -7,7 +7,13 @@
   "source": "system",
   "enabled": true,
   "tools": [
-    "desktop_control"
+    "desktop_control_start",
+    "desktop_control_stop",
+    "desktop_windows",
+    "desktop_focus",
+    "desktop_observe",
+    "desktop_act",
+    "desktop_wait"
   ],
   "permissions": [
     "desktopGui"

@@ -22,7 +22,6 @@ import { getImageToolDefs } from '@/services/image-tools'
 import { getApiToolDefs } from '@/services/api-tool'
 import { getSoulToolDefs } from '@/services/soul-tools'
 import { getVisitToolDefs } from '@/services/visit-tools'
-import { COMPUTER_USE_TOOL } from '@/services/computer-use-tool'
 import { getCustomToolDefinitions } from '@/services/custom-tool-registry'
 
 export const CAPABILITY_SELECTOR_TOOL = {
@@ -93,7 +92,6 @@ export function getDialogueToolDefs(agentId?: number): unknown[] {
       ? (BROWSER_TOOLS as unknown as unknown[])
       : []),
     ...(getDesktopToolDefs() as unknown as unknown[]),
-    COMPUTER_USE_TOOL as unknown,
     ...(getTerminalToolDefs() as unknown as unknown[]),
     ...(getWechatGatewayToolDefs() as unknown as unknown[]),
     ...(getClientActionToolDefs() as unknown as unknown[]),

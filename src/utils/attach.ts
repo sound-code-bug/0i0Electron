@@ -19,6 +19,7 @@ export function normalizeAttachPath(raw: string): string {
   const normalized = pathname
     .replace(/\\/g, '/')
     .replace(/^\/+/, '')
+    .replace(/^(?:\.\/)+/, '')
     .replace(/^(?:attach\/)+/i, '')
     .replace(/^\/+/, '')
 
@@ -44,4 +45,23 @@ export function attachUrl(raw: string): string {
   const base = (import.meta.env.VITE_ATTACH_BASE_URL ?? '').replace(/\/$/, '')
   const path = normalizeAttachPath(raw)
   return base ? `${base}${path}` : path
+}
+
+/** 图片去重用的规范标识：同一 attach 路径不因绝对域名/相对地址而重复。 */
+export function attachIdentity(raw: string): string {
+  const value = String(raw ?? '').trim()
+  if (!value) return ''
+  if (/^(blob:|data:|file:)/i.test(value)) return value
+  if (/^https?:/i.test(value)) {
+    try {
+      const url = new URL(value)
+      if (/^\/(?:attach\/)+/i.test(url.pathname)) {
+        return normalizeAttachPath(url.pathname)
+      }
+    } catch {
+      // Keep malformed external URLs unchanged.
+    }
+    return value
+  }
+  return normalizeAttachPath(value)
 }

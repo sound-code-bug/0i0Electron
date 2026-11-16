@@ -24,6 +24,12 @@ import { splitWechatReply } from '@/services/wechat-reply'
 import { sendMessageNotification } from '@/services/notification'
 import { getActiveConversationUuid } from '@/components/ProactivePollPump'
 import {
+  MAX_IDENTICAL_TOOL_CALLS,
+  MAX_TOOL_ROUNDS,
+  repeatedToolCallResult,
+  toolCallSignature,
+} from '@/pages/dialogue/utils/tool-loop'
+import {
   getWechatPreferredConversationUuid,
   rememberWechatContext,
   WECHAT_STREAM_EVENT,
@@ -332,7 +338,13 @@ export default function WechatMessageRouter() {
         let toolResults: ToolResultPayload[] | undefined
         let toolRound = 0
         let firstRound = true
-        const MAX_TOOL_ROUNDS = Number.POSITIVE_INFINITY
+        /** 工具轮次耗尽 / 连续失败后强制收尾：关闭工具并让模型直接作答 */
+        let forceFinal = false
+        /** 同一「工具 + 参数」的连续调用次数（与 App 内 runTurn 一致） */
+        const toolAttempts = new Map<string, number>()
+        let lastToolSignature = ''
+        /** 连续多少轮工具结果全部失败（≥3 时收尾，避免模型不停换参数重试） */
+        let failedToolRounds = 0
 
         // 实时广播当前 SSE 事件：App 内正在查看该会话的 ChatPanel 收到后，
         // 用与普通对话一致的 streamReducer 合成流式气泡 → 微信对话逐字上屏。
@@ -364,7 +376,7 @@ export default function WechatMessageRouter() {
             agentId,
             abortController.signal,
             true,
-            agentToolsEnabled,
+            agentToolsEnabled && !forceFinal,
             toolResults,
           )
           if (connectTimer) {
@@ -484,14 +496,21 @@ export default function WechatMessageRouter() {
 
           firstRound = false
 
-          // 无工具调用（或已报错）：本轮内容即为最终回答
-          if (sseErrorMsg !== '' || !(awaitingTools && pendingToolCalls.length > 0)) break
+          // 无工具调用（或已报错 / 已强制收尾）：本轮内容即为最终回答
+          if (
+            sseErrorMsg !== '' ||
+            forceFinal ||
+            !(awaitingTools && pendingToolCalls.length > 0)
+          ) {
+            break
+          }
 
           // 本地工具：与 App 内 runTurn 一致地执行并回传 tool_results
           toolRound += 1
           const results: ToolResultPayload[] = []
           if (toolRound > MAX_TOOL_ROUNDS) {
-            // 轮次耗尽：让模型立即基于已获得的信息直接作答，避免无限工具研究
+            // 轮次耗尽：关闭工具并让模型立即基于已获得的信息直接作答，避免无限工具研究
+            forceFinal = true
             for (const call of pendingToolCalls) {
               const result = {
                 tool_call_id: call.tool_call_id,
@@ -509,6 +528,22 @@ export default function WechatMessageRouter() {
           } else {
             for (const call of pendingToolCalls) {
               if (abortController.signal.aborted) break
+              // 同一「工具 + 参数」连续调用超过上限：跳过执行并回传结构化失败，
+              // 防止模型在原地重复同一个调用把轮次和额度耗光。
+              const signature = toolCallSignature(call)
+              if (signature !== lastToolSignature) {
+                toolAttempts.clear()
+                lastToolSignature = signature
+              }
+              const attempts = (toolAttempts.get(signature) ?? 0) + 1
+              toolAttempts.set(signature, attempts)
+              if (attempts > MAX_IDENTICAL_TOOL_CALLS) {
+                const repeated = repeatedToolCallResult(call)
+                results.push(repeated)
+                emitStream('tool_result', { ...repeated })
+                continue
+              }
+
               const result = await executeAgentTool(call, {
                 conversationId: liveUuid(),
                 agentId,
@@ -519,6 +554,22 @@ export default function WechatMessageRouter() {
             }
             if (abortController.signal.aborted) {
               throw new DOMException('aborted', 'AbortError')
+            }
+
+            // 连续 3 轮工具结果全部失败 → 停止继续调用，让模型直接收尾
+            const allFailed =
+              results.length > 0 &&
+              results.every((item) => {
+                try {
+                  const parsed = JSON.parse(item.content) as { ok?: unknown }
+                  return parsed?.ok === false
+                } catch {
+                  return true
+                }
+              })
+            failedToolRounds = allFailed ? failedToolRounds + 1 : 0
+            if (failedToolRounds >= 3) {
+              forceFinal = true
             }
           }
           toolResults = results

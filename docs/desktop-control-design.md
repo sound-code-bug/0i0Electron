@@ -681,7 +681,7 @@ desktop_wait({
   - `desktop-control-tools.ts` 新增 7 个工具
   - `agent-tools.ts` / `dialogue-toolset.ts` / `system-permissions.ts` / `system-plugin-catalog.ts`
   - Laravel `ClientDialogueController` 增加 `desktop` 能力组和系统提示规则
-- `build.ps1` / `smoke-test.ps1` / `test-act.ps1` / `README.md`
+- `build.ps1` / `README.md`
 
 验证结果：
 

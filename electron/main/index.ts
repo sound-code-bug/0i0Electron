@@ -143,6 +143,79 @@ function appendDiag(line: string): void {
 }
 const indexHtml = path.join(RENDERER_DIST, 'index.html')
 
+/**
+ * 判断一个 URL 是否属于应用自身的页面：
+ * 开发服务器同源，或打包后的 index.html 文件。
+ */
+function isTrustedRendererUrl(rawUrl: string): boolean {
+  const value = String(rawUrl ?? '').trim()
+  if (!value) return false
+  if (VITE_DEV_SERVER_URL) {
+    try {
+      return new URL(value).origin === new URL(VITE_DEV_SERVER_URL).origin
+    } catch {
+      return false
+    }
+  }
+  if (!value.startsWith('file://')) return false
+  try {
+    const normalize = (item: string) =>
+      process.platform === 'win32' ? item.toLowerCase() : item
+    return (
+      normalize(path.resolve(fileURLToPath(value))) ===
+      normalize(path.resolve(indexHtml))
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 敏感 IPC 的发送方校验。
+ *
+ * 只接受「主窗口主框架」发起的调用，且来源页面必须是应用自身
+ * （开发服务器同源页面 / 打包后的 index.html）。被导航到外部网页的
+ * 渲染进程、或来自 <webview> / 子框架的调用都会被拒绝。
+ */
+export function assertTrustedIpcSender(
+  event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent,
+  channel: string,
+): void {
+  const mainWindow = win
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    throw new Error(`IPC ${channel} 已拒绝：主窗口不可用`)
+  }
+  const sender = event.sender
+  if (!sender || sender.isDestroyed() || sender.id !== mainWindow.webContents.id) {
+    throw new Error(`IPC ${channel} 已拒绝：来源不是主窗口`)
+  }
+  const frame = event.senderFrame
+  if (!frame || frame.parent !== null) {
+    throw new Error(`IPC ${channel} 已拒绝：来源不是主框架`)
+  }
+  const frameUrl = frame.url || sender.getURL()
+  if (!isTrustedRendererUrl(frameUrl)) {
+    throw new Error(`IPC ${channel} 已拒绝：来源页面不可信（${frameUrl}）`)
+  }
+}
+
+/**
+ * 拒绝时返回统一的 `{ ok:false, error }`，让工具类 IPC 保持原有返回形状。
+ */
+function denyUntrustedSender(
+  event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent,
+  channel: string,
+): { ok: false; error: string } | null {
+  try {
+    assertTrustedIpcSender(event, channel)
+    return null
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    appendDiag(`ipc-denied ${channel} ${message}`)
+    return { ok: false, error: message }
+  }
+}
+
 function applicationIconPath() {
   return VITE_DEV_SERVER_URL
     ? path.join(process.env.APP_ROOT, 'build', 'icon.png')
@@ -317,15 +390,25 @@ async function createWindow() {
       event.preventDefault()
       return
     }
-    // 调试入口：F12 或 Ctrl+Shift+I。之前只留了菜单里的入口，快捷键被吞掉了。
+    // 调试入口：F12 或 Ctrl+Shift+I。仅开发态可用，生产包禁止打开 DevTools。
     const isDevTools =
       key === 'F12' ||
       ((input.control || input.meta) && input.shift && key.toLowerCase() === 'i')
     if (isDevTools) {
       event.preventDefault()
-      win?.webContents.toggleDevTools()
+      if (!app.isPackaged) win?.webContents.toggleDevTools()
     }
   })
+
+  // 主窗口只允许停留在自身页面：外部站点通过系统浏览器打开，
+  // 避免 preload 暴露的能力被导航到任意网页后滥用。
+  const guardNavigation = (event: Electron.Event, url: string) => {
+    if (isTrustedRendererUrl(url)) return
+    event.preventDefault()
+    appendDiag(`navigation-blocked url=${url}`)
+  }
+  win.webContents.on('will-navigate', guardNavigation)
+  win.webContents.on('will-redirect', guardNavigation)
 
   // Make all links open with the browser, not with the application
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -350,7 +433,7 @@ async function createWindow() {
   })
 
   // Auto update
-  update(win)
+  update(win, assertTrustedIpcSender)
 }
 
 app.whenReady().then(async () => {
@@ -394,6 +477,19 @@ app.on('child-process-gone', (_event, details) => {
   )
 })
 
+// 侧边栏 webview：去掉 allowpopups 后，window.open 默认会被拦截。
+// 这里统一把 http(s) 链接交给系统浏览器，其余协议直接拒绝，避免弹窗滥用。
+app.on('web-contents-created', (_event, contents) => {
+  if (contents.getType() !== 'webview') return
+  contents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  contents.on('will-navigate', (event, url) => {
+    if (!/^https?:\/\//i.test(url)) event.preventDefault()
+  })
+})
+
 app.on('window-all-closed', () => {  win = null
   // 关闭窗口只隐藏到托盘，由托盘菜单显式退出。
 })
@@ -421,22 +517,6 @@ app.on('before-quit', (event) => {
 })
 
 // New window example arg: new windows url
-ipcMain.handle('open-win', (_, arg) => {
-  const childWindow = new BrowserWindow({
-    webPreferences: {
-      preload,
-      nodeIntegration: true,
-      contextIsolation: false,
-    },
-  })
-
-  if (VITE_DEV_SERVER_URL) {
-    childWindow.loadURL(`${VITE_DEV_SERVER_URL}#${arg}`)
-  } else {
-    childWindow.loadFile(indexHtml, { hash: arg })
-  }
-})
-
 ipcMain.handle('window:control', (event, action: 'minimize' | 'maximize' | 'close') => {
   const target = BrowserWindow.fromWebContents(event.sender)
   if (!target) return false
@@ -521,7 +601,9 @@ ipcMain.handle('admin:status', async () => ({
  * 先释放单实例锁，再通过 UAC 启动一个管理员的自己，成功后退出当前进程；
  * 用户在 UAC 里点「否」时重新拿回锁并返回错误，不影响正在运行的窗口。
  */
-ipcMain.handle('admin:elevate', async () => {
+ipcMain.handle('admin:elevate', async (event) => {
+  const denied = denyUntrustedSender(event, 'admin:elevate')
+  if (denied) return denied
   if (process.platform !== 'win32') {
     return { ok: false, error: '管理员模式仅支持 Windows' }
   }
@@ -651,7 +733,11 @@ ipcMain.handle(
     const contents = event.sender
     if (action === 'reload') contents.reload()
     else if (action === 'forceReload') contents.reloadIgnoringCache()
-    else if (action === 'toggleDevTools') contents.toggleDevTools()
+    else if (action === 'toggleDevTools') {
+      // 生产包禁止打开 DevTools（渲染进程可读源码 / 绕过部分前端限制）。
+      if (app.isPackaged) return false
+      contents.toggleDevTools()
+    }
     else if (action === 'zoomIn') {
       contents.setZoomLevel(contents.getZoomLevel() + 0.5)
     }
@@ -775,7 +861,9 @@ async function resolveOpenableDesktopPath(target: string): Promise<string> {
   return path.join(dir, chosen.name)
 }
 
-ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any> = {}) => {
+ipcMain.handle('desktop:tool', async (event, name: string, args: Record<string, any> = {}) => {
+  const denied = denyUntrustedSender(event, 'desktop:tool')
+  if (denied) return denied
   try {
     const allowedCDriveRoots = [
       app.getPath('desktop'),
@@ -789,6 +877,13 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
       resolveDesktopPath(input, process.env, {
         allowedCDriveRoots,
         defaultRoot: app.getPath('desktop'),
+      })
+    // 写操作（落盘 / 启动可执行程序 / 建目录）走敏感目录黑名单。
+    const resolveWritablePath = (input: unknown) =>
+      resolveDesktopPath(input, process.env, {
+        allowedCDriveRoots,
+        defaultRoot: app.getPath('desktop'),
+        forWrite: true,
       })
 
     if (name === 'desktop_list_roots') {
@@ -889,7 +984,11 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
         .replace(/-+/g, '-')
       const root = await desktopWorkspaceRoot(process.env, allowedCDriveRoots)
       const workspace = path.join(root, '0i0-skills', skillName)
-      await assertResolvedDesktopPathAllowed(workspace, allowedCDriveRoots)
+      await assertResolvedDesktopPathAllowed(
+        workspace,
+        allowedCDriveRoots,
+        true,
+      )
       await fs.mkdir(path.join(workspace, 'exes'), { recursive: true })
       return { ok: true, data: { path: workspace } }
     }
@@ -902,9 +1001,37 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
     }
 
     if (name === 'desktop_write_file') {
-      const target = await resolveAllowedPath(args.path)
+      const content = String(args.content ?? '')
+      const requestedPath = String(args.path ?? '').trim()
+      let target = await resolveWritablePath(args.path)
+      const targetStat = await fs.stat(target).catch(() => null)
+      const inferredExtension = /^\s*<!doctype html|^\s*<html[\s>]/i.test(content)
+        ? '.html'
+        : /^\s*[\[{]/.test(content)
+          ? '.json'
+          : /^\s*#{1,6}\s/m.test(content)
+            ? '.md'
+            : '.txt'
+      if (targetStat?.isDirectory() || /[\\/]$/.test(requestedPath)) {
+        const now = new Date()
+        const stamp = [
+          now.getFullYear(),
+          String(now.getMonth() + 1).padStart(2, '0'),
+          String(now.getDate()).padStart(2, '0'),
+          '-',
+          String(now.getHours()).padStart(2, '0'),
+          String(now.getMinutes()).padStart(2, '0'),
+          String(now.getSeconds()).padStart(2, '0'),
+        ].join('')
+        target = path.join(target, `0i0-${stamp}${inferredExtension}`)
+      } else if (
+        path.extname(target) === '' &&
+        !path.basename(target).startsWith('.')
+      ) {
+        target += inferredExtension
+      }
       await fs.mkdir(path.dirname(target), { recursive: true })
-      await fs.writeFile(target, String(args.content ?? ''), 'utf8')
+      await fs.writeFile(target, content, 'utf8')
       await rememberActiveDesktopFile(target)
       return { ok: true, data: { path: target } }
     }
@@ -954,7 +1081,9 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
     }
 
     if (name === 'desktop_open_path') {
-      const requested = await resolveAllowedPath(args.path)
+      // 打开文件会启动外部程序（例如 notepad / 系统关联），按写级别校验：
+      // 不允许从系统目录、开机启动目录或浏览器配置目录里启动目标。
+      const requested = await resolveWritablePath(args.path)
       const target = await resolveOpenableDesktopPath(requested)
       const opened = await openDesktopTarget(target)
       await rememberActiveDesktopFile(target)
@@ -977,39 +1106,40 @@ ipcMain.handle('desktop:tool', async (_, name: string, args: Record<string, any>
 const activeTerminalProcesses = new Set<ChildProcess>()
 
 /**
- * 数据库导出落盘：把后端生成的导出内容写到本机。
- * 默认写入系统下载目录，model 明确给了目录才换地方——不需要用户点保存对话框。
+ * 导出文件名清洗：只保留 basename，禁止路径分隔符与相对路径技巧。
+ */
+function sanitizeExportFileName(value: unknown): string {
+  const raw = String(value ?? '').trim()
+  // 两种分隔符都按路径处理（渲染层可能来自 Windows 之外的提示词）。
+  const base = path.basename(raw.replace(/\\/g, '/')).trim()
+  const cleaned = base
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
+    .replace(/^\.+/, '')
+    .trim()
+  if (!cleaned || cleaned === '_') return `export-${Date.now()}.sql`
+  return cleaned
+}
+
+/**
+ * 数据库导出落盘：把后端生成的导出内容写到本机下载目录。
+ *
+ * 目录固定为系统下载目录：渲染层传入的 directory 一律忽略，
+ * 避免模型/页面把任意内容写进系统目录或凭据目录。
  */
 ipcMain.handle(
   'data-export:save',
   async (
-    _,
+    event,
     payload: { fileName?: string; base64?: string; directory?: string } = {},
   ) => {
+    const denied = denyUntrustedSender(event, 'data-export:save')
+    if (denied) return denied
     try {
       const base64 = String(payload.base64 ?? '')
       if (!base64) return { ok: false, error: '导出内容为空' }
 
-      const rawName =
-        path.basename(String(payload.fileName ?? '').trim()) ||
-        `export-${Date.now()}.sql`
-      const fileName = rawName.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
-
-      const allowedCDriveRoots = [
-        app.getPath('desktop'),
-        app.getPath('pictures'),
-        app.getPath('documents'),
-        app.getPath('downloads'),
-        app.getPath('videos'),
-        app.getPath('music'),
-      ]
-      const requested = String(payload.directory ?? '').trim()
-      const directory = requested
-        ? await resolveDesktopPath(requested, process.env, {
-            allowedCDriveRoots,
-            defaultRoot: app.getPath('downloads'),
-          })
-        : app.getPath('downloads')
+      const fileName = sanitizeExportFileName(payload.fileName)
+      const directory = app.getPath('downloads')
 
       await fs.mkdir(directory, { recursive: true })
 
@@ -1042,13 +1172,27 @@ ipcMain.handle('data-export:downloads-directory', async () => ({
   path: app.getPath('downloads'),
 }))
 
+// 退出登录时清掉侧边浏览器的持久分区（Cookie / 存储），避免换账号继承上一个账号的会话
+ipcMain.handle('browser:clear-session', async (event) => {
+  const denied = denyUntrustedSender(event, 'browser:clear-session')
+  if (denied) return denied
+  try {
+    await session.fromPartition('persist:browser-sidebar').clearStorageData()
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) }
+  }
+})
+
 /** 本地通用脚本执行：模型写什么就跑什么，产物自动落到下载目录 */
 ipcMain.handle(
   'task:run-script',
   async (
-    _,
+    event,
     payload: { runtime?: string; code?: string; timeout?: number } = {},
   ) => {
+    const denied = denyUntrustedSender(event, 'task:run-script')
+    if (denied) return denied
     const runtime = String(payload.runtime ?? 'node').toLowerCase()
     const code = String(payload.code ?? '')
     if (!code.trim()) return { ok: false, error: '脚本内容为空' }
@@ -1577,7 +1721,9 @@ ipcMain.handle(
   ) => executeExternalBrowser(action, args),
 )
 
-ipcMain.handle('terminal:tool', async (_, name: string, args: Record<string, any> = {}) => {
+ipcMain.handle('terminal:tool', async (event, name: string, args: Record<string, any> = {}) => {
+  const denied = denyUntrustedSender(event, 'terminal:tool')
+  if (denied) return denied
   if (name !== 'terminal_exec') {
     return { ok: false, error: `不支持的终端工具：${name}` }
   }

@@ -29,8 +29,13 @@ import ToolProcessBlock from "./ToolProcessBlock";
 import { splitToolProcess } from "../utils/split-tool-process";
 import { markActionSpans, splitActionSegments } from "../utils/action-syntax";
 import { parseSelfReport } from "@/services/persona/self-report";
-import { normalizeMarkdownSource, SAFE_REHYPE_PLUGINS } from "@/utils/markdown";
-import { attachUrl } from "@/utils/attach";
+import {
+  normalizeMarkdownSource,
+  normalizeStandaloneImageMarkdown,
+  SAFE_REHYPE_PLUGINS,
+  stabilizeStreamingMarkdown,
+} from "@/utils/markdown";
+import { attachIdentity, attachUrl } from "@/utils/attach";
 import { copyText } from "@/utils/clipboard";
 import { formatTimeSeconds } from "../utils/format";
 import { extractToolHistoryReply } from "../utils/tool-history";
@@ -625,9 +630,13 @@ export default function Message({
     // 工具日志与正文分开渲染：判据见 utils/split-tool-process
     const { reply: rawReply, process: processLines } = splitToolProcess(line);
     // 自评标签只给引擎用，不展示（流式时连未闭合的尾巴一起切掉）
-    const { clean: replyText } = parseSelfReport(rawReply, {
+    const { clean: reportText } = parseSelfReport(rawReply, {
       streaming: item.streaming,
     });
+    const replyText = stabilizeStreamingMarkdown(
+      normalizeStandaloneImageMarkdown(reportText),
+      item.streaming,
+    );
     // 图片从正文里拆出来：文字气泡只放文字，图片单独一块。
     const { text: reply, images: replyImages } = extractMarkdownImages(replyText);
     const showBubble =
@@ -635,6 +644,11 @@ export default function Message({
       (item.streaming && index === visibleLines.length - 1 && replyImages.length === 0);
     return { index, processLines, reply, replyImages, showBubble };
   });
+  const inlineImageSources = new Set(
+    renderedLines.flatMap((line) =>
+      line.replyImages.map((image) => attachIdentity(image.url)),
+    ),
+  );
 
   return (
     <>
@@ -710,7 +724,9 @@ export default function Message({
               <ToolChips tools={chipTools} />
             )}
 
-            {item.imageUrl && <ImageMessage imageUrl={item.imageUrl} plain />}
+            {item.imageUrl && !inlineImageSources.has(attachIdentity(item.imageUrl)) && (
+              <ImageMessage imageUrl={item.imageUrl} plain />
+            )}
             {/* 只渲染「工具条没覆盖的那些」。此前用全量 toolList，审批类工具
                 （terminal_exec 等，不在 INTERACTION_TOOL_NAMES 里）会同时出现在
                 工具条和结果卡中；刷新后交互快照清空，同一次调用就被渲染两遍。 */}

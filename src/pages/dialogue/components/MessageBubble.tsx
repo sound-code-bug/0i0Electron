@@ -18,13 +18,18 @@ import type { MessageView } from '../types'
 import type { ToolRecord } from '../types'
 import ReasoningBlock from './ReasoningBlock'
 import { message } from '@/components/ui/message'
-import { attachUrl } from '@/utils/attach'
+import { attachIdentity, attachUrl } from '@/utils/attach'
 import { downloadImage, imageFileName } from '@/utils/download'
 import { copyText } from '@/utils/clipboard'
 import ReactMarkdown from 'react-markdown'
 import type { Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { normalizeMarkdownSource, SAFE_REHYPE_PLUGINS } from '@/utils/markdown'
+import {
+  normalizeMarkdownSource,
+  normalizeStandaloneImageMarkdown,
+  SAFE_REHYPE_PLUGINS,
+  stabilizeStreamingMarkdown,
+} from '@/utils/markdown'
 import { useStreamingText } from '@/hooks/use-streaming-text'
 import { splitDialogueReplySegments } from '../utils/dialogue-data'
 import { extractToolHistoryReply } from '../utils/tool-history'
@@ -528,10 +533,17 @@ export default memo(function MessageBubble({
     !m.streaming && !!m.typewriter && !sawStreamingContentRef.current && visibleChars < m.content.length
   const displayContent = isRevealing ? m.content.slice(0, visibleChars) : m.content
   // 流式 / 打字机过程中同样走 Markdown，收尾时不会从纯文本跳成富文本样式
-  const renderedContent = useStreamingText(displayContent, !!m.streaming || isRevealing)
+  const stableDisplayContent = stabilizeStreamingMarkdown(
+    normalizeStandaloneImageMarkdown(displayContent),
+    !!m.streaming || isRevealing,
+  )
+  const renderedContent = useStreamingText(
+    stableDisplayContent,
+    !!m.streaming || isRevealing,
+  )
   const contentSegments = isUser
     ? [displayContent]
-    : splitDialogueReplySegments(displayContent || '')
+    : splitDialogueReplySegments(stableDisplayContent || '')
 
   useEffect(() => {
     if (!isRevealing && m.typewriter && !m.streaming && !sawStreamingContentRef.current) {
@@ -547,6 +559,15 @@ export default memo(function MessageBubble({
   // 图片放大预览
   const [previewOpen, setPreviewOpen] = useState(false)
   const previewUrl = m.imageUrl ? attachUrl(m.imageUrl) : ''
+  const structuredImageReference = attachIdentity(m.imageUrl ?? '')
+  const structuredImageAlreadyInline =
+    structuredImageReference !== '' &&
+    (
+      m.content.includes(structuredImageReference) ||
+      m.content.includes(
+        structuredImageReference.replace(/^\/attach\//i, 'attach/'),
+      )
+    )
 
 
   // Esc 关闭预览
@@ -669,7 +690,7 @@ export default memo(function MessageBubble({
             />
           )}
           {/* 接口返回的图片排在正文之前，与“先看图、再读说明”的回复格式一致 */}
-          {m.imageUrl && (
+          {m.imageUrl && !structuredImageAlreadyInline && (
             <img
               src={previewUrl}
               alt="AI 生成图片"

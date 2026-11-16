@@ -31,22 +31,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 输出：`bin\DesktopHelper.exe`
 
-## 冒烟测试
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\smoke-test.ps1
-```
-
-会验证 `ping` / `observe` / `windows.list` / `shutdown`，只打印数量与 app 名，不保存截图。
-
-### 输入闭环测试
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\test-act.ps1
-```
-
-启动一个 WinForms 测试窗口，执行 `observe → type → key(Ctrl+A) → type(替换) → click(Save)`，最后校验写入文件的中文内容。
-
 ### 微信测试（手动）
 
 微信的 UIA 树只暴露窗口框架，没有搜索框/联系人/输入框，必须走**鼠标坐标 + 剪贴板**，不能依赖 `element_id`。

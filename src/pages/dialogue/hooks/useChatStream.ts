@@ -630,19 +630,18 @@ export function useChatStream({
     ],
   )
 
-  /** 发送消息：追加用户消息与首个助手气泡，随后发起对话 */
-  const send = useCallback(
+  /**
+   * 只追加一条新的助手气泡并复用 runTurn（不追加用户消息）。
+   *
+   * 「重试」时失败气泡已被移除、用户消息仍在列表中，不能走 send()：
+   * send 会再 push 一条用户消息，导致 UI 出现两条一模一样的用户气泡。
+   */
+  const startTurnWithoutUserBubble = useCallback(
     (text: string, opts: { uuid?: string } = {}) => {
       const content = text.trim()
-      if (!content || isReplying) return
-      // 与后端 services.ai.max_message_length 保持一致：超长直接提示，不发请求。
-      if (content.length > MAX_MESSAGE_LENGTH) {
-        setError(`消息过长，最多 ${MAX_MESSAGE_LENGTH} 字（当前 ${content.length} 字）`)
-        return
-      }
+      if (!content) return
 
       lastSentTextRef.current = content
-      const uid = `u-${Date.now()}`
       const aid = `a-${Date.now()}`
       const reducer = reducerRef.current
       reducer.setStreamingId(aid)
@@ -650,7 +649,6 @@ export function useChatStream({
       setError('')
       setMessages((prev) => [
         ...prev,
-        { id: uid, role: 'user', content, time: nowTime(), timestamp: Date.now() },
         {
           id: aid,
           role: 'assistant',
@@ -667,7 +665,29 @@ export function useChatStream({
 
       void runTurn({ message: content, uuid: opts.uuid || undefined })
     },
-    [isReplying, runTurn],
+    [runTurn],
+  )
+
+  /** 发送消息：追加用户消息与首个助手气泡，随后发起对话 */
+  const send = useCallback(
+    (text: string, opts: { uuid?: string } = {}) => {
+      const content = text.trim()
+      if (!content || isReplying) return
+      // 与后端 services.ai.max_message_length 保持一致：超长直接提示，不发请求。
+      if (content.length > MAX_MESSAGE_LENGTH) {
+        setError(`消息过长，最多 ${MAX_MESSAGE_LENGTH} 字（当前 ${content.length} 字）`)
+        return
+      }
+
+      const uid = `u-${Date.now()}`
+      setError('')
+      setMessages((prev) => [
+        ...prev,
+        { id: uid, role: 'user', content, time: nowTime(), timestamp: Date.now() },
+      ])
+      startTurnWithoutUserBubble(content, opts)
+    },
+    [isReplying, startTurnWithoutUserBubble],
   )
 
   /** 中止当前生成 */
@@ -869,19 +889,22 @@ export function useChatStream({
     ],
   )
 
-  /** 重试最近一次发送（移除失败消息后重新发送） */
+  /** 重试最近一轮：移除失败气泡后，用上一条用户消息文本重跑当前轮（不重复追加用户消息） */
   const retry = useCallback(() => {
     if (isReplying) return
-    const text = lastSentTextRef.current
+    const lastUserText = [...messagesRef.current]
+      .reverse()
+      .find((item) => item.role === 'user')?.content
+    const text = lastSentTextRef.current || lastUserText || ''
     if (!text) return
-    // 移除末尾的失败消息（retryable 标记）
+    // 只移除末尾的失败助手气泡（retryable）；用户消息保留，UI 始终只有一条
     setMessages((prev) => {
       const last = prev[prev.length - 1]
       if (last?.retryable) return prev.slice(0, -1)
       return prev
     })
-    send(text)
-  }, [isReplying, send])
+    startTurnWithoutUserBubble(text)
+  }, [isReplying, startTurnWithoutUserBubble])
 
   return {
     messages,

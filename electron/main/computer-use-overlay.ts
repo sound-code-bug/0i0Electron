@@ -5,11 +5,7 @@ import {
   screen,
 } from 'electron'
 import { randomUUID } from 'node:crypto'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const overlayPreload = path.join(__dirname, '../preload/index.mjs')
 const overlayWidth = 352
 const overlayHeight = 54
 const overlayLingerMs = 250
@@ -183,8 +179,9 @@ function overlayHtml(): string {
     <span class="shortcut" id="shortcut">Esc 停止</span>
   </main>
   <script>
-    window.postMessage({ payload: "removeLoading" }, "*")
-    let state = { id: "", canUseEscape: false }
+    // 浮层不挂任何 preload：主进程通过 executeJavaScript 调用
+    // window.__0i0OverlaySetState 更新状态，data: 页面拿不到 ipcRenderer。
+    let state = { id: "", label: "正在操作桌面", canUseEscape: false }
     const hint = document.getElementById("hint")
 
     function render(next) {
@@ -194,7 +191,8 @@ function overlayHtml(): string {
         state.canUseEscape ? "inline-flex" : "none"
     }
 
-    window.ipcRenderer.on("computer-use:update", (_event, next) => render(next))
+    window.__0i0OverlaySetState = render
+    render(state)
   </script>
 </body>
 </html>`
@@ -229,10 +227,12 @@ async function ensureOverlay(): Promise<BrowserWindow | null> {
     hasShadow: false,
     focusable: false,
     webPreferences: {
-      preload: overlayPreload,
+      // data: 页面不需要任何主进程能力：
+      // 不挂 preload（避免把全量 IPC API 暴露给内联 HTML），沙箱开启。
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
+      webSecurity: true,
     },
   })
 
@@ -258,14 +258,25 @@ async function ensureOverlay(): Promise<BrowserWindow | null> {
   }
 }
 
-function sendState(session: ActiveSession, canUseEscape: boolean): void {
+async function sendState(
+  session: ActiveSession,
+  canUseEscape: boolean,
+): Promise<void> {
   if (!overlay || overlay.isDestroyed()) return
   const payload: OverlayState = {
     id: session.id,
     label: session.label,
     canUseEscape,
   }
-  overlay.webContents.send('computer-use:update', payload)
+  // 浮层没有 preload / IPC，状态直接注入页面里的渲染函数。
+  try {
+    await overlay.webContents.executeJavaScript(
+      `window.__0i0OverlaySetState && window.__0i0OverlaySetState(${JSON.stringify(payload)});`,
+      true,
+    )
+  } catch {
+    // 页面尚未就绪或已销毁：浮层只影响提示，忽略即可。
+  }
 }
 
 /**
@@ -287,7 +298,7 @@ export async function beginComputerUseSession(
 
   const canUseEscape = registerEscapeShortcut()
   const window = await ensureOverlay()
-  sendState(session, canUseEscape)
+  void sendState(session, canUseEscape)
   if (window && activeSession === session) {
     positionOverlay(window)
     window.setAlwaysOnTop(true, 'screen-saver')

@@ -13,37 +13,59 @@ interface Props {
   callbacks: FormCallbacks;
 }
 
-/** 保存密码的存储键（auth: 前缀，会被 resetAuthStore 一并清理） */
+/**
+ * 记住用户名的存储键（auth: 前缀，会被 resetAuthStore 一并清理）。
+ * 不再保存密码：历史版本可能在该键里存过 Base64 混淆的 password，读取时一律删除。
+ */
 const SAVED_KEY = "auth:saved-credentials";
 
-/** 仅做 Base64 混淆、避免明文直观可读，不是加密 */
-const encode = (v: string) => btoa(encodeURIComponent(v));
-const decode = (v: string) => decodeURIComponent(atob(v));
+function encode(value: string): string {
+  return btoa(encodeURIComponent(value));
+}
 
-function readSavedCredentials(): { username: string; password: string } | null {
+function decode(value: string): string {
   try {
-    const raw = localStorage.getItem(SAVED_KEY);
-    if (!raw) return null;
-    const data = JSON.parse(raw) as { username?: string; password?: string };
-    if (!data.username || !data.password) return null;
-    return { username: decode(data.username), password: decode(data.password) };
+    return decodeURIComponent(atob(value));
   } catch {
-    return null;
+    return "";
   }
 }
 
-function writeSavedCredentials(username: string, password: string): void {
+/** 读取本机记住的用户名；顺带抹掉旧版本保存的密码字段。 */
+function readSavedUsername(): string {
   try {
-    localStorage.setItem(
-      SAVED_KEY,
-      JSON.stringify({ username: encode(username), password: encode(password) }),
-    );
+    const raw = localStorage.getItem(SAVED_KEY);
+    if (!raw) return "";
+    const data = JSON.parse(raw) as { username?: string; password?: string };
+    const username = data.username ? decode(data.username) : "";
+    // 迁移：只保留用户名，password 字段不再落盘。
+    if (data.password !== undefined) {
+      if (username) {
+        localStorage.setItem(SAVED_KEY, JSON.stringify({ username: data.username }));
+      } else {
+        localStorage.removeItem(SAVED_KEY);
+      }
+    }
+    return username;
+  } catch {
+    return "";
+  }
+}
+
+function writeSavedUsername(username: string): void {
+  try {
+    const value = username.trim();
+    if (!value) {
+      localStorage.removeItem(SAVED_KEY);
+      return;
+    }
+    localStorage.setItem(SAVED_KEY, JSON.stringify({ username: encode(value) }));
   } catch {
     /* 存储不可用时忽略 */
   }
 }
 
-function clearSavedCredentials(): void {
+function clearSavedUsername(): void {
   try {
     localStorage.removeItem(SAVED_KEY);
   } catch {
@@ -53,11 +75,11 @@ function clearSavedCredentials(): void {
 
 /** 账号密码登录表单（后端 API） */
 export default function LoginForm({ callbacks }: Props) {
-  // 仅在挂载时读取一次本机保存的账号密码
-  const [saved] = useState(readSavedCredentials);
-  const [username, setAccount] = useState(saved?.username ?? "");
-  const [password, setPassword] = useState(saved?.password ?? "");
-  const [savePassword, setSavePassword] = useState(saved !== null);
+  // 仅在挂载时读取一次本机记住的用户名（密码不再保存）
+  const [savedUsername] = useState(readSavedUsername);
+  const [username, setAccount] = useState(savedUsername);
+  const [password, setPassword] = useState("");
+  const [rememberUsername, setRememberUsername] = useState(savedUsername !== "");
   const [showPassword, setShowPassword] = useState(false);
   const [accountError, setAccountError] = useState("");
   const [passwordError, setPasswordError] = useState("");
@@ -124,9 +146,9 @@ export default function LoginForm({ callbacks }: Props) {
 
       console.log("result", result);
       if (result.status === 200) {
-        // 勾选则保存账号密码，未勾选则清除历史记录
-        if (savePassword) writeSavedCredentials(username, password);
-        else clearSavedCredentials();
+        // 只记住用户名；密码不写入本机存储。
+        if (rememberUsername) writeSavedUsername(username);
+        else clearSavedUsername();
 
         callbacks.onSuccess(result.info || "登录成功", {
           ...result.data,
@@ -226,23 +248,23 @@ export default function LoginForm({ callbacks }: Props) {
           )}
         </div>
 
-        {/* 保存密码 */}
+        {/* 仅记住用户名：密码不保存在本机 */}
         <label className="flex cursor-pointer select-none items-center gap-2">
           <input
             type="checkbox"
-            checked={savePassword}
+            checked={rememberUsername}
             onChange={(e) => {
-              setSavePassword(e.target.checked);
-              // 取消勾选时立即清除，避免旧密码残留在本机
-              if (!e.target.checked) clearSavedCredentials();
+              setRememberUsername(e.target.checked);
+              // 取消勾选时立即清除，避免旧账号残留在本机
+              if (!e.target.checked) clearSavedUsername();
             }}
             className="size-4 cursor-pointer accent-(--color-accent)"
           />
           <span className="text-[13px] text-(--color-text-secondary)">
-            保存密码
+            记住用户名
           </span>
           <span className="text-[11px] text-(--color-text-secondary)/70">
-            保存在本机，下次自动填充
+            仅保存在本机，不会保存密码
           </span>
         </label>
       </div>

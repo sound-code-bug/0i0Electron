@@ -100,6 +100,68 @@ function joinUrl(base: string, url: string): string {
   return `${String(base).replace(/\/+$/, '')}/${String(url).replace(/^\/+/, '')}`
 }
 
+/** 允许的更新下载主机；`VITE_API_BASE_URL` 的 host 会额外加入。 */
+const UPDATE_ALLOWED_HOSTS = ['0i0.com.cn', 'api.0i0.com.cn']
+
+function readEnvironmentValue(name: string): string {
+  if (process.env[name] !== undefined) return String(process.env[name])
+  const key = Object.keys(process.env).find(
+    (item) => item.toLowerCase() === name.toLowerCase(),
+  )
+  return key ? String(process.env[key] ?? '') : ''
+}
+
+function allowedUpdateHosts(): string[] {
+  const hosts = new Set<string>(UPDATE_ALLOWED_HOSTS)
+  const configured = readEnvironmentValue('VITE_API_BASE_URL').trim()
+  if (configured) {
+    try {
+      // 相对地址（例如 /Api）没有 host，跳过即可。
+      const parsed = new URL(configured)
+      if (parsed.hostname) hosts.add(parsed.hostname.toLowerCase())
+    } catch {
+      // 非绝对地址：不是可下载主机。
+    }
+  }
+  return [...hosts]
+}
+
+function isAllowedUpdateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase()
+  return allowedUpdateHosts().some(
+    (allowed) => host === allowed || host.endsWith(`.${allowed}`),
+  )
+}
+
+/**
+ * 更新包地址校验：必须 https，且主机在允许列表内。
+ * 任何来自渲染进程 / 服务端的下载地址都要过这里。
+ */
+function assertAllowedUpdateUrl(rawUrl: string): string {
+  const value = String(rawUrl ?? '').trim()
+  if (!value) throw new Error('更新包下载地址不能为空')
+
+  let parsed: URL
+  try {
+    parsed = new URL(value)
+  } catch {
+    throw new Error(`更新包下载地址无效：${value}`)
+  }
+  // 开发态允许回环地址走 http（Vite 里 install_url 是相对路径，会被解析到 127.0.0.1）
+  const isDevLoopback =
+    !app.isPackaged &&
+    parsed.protocol === 'http:' &&
+    ['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname)
+
+  if (parsed.protocol !== 'https:' && !isDevLoopback) {
+    throw new Error(`更新包下载地址必须使用 https：${value}`)
+  }
+  if (!isDevLoopback && !isAllowedUpdateHost(parsed.hostname)) {
+    throw new Error(`更新包下载主机不在允许列表内：${parsed.hostname}`)
+  }
+  return parsed.toString()
+}
+
 function resolveDownloadUrl(installUrl: string, attachBase: string): string {
   if (/^https?:\/\//i.test(installUrl)) return installUrl
   return joinUrl(attachBase || '', installUrl)
@@ -265,7 +327,9 @@ async function downloadPackage(
   await fs.rm(temporaryPath, { force: true }).catch(() => {})
 
   try {
-    const response = await net.fetch(options.url, {
+    // 下载前再校验一次：调用点已经校验过，这里防止将来新增入口绕过。
+    const downloadUrl = assertAllowedUpdateUrl(options.url)
+    const response = await net.fetch(downloadUrl, {
       signal: downloadController.signal,
     })
     if (!response.ok || !response.body) {
@@ -288,6 +352,17 @@ async function downloadPackage(
     })
 
     await pipeline(source, createWriteStream(temporaryPath))
+
+    // 有 content-length 时校验落盘大小：截断的安装包不能进入安装流程。
+    if (total > 0) {
+      const stat = await fs.stat(temporaryPath)
+      if (stat.size !== total || received !== total) {
+        throw new Error(
+          `更新包大小校验失败：期望 ${total} 字节，实际 ${stat.size} 字节`,
+        )
+      }
+    }
+
     await fs.rm(finalPath, { force: true }).catch(() => {})
     await fs.rename(temporaryPath, finalPath)
 
@@ -450,9 +525,18 @@ async function checkForUpdate(
   }
 }
 
-export function update(win: Electron.BrowserWindow) {
+/** 主进程注入的敏感 IPC 发送方校验（来自 electron/main/index.ts）。 */
+export type IpcSenderGuard = (
+  event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent,
+  channel: string,
+) => void
+
+export function update(
+  win: Electron.BrowserWindow,
+  guardSender?: IpcSenderGuard,
+) {
   if (!updateHandlersRegistered) {
-    registerUpdateHandlers()
+    registerUpdateHandlers(guardSender)
     updateHandlersRegistered = true
   }
 
@@ -463,10 +547,20 @@ export function update(win: Electron.BrowserWindow) {
   })
 }
 
-function registerUpdateHandlers() {
+function registerUpdateHandlers(guardSender?: IpcSenderGuard) {
+  const guard = (
+    event: Electron.IpcMainInvokeEvent,
+    channel: string,
+  ): void => {
+    guardSender?.(event, channel)
+  }
+
   ipcMain.handle(
     'update:check',
-    async (_event, endpoints: UpdateEndpoints) => checkForUpdate(endpoints),
+    async (event, endpoints: UpdateEndpoints) => {
+      guard(event, 'update:check')
+      return checkForUpdate(endpoints)
+    },
   )
 
   ipcMain.handle(
@@ -481,14 +575,29 @@ function registerUpdateHandlers() {
         version?: string
       },
     ) => {
+      guard(event, 'update:start-download')
       if (!options?.url) {
         throw new Error('更新包下载地址不能为空')
+      }
+
+      // 渲染层传入的 url 不再接受任意主机：先解析成本地绝对地址再校验。
+      // 校验失败走 update:error，让渲染进程的下载态能给出可见错误。
+      let downloadUrl: string
+      try {
+        downloadUrl = assertAllowedUpdateUrl(
+          resolveDownloadUrl(options.url, options.attachBase || ''),
+        )
+      } catch (error) {
+        event.sender.send('update:error', {
+          message: errorMessage(error),
+        })
+        return
       }
 
       await downloadPackage(event, {
         autoLaunchInstaller: options.autoLaunchInstaller,
         fileName: options.fileName,
-        url: resolveDownloadUrl(options.url, options.attachBase || ''),
+        url: downloadUrl,
         version:
           normalizeVersion(options.version) ||
           normalizeVersion(options.fileName) ||
@@ -497,7 +606,8 @@ function registerUpdateHandlers() {
     },
   )
 
-  ipcMain.handle('update:cancel-download', async () => {
+  ipcMain.handle('update:cancel-download', async (event) => {
+    guard(event, 'update:cancel-download')
     downloadController?.abort()
     downloadController = null
     isDownloading = false
@@ -510,10 +620,19 @@ function registerUpdateHandlers() {
 
   ipcMain.handle(
     'update:install',
-    async (_event, options?: { filePath?: string }) => {
+    async (event, options?: { filePath?: string }) => {
+      guard(event, 'update:install')
       const pending = await readPendingUpdate()
-      const filePath = options?.filePath || pending?.filePath
-      if (!filePath) throw new Error('没有可安装的更新包')
+      // 只安装主进程自己记录过的安装包，渲染层传入的路径仅用于一致性校验，
+      // 避免被篡改的页面把任意 exe 交给安装流程执行。
+      if (!pending?.filePath) throw new Error('没有可安装的更新包')
+      if (
+        options?.filePath &&
+        path.resolve(options.filePath) !== path.resolve(pending.filePath)
+      ) {
+        throw new Error('安装包路径与已下载记录不一致，已拒绝安装')
+      }
+      const filePath = pending.filePath
 
       if (process.platform !== 'win32') {
         await shell.openPath(filePath)

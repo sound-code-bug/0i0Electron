@@ -17,140 +17,279 @@ import type { TaskRunnerApi } from '../../src/types/task-runner'
 import type { SoulToolsApi } from '../../src/types/soul-tools'
 import type { DesktopControlApi } from '../../src/types/desktop-control'
 
+// --------- IPC 通道白名单 ---------
+//
+// 渲染进程只能调用这里列出的通道。清单来自对 src/ 与 electron/ 里
+// `ipcRenderer.invoke('x')` / `.send('x')` / `.on('x')` 的全部引用扫描，
+// 以及本文件里 window.xxx 具名 API 内部使用的通道。
+// 新增主进程能力时必须同步在这里登记，否则渲染进程会收到明确的“未授权”错误。
+const ALLOWED_INVOKE = new Set<string>([
+  'admin:elevate',
+  'admin:status',
+  'app:get-version',
+  'browser:clear-session',
+  'cache:clear',
+  'clipboard:write-image',
+  'data-export:downloads-directory',
+  'data-export:save',
+  'desktop-control:act',
+  'desktop-control:focus',
+  'desktop-control:observe',
+  'desktop-control:pause',
+  'desktop-control:resume',
+  'desktop-control:start',
+  'desktop-control:status',
+  'desktop-control:stop',
+  'desktop-control:wait',
+  'desktop-control:windows',
+  'desktop:tool',
+  'external-browser:execute',
+  'image:download',
+  'memory-notes:context',
+  'memory-notes:list',
+  'memory-notes:open-vault',
+  'memory-notes:read-by-title',
+  'memory-notes:remove',
+  'memory-notes:save',
+  'memory:list-agents',
+  'memory:load-agent',
+  'memory:save-agent-soul',
+  'message-cache:clear',
+  'message-cache:load',
+  'message-cache:save',
+  'notify:is-supported',
+  'notify:show',
+  'payment:close',
+  'payment:open',
+  'settings-storage:load-memories',
+  'settings-storage:load-settings',
+  'settings-storage:save-memories',
+  'settings-storage:save-settings',
+  'settings-storage:status',
+  'skill-registry:get',
+  'skill-registry:load',
+  'skill-registry:refresh',
+  'skill:delete-local',
+  'skill:get-root',
+  'skill:run',
+  'skill:save-local',
+  'skill:sync-system-plugins',
+  'soul:open-root',
+  'soul:read',
+  'soul:write',
+  'task:run-script',
+  'terminal:cancel',
+  'terminal:tool',
+  'update:cancel-download',
+  'update:check',
+  'update:install',
+  'update:start-download',
+  'wechat:cancel-bind',
+  'wechat:get-bind-credentials',
+  'wechat:get-status',
+  'wechat:list-chats',
+  'wechat:poll-status',
+  'wechat:send',
+  'wechat:set-server-managed',
+  'wechat:start-bind',
+  'wechat:start-polling',
+  'wechat:stop-polling',
+  'wechat:unbind',
+  'web:tool',
+  'window:control',
+  'window:edit',
+  'window:view',
+])
+
+/** 渲染进程 → 主进程的单向消息通道。 */
+const ALLOWED_SEND = new Set<string>([
+  'client-chat-timing',
+  'notify:incoming',
+  'notify:set-unread-count',
+])
+
+/** 主进程 → 渲染进程的事件通道（on/off 只允许订阅这些）。 */
+const ALLOWED_EVENT_CHANNELS = new Set<string>([
+  'main-process-message',
+  'notification:clicked',
+  'skill-registry:changed',
+  'update:download-progress',
+  'update:downloaded',
+  'update:error',
+  'wechat:message',
+  'wechat:status',
+])
+
+function unauthorizedChannel(kind: string, channel: unknown): Error {
+  return new Error(`IPC ${kind} 通道未授权：${String(channel)}`)
+}
+
+function invokeChannel(channel: string, ...args: unknown[]): Promise<any> {
+  if (typeof channel !== 'string' || !ALLOWED_INVOKE.has(channel)) {
+    return Promise.reject(unauthorizedChannel('invoke', channel))
+  }
+  return ipcRenderer.invoke(channel, ...args)
+}
+
+function sendChannel(channel: string, ...args: unknown[]): void {
+  if (typeof channel !== 'string' || !ALLOWED_SEND.has(channel)) {
+    throw unauthorizedChannel('send', channel)
+  }
+  ipcRenderer.send(channel, ...args)
+}
+
+function onChannel(
+  channel: string,
+  listener: (event: Electron.IpcRendererEvent, ...args: any[]) => void,
+) {
+  if (typeof channel !== 'string' || !ALLOWED_EVENT_CHANNELS.has(channel)) {
+    throw unauthorizedChannel('event', channel)
+  }
+  return ipcRenderer.on(channel, listener)
+}
+
+function offChannel(
+  channel: string,
+  listener: (...args: any[]) => void,
+): void {
+  if (typeof channel !== 'string' || !ALLOWED_EVENT_CHANNELS.has(channel)) {
+    throw unauthorizedChannel('event', channel)
+  }
+  ipcRenderer.off(channel, listener)
+}
+
 // --------- Expose some API to the Renderer process ---------
+// 保持原有 on/off/send/invoke 签名，但只放行上面的白名单通道。
 contextBridge.exposeInMainWorld('ipcRenderer', {
   on(...args: Parameters<typeof ipcRenderer.on>) {
     const [channel, listener] = args
-    return ipcRenderer.on(channel, (event, ...args) => listener(event, ...args))
+    return onChannel(channel, (event, ...rest) => listener(event, ...rest))
   },
   off(...args: Parameters<typeof ipcRenderer.off>) {
     const [channel, ...omit] = args
-    return ipcRenderer.off(channel, ...omit)
+    return offChannel(channel, ...omit)
   },
   send(...args: Parameters<typeof ipcRenderer.send>) {
     const [channel, ...omit] = args
-    return ipcRenderer.send(channel, ...omit)
+    return sendChannel(channel, ...omit)
   },
   invoke(...args: Parameters<typeof ipcRenderer.invoke>) {
     const [channel, ...omit] = args
-    return ipcRenderer.invoke(channel, ...omit)
+    return invokeChannel(channel, ...omit)
   },
-
-  // You can expose other APTs you need here.
-  // ...
 })
 
 contextBridge.exposeInMainWorld('windowActions', {
-  edit: (action: string) => ipcRenderer.invoke('window:edit', action),
-  view: (action: string) => ipcRenderer.invoke('window:view', action),
-  control: (action: string) => ipcRenderer.invoke('window:control', action),
+  edit: (action: string) => invokeChannel('window:edit', action),
+  view: (action: string) => invokeChannel('window:view', action),
+  control: (action: string) => invokeChannel('window:control', action),
 })
 
 contextBridge.exposeInMainWorld('desktopTools', {
-  tool: (name: string, args: unknown) => ipcRenderer.invoke('desktop:tool', name, args),
+  tool: (name: string, args: unknown) => invokeChannel('desktop:tool', name, args),
 })
 
 const desktopControlApi: DesktopControlApi = {
-  start: (options) => ipcRenderer.invoke('desktop-control:start', options),
-  stop: () => ipcRenderer.invoke('desktop-control:stop'),
-  observe: (options) => ipcRenderer.invoke('desktop-control:observe', options),
-  act: (options) => ipcRenderer.invoke('desktop-control:act', options),
-  wait: (options) => ipcRenderer.invoke('desktop-control:wait', options),
-  windows: () => ipcRenderer.invoke('desktop-control:windows'),
-  focus: (options) => ipcRenderer.invoke('desktop-control:focus', options),
-  status: () => ipcRenderer.invoke('desktop-control:status'),
-  pause: () => ipcRenderer.invoke('desktop-control:pause'),
-  resume: () => ipcRenderer.invoke('desktop-control:resume'),
+  start: (options) => invokeChannel('desktop-control:start', options),
+  stop: () => invokeChannel('desktop-control:stop'),
+  observe: (options) => invokeChannel('desktop-control:observe', options),
+  act: (options) => invokeChannel('desktop-control:act', options),
+  wait: (options) => invokeChannel('desktop-control:wait', options),
+  windows: () => invokeChannel('desktop-control:windows'),
+  focus: (options) => invokeChannel('desktop-control:focus', options),
+  status: () => invokeChannel('desktop-control:status'),
+  pause: () => invokeChannel('desktop-control:pause'),
+  resume: () => invokeChannel('desktop-control:resume'),
 }
 contextBridge.exposeInMainWorld('desktopControl', desktopControlApi)
 
 const dataExportApi: DataExportApi = {
-  save: (payload) => ipcRenderer.invoke('data-export:save', payload),
-  downloadsDirectory: () => ipcRenderer.invoke('data-export:downloads-directory'),
+  save: (payload) => invokeChannel('data-export:save', payload),
+  downloadsDirectory: () => invokeChannel('data-export:downloads-directory'),
 }
 contextBridge.exposeInMainWorld('dataExport', dataExportApi)
 
 const soulToolsApi: SoulToolsApi = {
-  read: (agentName: string) => ipcRenderer.invoke('soul:read', agentName),
+  read: (agentName: string) => invokeChannel('soul:read', agentName),
   write: (agentName: string, content: string) =>
-    ipcRenderer.invoke('soul:write', { agentName, content }),
+    invokeChannel('soul:write', { agentName, content }),
 }
 contextBridge.exposeInMainWorld('soulTools', soulToolsApi)
 
 const taskRunnerApi: TaskRunnerApi = {
-  run: (payload) => ipcRenderer.invoke('task:run-script', payload),
+  run: (payload) => invokeChannel('task:run-script', payload),
 }
 contextBridge.exposeInMainWorld('taskRunner', taskRunnerApi)
 
 contextBridge.exposeInMainWorld('terminalTools', {
-  tool: (name: string, args: unknown) => ipcRenderer.invoke('terminal:tool', name, args),
-  cancel: () => ipcRenderer.invoke('terminal:cancel'),
+  tool: (name: string, args: unknown) => invokeChannel('terminal:tool', name, args),
+  cancel: () => invokeChannel('terminal:cancel'),
 })
 
 const paymentWindowApi: PaymentWindowApi = {
-  open: (url: string) => ipcRenderer.invoke('payment:open', url),
-  close: () => ipcRenderer.invoke('payment:close'),
+  open: (url: string) => invokeChannel('payment:open', url),
+  close: () => invokeChannel('payment:close'),
 }
 contextBridge.exposeInMainWorld('paymentWindow', paymentWindowApi)
 
 const externalBrowserApi: ExternalBrowserApi = {
   execute: (action, args = {}) =>
-    ipcRenderer.invoke('external-browser:execute', action, args),
+    invokeChannel('external-browser:execute', action, args),
 }
 contextBridge.exposeInMainWorld('externalBrowser', externalBrowserApi)
 
 const memoryNotesApi: MemoryNotesApi = {
-  list: () => ipcRenderer.invoke('memory-notes:list'),
+  list: () => invokeChannel('memory-notes:list'),
   save: (input: SaveLocalMemoryInput) =>
-    ipcRenderer.invoke('memory-notes:save', input),
+    invokeChannel('memory-notes:save', input),
   context: (query?: string) =>
-    ipcRenderer.invoke('memory-notes:context', query),
+    invokeChannel('memory-notes:context', query),
   readByTitle: (title: string) =>
-    ipcRenderer.invoke('memory-notes:read-by-title', title),
-  remove: (id: string) => ipcRenderer.invoke('memory-notes:remove', id),
-  openVault: () => ipcRenderer.invoke('memory-notes:open-vault'),
+    invokeChannel('memory-notes:read-by-title', title),
+  remove: (id: string) => invokeChannel('memory-notes:remove', id),
+  openVault: () => invokeChannel('memory-notes:open-vault'),
 }
 contextBridge.exposeInMainWorld('memoryNotes', memoryNotesApi)
 
 const settingsStorageApi: SettingsStorageApi = {
-  loadSettings: () => ipcRenderer.invoke('settings-storage:load-settings'),
+  loadSettings: () => invokeChannel('settings-storage:load-settings'),
   saveSettings: (settings: unknown) =>
-    ipcRenderer.invoke('settings-storage:save-settings', settings),
-  loadMemories: () => ipcRenderer.invoke('settings-storage:load-memories'),
+    invokeChannel('settings-storage:save-settings', settings),
+  loadMemories: () => invokeChannel('settings-storage:load-memories'),
   saveMemories: (memories: unknown[]) =>
-    ipcRenderer.invoke('settings-storage:save-memories', memories),
-  getStatus: () => ipcRenderer.invoke('settings-storage:status'),
+    invokeChannel('settings-storage:save-memories', memories),
+  getStatus: () => invokeChannel('settings-storage:status'),
 }
 contextBridge.exposeInMainWorld('settingsStorage', settingsStorageApi)
 
 contextBridge.exposeInMainWorld('skillTools', {
   saveLocal: (payload: LocalSkillPayload, userUid: string) =>
-    ipcRenderer.invoke('skill:save-local', payload, userUid),
+    invokeChannel('skill:save-local', payload, userUid),
   deleteLocal: (skillId: number, userUid: string) =>
-    ipcRenderer.invoke('skill:delete-local', skillId, userUid),
-  getRoot: (userUid: string) => ipcRenderer.invoke('skill:get-root', userUid),
-  run: (request: unknown) => ipcRenderer.invoke('skill:run', request),
+    invokeChannel('skill:delete-local', skillId, userUid),
+  getRoot: (userUid: string) => invokeChannel('skill:get-root', userUid),
+  run: (request: unknown) => invokeChannel('skill:run', request),
   getRegistry: (userUid: string) =>
-    ipcRenderer.invoke('skill-registry:get', userUid),
+    invokeChannel('skill-registry:get', userUid),
   refreshRegistry: (userUid: string) =>
-    ipcRenderer.invoke('skill-registry:refresh', userUid),
+    invokeChannel('skill-registry:refresh', userUid),
   loadRegistrySkill: (skillId: string, userUid: string) =>
-    ipcRenderer.invoke('skill-registry:load', skillId, userUid),
+    invokeChannel('skill-registry:load', skillId, userUid),
   onRegistryChanged: (callback: (change: SkillRegistryChange) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, change: SkillRegistryChange) =>
       callback(change)
-    ipcRenderer.on('skill-registry:changed', listener)
-    return () => ipcRenderer.off('skill-registry:changed', listener)
+    onChannel('skill-registry:changed', listener)
+    return () => offChannel('skill-registry:changed', listener)
   },
   syncSystemPlugins: (
     plugins: SystemPluginSkillPayload[],
     userUid: string,
-  ) => ipcRenderer.invoke('skill:sync-system-plugins', plugins, userUid),
+  ) => invokeChannel('skill:sync-system-plugins', plugins, userUid),
 })
 
 contextBridge.exposeInMainWorld('webTools', {
   tool: (name: string, args: unknown) =>
-    ipcRenderer.invoke('web:tool', name, args),
+    invokeChannel('web:tool', name, args),
 })
 
 contextBridge.exposeInMainWorld('fileTools', {
@@ -158,47 +297,47 @@ contextBridge.exposeInMainWorld('fileTools', {
 })
 
 contextBridge.exposeInMainWorld('cacheTools', {
-  clear: () => ipcRenderer.invoke('cache:clear'),
+  clear: () => invokeChannel('cache:clear'),
 })
 
 contextBridge.exposeInMainWorld('notify', {
-  isSupported: () => ipcRenderer.invoke('notify:is-supported'),
-  show: (payload: unknown) => ipcRenderer.invoke('notify:show', payload),
-  incoming: (payload: unknown) => ipcRenderer.send('notify:incoming', payload),
+  isSupported: () => invokeChannel('notify:is-supported'),
+  show: (payload: unknown) => invokeChannel('notify:show', payload),
+  incoming: (payload: unknown) => sendChannel('notify:incoming', payload),
   setUnreadCount: (count: number) =>
-    ipcRenderer.send('notify:set-unread-count', count),
+    sendChannel('notify:set-unread-count', count),
   onClicked: (callback: (payload: unknown) => void) => {
     const listener = (_event: unknown, payload: unknown) => callback(payload)
-    ipcRenderer.on('notification:clicked', listener)
-    return () => ipcRenderer.off('notification:clicked', listener)
+    onChannel('notification:clicked', listener)
+    return () => offChannel('notification:clicked', listener)
   },
 })
 
 const wechatGatewayApi: WechatGatewayApi = {
-  getStatus: () => ipcRenderer.invoke('wechat:get-status'),
-  startBind: () => ipcRenderer.invoke('wechat:start-bind'),
-  pollBindStatus: () => ipcRenderer.invoke('wechat:poll-status'),
-  cancelBind: () => ipcRenderer.invoke('wechat:cancel-bind'),
-  unbind: () => ipcRenderer.invoke('wechat:unbind'),
-  getBindCredentials: () => ipcRenderer.invoke('wechat:get-bind-credentials'),
-  startPolling: () => ipcRenderer.invoke('wechat:start-polling'),
-  stopPolling: () => ipcRenderer.invoke('wechat:stop-polling'),
+  getStatus: () => invokeChannel('wechat:get-status'),
+  startBind: () => invokeChannel('wechat:start-bind'),
+  pollBindStatus: () => invokeChannel('wechat:poll-status'),
+  cancelBind: () => invokeChannel('wechat:cancel-bind'),
+  unbind: () => invokeChannel('wechat:unbind'),
+  getBindCredentials: () => invokeChannel('wechat:get-bind-credentials'),
+  startPolling: () => invokeChannel('wechat:start-polling'),
+  stopPolling: () => invokeChannel('wechat:stop-polling'),
   setServerManaged: (enabled: boolean) =>
-    ipcRenderer.invoke('wechat:set-server-managed', enabled),
+    invokeChannel('wechat:set-server-managed', enabled),
   sendMessage: (to: string, text: string, contextToken?: string) =>
-    ipcRenderer.invoke('wechat:send', to, text, contextToken),
-  listChats: () => ipcRenderer.invoke('wechat:list-chats'),
+    invokeChannel('wechat:send', to, text, contextToken),
+  listChats: () => invokeChannel('wechat:list-chats'),
   onMessage: (callback) => {
     const listener = (_event: unknown, message: unknown) =>
       callback(message as Parameters<typeof callback>[0])
-    ipcRenderer.on('wechat:message', listener)
-    return () => ipcRenderer.off('wechat:message', listener)
+    onChannel('wechat:message', listener)
+    return () => offChannel('wechat:message', listener)
   },
   onStatusChange: (callback) => {
     const listener = (_event: unknown, status: unknown) =>
       callback(status as Parameters<typeof callback>[0])
-    ipcRenderer.on('wechat:status', listener)
-    return () => ipcRenderer.off('wechat:status', listener)
+    onChannel('wechat:status', listener)
+    return () => offChannel('wechat:status', listener)
   },
 }
 contextBridge.exposeInMainWorld('wechatGateway', wechatGatewayApi)

@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { matchedSensitiveReadRoot } from './desktop-path-policy'
 
 const SKIPPED_DIRECTORIES = new Set([
   '$recycle.bin',
@@ -89,6 +90,8 @@ export async function searchDesktopFiles(
     for (const entry of entries) {
       if (entry.isSymbolicLink()) continue
       const target = path.join(directory, entry.name)
+      // 凭据/浏览器配置目录不参与搜索，避免把私钥路径暴露给模型
+      if (matchedSensitiveReadRoot(target)) continue
       if (entry.isDirectory()) {
         if (
           depth < maxDepth &&

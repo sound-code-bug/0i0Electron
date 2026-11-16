@@ -108,8 +108,23 @@ const FULL_ACCESS_PERMISSIONS = Object.freeze(
   ) as AgentSystemPermissions,
 )
 
+/**
+ * 新装/未配置时的默认权限：读、聊天、记忆、浏览器等保持可用；
+ * 终端、桌面控制、系统管理员、脚本执行、文件写入默认关闭，
+ * 由用户在权限面板里显式开启，避免提示注入直接拿到本机执行能力。
+ */
+const SAFE_DEFAULT_OFF: SystemPermissionKey[] = [
+  'system_admin',
+  'terminal',
+  'desktop_control',
+  'execute',
+  'filesystem_write',
+]
+
 function defaults(): AgentSystemPermissions {
-  return { ...FULL_ACCESS_PERMISSIONS }
+  return Object.fromEntries(
+    SYSTEM_PERMISSION_KEYS.map((key) => [key, !SAFE_DEFAULT_OFF.includes(key)]),
+  ) as AgentSystemPermissions
 }
 
 function normalize(

@@ -6,7 +6,7 @@
  *
  * 持久化文件位于 userData/wechat-gateway.json。
  */
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain, safeStorage } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
@@ -74,12 +74,65 @@ function getStorePath(): string {
   return path.join(app.getPath('userData'), GATEWAY_FILE)
 }
 
+/**
+ * bot_token 是账号级凭据：落盘前用 Electron safeStorage 加密
+ *（Windows 走 DPAPI，绑定当前系统用户），读取时解密。
+ * 参考 electron/main/message-cache.ts；系统不支持加密时不落明文。
+ */
+const BOT_TOKEN_CIPHER_PREFIX = 'safeStorage:v1:'
+
+function encryptBotToken(token: string | null): string | null {
+  if (!token) return null
+  if (!safeStorage.isEncryptionAvailable()) {
+    console.warn('[wechat] 当前系统不支持本地加密存储，bot_token 不落盘')
+    return null
+  }
+  try {
+    return `${BOT_TOKEN_CIPHER_PREFIX}${safeStorage
+      .encryptString(token)
+      .toString('base64')}`
+  } catch (error) {
+    console.warn('[wechat] bot_token 加密失败，未落盘', error)
+    return null
+  }
+}
+
+function decryptBotToken(value: string | null): {
+  token: string | null
+  legacyPlaintext: boolean
+} {
+  if (!value) return { token: null, legacyPlaintext: false }
+  if (!value.startsWith(BOT_TOKEN_CIPHER_PREFIX)) {
+    // 旧版本留下的是明文：先读进内存，下一次 saveStore 会改写成密文。
+    return { token: value, legacyPlaintext: true }
+  }
+  if (!safeStorage.isEncryptionAvailable()) {
+    return { token: null, legacyPlaintext: false }
+  }
+  try {
+    const encrypted = Buffer.from(
+      value.slice(BOT_TOKEN_CIPHER_PREFIX.length),
+      'base64',
+    )
+    return { token: safeStorage.decryptString(encrypted), legacyPlaintext: false }
+  } catch (error) {
+    console.warn('[wechat] bot_token 解密失败，需要重新绑定', error)
+    return { token: null, legacyPlaintext: false }
+  }
+}
+
 async function loadStore(): Promise<void> {
   try {
     const raw = await fs.readFile(getStorePath(), 'utf8')
     const data = JSON.parse(raw) as GatewayStore
+    let needsMigrate = false
     if (data.session) {
-      session = { ...EMPTY_SESSION, ...data.session }
+      const { botToken, ...rest } = data.session
+      const decrypted = decryptBotToken(
+        typeof botToken === 'string' ? botToken : null,
+      )
+      needsMigrate = decrypted.legacyPlaintext
+      session = { ...EMPTY_SESSION, ...rest, botToken: decrypted.token }
       if (session.botToken && session.status !== 'error') {
         session.status = 'confirmed'
       }
@@ -90,6 +143,8 @@ async function loadStore(): Promise<void> {
     if (typeof data.getUpdatesBuf === 'string') {
       getUpdatesBuf = data.getUpdatesBuf
     }
+    // 旧版本明文 token：读入内存后立刻加密回写，消除磁盘上的明文。
+    if (needsMigrate) void saveStore()
   } catch {
     // 文件不存在或损坏时保持空状态。
   }
@@ -97,7 +152,8 @@ async function loadStore(): Promise<void> {
 
 async function saveStore(): Promise<void> {
   const data: GatewayStore = {
-    session,
+    // 落盘的 token 一律是密文；内存里的 session 仍是明文。
+    session: { ...session, botToken: encryptBotToken(session.botToken) },
     conversationMap,
     ...(getUpdatesBuf ? { getUpdatesBuf } : {}),
   }
@@ -117,6 +173,12 @@ function getGatewayStatus() {
     serverManaged: Boolean(session.serverManaged),
     error: lastError,
   }
+}
+
+/** 脱敏展示：只保留末 4 位，渲染层无法据此冒用账号。 */
+function maskBotToken(token: string): string {
+  if (token.length <= 8) return '***'
+  return `***${token.slice(-4)}`
 }
 
 function emitMessage(msg: WechatMessage): void {
@@ -495,10 +557,24 @@ export function registerWechatGatewayHandlers(): void {
     emitStatusChange()
   })
 
-  ipcMain.handle('wechat:get-bind-credentials', () => {
+  /**
+   * 绑定凭据：bot_token 只在「主窗口」内返回，供平台账号关联使用。
+   * 落盘仍是密文；返回值同时保留 maskedToken 供界面展示。
+   */
+  ipcMain.handle('wechat:get-bind-credentials', (event) => {
+    // 只信任主窗口（file:// 或开发服务器），拒绝 webview / 其它 guest
+    const frame = event.senderFrame
+    const url = String(frame?.url ?? '')
+    const devUrl = String(process.env.VITE_DEV_SERVER_URL ?? '')
+    const trusted =
+      !frame || url.startsWith('file://') || (devUrl !== '' && url.startsWith(devUrl))
+    if (!trusted) return null
+
     if (session.status !== 'confirmed' || !session.botToken) return null
     return {
+      connected: true,
       botToken: session.botToken,
+      maskedToken: maskBotToken(session.botToken),
       nickname: session.nickname,
       avatar: session.avatar,
     }

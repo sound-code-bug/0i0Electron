@@ -369,6 +369,12 @@ const BrowserTabView = forwardRef<BrowserTabHandle, BrowserTabViewProps>(
 
     return (
       <div className={active ? 'absolute inset-0' : 'absolute inset-0 hidden'}>
+        {/*
+          安全基线：侧边浏览器只保留分区（partition）和 nodeintegration=false。
+          不要加 disablewebsecurity（关闭同源策略会让页面能读取跨域内容与本地文件）
+          或 allowpopups（允许任意页面自行弹窗）。代价是页面里的 window.open 会被
+          Electron 默认拦截，target=_blank 链接不再自动开新标签。
+        */}
         <webview
           ref={webviewRef}
           src={webviewSrc}
@@ -376,8 +382,6 @@ const BrowserTabView = forwardRef<BrowserTabHandle, BrowserTabViewProps>(
           style={{ width: '100%', height: '100%' }}
           {...({
             nodeintegration: 'false',
-            allowpopups: 'true',
-            disablewebsecurity: 'true',
             partition: 'persist:browser-sidebar',
           } as Record<string, string>)}
         />

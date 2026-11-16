@@ -12,20 +12,42 @@ import { hermesEngine, isSameFact } from './engine'
 import { FACT_CATEGORY_META } from './types'
 import { clientFetch } from '@/services/api/index'
 import { resolveApiBaseURL } from '@/utils/request'
+import { useAuthStore } from '@/stores/authStore'
 
-/** 本地存储键（独立于旧记忆系统，不与 memories.json 冲突） */
-const STORAGE_KEY = 'hermes-facts'
+/**
+ * 本地存储键前缀（独立于旧记忆系统，不与 memories.json 冲突）。
+ * 记忆按用户隔离：`hermes-facts:<uid>`；未登录 / uid 未知时落到 `hermes-facts:anon`
+ * 且不做后端同步，避免把一个账号的记忆写到另一个账号。
+ */
+const STORAGE_KEY_PREFIX = 'hermes-facts'
+/** 无 uid（未登录 / 用户信息未就绪）时使用的匿名隔离桶 */
+const ANON_UID = 'anon'
 /** 后端 API 路径 */
 const API_BASE = '/client/hermes-memory'
 /** API 基地址：Web 走同源 /Api，Electron 自动使用正式域名。 */
 const API_BASE_URL = resolveApiBaseURL()
 
+/** 当前用户 uid；读不到时回落到 anon。 */
+function currentHermesUid(): string {
+  try {
+    const uid = String(useAuthStore.getState().userInfo?.uid ?? '').trim()
+    return uid || ANON_UID
+  } catch {
+    return ANON_UID
+  }
+}
+
+/** 当前 uid 对应的本地存储键 */
+function storageKeyFor(uid: string): string {
+  return `${STORAGE_KEY_PREFIX}:${uid || ANON_UID}`
+}
+
 // ==================== 本地存储 ====================
 
-/** 读取本地快照 */
-async function loadLocal(): Promise<HermesSnapshot> {
+/** 读取指定用户桶的本地快照 */
+async function loadLocal(uid: string): Promise<HermesSnapshot> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(storageKeyFor(uid))
     if (raw) {
       const parsed = JSON.parse(raw) as HermesSnapshot
       if (parsed.facts && Array.isArray(parsed.facts)) {
@@ -73,15 +95,16 @@ function capFacts(facts: HermesFact[]): HermesFact[] {
  * 快照变大后会卡住渲染主线程（表现为窗口「未响应」）。
  * 这里改为：先净化并裁剪数据，再让写盘让出一帧，避免阻塞交互。
  */
-async function saveLocal(snapshot: HermesSnapshot): Promise<void> {
+async function saveLocal(snapshot: HermesSnapshot, uid: string): Promise<void> {
   snapshot.updatedAt = new Date().toISOString()
   snapshot.facts = capFacts(snapshot.facts.map(sanitizeFact))
 
   const payload = JSON.stringify(snapshot)
+  const storageKey = storageKeyFor(uid)
   // 让出主线程：写盘发生在下一个宏任务，UI 先完成本轮渲染
   await new Promise<void>((resolve) => setTimeout(resolve, 0))
   try {
-    localStorage.setItem(STORAGE_KEY, payload)
+    localStorage.setItem(storageKey, payload)
   } catch (e) {
     console.warn('[Hermes] 保存记忆失败:', e)
   }
@@ -89,8 +112,10 @@ async function saveLocal(snapshot: HermesSnapshot): Promise<void> {
 
 // ==================== 后端同步 ====================
 
-/** 同步到后端（静默，失败不影响） */
-async function syncToBackend(snapshot: HermesSnapshot): Promise<void> {
+/** 同步到后端（静默，失败不影响）；anon 桶不做同步 */
+async function syncToBackend(snapshot: HermesSnapshot, uid: string): Promise<void> {
+  // 没有 uid 时只写本机匿名桶，绝不上传（避免污染账号记忆）。
+  if (!uid || uid === ANON_UID) return
   try {
     await clientFetch(`${API_BASE_URL}${API_BASE}/sync`, {
       method: 'POST',
@@ -102,8 +127,9 @@ async function syncToBackend(snapshot: HermesSnapshot): Promise<void> {
   } catch { /* 静默失败 */ }
 }
 
-/** 从后端拉取合并 */
-async function pullFromBackend(local: HermesSnapshot): Promise<HermesSnapshot> {
+/** 从后端拉取合并；anon 桶不拉取 */
+async function pullFromBackend(local: HermesSnapshot, uid: string): Promise<HermesSnapshot> {
+  if (!uid || uid === ANON_UID) return local
   try {
     const res = await clientFetch(`${API_BASE_URL}${API_BASE}/pull`)
     if (!res.ok) return local
@@ -141,7 +167,7 @@ export const hermesStorage = {
    * 加载所有记忆事实。
    */
   async load(): Promise<HermesFact[]> {
-    const snapshot = await loadLocal()
+    const snapshot = await loadLocal(currentHermesUid())
     return snapshot.facts
   },
 
@@ -153,7 +179,8 @@ export const hermesStorage = {
     text: string,
     sourceUuid?: string,
   ): Promise<ExtractionResult> {
-    const snapshot = await loadLocal()
+    const uid = currentHermesUid()
+    const snapshot = await loadLocal(uid)
     const result = await hermesEngine.processConversation(text, snapshot.facts, sourceUuid)
 
     console.log(
@@ -163,9 +190,9 @@ export const hermesStorage = {
 
     // 仅在有新增或变更时保存
     if (result.added.length > 0 || result.merged.length > 0) {
-      await saveLocal(snapshot)
-      // 后台异步同步
-      void syncToBackend(snapshot)
+      await saveLocal(snapshot, uid)
+      // 后台异步同步（只上传本轮 uid 的快照）
+      void syncToBackend(snapshot, uid)
     }
 
     return result
@@ -175,17 +202,19 @@ export const hermesStorage = {
    * 删除单条事实。
    */
   async remove(factId: string): Promise<void> {
-    const snapshot = await loadLocal()
+    const uid = currentHermesUid()
+    const snapshot = await loadLocal(uid)
     snapshot.facts = snapshot.facts.filter((f) => f.id !== factId)
-    await saveLocal(snapshot)
-    void syncToBackend(snapshot)
+    await saveLocal(snapshot, uid)
+    void syncToBackend(snapshot, uid)
   },
 
   /**
    * 手动添加一条事实。
    */
   async add(content: string, category: string = 'knowledge'): Promise<HermesFact> {
-    const snapshot = await loadLocal()
+    const uid = currentHermesUid()
+    const snapshot = await loadLocal(uid)
     const now = new Date().toISOString()
     const fact: HermesFact = {
       id: (Date.now().toString(36) + Math.random().toString(36).slice(2, 6)).slice(0, 8),
@@ -197,25 +226,27 @@ export const hermesStorage = {
       referenceCount: 1,
     }
     snapshot.facts.push(fact)
-    await saveLocal(snapshot)
-    void syncToBackend(snapshot)
+    await saveLocal(snapshot, uid)
+    void syncToBackend(snapshot, uid)
     return fact
   },
 
   /**
-   * 清空所有记忆。
+   * 清空当前用户的记忆。
    */
   async clearAll(): Promise<void> {
+    const uid = currentHermesUid()
     const snapshot: HermesSnapshot = { version: 1, updatedAt: new Date().toISOString(), facts: [] }
-    await saveLocal(snapshot)
-    void syncToBackend(snapshot)
+    await saveLocal(snapshot, uid)
+    void syncToBackend(snapshot, uid)
   },
 
   /**
    * 手动触发去重合并（扫描已有事实，合并相似条目）。
    */
   async deduplicate(): Promise<{ merged: number; removed: number }> {
-    const snapshot = await loadLocal()
+    const uid = currentHermesUid()
+    const snapshot = await loadLocal(uid)
     const { facts } = snapshot
     let merged = 0
 
@@ -244,8 +275,8 @@ export const hermesStorage = {
     snapshot.facts = facts.filter((_f, idx) => !mergedIdx.has(idx))
     const removed = mergedIdx.size
 
-    await saveLocal(snapshot)
-    void syncToBackend(snapshot)
+    await saveLocal(snapshot, uid)
+    void syncToBackend(snapshot, uid)
 
     return { merged, removed }
   },
@@ -270,8 +301,9 @@ export const hermesStorage = {
    * 从后端拉取并合并。
    */
   async pullFromServer(): Promise<void> {
-    const snapshot = await loadLocal()
-    const merged = await pullFromBackend(snapshot)
-    await saveLocal(merged)
+    const uid = currentHermesUid()
+    const snapshot = await loadLocal(uid)
+    const merged = await pullFromBackend(snapshot, uid)
+    await saveLocal(merged, uid)
   },
 }

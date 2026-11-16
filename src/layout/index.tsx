@@ -76,7 +76,11 @@ import {
   setActiveSkillUserUid,
 } from "@/services/local-skill-identity";
 import { bindWechatBot, unbindWechatBot } from "@/services/api/client-user";
-import { selectIsLoggedIn, useAuthStore } from "@/stores/authStore";
+import {
+  clearUserScopedState,
+  selectIsLoggedIn,
+  useAuthStore,
+} from "@/stores/authStore";
 import { useMenuStore } from "@/stores/menuStore";
 import { useSystemConfigStore } from "@/stores/systemConfigStore";
 import {
@@ -1465,6 +1469,8 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
 
   const handleLogout = useCallback(() => {
     setActiveSkillUserUid("");
+    // 统一清理通知、消息缓存、置顶、权限、记忆、体型参考图等用户态数据
+    clearUserScopedState();
     useAuthStore.getState().clearSession();
     navigate("/login");
   }, [navigate]);

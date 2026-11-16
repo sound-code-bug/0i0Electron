@@ -120,7 +120,13 @@ export default defineConfig(({ command, mode }) => {
       pages({
         dirs: ['src/pages'],
         extensions: ['tsx', 'ts'],
-        exclude: ['**/*.test.{ts,tsx}', '**/*.spec.{ts,tsx}'],
+        exclude: [
+          '**/*.test.{ts,tsx}',
+          '**/*.spec.{ts,tsx}',
+          // 组件与 caeate 目录只被页面引用，不是路由页面
+          '**/components/**',
+          '**/caeate/**',
+        ],
       }),
       electronSimple({
         main: {

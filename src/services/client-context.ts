@@ -1,4 +1,6 @@
 /** 随聊天请求上报的最小客户端事实，不包含本地文件路径或凭据。 */
+import { isBrowserAvailable } from '@/services/browser-tools'
+
 export interface ClientRuntimeContext {
   name: '0i0'
   kind: 'electron' | 'web'
@@ -90,8 +92,9 @@ export function getClientRuntimeContext(): ClientRuntimeContext {
         typeof window !== 'undefined' && Boolean(window.desktopTools),
       desktop_control:
         typeof window !== 'undefined' && Boolean(window.desktopControl),
-      browser_tools:
-        typeof window !== 'undefined' && Boolean(window.browserView),
+      // 侧边浏览器除了 window.browserView，也可能通过 registerBrowserCallbacks
+      // 注入。只看 window.browserView 会把真实可用的浏览器误报为不可用。
+      browser_tools: isBrowserAvailable(),
       terminal: typeof window !== 'undefined' && Boolean(window.terminalTools),
       camera:
         typeof navigator !== 'undefined' &&

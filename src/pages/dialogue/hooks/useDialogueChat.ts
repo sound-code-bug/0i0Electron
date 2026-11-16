@@ -45,6 +45,7 @@ import {
 import type {
   DialogueCharacterId,
   DialogueConversation,
+  DialogueMessage,
 } from "../data";
 import { buildOutgoingMessage, splitAttachmentMarkers } from "../utils/composer";
 import {
@@ -62,6 +63,7 @@ import {
   splitDsmlText,
 } from "@/utils/dsml";
 import { extractToolHistoryReply } from "../utils/tool-history";
+import { mergeLoadedDialogueMessages } from "../utils/history";
 import {
   applyStageEvent,
   createPreviewStages,
@@ -99,6 +101,41 @@ import { effectiveBodyProfile } from "@/utils/body-profile";
  * 后续「照着这件衣服再生成」时，输入框里已经没有附件了，需要从这里取参考图。
  */
 const lastUserImagesByConversation = new Map<string, string[]>();
+
+/** 参考图缓存上限：只保留最近 20 个会话，避免长聊无限占用内存 */
+const MAX_CONVERSATION_IMAGE_CACHE = 20;
+
+function rememberConversationImages(
+  conversationId: string,
+  images: string[],
+): void {
+  if (!conversationId) return;
+  // LRU：先删后插，把刚用到的会话移到末尾
+  lastUserImagesByConversation.delete(conversationId);
+  lastUserImagesByConversation.set(conversationId, images.slice(0, 4));
+  while (lastUserImagesByConversation.size > MAX_CONVERSATION_IMAGE_CACHE) {
+    const oldest = lastUserImagesByConversation.keys().next().value;
+    if (oldest === undefined) break;
+    lastUserImagesByConversation.delete(oldest);
+  }
+}
+
+function getLastUserImages(conversationId: string): string[] {
+  const images = lastUserImagesByConversation.get(conversationId);
+  if (!images) return [];
+  lastUserImagesByConversation.delete(conversationId);
+  lastUserImagesByConversation.set(conversationId, images);
+  return images;
+}
+
+/** 清理参考图缓存：传会话 id 只清该会话，不传清空全部（会话删除 / 登出时调用） */
+export function clearLastUserImages(conversationId?: string): void {
+  if (!conversationId) {
+    lastUserImagesByConversation.clear();
+    return;
+  }
+  lastUserImagesByConversation.delete(conversationId);
+}
 
 const DESKTOP_CONTINUATION_PATTERN =
   /^(?:(?:那|你|再|帮我|麻烦)\s*)*(?:可以|行|好|嗯|对(?:的|呀|啊)?|是(?:的|啊)?|没错|继续|再来|再试(?:一次|一下|试)?|试试(?:看)?|重试(?:一次|一下)?|重新(?:打开|试)(?:一次|一下)?|打开|弄一下|修一下|按这个|照这个|就这样)(?:来|做|吧|呀|啊|呢|哦|看看|试试|一次|一下|的|[。！？!?，,\s])*$/i;
@@ -152,6 +189,51 @@ function toolResultSucceeded(content: string): boolean {
   } catch {
     return false;
   }
+}
+
+function dialogueMessageSignature(message: DialogueMessage): string {
+  return `${message.role}\u0000${dialogueMessageText(message).trim()}`;
+}
+
+/**
+ * 服务端历史与本地消息的增量合并。
+ *
+ * 回复完成后拿到的服务端历史只作为「已落库」的权威版本，不能整体替换 messages：
+ * - 服务端已有同文/同 id 的消息时以服务端为准（去重）；
+ * - 保留本地尚未落库的乐观消息（负 id 的刚发送用户气泡）与 streaming 末尾消息；
+ * - 保留本地已加载的更早历史（分页加载过、不在本次 60 条窗口内的消息）。
+ */
+function mergeServerHistory(
+  localMessages: DialogueMessage[],
+  serverMessages: DialogueMessage[],
+): DialogueMessage[] {
+  // 乐观消息 / streaming 末尾消息的去重与保留复用历史加载的同一套规则
+  const merged = mergeLoadedDialogueMessages(serverMessages, localMessages);
+
+  const serverIds = new Set(serverMessages.map((message) => message.id));
+  const serverSignatures = new Set(
+    serverMessages.map(dialogueMessageSignature),
+  );
+  const serverTimestamps = serverMessages
+    .map((message) => message.timestamp)
+    .filter((value): value is number => typeof value === "number" && value > 0);
+  if (serverTimestamps.length === 0) return merged;
+  const earliestServerTimestamp = Math.min(...serverTimestamps);
+
+  // 比服务端窗口更早的本地历史：mergeLoadedDialogueMessages 会丢弃，需要单独前置
+  const olderLocal = localMessages.filter((message) => {
+    if (message.id <= 0 || serverIds.has(message.id)) return false;
+    if ("streaming" in message && message.streaming === true) return false;
+    if (serverSignatures.has(dialogueMessageSignature(message))) return false;
+    return (
+      typeof message.timestamp === "number" &&
+      message.timestamp > 0 &&
+      message.timestamp < earliestServerTimestamp
+    );
+  });
+  if (olderLocal.length === 0) return merged;
+
+  return [...olderLocal, ...merged];
 }
 
 function loadDesktopTasks(): Map<string, DesktopTaskState> {
@@ -745,12 +827,12 @@ export function useDialogueChat({
     // 本轮带图就更新缓存；没带图时沿用该会话最近一次用户图，
     // 这样「这和我发你的衣服不像」这种追问也能把原图交给生成工具。
     if (images.length > 0) {
-      lastUserImagesByConversation.set(conversationId, images.slice(0, 4));
+      rememberConversationImages(conversationId, images);
     }
     const userImagesForTools =
       images.length > 0
         ? images
-        : (lastUserImagesByConversation.get(conversationId) ?? []);
+        : getLastUserImages(conversationId);
 
     // 策略层只做判断：本轮是不是图片请求、该用哪套取景/模板。
     // 判 null 时下面不会给 Agent 下发 generate_selfie。
@@ -2123,7 +2205,7 @@ export function useDialogueChat({
             mergeServerConversations(response.data?.data ?? []);
 
             const synced = await getConversationMessages(conversationId, {
-              limit: 200,
+              limit: 60,
             });
             const serverMessages = synced.data?.messages ?? [];
             if (serverMessages.length > 0) {
@@ -2131,10 +2213,17 @@ export function useDialogueChat({
                 serverMessages,
                 activeAgentId,
               );
+              // 增量合并：不整体替换 messages，保留乐观消息与流式末尾消息
               setConversations((current) =>
                 current.map((conversation) =>
                   conversation.id === conversationId
-                    ? { ...conversation, messages: mappedMessages }
+                    ? {
+                        ...conversation,
+                        messages: mergeServerHistory(
+                          conversation.messages,
+                          mappedMessages,
+                        ),
+                      }
                     : conversation,
                 ),
               );
