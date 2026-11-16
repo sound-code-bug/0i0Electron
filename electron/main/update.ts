@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createWriteStream } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -41,6 +41,8 @@ interface UpdateCheckResult {
   file_name?: string
   file_size?: number
   install_url?: string
+  installedPath?: string
+  installedVersion?: string
   is_force?: boolean
   newVersion?: string
   update: boolean
@@ -102,6 +104,7 @@ function joinUrl(base: string, url: string): string {
 
 /** 允许的更新下载主机；`VITE_API_BASE_URL` 的 host 会额外加入。 */
 const UPDATE_ALLOWED_HOSTS = ['0i0.com.cn', 'api.0i0.com.cn']
+const STANDARD_INSTALLED_EXE = 'D:\\0i0\\0i0.exe'
 
 function readEnvironmentValue(name: string): string {
   if (process.env[name] !== undefined) return String(process.env[name])
@@ -131,6 +134,63 @@ function isAllowedUpdateHost(hostname: string): boolean {
   return allowedUpdateHosts().some(
     (allowed) => host === allowed || host.endsWith(`.${allowed}`),
   )
+}
+
+function productVersionOf(filePath: string): Promise<string> {
+  return new Promise((resolve) => {
+    const escaped = filePath.replaceAll("'", "''")
+    execFile(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `$item = Get-Item -LiteralPath '${escaped}' -ErrorAction Stop; $item.VersionInfo.ProductVersion`,
+      ],
+      { windowsHide: true, timeout: 5000, encoding: 'utf8' },
+      (error, stdout) => {
+        if (error) {
+          resolve('')
+          return
+        }
+        resolve(normalizeVersion(String(stdout ?? '').trim()))
+      },
+    )
+  })
+}
+
+/** 安装器固定安装到 D:\0i0；用于发现“源码 release 旧实例抢占了新安装版”的情况。 */
+async function newerInstalledVersion(
+  currentVersion: string,
+): Promise<null | { path: string; version: string }> {
+  try {
+    await fs.access(STANDARD_INSTALLED_EXE)
+  } catch {
+    return null
+  }
+  const version = await productVersionOf(STANDARD_INSTALLED_EXE)
+  if (!version || compareVersions(version, currentVersion) <= 0) return null
+  return { path: STANDARD_INSTALLED_EXE, version }
+}
+
+async function launchNewerInstalledVersion(): Promise<boolean> {
+  const installed = await newerInstalledVersion(app.getVersion())
+  if (!installed) return false
+
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(installed.path, [], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false,
+    })
+    child.once('error', reject)
+    child.once('spawn', () => {
+      child.unref()
+      resolve()
+    })
+  })
+  setTimeout(() => app.quit(), 300)
+  return true
 }
 
 /**
@@ -468,6 +528,15 @@ async function checkForUpdate(
   endpoints: UpdateEndpoints,
 ): Promise<UpdateCheckResult> {
   const currentVersion = app.getVersion()
+  const installed = await newerInstalledVersion(currentVersion)
+  if (installed) {
+    return {
+      installedPath: installed.path,
+      installedVersion: installed.version,
+      update: false,
+      version: currentVersion,
+    }
+  }
   let latest: LatestVersionPayload | null = null
 
   try {
@@ -616,6 +685,11 @@ function registerUpdateHandlers(guardSender?: IpcSenderGuard) {
     }
     activeDownloadTempPath = null
     return true
+  })
+
+  ipcMain.handle('update:launch-installed', async (event) => {
+    guard(event, 'update:launch-installed')
+    return launchNewerInstalledVersion()
   })
 
   ipcMain.handle(

@@ -83,6 +83,7 @@ const ALLOWED_INVOKE = new Set<string>([
   'update:cancel-download',
   'update:check',
   'update:install',
+  'update:launch-installed',
   'update:start-download',
   'wechat:cancel-bind',
   'wechat:get-bind-credentials',

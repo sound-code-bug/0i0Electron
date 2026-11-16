@@ -233,6 +233,19 @@ export default function Update() {
           return { update: false, version: res?.version ?? '', error: res.error }
         }
         autoErrorRef.current = ''
+        if (res?.installedVersion && res?.installedPath) {
+          setPhase('installing')
+          const launched = await window.ipcRenderer.invoke(
+            'update:launch-installed',
+          )
+          if (launched) {
+            return {
+              update: false,
+              version: res.version,
+              newVersion: res.installedVersion,
+            }
+          }
+        }
         if (!res?.update) {
           setInfo({ ...res, version: res?.version ?? '' })
           setPhase(manual ? 'no-update' : 'idle')
