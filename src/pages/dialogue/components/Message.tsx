@@ -24,8 +24,10 @@ import ImagePreviewDialog from "@/components/composer/ImagePreviewDialog";
 import { ToolChips } from "./MessageBubble";
 import InteractionCard from "./InteractionCard";
 import FallbackChoiceCard from "./FallbackChoiceCard";
+import WebSearchSources from "./WebSearchSources";
 import ReasoningBlock from "./ReasoningBlock";
 import ToolProcessBlock from "./ToolProcessBlock";
+import type { InteractionResult } from "@/services/interaction-tools";
 import { splitToolProcess } from "../utils/split-tool-process";
 import { markActionSpans, splitActionSegments } from "../utils/action-syntax";
 import { parseSelfReport } from "@/services/persona/self-report";
@@ -161,11 +163,17 @@ function StreamingMarkdown({
 interface MessageProps {
   item: DialogueMessage;
   isLatest: boolean;
+  hasLaterMessage?: boolean;
   agentId?: number;
   streamMode?: boolean;
   characterOverride?: DialogueCharacter;
   onOpenLink?: (url: string) => void;
   onSelectChoice?: (text: string) => void;
+  /** 历史交互记录仍可恢复时，回传原工具调用结果。 */
+  onResolveInteraction?: (
+    tool: ToolRecord,
+    result: InteractionResult,
+  ) => void;
   /** 编辑一条已发送的用户消息，保存后从该消息重新生成 */
   onEditMessage?: (messageId: number, text: string) => void;
   /** 生成中禁止编辑，避免与当前流式回复并发 */
@@ -188,10 +196,12 @@ function MemoryBadge({ count }: { count?: number }) {
 export default function Message({
   item,
   isLatest,
+  hasLaterMessage = false,
   agentId,
   characterOverride,
   onOpenLink,
   onSelectChoice,
+  onResolveInteraction,
   onEditMessage,
   editDisabled = false,
 }: MessageProps) {
@@ -575,9 +585,12 @@ export default function Message({
   // 去重：后端会在后续消息里重复带上同一轮的工具记录，且每次重试的 tool_call_id
   // 都不同。按 tool_call_id 归并同一执行，保留最后一条最新状态；没有 id 的旧记录
   // 才回退到「工具名 + 参数」。不同 id 的同类调用是独立的真实执行，不能误合并。
+  const sourceTools = hasLaterMessage
+    ? (item.tools ?? []).filter((tool) => tool.name !== "ask_user_choice")
+    : item.tools
   const toolList = (() => {
     const byKey = new Map<string, ToolRecord>();
-    for (const tool of item.tools ?? []) {
+    for (const tool of sourceTools ?? []) {
       const key = tool.id
         ? `id:${tool.id}`
         : `${tool.name}\u0000${tool.args}`;
@@ -588,6 +601,10 @@ export default function Message({
   const chipTools = toolList.filter(
     (tool) =>
       !isInteractionTool(tool.name) &&
+      !(
+        item.webSearch &&
+        (tool.name === "web_search" || tool.name === "web_fetch")
+      ) &&
       !interactionSnapshot.pending[tool.id] &&
       !interactionSnapshot.resolved[tool.id],
   );
@@ -675,6 +692,10 @@ export default function Message({
                 onToggle={() => setReasoningExpanded((value) => !value)}
               />
             )}
+            <WebSearchSources
+              summary={item.webSearch}
+              onOpenLink={onOpenLink}
+            />
 
             {renderedLines.map(({ index, processLines, reply, replyImages, showBubble }) => (
               <div key={`${item.id}-${index}`} className="space-y-2">
@@ -683,7 +704,7 @@ export default function Message({
                 )}
                 {/* 工具执行记录放在气泡上方：先看做了什么，再看说了什么 */}
                 {index === 0 && chipTools.length > 0 && (
-                  <ToolChips tools={chipTools} />
+                  <ToolChips tools={chipTools} live={item.streaming} />
                 )}
                 {showBubble && (
                   <div className="markdown-body w-fit max-w-[85%] rounded-2xl border border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
@@ -721,7 +742,7 @@ export default function Message({
             {/* 纯工具轮（没有正文）也要显示工具执行记录，否则实时流里看不到，
                 刷新后历史消息合并了正文才出现。 */}
             {visibleLines.length === 0 && chipTools.length > 0 && (
-              <ToolChips tools={chipTools} />
+              <ToolChips tools={chipTools} live={item.streaming} />
             )}
 
             {item.imageUrl && !inlineImageSources.has(attachIdentity(item.imageUrl)) && (
@@ -736,6 +757,8 @@ export default function Message({
                 <InteractionCard
                   key={tool.id || `${tool.name}:${tool.args}`}
                   tool={tool}
+                  onResolvePersisted={onResolveInteraction}
+                  onFallbackSelect={onSelectChoice}
                 />
               ))}
             {item.role === "ai" && (

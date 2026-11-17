@@ -178,6 +178,52 @@ function navScript(action: 'back' | 'forward' | 'reload'): string {
 
 /** ---------- 工具定义 ---------- */
 
+/**
+ * 服务端直连联网工具。与 browser_* 完全分开：
+ * 搜索和抓取都在后台完成，不打开、也不操作任何浏览器。
+ */
+export const WEB_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'web_search',
+      description:
+        '直接使用当前对话模型所属提供商的原生联网搜索。适用于最新信息、实时数据、新闻、天气、价格、政策和事实核验。'
+        + '本工具不会打开浏览器，也不会操作页面；返回标题、链接和摘要。'
+        + '同一问题最多搜索两次，不要反复更换关键词。需要阅读某条结果时调用 web_fetch。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: '要联网查询的关键词或完整问题',
+          },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'web_fetch',
+      description:
+        '直接读取一个公开网页的标题和正文。仅在 web_search 不足以回答、用户给出具体链接，'
+        + '或需要核对原文时使用。本工具不会打开或操作浏览器。',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: {
+            type: 'string',
+            description: '要读取的 http/https 网页地址',
+          },
+        },
+        required: ['url'],
+      },
+    },
+  },
+] as const
+
 export const BROWSER_TOOLS = [
   {
     type: 'function',
@@ -1291,6 +1337,9 @@ async function readHeadless(url: string): Promise<Record<string, unknown> | null
         title: response.data.title,
         text: response.data.text,
         truncated: response.data.truncated,
+        ...(response.data.image_url
+          ? { image_url: response.data.image_url }
+          : {}),
       }
     }
     return {

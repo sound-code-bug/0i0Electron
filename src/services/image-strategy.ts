@@ -1,19 +1,18 @@
 /**
  * 图片策略层（只做决策，不生成图片）。
  *
- * 负责识别用户这一轮要的是：自拍 / 全身照 / 换装 / 修图，
- * 并选定对应的取景、模板、体型约束、是否使用用户图、画风。
- * 真正的 prompt 组装和工具调用由 Agent（generate_selfie）执行。
+ * 负责识别用户这一轮要的是：通用图片 / 自拍 / 全身照 / 换装 / 修图，
+ * 并选定对应工具、取景、模板、体型约束、是否使用用户图、画风。
+ * 通用图片走 generate_image；角色本人照片走 generate_selfie。
  *
- * 本地规则是主策略；决策模型 的 image_intent / image_style 作为辅助校正，
- * 只在本地已经判出图片意图时覆盖类型/画风，不会中途把工具加回来。
+ * 决策模型是图片意图的主策略，本地规则负责首字前和模型不可用时的兜底。
  */
 
-export type ImageIntent = 'selfie' | 'full_body' | 'outfit' | 'retouch'
+export type ImageIntent = 'image' | 'selfie' | 'full_body' | 'outfit' | 'retouch'
 
 export type ImageFraming = 'close_up' | 'upper_body' | 'full_body'
 
-export type ImageFocus = 'face' | 'outfit' | 'body' | 'preserve'
+export type ImageFocus = 'content' | 'face' | 'outfit' | 'body' | 'preserve'
 
 export type ImageStyle =
   | 'realistic'
@@ -22,6 +21,7 @@ export type ImageStyle =
   | 'watercolor'
   | 'pixel'
   | '3d'
+  | 'none'
 
 export interface ImageStrategy {
   /** 策略层判定的本轮类型 */
@@ -39,7 +39,7 @@ export interface ImageStrategy {
   /** 用户明确要求的比例（Agent 未传 size 时兜底） */
   sizeHint?: string
   /** 该由哪个工具执行；修图当前没有生成工具，留空 */
-  tool: 'generate_selfie' | null
+  tool: 'generate_image' | 'generate_selfie' | null
   /** 给 Agent 的执行指令（只描述怎么做，不替它写完整 prompt） */
   directive: string
 }
@@ -50,8 +50,10 @@ const OUTFIT_RE =
   /换衣|换装|换一件|换一套|换条|换身|换一身|试穿|这身|这件|这条|这套|上衣|裤子|裙子|外套|毛衣|t恤|T恤|衬衫|穿搭|搭配|上身|服装|衣服/i
 const FULL_BODY_RE = /全身|全身照|身高|站姿|腿长|长腿|整体比例/i
 const SELFIE_RE =
-  /自拍|自拍照|照片|拍张|拍一张|发张|发一张|再发一张|再来一张|再拍一张|半身|看看你|你长什么样|你的样子|长相|样子|让我看看你|(?:脸部|面部).{0,4}(?:近景|特写)|头肩照/i
+  /自拍|自拍照|全身照|半身照|拍张(?:照|照片)?|拍一张(?:照|照片)?|发张(?:你的)?(?:照|照片)|发一张(?:你的)?(?:照|照片)|再发一张|再来一张(?:你的)?(?:照|照片)|再拍一张|你的(?:照片|样子|长相)|看看你|你长什么样|让我看看你|(?:脸部|面部).{0,4}(?:近景|特写)|头肩照/i
 const CLOSE_UP_RE = /特写|近景|脸部|脸|头肩/i
+const GENERIC_IMAGE_RE =
+  /(?:画|绘制|描画)(?:一|个|张|幅|只|位)[^，。！？\n]{0,80}|(?:生成|制作|设计|做|来|输出)(?:一|个|张|幅|套)?[^，。！？\n]{0,40}(?:图片|图像|照片|摄影|插画|原画|海报|壁纸|封面|图标|logo|角色图|场景图|产品图|视觉图|漫画|分镜)|(?:图片|图像|插画|海报|壁纸|封面|图标|logo)生成|文生图/i
 
 /** 图片追问：改比例、重试、重拍、调整，不重复说“自拍/照片”也要继承图片意图 */
 const FOLLOW_UP_RE =
@@ -86,6 +88,7 @@ const IMAGE_STYLES: ImageStyle[] = [
   'watercolor',
   'pixel',
   '3d',
+  'none',
 ]
 
 export function isImageStyle(value: unknown): value is ImageStyle {
@@ -100,6 +103,15 @@ function detectStyle(text: string): ImageStyle {
   if (/像素|pixel/i.test(text)) return 'pixel'
   if (/3d|3D|建模|模型风/.test(text)) return '3d'
   return 'realistic'
+}
+
+function detectExplicitStyle(text: string): ImageStyle | null {
+  if (/动漫|二次元|anime/i.test(text)) return 'anime'
+  if (/油画/.test(text)) return 'oil'
+  if (/水彩/.test(text)) return 'watercolor'
+  if (/像素|pixel/i.test(text)) return 'pixel'
+  if (/3d|3D|建模|模型风/.test(text)) return '3d'
+  return null
 }
 
 function detectSelfieFraming(text: string): ImageFraming {
@@ -128,6 +140,21 @@ function makeStrategy(
       tool: null,
       directive:
         '本轮是修图：保留原图人物、构图、光线和背景关系，只修改用户指定的部分；不要重新生成一个不同的人。',
+    }
+  }
+
+  if (intent === 'image') {
+    return {
+      intent,
+      framing: 'upper_body',
+      focus: 'content',
+      bodyStrict: false,
+      useUserImage: hasUserImage,
+      style,
+      sizeHint: sizeHint ?? '1024x768',
+      tool: 'generate_image',
+      directive:
+        '本轮是通用图片生成：严格按用户要画的主体、场景、构图、文字和风格生成，不要自动把主体替换成角色本人，也不要强制套用自拍或人物照片模板。',
     }
   }
 
@@ -194,6 +221,7 @@ export function resolveImageStrategy(
     return makeStrategy('retouch', style, hasUserImage)
   }
 
+  const wantsSelfie = SELFIE_RE.test(intentText)
   const wantsFull = FULL_BODY_RE.test(intentText)
 
   if (OUTFIT_RE.test(intentText)) {
@@ -206,16 +234,26 @@ export function resolveImageStrategy(
     )
   }
 
-  if (wantsFull) {
+  if (wantsFull && wantsSelfie) {
     return makeStrategy('full_body', style, hasUserImage, undefined, sizeHint)
   }
 
-  if (SELFIE_RE.test(intentText)) {
+  if (wantsSelfie) {
     return makeStrategy(
       'selfie',
       style,
       hasUserImage,
         detectSelfieFraming(intentText),
+      sizeHint,
+    )
+  }
+
+  if (GENERIC_IMAGE_RE.test(intentText)) {
+    return makeStrategy(
+      'image',
+      detectExplicitStyle(intentText) ?? 'none',
+      hasUserImage,
+      undefined,
       sizeHint,
     )
   }
@@ -229,6 +267,7 @@ export function resolveImageStrategy(
  */
 export function resolveImageFollowUp(
   text: string,
+  lastIntent: string | undefined,
   lastFraming: string | undefined,
   lastSize: string | undefined,
   hasUserImage: boolean,
@@ -247,14 +286,23 @@ export function resolveImageFollowUp(
   const lastAllowed =
     lastSize && ALLOWED_SIZE_HINTS.has(lastSize) ? lastSize : undefined
   const sizeHint = parseSizeHint(intentText) ?? lastAllowed
+  if (lastIntent === 'image') {
+    return makeStrategy(
+      'image',
+      detectExplicitStyle(intentText) ?? 'none',
+      hasUserImage,
+      undefined,
+      sizeHint,
+    )
+  }
 
   return makeStrategy(intent, style, hasUserImage, framing, sizeHint)
 }
 
 /**
- * 决策模型 辅助校正：本地已经判出图片意图时，用 决策模型 的 image_intent/image_style 覆盖。
- * - 决策模型 说 none/未知：保留本地策略（辅助不阻断）。
- * - 本地是 null：保持 null（工具已经没下发，不能中途加回来）。
+ * 决策模型校正：允许把本地未识别的通用图片请求补成 image 策略。
+ * - 决策模型说 none/未知：保留本地策略。
+ * - 决策模型给出有效意图：以模型意图和画风为准。
  */
 export function refineImageStrategy(
   local: ImageStrategy | null,
@@ -263,39 +311,55 @@ export function refineImageStrategy(
   hasUserImage: boolean,
 ): ImageStrategy | null {
   // 本地没下发图片工具（null 或修图）时，决策模型 不能中途把工具加回来。
-  if (!local || local.tool !== 'generate_selfie') return local
   const intent = String(remoteIntent ?? '').trim()
   if (intent === '' || intent === 'none') return local
 
-  const style = isImageStyle(remoteStyle) ? remoteStyle : local.style
+  const style = isImageStyle(remoteStyle)
+    ? remoteStyle
+    : (local?.style ?? 'none')
 
+  if (intent === 'image') {
+    return makeStrategy(
+      'image',
+      style,
+      hasUserImage,
+      undefined,
+      local?.sizeHint,
+    )
+  }
   if (intent === 'retouch') {
     return makeStrategy('retouch', style, hasUserImage)
   }
   if (intent === 'full_body') {
-    return makeStrategy('full_body', style, hasUserImage, undefined, local.sizeHint)
+    return makeStrategy(
+      'full_body',
+      style,
+      hasUserImage,
+      undefined,
+      local?.sizeHint,
+    )
   }
   if (intent === 'selfie') {
     return makeStrategy(
       'selfie',
       style,
       hasUserImage,
-      local.intent === 'selfie' && local.framing === 'close_up'
+      local?.intent === 'selfie' && local?.framing === 'close_up'
         ? 'close_up'
         : 'upper_body',
-      local.sizeHint,
+      local?.sizeHint,
     )
   }
   if (intent === 'outfit') {
     const wantsFull =
-      local.intent === 'full_body' ||
-      (local.intent === 'outfit' && local.framing === 'full_body')
+      local?.intent === 'full_body' ||
+      (local?.intent === 'outfit' && local?.framing === 'full_body')
     return makeStrategy(
       'outfit',
       style,
       hasUserImage,
       wantsFull ? 'full_body' : 'upper_body',
-      local.sizeHint,
+      local?.sizeHint,
     )
   }
 

@@ -1,4 +1,5 @@
 import type { ToolRecord } from "./types";
+import type { WebSearchSummary } from "@/services/api/client-chat";
 
 export interface DialogueCharacter {
   id: string;
@@ -144,6 +145,8 @@ export interface AiMessage {
   lines: string[];
   reasoning?: string;
   tools?: ToolRecord[];
+  /** 本轮联网检索来源摘要 */
+  webSearch?: WebSearchSummary;
   /** 工具或接口生成的图片地址 */
   imageUrl?: string;
   /** 正在接收流式数据；流式与最终结果共用 Markdown 渲染，仅对解析频率节流 */

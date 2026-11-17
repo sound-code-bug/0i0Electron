@@ -284,6 +284,7 @@ export default function GroupChatPanel({
         .join('\n\n')
       const res = await generateClientImage({
         prompt,
+        source: 'conversation',
         ...(refImage ? { images: [refImage] } : {}),
         ...(msg.speaker_agent_id ? { agentId: msg.speaker_agent_id } : {}),
       })
@@ -328,7 +329,10 @@ export default function GroupChatPanel({
     setInput('')
     setClearSignal((n) => n + 1)
     try {
-      const res = await generateClientImage({ prompt: text })
+      const res = await generateClientImage({
+        prompt: text,
+        source: 'conversation',
+      })
       if (res.status !== 200 || !res.data?.image_url) {
         throw new Error(res.info || '图片生成失败')
       }

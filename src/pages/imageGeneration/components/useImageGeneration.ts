@@ -110,6 +110,7 @@ export function useImageGeneration() {
       const scale = QUALITY_SCALE[quality]
       const response = await generateClientImage({
         prompt: prompt.trim(),
+        source: 'image_generation',
         negative_prompt: negative.trim() || undefined,
         size: size ? `${size.w * scale}x${size.h * scale}` : undefined,
         n: count,

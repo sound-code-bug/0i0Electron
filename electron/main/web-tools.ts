@@ -78,6 +78,42 @@ function extractTitle(html: string): string {
   return match ? decodeEntities(match[1]).replace(/\s+/g, ' ').trim() : ''
 }
 
+function resolveImageUrl(candidate: string, baseUrl: string): string {
+  const value = decodeEntities(candidate).trim()
+  if (!value) return ''
+  try {
+    const resolved = new URL(value, baseUrl)
+    return /^https?:$/.test(resolved.protocol) ? resolved.href : ''
+  } catch {
+    return ''
+  }
+}
+
+function extractPreviewImage(html: string, baseUrl: string): string {
+  const candidates: string[] = []
+  for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
+    if (
+      !/\b(?:property|name)\s*=\s*["'](?:og:image(?::url)?|twitter:image(?::src)?)["']/i.test(
+        tag,
+      )
+    ) {
+      continue
+    }
+    const content = tag.match(/\bcontent\s*=\s*(["'])(.*?)\1/is)?.[2]
+    if (content) candidates.push(content)
+  }
+  for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
+    if (!/\brel\s*=\s*["']image_src["']/i.test(tag)) continue
+    const href = tag.match(/\bhref\s*=\s*(["'])(.*?)\1/is)?.[2]
+    if (href) candidates.push(href)
+  }
+  for (const candidate of candidates) {
+    const resolved = resolveImageUrl(candidate, baseUrl)
+    if (resolved) return resolved
+  }
+  return ''
+}
+
 /**
  * 隐藏窗口抓取：真浏览器内核，但 show:false，用户看不到。
  *
@@ -102,7 +138,7 @@ async function fetchWithHiddenWindow(url: string): Promise<WebToolResult> {
       },
     })
 
-    await win.loadURL(url, { timeout: 25_000 })
+    await win.loadURL(url)
     // 给 SPA 一点渲染时间；不做无限等待，读不到就如实返回
     await new Promise((resolve) => setTimeout(resolve, 1200))
 
@@ -110,9 +146,21 @@ async function fetchWithHiddenWindow(url: string): Promise<WebToolResult> {
       `(() => ({
         title: document.title || '',
         text: document.body ? document.body.innerText : '',
+        imageUrl: (() => {
+          const meta = document.querySelector(
+            'meta[property="og:image"],meta[property="og:image:url"],meta[name="twitter:image"],meta[name="twitter:image:src"]'
+          );
+          const link = document.querySelector('link[rel="image_src"]');
+          const value = meta?.getAttribute('content') || link?.getAttribute('href') || '';
+          try {
+            if (!value) return '';
+            const resolved = new URL(value, location.href);
+            return /^https?:$/.test(resolved.protocol) ? resolved.href : '';
+          } catch { return ''; }
+        })(),
       }))()`,
       true,
-    )) as { title?: string; text?: string }
+    )) as { title?: string; text?: string; imageUrl?: string }
 
     const text = String(payload?.text ?? '').replace(/[ \t\u00a0]+/g, ' ').trim()
     if (text === '') {
@@ -127,6 +175,7 @@ async function fetchWithHiddenWindow(url: string): Promise<WebToolResult> {
         length: text.length,
         text: text.slice(0, 20_000),
         truncated: text.length > 20_000,
+        ...(payload?.imageUrl ? { image_url: String(payload.imageUrl) } : {}),
         mode: 'headless-window',
       },
     }
@@ -162,6 +211,7 @@ export async function webFetch(url: string): Promise<WebToolResult> {
       const cjk = (text.match(/[\u4e00-\u9fa5]/g) ?? []).length
       const looksEmpty = text.length < 400 && cjk < 20
       if (!looksEmpty) {
+        const previewImage = extractPreviewImage(body, finalUrl)
         return {
           ok: true,
           data: {
@@ -170,6 +220,7 @@ export async function webFetch(url: string): Promise<WebToolResult> {
             length: text.length,
             text: text.slice(0, 20_000),
             truncated: text.length > 20_000,
+            ...(previewImage ? { image_url: previewImage } : {}),
             mode: 'http',
           },
         }

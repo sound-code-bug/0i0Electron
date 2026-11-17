@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import { BellRing, Pin } from "lucide-react";
+import { BellRing, LoaderCircle, MessageCircleQuestion, Pin } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { DialogueConversation } from "../data";
 import { getConversationDisplay, getConversationPreview } from "../utils/conversation-display";
@@ -11,6 +11,10 @@ interface ConversationItemProps {
   wechat?: boolean;
   /** 已置顶：标题前显示小图钉，并保持列表靠前 */
   pinned?: boolean;
+  /** 该会话的后台请求仍在运行。 */
+  generating?: boolean;
+  /** 该会话正在等待用户选择或确认。 */
+  waitingForInteraction?: boolean;
   onClick: () => void;
   onContextMenu?: (event: MouseEvent<HTMLButtonElement>) => void;
 }
@@ -20,6 +24,8 @@ export default function ConversationItem({
   active,
   wechat = false,
   pinned = false,
+  generating = false,
+  waitingForInteraction = false,
   onClick,
   onContextMenu,
 }: ConversationItemProps) {
@@ -94,9 +100,41 @@ export default function ConversationItem({
         </div>
 
         <div className="mt-1 flex items-center gap-2">
-          <p className="min-w-0 flex-1 truncate text-[11px] leading-4 text-(--dlg-text-muted)">
-            {preview}
-          </p>
+          {(generating || waitingForInteraction) && (
+            <span
+              className={cn(
+                "inline-flex min-w-0 flex-1 items-center gap-1.5 text-[11px] leading-4",
+                waitingForInteraction
+                  ? "text-amber-600"
+                  : "text-(--dlg-accent-text)",
+              )}
+              aria-label={
+                waitingForInteraction ? "等待你的选择" : "正在后台生成回复"
+              }
+            >
+              {waitingForInteraction ? (
+                <MessageCircleQuestion
+                  className="size-3 shrink-0"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
+              ) : (
+                <LoaderCircle
+                  className="size-3 shrink-0 animate-spin"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="truncate">
+                {waitingForInteraction ? "等待你的选择…" : "正在生成…"}
+              </span>
+            </span>
+          )}
+          {!generating && !waitingForInteraction && (
+            <p className="min-w-0 flex-1 truncate text-[11px] leading-4 text-(--dlg-text-muted)">
+              {preview}
+            </p>
+          )}
           {conversation.proactiveEnabled && (
             <span
               className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-(--color-accent)/10 px-1.5 py-px text-[9px] font-medium text-(--color-accent)"

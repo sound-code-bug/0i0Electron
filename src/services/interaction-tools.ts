@@ -721,6 +721,14 @@ function toToolAnswer(
   }
 }
 
+/** 把卡片选择序列化为后端可继续执行的 tool result。 */
+export function serializeInteractionResult(
+  request: InteractionRequest,
+  result: InteractionResult,
+): string {
+  return JSON.stringify(toToolAnswer(request, result))
+}
+
 /** 执行 ask_user_choice / request_user_approval。 */
 export async function executeInteractionTool(
   call: ToolCallLike,

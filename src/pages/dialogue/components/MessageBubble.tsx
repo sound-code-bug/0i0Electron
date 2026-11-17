@@ -6,12 +6,10 @@ import {
   ChevronRight,
   Copy,
   Download,
-  ExternalLink,
   Loader2,
   Pencil,
   RotateCcw,
   Timer,
-  Wrench,
   X,
 } from 'lucide-react'
 import type { MessageView } from '../types'
@@ -31,9 +29,11 @@ import {
   stabilizeStreamingMarkdown,
 } from '@/utils/markdown'
 import { useStreamingText } from '@/hooks/use-streaming-text'
+import { markActionSpans } from '../utils/action-syntax'
 import { splitDialogueReplySegments } from '../utils/dialogue-data'
 import { extractToolHistoryReply } from '../utils/tool-history'
 import InteractionCard from './InteractionCard'
+import WebSearchSources from './WebSearchSources'
 import ToolDetail from './ToolDetail'
 import {
   isInteractionTool,
@@ -162,32 +162,6 @@ function getToolCategory(tool: ToolRecord): string {
   return '其他'
 }
 
-function isInterruptedTool(tool: ToolRecord): boolean {
-  if (!tool.result) return false
-  try {
-    const result = JSON.parse(tool.result) as { interrupted?: unknown }
-    return result.interrupted === true
-  } catch {
-    return false
-  }
-}
-
-/**
- * 被中断的两种含义不一样：
- * - superseded：你发了新消息，这一条没等到结果，但操作可能已经生效
- * - 其它（页面重载 / 流断开）：执行确实中断了
- */
-function interruptedKind(tool: ToolRecord): 'superseded' | 'aborted' | null {
-  if (!tool.result) return null
-  try {
-    const result = JSON.parse(tool.result) as { interrupted?: unknown; reason?: unknown }
-    if (result.interrupted !== true) return null
-    return result.reason === 'superseded' ? 'superseded' : 'aborted'
-  } catch {
-    return null
-  }
-}
-
 /**
  * 工具的真实状态：以结果为准，status 只是兜底。
  *
@@ -229,139 +203,124 @@ function summarizeTools(tools: ToolRecord[]): string {
   return Array.from(counts, ([category, count]) => `${category} ${count}`).join(' · ')
 }
 
+/**
+ * 发送新消息会主动结束上一轮还在执行的工具。这不是工具故障，
+ * 不应把整轮 superseded 记录当作错误展示给用户。
+ */
+function isSupersededTool(tool: ToolRecord): boolean {
+  const raw = tool.result ?? ''
+  if (
+    raw.includes('你开始了新一轮对话') ||
+    raw.includes('工具执行被新的消息中断')
+  ) {
+    return true
+  }
+  try {
+    const parsed = JSON.parse(raw) as {
+      interrupted?: unknown
+      reason?: unknown
+    }
+    return parsed?.reason === 'superseded'
+  } catch {
+    return false
+  }
+}
+
 export const ToolChips = memo(function ToolChips({
   tools,
-  onOpenToolLink,
+  live = false,
 }: {
   tools?: ToolRecord[]
+  /** 当前这一轮是否仍在生成，用于运行态动画。 */
+  live?: boolean
   onOpenToolLink?: (tool: ToolRecord) => void
 }) {
   const [expanded, setExpanded] = useState(false)
-  const [openToolId, setOpenToolId] = useState<string | null>(null)
-  const items = (tools ?? []).filter((tool) => !isInteractionTool(tool.name))
+  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({})
+  const items = (tools ?? []).filter(
+    (tool) => !isInteractionTool(tool.name) && !isSupersededTool(tool),
+  )
   if (!items.length) return null
 
   const hasRunning = items.some((tool) => effectiveToolStatus(tool) === 'running')
-  const hasError = items.some((tool) => effectiveToolStatus(tool) === 'error')
-  // 工具记录始终默认收起：执行中由输入框上方的 LiveToolTrace 显示当前动作，
-  // 想看每一步参数/结果再手动展开，避免一跑工具就刷出一长串记录。
-  const showDetails = expanded
-  const summaryIcon = hasRunning ? (
-    <Loader2 className="size-3 shrink-0 animate-spin text-(--color-accent)" />
-  ) : hasError ? (
-    <X className="size-3 shrink-0 text-red-500" />
-  ) : (
-    <Check className="size-3 shrink-0 text-(--color-accent)" />
-  )
-
-  const renderTool = (tool: ToolRecord) => {
-    const clickable = tool.name === 'open_webpage' && !!onOpenToolLink
-    const rowClass =
-      'flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] text-(--color-text-secondary)'
-    const interrupted = interruptedKind(tool)
-    const detailOpen = openToolId === tool.id
-    const hasDetail = Boolean(tool.args && tool.args !== '{}') || Boolean(tool.result)
-    const title =
-      interrupted === 'superseded'
-        ? '你开始了新一轮对话，这一条没等到结果；操作可能已经生效'
-        : interrupted === 'aborted'
-          ? '页面重载或对话结束后，工具执行已中断'
-          : clickable
-            ? '点击在侧边栏打开'
-            : tool.label || tool.name
-    const content = (
-      <>
-        {effectiveToolStatus(tool) === 'running' ? (
-          <Loader2 className="size-3 shrink-0 animate-spin text-(--color-accent)" />
-        ) : effectiveToolStatus(tool) === 'error' ? (
-          <X
-            className={`size-3 shrink-0 ${
-              interrupted === 'superseded' ? 'text-amber-500' : 'text-red-500'
-            }`}
-          />
-        ) : (
-          <Check className="size-3 shrink-0 text-(--color-accent)" />
-        )}
-        {clickable ? (
-          <ExternalLink className="size-3 shrink-0 opacity-70" />
-        ) : (
-          <Wrench className="size-3 shrink-0 opacity-60" />
-        )}
-        <span className="min-w-0 flex-1 truncate text-left">
-          {tool.label || tool.name}
-          {interrupted === 'superseded' && (
-            <span className="ml-1 text-amber-600">（已取消）</span>
-          )}
-          {interrupted === 'aborted' && (
-            <span className="ml-1 text-red-500">（已中断）</span>
-          )}
-        </span>
-      </>
+  const summaryIcon =
+    hasRunning || live ? (
+      <Loader2 className="size-3 shrink-0 animate-spin text-(--color-accent)" />
+    ) : (
+      <Check className="size-3 shrink-0 text-(--color-accent)" />
     )
-
-    if (clickable) {
-      return (
-        <button
-          key={tool.id}
-          type="button"
-          title={title}
-          onClick={() => onOpenToolLink?.(tool)}
-          className={`${rowClass} cursor-pointer transition-colors hover:bg-(--color-bg-secondary) hover:text-(--color-text-primary)`}
-        >
-          {content}
-        </button>
-      )
-    }
-
-    return (
-      <div key={tool.id}>
-        <button
-          type="button"
-          title={hasDetail ? (detailOpen ? '收起详情' : '展开详情：参数与结果') : title}
-          onClick={() => {
-            if (!hasDetail) return
-            setOpenToolId(detailOpen ? null : tool.id)
-          }}
-          className={`${rowClass} ${
-            hasDetail
-              ? 'cursor-pointer transition-colors hover:bg-(--color-bg-secondary) hover:text-(--color-text-primary)'
-              : 'cursor-default'
-          }`}
-        >
-          {content}
-          {hasDetail ? (
-            <ChevronRight
-              className={`size-3 shrink-0 opacity-60 transition-transform ${detailOpen ? 'rotate-90' : ''}`}
-            />
-          ) : null}
-        </button>
-        {detailOpen ? <ToolDetail tool={tool} /> : null}
-      </div>
-    )
-  }
 
   return (
     <div className="mb-1.5 flex w-full flex-col items-start gap-1">
       <button
         type="button"
-        aria-expanded={showDetails}
-        title={showDetails ? '收起工具执行记录' : '展开工具执行记录'}
+        aria-expanded={expanded}
         onClick={() => setExpanded((value) => !value)}
-        className="inline-flex max-w-full cursor-pointer select-none items-center gap-1.5 rounded-full border border-(--dlg-border) bg-(--dlg-surface)/70 px-2.5 py-1 text-[11px] text-(--dlg-text-muted) transition-colors hover:border-(--color-accent)/45 hover:text-(--dlg-text)"
+        className="inline-flex max-w-full select-none items-center gap-1.5 rounded-full border border-(--dlg-border) bg-(--dlg-surface)/70 px-2.5 py-1 text-[11px] text-(--dlg-text-muted) transition-colors hover:bg-(--dlg-hover)"
       >
-        <ChevronDown
-          className={`size-3 shrink-0 transition-transform ${showDetails ? '' : '-rotate-90'}`}
-        />
         {summaryIcon}
         <span className="shrink-0 font-medium text-(--dlg-text)">
           工具执行记录 {items.length} 项
         </span>
         <span className="truncate opacity-80">{summarizeTools(items)}</span>
+        <ChevronDown
+          className={`size-3 shrink-0 opacity-60 transition-transform ${
+            expanded ? 'rotate-180' : ''
+          }`}
+        />
       </button>
-      {showDetails && (
-        <div className="mt-1 flex w-full max-h-60 flex-col gap-0.5 overflow-y-auto rounded-xl border border-(--dlg-border) bg-(--dlg-surface)/45 px-2 py-1.5">
-          {items.map(renderTool)}
-        </div>
+
+      {expanded && (
+        <ul className="w-full max-w-[560px] space-y-1 rounded-lg border border-(--dlg-border) bg-(--dlg-surface)/50 p-2">
+          {items.map((tool, index) => {
+            const status = effectiveToolStatus(tool)
+            const label = tool.label || tool.name
+            const key = tool.id || `${tool.name}:${index}`
+            const detailOpen = expandedTools[key] === true
+            return (
+              <li key={key}>
+                <button
+                  type="button"
+                  aria-expanded={detailOpen}
+                  onClick={() =>
+                    setExpandedTools((current) => ({
+                      ...current,
+                      [key]: !detailOpen,
+                    }))
+                  }
+                  className="flex w-full items-start gap-1.5 rounded px-1 py-0.5 text-left text-[11px] leading-[1.6] transition-colors hover:bg-(--dlg-hover)"
+                >
+                  {status === 'running' ? (
+                    <Loader2 className="mt-0.5 size-3 shrink-0 animate-spin text-(--color-accent)" />
+                  ) : status === 'error' ? (
+                    <X className="mt-0.5 size-3 shrink-0 text-red-500" />
+                  ) : (
+                    <Check className="mt-0.5 size-3 shrink-0 text-(--color-accent)" />
+                  )}
+                  <span
+                    className={`min-w-0 flex-1 truncate ${
+                      status === 'error'
+                        ? 'text-red-500'
+                        : 'text-(--dlg-text-muted)'
+                    }`}
+                    title={label}
+                  >
+                    {label}
+                  </span>
+                  <span className="shrink-0 text-[10px] opacity-50">
+                    {getToolCategory(tool)}
+                  </span>
+                  <ChevronDown
+                    className={`mt-0.5 size-3 shrink-0 opacity-40 transition-transform ${
+                      detailOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+                {detailOpen && <ToolDetail tool={tool} />}
+              </li>
+            )
+          })}
+        </ul>
       )}
     </div>
   )
@@ -495,6 +454,10 @@ export default memo(function MessageBubble({
   const chipTools = toolList.filter(
     (tool) =>
       !isInteractionTool(tool.name) &&
+      !(
+        m.webSearch &&
+        (tool.name === 'web_search' || tool.name === 'web_fetch')
+      ) &&
       !interactionSnapshot.pending[tool.id] &&
       !interactionSnapshot.resolved[tool.id],
   )
@@ -689,6 +652,7 @@ export default memo(function MessageBubble({
               onToggle={onToggleReasoning}
             />
           )}
+          {!isUser && <WebSearchSources summary={m.webSearch} />}
           {/* 接口返回的图片排在正文之前，与“先看图、再读说明”的回复格式一致 */}
           {m.imageUrl && !structuredImageAlreadyInline && (
             <img
@@ -726,7 +690,11 @@ export default memo(function MessageBubble({
                       components={MARKDOWN_COMPONENTS}
                     >
                       {normalizeMarkdownSource(
-                        contentSegments.length > 1 ? segment : (renderedContent || ''),
+                        markActionSpans(
+                          contentSegments.length > 1
+                            ? segment
+                            : (renderedContent || ''),
+                        ),
                       )}
                     </ReactMarkdown>
                   )}
@@ -736,7 +704,11 @@ export default memo(function MessageBubble({
           )}
           {/* 同一轮先显示回复，再显示该回复触发的工具调用。 */}
           {!isUser && chipTools.length > 0 && (
-            <ToolChips tools={chipTools} onOpenToolLink={onOpenToolLink} />
+            <ToolChips
+              tools={chipTools}
+              live={m.streaming}
+              onOpenToolLink={onOpenToolLink}
+            />
           )}
           {/* 交互卡片排在正文之后：先读完说明，再让用户确认或选择 */}
           {!isUser && interactionTools.length > 0 && (

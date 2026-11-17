@@ -1,4 +1,8 @@
-import { BROWSER_TOOLS, isBrowserAvailable } from '@/services/browser-tools'
+import {
+  BROWSER_TOOLS,
+  WEB_TOOLS,
+  isBrowserAvailable,
+} from '@/services/browser-tools'
 import { getClientActionToolDefs } from '@/services/client-action-tools'
 import { getDesktopToolDefs } from '@/services/desktop-tools'
 import {
@@ -39,7 +43,15 @@ export const CAPABILITY_SELECTOR_TOOL = {
             type: 'string',
           },
           description:
-            '任务需要的插件 Key，可选择多个；Key 由服务端插件注册表下发，纯聊天可传空数组',
+            '任务需要的插件 Key，可选择多个；Key 由服务端插件注册表下发，纯聊天可传空数组。兼容别名 capability_groups',
+        },
+        capability_groups: {
+          type: 'array',
+          items: {
+            type: 'string',
+          },
+          description:
+            'capability_keys 的兼容别名，例如 ["desktop","terminal"]',
         },
         skill_ids: {
           type: 'array',
@@ -51,7 +63,7 @@ export const CAPABILITY_SELECTOR_TOOL = {
           description: '一句话说明为什么选择这些能力',
         },
       },
-      required: ['capability_keys'],
+      required: [],
     },
   },
 } as const
@@ -91,6 +103,7 @@ export function getDialogueToolDefs(agentId?: number): unknown[] {
     ...(isBrowserAvailable()
       ? (BROWSER_TOOLS as unknown as unknown[])
       : []),
+    ...(WEB_TOOLS as unknown as unknown[]),
     ...(getDesktopToolDefs() as unknown as unknown[]),
     ...(getTerminalToolDefs() as unknown as unknown[]),
     ...(getWechatGatewayToolDefs() as unknown as unknown[]),
@@ -100,7 +113,7 @@ export function getDialogueToolDefs(agentId?: number): unknown[] {
     // 通用执行层：常驻。任何任务都可以写成脚本跑掉，
     // 不因为它没命中关键词就去开浏览器点后台。
     ...(getTaskRunnerToolDefs() as unknown[]),
-    // 出图：角色自拍/照片，样貌取自头像。
+    // 出图：通用图片创作 + 角色本人照片。
     ...(getImageToolDefs() as unknown[]),
     // 资料查询：用户档案 / 系统信息，按需调接口
     ...(getApiToolDefs() as unknown[]),

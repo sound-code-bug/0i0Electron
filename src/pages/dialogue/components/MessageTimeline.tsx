@@ -21,6 +21,10 @@ import DialogueIconButton from "./DialogueIconButton";
 import Message from "./Message";
 import Thinking from "./Thinking";
 import type { ProcessStage, ToolRecord } from "../types";
+import {
+  isInteractionTool,
+  type InteractionResult,
+} from "@/services/interaction-tools";
 import { useDialogueCharactersContext } from "../contexts/DialogueCharactersContext";
 import TimeSeparator from "./TimeSeparator";
 import {
@@ -164,6 +168,7 @@ interface MessageTimelineProps {
   onLoadOlder?: () => Promise<boolean>;
   onOpenLink?: (url: string) => void;
   onSelectChoice?: (text: string) => void;
+  onResolveInteraction?: (tool: ToolRecord, result: InteractionResult) => void;
   /** 编辑一条已发送的用户消息 */
   onEditMessage?: (messageId: number, text: string) => void;
   editDisabled?: boolean;
@@ -204,6 +209,7 @@ export default function MessageTimeline({
   onLoadOlder,
   onOpenLink,
   onSelectChoice,
+  onResolveInteraction,
   onEditMessage,
   editDisabled = false,
 }: MessageTimelineProps) {
@@ -268,6 +274,9 @@ export default function MessageTimeline({
           (message.tools?.length ?? 0) === 0 &&
           message.lines.join("").trim() !== "",
       );
+      const hasInteraction = assistantRun.some((message) =>
+        message.tools?.some((tool) => isInteractionTool(tool.name)),
+      );
       const latestWithText = [...assistantRun]
         .reverse()
         .find((message) => message.lines.join("").trim() !== "");
@@ -281,9 +290,20 @@ export default function MessageTimeline({
       const latestImage = [...assistantRun]
         .reverse()
         .find((message) => message.imageUrl);
-      const finalLines = finalTextMessages.length > 0
-        ? finalTextMessages.flatMap((message) => message.lines)
-        : owner.lines;
+      // 选择/审批前的说明属于用户此刻仍需阅读的上下文，不能因为后续回复
+      // 已经出现就被“只保留最终正文”的合并规则吞掉。
+      const finalLines = hasInteraction
+        ? Array.from(
+            new Set(
+              assistantRun
+                .flatMap((message) => message.lines)
+                .map((line) => line.trim())
+                .filter(Boolean),
+            ),
+          )
+        : finalTextMessages.length > 0
+          ? finalTextMessages.flatMap((message) => message.lines)
+          : owner.lines;
       const memoryUsed = [...assistantRun]
         .reverse()
         .find((message) => (message.memoryUsed ?? 0) > 0)?.memoryUsed;
@@ -582,10 +602,12 @@ export default function MessageTimeline({
                       item={item}
                       agentId={item.role === "ai" ? item.agentId ?? agentId : undefined}
                       isLatest={index === displayMessages.length - 1}
+                      hasLaterMessage={index < displayMessages.length - 1}
                       streamMode={streamMode}
                       characterOverride={roleplayCharacter}
                       onOpenLink={onOpenLink}
                       onSelectChoice={onSelectChoice}
+                      onResolveInteraction={onResolveInteraction}
                       onEditMessage={onEditMessage}
                       editDisabled={editDisabled}
                     />

@@ -1,0 +1,1 @@
+import{t as e}from"./jsx-runtime-By8HlURe.js";import{rr as t,tr as n}from"./index-DjwUDYc0.js";var r=e();function i(){let{id:e}=t(),i=e&&/^\d+$/.test(e)?e:``;return(0,r.jsx)(n,{to:i?`/dialogue?agent=${encodeURIComponent(i)}`:`/dialogue`,replace:!0})}export{i as default};

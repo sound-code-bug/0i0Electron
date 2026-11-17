@@ -1,5 +1,6 @@
 /** 随聊天请求上报的最小客户端事实，不包含本地文件路径或凭据。 */
 import { isBrowserAvailable } from '@/services/browser-tools'
+import { getAgentSystemPermissions } from '@/services/system-permissions'
 
 export interface ClientRuntimeContext {
   name: '0i0'
@@ -22,6 +23,15 @@ export interface ClientRuntimeContext {
     terminal: boolean
     camera: boolean
     voice?: boolean
+    filesystem_read: boolean
+    filesystem_write: boolean
+    system: boolean
+    system_admin: boolean
+    execute: boolean
+    tasks: boolean
+    memory_read: boolean
+    memory_write: boolean
+    proactive: boolean
   }
 }
 
@@ -39,8 +49,9 @@ function localIsoString(date: Date): string {
 }
 
 /** 采集当前客户端能力，供后端在系统提示里描述可用工具。 */
-export function getClientRuntimeContext(): ClientRuntimeContext {
+export function getClientRuntimeContext(agentId?: number): ClientRuntimeContext {
   const now = new Date()
+  const permissions = getAgentSystemPermissions(agentId)
   const configuredAttachBase = (
     import.meta.env.VITE_ATTACH_BASE_URL as string | undefined
   )?.trim()
@@ -91,17 +102,33 @@ export function getClientRuntimeContext(): ClientRuntimeContext {
       desktop_tools:
         typeof window !== 'undefined' && Boolean(window.desktopTools),
       desktop_control:
-        typeof window !== 'undefined' && Boolean(window.desktopControl),
+        typeof window !== 'undefined' &&
+        Boolean(window.desktopControl) &&
+        permissions.desktop_control,
       // 侧边浏览器除了 window.browserView，也可能通过 registerBrowserCallbacks
       // 注入。只看 window.browserView 会把真实可用的浏览器误报为不可用。
-      browser_tools: isBrowserAvailable(),
-      terminal: typeof window !== 'undefined' && Boolean(window.terminalTools),
+      browser_tools: isBrowserAvailable() && permissions.browser,
+      terminal:
+        typeof window !== 'undefined' &&
+        Boolean(window.terminalTools) &&
+        permissions.terminal,
       camera:
         typeof navigator !== 'undefined' &&
-        Boolean(navigator.mediaDevices?.getUserMedia),
+        Boolean(navigator.mediaDevices?.getUserMedia) &&
+        permissions.camera,
       voice:
         typeof window !== 'undefined' &&
-        typeof globalThis.Audio === 'function',
+        typeof globalThis.Audio === 'function' &&
+        permissions.voice,
+      filesystem_read: permissions.filesystem_read,
+      filesystem_write: permissions.filesystem_write,
+      system: permissions.system,
+      system_admin: permissions.system_admin,
+      execute: permissions.execute,
+      tasks: permissions.tasks,
+      memory_read: permissions.memory_read,
+      memory_write: permissions.memory_write,
+      proactive: permissions.proactive,
     },
   }
 }

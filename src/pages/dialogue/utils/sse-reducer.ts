@@ -1,4 +1,8 @@
-import type { SSEPayload, ToolResultPayload } from '@/services/api/client-chat'
+import type {
+  SSEPayload,
+  ToolResultPayload,
+  WebSearchSummary,
+} from '@/services/api/client-chat'
 import type { MessageView, ToolCallInput, ToolRecord } from '../types'
 import { describeToolCall } from '@/services/agent-tools'
 
@@ -348,6 +352,18 @@ export function createStreamReducer(opts: StreamReducerOptions = {}): StreamRedu
         }
         if (typeof payload.remaining_points === 'number') {
           patch.remainingPoints = payload.remaining_points
+        }
+        const webSearch =
+          payload.web_search &&
+          typeof payload.web_search === 'object'
+            ? (payload.web_search as WebSearchSummary)
+            : null
+        if (webSearch && Number(webSearch.count) > 0) {
+          patch.webSearch = {
+            ...webSearch,
+            count: Number(webSearch.count),
+            sites: Array.isArray(webSearch.sites) ? webSearch.sites : [],
+          }
         }
         // 服务端完整正文：剧情模式与审查改写放在 reply，其余模式放在 content。
         // 只读 reply 会让角色扮演模式的「尾部 chunk 丢失」兜底彻底失效。

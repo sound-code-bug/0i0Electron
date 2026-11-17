@@ -862,6 +862,9 @@ export default function Dialogue() {
     stop,
     isSending,
     waitingForInteraction,
+    sendingConversationIds,
+    waitingInteractionIds,
+    resolvePersistedInteraction,
     thinking,
     thinkingReasoning,
     thinkingTools,
@@ -1042,6 +1045,8 @@ export default function Dialogue() {
             activeId={activeId}
             wechatUuids={wechatUuids}
             pinnedIds={pinnedSet}
+            generatingIds={sendingConversationIds}
+            waitingInteractionIds={waitingInteractionIds}
             visible={leftOpen}
             onSelect={handleSelectConversation}
             onCreate={createConversation}
@@ -1131,6 +1136,7 @@ export default function Dialogue() {
                 onLoadOlder={loadOlderMessages}
                 onOpenLink={openLinkInSidebar}
                 onSelectChoice={(text) => void send(text)}
+                onResolveInteraction={resolvePersistedInteraction}
                 onEditMessage={editMessage}
                 editDisabled={isSending || waitingForInteraction}
               />

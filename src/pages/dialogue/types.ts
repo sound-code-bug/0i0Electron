@@ -1,4 +1,7 @@
-import type { ToolResultPayload } from '@/services/api/client-chat'
+import type {
+  ToolResultPayload,
+  WebSearchSummary,
+} from '@/services/api/client-chat'
 
 /**
  * 对话页共享类型定义。
@@ -56,6 +59,8 @@ export interface MessageView {
   reasoning?: string
   /** 本轮工具调用记录（Function Calling） */
   tools?: ToolRecord[]
+  /** 本轮联网检索来源摘要 */
+  webSearch?: WebSearchSummary
   /** 是否正在流式输出 */
   streaming?: boolean
   /** 实时生成消息标记：后端一次性返回时由前端按字符补帧显示（历史消息不触发） */

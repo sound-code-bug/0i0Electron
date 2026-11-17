@@ -13,6 +13,10 @@ interface ConversationSidebarProps {
   wechatUuids: Set<string>;
   /** 已置顶会话 id：控制图钉与「置顶/取消置顶」文案 */
   pinnedIds: Set<string>;
+  /** 后台仍在生成回复的会话 id。 */
+  generatingIds: Set<string>;
+  /** 正在等待用户选择或确认的会话 id。 */
+  waitingInteractionIds: Set<string>;
   visible: boolean;
   onSelect: (id: string) => void;
   onCreate: () => void;
@@ -28,6 +32,8 @@ export default function ConversationSidebar({
   activeId,
   wechatUuids,
   pinnedIds,
+  generatingIds,
+  waitingInteractionIds,
   visible,
   onSelect,
   onCreate,
@@ -192,6 +198,8 @@ export default function ConversationSidebar({
               active={conversation.id === activeId}
               wechat={wechatUuids.has(conversation.id)}
               pinned={pinnedIds.has(conversation.id)}
+              generating={generatingIds.has(conversation.id)}
+              waitingForInteraction={waitingInteractionIds.has(conversation.id)}
               onClick={() => onSelect(conversation.id)}
               onContextMenu={(event) => {
                 event.preventDefault();

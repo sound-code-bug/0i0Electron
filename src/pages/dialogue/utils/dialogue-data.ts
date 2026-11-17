@@ -4,6 +4,7 @@ import type {
 } from "@/services/api/client-chat";
 import type { UserInfo } from "@/services/api/client-user";
 import { describeToolCall } from "@/services/agent-tools";
+import { isInteractionTool } from "@/services/interaction-tools";
 import { attachUrl } from "@/utils/attach";
 import { parseTime } from "./format";
 import { splitAttachmentMarkers } from "./composer";
@@ -272,7 +273,10 @@ function toToolRecords(
     // 这时按完成渲染，避免出现「明明有结果却标已中断」。
     const hasResult =
       typeof tool.result === "string" && tool.result.trim() !== "";
-    const interrupted = tool.status === "running" && !hasResult;
+    // 人机交互不依赖客户端 Promise 本身。历史里仍在 running 的选择/审批
+    // 可以通过原 tool_call_id 恢复并回传结果，不能提前标成“已中断”。
+    const interrupted =
+      tool.status === "running" && !hasResult && !isInteractionTool(tool.name);
     return {
       id: tool.id,
       name: tool.name,
@@ -642,6 +646,7 @@ export function toDialogueMessages(
         lines: toDialogueReplyLines(message.content, message.metadata),
         imageUrl: imageUrl || undefined,
         reasoning: message.reasoning_content || undefined,
+        webSearch: message.metadata?.web_search,
         tools: toToolRecords(message.tools).filter((tool) => {
           if (seenToolIds.has(tool.id)) return false;
           seenToolIds.add(tool.id);

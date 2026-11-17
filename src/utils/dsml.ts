@@ -141,6 +141,71 @@ function parseLegacyToolCallBlocks(blocks: string[]): DsmlToolCall[] {
   return calls
 }
 
+/**
+ * 兼容模型直接输出：
+ *   select_capability {"skill_ids":["9008"],"capability_groups":["desktop","terminal"]}
+ */
+function splitBareSelectCapabilityText(text: string): {
+  text: string
+  calls: DsmlToolCall[]
+} {
+  const marker = /\bselect_capability\s*\{/g
+  const calls: DsmlToolCall[] = []
+  let output = ''
+  let cursor = 0
+  let match: RegExpExecArray | null
+
+  while ((match = marker.exec(text)) !== null) {
+    const objectStart = text.indexOf('{', match.index)
+    if (objectStart < 0) continue
+
+    let depth = 0
+    let inString = false
+    let escaped = false
+    let objectEnd = -1
+    for (let index = objectStart; index < text.length; index += 1) {
+      const char = text[index]
+      if (inString) {
+        if (escaped) escaped = false
+        else if (char === '\\') escaped = true
+        else if (char === '"') inString = false
+        continue
+      }
+      if (char === '"') {
+        inString = true
+      } else if (char === '{') {
+        depth += 1
+      } else if (char === '}') {
+        depth -= 1
+        if (depth === 0) {
+          objectEnd = index
+          break
+        }
+      }
+    }
+    if (objectEnd < 0) break
+
+    const rawArguments = text.slice(objectStart, objectEnd + 1)
+    try {
+      const parsed = JSON.parse(rawArguments) as Record<string, unknown>
+      output += text.slice(cursor, match.index)
+      calls.push({
+        tool_call_id: `text_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+        name: 'select_capability',
+        arguments: JSON.stringify(parsed),
+      })
+      cursor = objectEnd + 1
+      marker.lastIndex = cursor
+    } catch {
+      // JSON 不完整时继续扫描下一个候选。
+    }
+  }
+
+  if (calls.length === 0) return { text, calls }
+  output += text.slice(cursor)
+  return { text: output.trim(), calls }
+}
+
 export function createLegacyToolCallStreamFilter(): DsmlStreamFilter {
   const openMarker = '<tool_call>'
   const closeMarker = '</tool_call>'
@@ -265,11 +330,13 @@ export function splitDsmlText(text: string): { text: string; calls: DsmlToolCall
   if (!normalized.includes(OPEN)) {
     const legacyBlocks =
       normalized.match(/<tool_call>[\s\S]*?<\/tool_call>/gi) ?? []
+    const legacyText = normalized
+      .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '')
+      .trim()
+    const bare = splitBareSelectCapabilityText(legacyText)
     return {
-      text: normalized
-        .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '')
-        .trim(),
-      calls: parseLegacyToolCallBlocks(legacyBlocks),
+      text: bare.text,
+      calls: [...parseLegacyToolCallBlocks(legacyBlocks), ...bare.calls],
     }
   }
 
@@ -280,5 +347,6 @@ export function splitDsmlText(text: string): { text: string; calls: DsmlToolCall
     .replace(/<\|{2}DSML\|{2}[\s\S]*$/g, '')
     .trim()
 
-  return { text: cleaned, calls }
+  const bare = splitBareSelectCapabilityText(cleaned)
+  return { text: bare.text, calls: [...calls, ...bare.calls] }
 }

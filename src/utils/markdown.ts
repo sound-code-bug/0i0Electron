@@ -8,7 +8,7 @@ import type { Options } from 'react-markdown'
  * 必须以 `md-`（业务样式）或 `language-`（代码高亮）开头；其余标签的 class
  * 会被剥离。顺序必须是 rehypeRaw → rehypeSanitize，先解析 HTML 再过滤。
  */
-const SAFE_CLASS_PATTERN = /^(?:md-|language-)/
+const SAFE_CLASS_PATTERN = /^(?:md-|language-|rp-action$)/
 
 /** defaultSchema 中单标签的属性定义列表 */
 type AttributeDefinitions = NonNullable<typeof defaultSchema.attributes>[string]
@@ -91,7 +91,7 @@ export function stabilizeStreamingMarkdown(
   const pathPrefix =
     /^[ \t]*(?:(?:图片|图像|照片)(?:路径|地址)?[ \t]*[:：][ \t]*)?(?:(?:\.?\/)?attach\/|https?:\/\/)/i
   const completePath =
-    /\.(?:png|jpe?g|webp|gif|bmp)(?:[?#][^\s<>()"']*)?[ \t]*$/i
+    /\.(?:png|jpe?g|webp|gif|bmp|avif)(?:[?#][^\s<>()"']*)?[ \t]*$/i
   if (pathPrefix.test(lastLine) && !completePath.test(lastLine)) {
     lines.pop()
     return lines.join('\n').trimEnd()
@@ -106,7 +106,7 @@ export function stabilizeStreamingMarkdown(
  */
 export function normalizeStandaloneImageMarkdown(source: string): string {
   return source.replace(
-    /^[ \t]*(?:(?:图片|图像|照片)(?:路径|地址)?[ \t]*[:：][ \t]*)?(((?:\.?\/)?attach\/|https?:\/\/)[^\s<>()"']+\.(?:png|jpe?g|webp|gif|bmp)(?:[?#][^\s<>()"']*)?)[ \t]*$/gim,
+    /^[ \t]*(?:(?:图片|图像|照片)(?:路径|地址)?[ \t]*[:：][ \t]*)?(((?:\.?\/)?attach\/|https?:\/\/)[^\s<>()"']+\.(?:png|jpe?g|webp|gif|bmp|avif)(?:[?#][^\s<>()"']*)?)[ \t]*$/gim,
     (_match, url: string) => `![图片](${url})`,
   )
 }

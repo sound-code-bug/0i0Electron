@@ -39,6 +39,26 @@ export interface ChatMessageTool {
   result?: string;
 }
 
+export interface WebSearchSite {
+  name: string;
+  host: string;
+  icon?: string;
+}
+
+export interface WebSearchResult {
+  title: string;
+  url: string;
+  snippet?: string;
+  site_name?: string;
+}
+
+export interface WebSearchSummary {
+  count: number;
+  sites: WebSearchSite[];
+  results?: WebSearchResult[];
+  status?: string;
+}
+
 export interface ChatMessage {
   id: number;
   role: "user" | "assistant" | "system";
@@ -67,6 +87,8 @@ export interface ChatMessage {
     agent_memory_used?: number;
     /** 服务端是否仍在等待客户端工具结果 */
     pending_tool_calls?: boolean;
+    /** 本轮服务端联网检索来源摘要 */
+    web_search?: WebSearchSummary;
     /** 另一位角色来串门留下的留言 */
     visit?: boolean;
     visit_from_label?: string;
@@ -283,6 +305,8 @@ export interface ImageGenerateRequest {
   agentId?: number;
   /** 当前会话 uuid（可选，后端可据此绑定 Agent 解析图片模型） */
   uuid?: string;
+  /** 图片来源页面；只影响生成历史归类，不影响模型能力。 */
+  source?: "conversation" | "image_generation";
   /** 结构化参考图；后端会按类型生成明确约束 */
   references?: ImageReference[];
   /** 兼容旧调用的通用参考图：URL 或 data:image base64（可选，最多 4 张） */
@@ -443,6 +467,7 @@ function buildImageGenerationForm(params: ImageGenerateRequest): FormData {
   appendText("size", params.size);
   appendText("n", params.n);
   appendText("style", params.style);
+  appendText("source", params.source);
 
   params.references?.forEach((reference, index) => {
     form.append(`references[${index}][type]`, reference.type);
@@ -468,6 +493,7 @@ function buildImageGenerationPayload(
     size: params.size,
     n: params.n,
     style: params.style,
+    source: params.source,
     references: params.references,
     images: params.images,
   };
@@ -772,19 +798,28 @@ export function webFetchPage(url: string): Promise<
     title: string;
     text: string;
     truncated: boolean;
+    image_url?: string;
   }>
 > {
   return post("/client/web/fetch", { url });
 }
 
 /** 服务端搜索：解析结果页，返回标题 / 链接 / 摘要 */
-export function webSearchPage(query: string): Promise<
+export function webSearchPage(
+  query: string,
+  options: { agentId?: number } = {},
+): Promise<
   ApiResp<{
     query: string;
     results: Array<{ title: string; url: string; snippet: string }>;
   }>
 > {
-  return post("/client/web/search", { query });
+  return post("/client/web/search", {
+    query,
+    ...(options.agentId && options.agentId > 0
+      ? { agent_id: options.agentId }
+      : {}),
+  });
 }
 
 export function getConversationState(uuid: string): Promise<

@@ -38,7 +38,7 @@ function useNow(enabled: boolean): number {
 function StageNode({ status }: { status: ProcessStage["status"] }) {
   if (status === "done") {
     return (
-      <span className="flex size-3.5 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+      <span className="flex size-3.5 items-center justify-center rounded-full bg-emerald-500/10 dark:text-emerald-400">
         <Check className="size-2.5" strokeWidth={3} aria-hidden="true" />
       </span>
     );
@@ -122,10 +122,10 @@ export default function Thinking({
     return stages.map((stage) =>
       stage.key === key
         ? {
-            ...stage,
-            label: waitingLabel,
-            detail: stage.detail ?? stage.label,
-          }
+          ...stage,
+          label: waitingLabel,
+          detail: stage.detail ?? stage.label,
+        }
         : stage,
     );
   }, [stages, waitingForUser, pendingTool, waitingLabel, fallbackLabel]);
@@ -241,19 +241,18 @@ export default function Thinking({
                   key={row.key}
                   className="flex items-start gap-2 text-[11.5px] leading-[1.7]"
                 >
-                  <span className="mt-[1px]">
+                  <span className="mt-px">
                     <StageNode status={row.status} />
                   </span>
                   <span
-                    className={`min-w-0 break-words ${
-                      row.status === "active"
+                    className={`min-w-0 wrap-break-word ${row.status === "active"
                         ? "font-medium text-(--dlg-text)"
                         : row.status === "pending"
                           ? "text-(--dlg-text-faint)"
                           : row.status === "error"
                             ? "text-red-500"
                             : "text-(--dlg-text-muted)"
-                    }`}
+                      }`}
                   >
                     {row.label}
                     {row.detail ? (

@@ -24,7 +24,7 @@ import {
  * 模型把它写进回复，图片就会出现在对话气泡里。
  */
 
-export const IMAGE_TOOL_NAMES = new Set(['generate_selfie'])
+export const IMAGE_TOOL_NAMES = new Set(['generate_selfie', 'generate_image'])
 
 type SelfieFraming = 'upper_body' | 'full_body' | 'close_up'
 
@@ -35,6 +35,7 @@ type ImageStyle =
   | 'watercolor'
   | 'pixel'
   | '3d'
+  | 'none'
 
 const IMAGE_STYLES: ImageStyle[] = [
   'realistic',
@@ -43,6 +44,7 @@ const IMAGE_STYLES: ImageStyle[] = [
   'watercolor',
   'pixel',
   '3d',
+  'none',
 ]
 
 /** 默认真人写实；只有用户明确点名画风时才由模型传其他值 */
@@ -51,6 +53,13 @@ function readStyle(value: unknown): ImageStyle {
   return (IMAGE_STYLES as string[]).includes(raw)
     ? (raw as ImageStyle)
     : 'realistic'
+}
+
+function readGeneralStyle(value: unknown): ImageStyle {
+  const raw = String(value ?? '').trim()
+  return (IMAGE_STYLES as string[]).includes(raw)
+    ? (raw as ImageStyle)
+    : 'none'
 }
 
 /** 取景描述：直接写进出图 prompt，比只靠「半身」两个字更稳 */
@@ -156,6 +165,53 @@ export const IMAGE_TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'generate_image',
+      description:
+        '生成任意内容的图片，包括插画、风景、产品图、海报、壁纸、封面、图标、场景图、建筑、物体和虚构画面。' +
+        '用户要求的内容不是“角色本人的自拍/照片/换装照”时优先使用本工具。' +
+        '必须忠实保留用户指定的主体、数量、构图、文字、场景和画风，不要自动把主体替换成角色本人，' +
+        '也不要套用自拍取景、头像一致性或人物体型约束。' +
+        '用户提供参考图并要求基于参考图创作时，设置 use_user_image=true。' +
+        '生成成功后必须把返回的 markdown 原样写进回复正文。',
+      parameters: {
+        type: 'object',
+        properties: {
+          prompt: {
+            type: 'string',
+            description:
+              '完整、具体的图片提示词。保留用户要求的全部关键内容，可补充有助于成像的构图、光线和细节。',
+          },
+          negative_prompt: {
+            type: 'string',
+            description: '可选的负面提示词，只写用户明确不想要的内容。',
+          },
+          style: {
+            type: 'string',
+            enum: ['none', 'realistic', 'anime', 'oil', 'watercolor', 'pixel', '3d'],
+            description:
+              'none 表示完全按用户描述，不额外强制画风；用户明确指定画风时才改。',
+          },
+          size: {
+            type: 'string',
+            enum: ['1024x1024', '1024x768', '768x1024', '1344x768'],
+            description: '默认 4:3 横图 1024x768；用户明确指定比例时再改。',
+          },
+          use_user_image: {
+            type: 'boolean',
+            description: '用户提供参考图并要求基于它创作时设为 true。',
+          },
+          model: {
+            type: 'string',
+            description: '可选，用户明确指定后台已配置的图片模型时传入。',
+          },
+        },
+        required: ['prompt'],
+      },
+    },
+  },
 ] as const
 
 export function getImageToolDefs(): unknown[] {
@@ -211,11 +267,94 @@ export async function executeImageTool(
   })
 
   const args = parseArgs(call.arguments)
+  if (call.name === 'generate_image') {
+    if (
+      context?.imageStrategy &&
+      context.imageStrategy.intent !== 'image' &&
+      context.imageStrategy.intent !== 'retouch'
+    ) {
+      return fail({
+        ok: false,
+        error:
+          '本轮策略是角色本人照片，请调用 generate_selfie，不要用 generate_image 替换角色身份。',
+      })
+    }
+    if (context?.imageStrategy?.intent === 'retouch') {
+      return fail({
+        ok: false,
+        error:
+          '本轮是原图修改，请使用支持原图编辑的流程，不要生成一张全新的图片。',
+      })
+    }
+    const prompt = String(args.prompt ?? '').trim()
+    if (!prompt) return fail({ ok: false, error: '缺少图片内容描述' })
+    const requestedSize = String(args.size ?? '')
+      .trim()
+      .toLowerCase()
+      .replace('×', 'x')
+    const size =
+      context?.imageStrategy?.sizeHint &&
+      ALLOWED_SIZES.has(context.imageStrategy.sizeHint)
+        ? context.imageStrategy.sizeHint
+        : requestedSize || '1024x768'
+    if (!ALLOWED_SIZES.has(size)) {
+      return fail({
+        ok: false,
+        error:
+          '默认使用 4:3 横图 1024x768；只有用户明确指定时才使用 1:1、3:4 或 16:9',
+      })
+    }
+    const useUserImage =
+      context?.imageStrategy?.useUserImage === true ||
+      args.use_user_image === true ||
+      args.use_user_image === 'true'
+    const images = useUserImage
+      ? (context?.userImages ?? []).filter(Boolean).slice(0, 4)
+      : []
+    try {
+      const response = await generateClientImage({
+        prompt,
+        source: 'conversation',
+        size,
+        style:
+          context?.imageStrategy?.style ??
+          readGeneralStyle(args.style),
+        negative_prompt: String(args.negative_prompt ?? '').trim() || undefined,
+        ...(images.length ? { images } : {}),
+        ...(args.model ? { model: String(args.model).trim() } : {}),
+        ...(context?.agentId ? { agentId: context.agentId } : {}),
+        ...(context?.conversationId ? { uuid: context.conversationId } : {}),
+      })
+      const imageUrl = String(response.data?.image_url ?? '').trim()
+      if (response.status !== 200 || !imageUrl) {
+        return fail({ ok: false, error: response.info || '图片生成失败' })
+      }
+      return fail({
+        ok: true,
+        image_url: imageUrl,
+        markdown: `![图片](${imageUrl})`,
+        message: '图片已生成。把 markdown 字段原样写进回复，图片就会显示在对话里。',
+      })
+    } catch (error) {
+      return fail({
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
   const requestedSize = String(args.size ?? '')
     .trim()
     .toLowerCase()
     .replace('×', 'x')
   const strategy = context?.imageStrategy
+  if (strategy?.intent === 'image') {
+    return fail({
+      ok: false,
+      error:
+        '本轮策略是通用图片创作，请调用 generate_image，不要强制生成角色本人照片。',
+    })
+  }
   if (strategy?.intent === 'retouch') {
     return fail({
       ok: false,
@@ -379,6 +518,7 @@ export async function executeImageTool(
     ]
     const res = await generateClientImage({
       prompt,
+      source: 'conversation',
       size: effectiveSize,
       style,
       ...(requestedModel ? { model: requestedModel } : {}),

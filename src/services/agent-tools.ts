@@ -1,4 +1,8 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
+import {
+  webFetchPage,
+  webSearchPage,
+} from '@/services/api/client-chat'
 import type { ImageStrategy } from '@/services/image-strategy'
 
 import { executeDesktopTool } from '@/services/desktop-tools'
@@ -202,17 +206,28 @@ function parseArgs(raw: string): Record<string, unknown> {
 }
 
 /** 执行一个联网工具并构造回传结构（失败不抛错，交由模型判断下一步） */
-async function executeWebTool(call: {
-  tool_call_id: string
-  name: string
-  arguments: string
-}): Promise<ToolResultPayload> {
-  let result: unknown
+async function executeWebTool(
+  call: {
+    tool_call_id: string
+    name: string
+    arguments: string
+  },
+  agentId?: number,
+): Promise<ToolResultPayload> {
+  const args = parseArgs(call.arguments)
+  let result: Record<string, unknown>
   try {
-    const api = window.webTools
-    result = api
-      ? await api.tool(call.name, parseArgs(call.arguments))
-      : { ok: false, error: '联网工具仅在桌面客户端可用' }
+    const response =
+      call.name === 'web_search'
+        ? await webSearchPage(String(args.query ?? ''), { agentId })
+        : await webFetchPage(String(args.url ?? ''))
+    result =
+      response.status === 200 && response.data
+        ? { ok: true, ...response.data }
+        : {
+            ok: false,
+            error: response.info || '服务端联网查询失败',
+          }
   } catch (e) {
     result = { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
@@ -270,11 +285,15 @@ export async function executeAgentTool(rawCall: {
 
   if (call.name === 'select_capability') {
     const args = parseArgs(call.arguments)
-    const capabilityKeys = Array.isArray(args.capability_keys)
-      ? args.capability_keys
+    const rawCapabilityKeys =
+      args.capability_keys ?? args.capability_groups ?? args.capabilities
+    const capabilityKeys = Array.isArray(rawCapabilityKeys)
+      ? rawCapabilityKeys
           .map((value) => String(value).trim())
           .filter(Boolean)
-      : []
+      : typeof rawCapabilityKeys === 'string'
+        ? rawCapabilityKeys.split(/[\s,，]+/).map((value) => value.trim()).filter(Boolean)
+        : []
     const skillIds = Array.isArray(args.skill_ids)
       ? args.skill_ids
           .map((value) => Number(value))
@@ -283,7 +302,11 @@ export async function executeAgentTool(rawCall: {
     return {
       tool_call_id: call.tool_call_id,
       name: call.name,
-      arguments: call.arguments || '{}',
+      arguments: JSON.stringify({
+        ...args,
+        capability_keys: capabilityKeys,
+        skill_ids: skillIds,
+      }),
       content: JSON.stringify({
         ok: true,
         type: 'capability_selection',
@@ -350,7 +373,9 @@ export async function executeAgentTool(rawCall: {
   if (WECHAT_GATEWAY_TOOL_NAMES.has(call.name)) {
     return executeWechatGatewayTool(call)
   }
-  if (WEB_TOOL_NAMES.has(call.name)) return executeWebTool(call)
+  if (WEB_TOOL_NAMES.has(call.name)) {
+    return executeWebTool(call, context?.agentId)
+  }
   const customResult = await executeCustomTool(call, context)
   if (customResult) return customResult
   return executeDesktopTool(call)
@@ -452,6 +477,8 @@ export function describeToolCall(name: string, rawArgs: string): string {
     }
     case 'generate_selfie':
       return '生成自拍：' + String(args.scene ?? '').slice(0, 40)
+    case 'generate_image':
+      return '生成图片：' + String(args.prompt ?? '').slice(0, 40)
     case 'call_api':
       return '查询接口：' + String(args.path ?? '')
     case 'load_local_skill':
@@ -474,8 +501,10 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '等待确认：' + String(args.title ?? '')
     case 'select_capability':
       return '选择能力：' + (
-        Array.isArray(args.capability_keys)
-          ? args.capability_keys.map(String).join('、')
+        Array.isArray(args.capability_keys ?? args.capability_groups)
+          ? (args.capability_keys ?? args.capability_groups as unknown[])
+              .map(String)
+              .join('、')
           : '自动'
       )
     default:

@@ -6,6 +6,7 @@ import {
   parseSSEStream,
   type SSEPayload,
   type ToolResultPayload,
+  type WebSearchSummary,
 } from '@/services/api/client-chat'
 import {
   executeAgentTool,
@@ -373,6 +374,7 @@ export function useChatStream({
                 messages?: Array<{ content?: string }>
                 points_consumed?: number
                 remaining_points?: number
+                web_search?: WebSearchSummary
               }
             } | null
             if (!json || json.status !== 200) {
@@ -405,6 +407,9 @@ export function useChatStream({
                           content: firstContent,
                           streaming: false,
                           messageIndex: 0,
+                          ...(json.data?.web_search
+                            ? { webSearch: json.data.web_search }
+                            : {}),
                           ...(typeof json.data?.points_consumed === 'number'
                             ? { pointsConsumed: json.data.points_consumed }
                             : {}),
@@ -427,6 +432,9 @@ export function useChatStream({
                     : {}),
                   ...(typeof json.data?.remaining_points === 'number'
                     ? { remaining_points: json.data.remaining_points }
+                    : {}),
+                  ...(json.data?.web_search
+                    ? { web_search: json.data.web_search }
                     : {}),
                 }),
               )

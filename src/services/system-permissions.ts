@@ -227,6 +227,7 @@ export function permissionForTool(
   if (toolName.startsWith('desktop_control_')) return 'desktop_control'
   if (
     toolName === 'desktop_observe' ||
+    toolName === 'desktop_screenshot' ||
     toolName === 'desktop_act' ||
     toolName === 'desktop_wait' ||
     toolName === 'desktop_windows' ||
@@ -296,9 +297,7 @@ export function permissionForTool(
   if (
     toolName.startsWith('browser_') ||
     toolName === 'open_webpage' ||
-    toolName === 'open_desktop_browser' ||
-    toolName === 'web_search' ||
-    toolName === 'web_fetch'
+    toolName === 'open_desktop_browser'
   ) {
     return 'browser'
   }

@@ -10,7 +10,8 @@ import type { ToolResultPayload } from '@/services/api/client-chat'
  * - 工具结果压缩。
  * 兜底硬上限：16 轮。
  */
-export const MAX_TOOL_ROUNDS = 16
+/** 单次用户请求最多继续 8 个工具轮，避免搜索/读取循环无限拉长总耗时。 */
+export const MAX_TOOL_ROUNDS = 8
 export const MAX_IDENTICAL_TOOL_CALLS = 2
 
 /** 单条工具结果回传模型时的字符上限（UI 仍保留完整内容） */

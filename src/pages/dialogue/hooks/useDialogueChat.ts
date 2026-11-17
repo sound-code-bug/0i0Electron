@@ -91,7 +91,13 @@ import {
   captureCameraSessionFrame,
   getCameraSessionSnapshot,
 } from "@/services/camera-session";
-import { useInteractionSnapshot } from "@/services/interaction-tools";
+import {
+  buildRequestForTool,
+  isInteractionTool,
+  serializeInteractionResult,
+  useInteractionSnapshot,
+  type InteractionResult,
+} from "@/services/interaction-tools";
 import { loadLocalMemoryContext } from "@/services/local-memory-context";
 import { loadIdentityContext } from "@/services/skill-runtime";
 import { effectiveBodyProfile } from "@/utils/body-profile";
@@ -379,6 +385,11 @@ export function useDialogueChat({
     ? thinkingTools
     : [];
   const interactionSnapshot = useInteractionSnapshot();
+  const waitingInteractionIds = new Set(
+    Object.values(interactionSnapshot.pending)
+      .map((request) => request.conversationId)
+      .filter((conversationId): conversationId is string => Boolean(conversationId)),
+  );
   const waitingForInteraction =
     Object.values(interactionSnapshot.pending).some(
       (request) =>
@@ -697,9 +708,43 @@ export function useDialogueChat({
     attachments: ComposerAttachment[] = [],
     skillIds: number[] = [],
     contextBindings: HomeContextBinding[] = [],
-    options: { editMessageId?: number; fromQueue?: boolean } = {},
+    options: {
+      editMessageId?: number;
+      fromQueue?: boolean;
+      /** 从历史选择卡片恢复原工具轮，不新增一条空用户消息。 */
+      resumeInteraction?: { tool: ToolRecord; result: InteractionResult };
+    } = {},
   ) => {
     const editMessageId = options.editMessageId;
+    const resumingInteraction = options.resumeInteraction;
+    const resumeRequest = resumingInteraction
+      ? buildRequestForTool({
+          tool_call_id: resumingInteraction.tool.id,
+          name: resumingInteraction.tool.name,
+          arguments: resumingInteraction.tool.args,
+        })
+      : null;
+    if (
+      resumingInteraction &&
+      (!resumeRequest ||
+        !isInteractionTool(resumingInteraction.tool.name) ||
+        !resumingInteraction.tool.id)
+    ) {
+      return;
+    }
+    const initialToolResults: ToolResultPayload[] = resumingInteraction
+      ? [
+          {
+            tool_call_id: resumingInteraction.tool.id,
+            name: resumingInteraction.tool.name,
+            arguments: resumingInteraction.tool.args || "{}",
+            content: serializeInteractionResult(
+              resumeRequest!,
+              resumingInteraction.result,
+            ),
+          },
+        ]
+      : [];
     // 非图片附件已在输入框内上传完成，这里只传文件 ID；图片走 images 字段。
     const attachmentNames = attachments
       .filter((item) => !item.isImage)
@@ -710,7 +755,9 @@ export function useDialogueChat({
     const text = buildOutgoingMessage(textArg ?? "", attachmentNames);
     // 正文里的附件标记只发给后端，气泡里用纯文本 + attachments 字段展示，避免重复。
     const displayText = splitAttachmentMarkers(text).text;
-    if (!text && attachments.length === 0) return;
+    if (!text && attachments.length === 0 && initialToolResults.length === 0) {
+      return;
+    }
 
     // 这一轮允不允许弹出可见浏览器：只有明确说「打开/给我看/你操作」才允许。
     // 不给"网页/链接"这类普通提及放行，否则模型又会自己开窗口。
@@ -748,6 +795,10 @@ export function useDialogueChat({
     }
 
     if (isSendingRef.current) {
+      if (resumingInteraction) {
+        message.warning("当前回复还在生成，请完成后再选择");
+        return;
+      }
       // 生成中：普通消息进入队列，等当前回复结束后按顺序自动发送。
       // 编辑请求与队列自身的续发不能被再次排队。
       if (options.editMessageId || options.fromQueue) return;
@@ -806,6 +857,11 @@ export function useDialogueChat({
     let conversationId = activeId;
     const startActiveId = activeId;
     const storyMode = active?.type === "story";
+    if (resumingInteraction && !conversationId) {
+      isSendingRef.current = false;
+      message.warning("找不到这条交互所属的会话");
+      return;
+    }
     if (!conversationId) {
       try {
         conversationId = (await ensurePendingConversation()) || "";
@@ -853,7 +909,9 @@ export function useDialogueChat({
         const item = currentTurn[index];
         if (item.role !== "ai") continue;
         const tool = (item.tools ?? []).find(
-          (entry) => entry.name === "generate_selfie",
+          (entry) =>
+            entry.name === "generate_selfie" ||
+            entry.name === "generate_image",
         );
         if (tool) {
           let framing = "";
@@ -868,10 +926,21 @@ export function useDialogueChat({
           } catch {
             // 旧记录参数不可解析时按半身处理。
           }
-          return { framing: framing || "upper_body", size };
+          return {
+            intent:
+              tool.name === "generate_image"
+                ? ("image" as const)
+                : undefined,
+            framing: framing || "upper_body",
+            size,
+          };
         }
         if (item.imageUrl) {
-          return { framing: "upper_body", size: "" };
+          return {
+            intent: undefined,
+            framing: "upper_body",
+            size: "",
+          };
         }
       }
       return null;
@@ -883,70 +952,73 @@ export function useDialogueChat({
       (lastImageContext
         ? resolveImageFollowUp(
             text,
+            lastImageContext.intent,
             lastImageContext.framing,
             lastImageContext.size,
             hasUserImage,
           )
         : null);
-    // 决策模型 的 image_intent 随 start 事件回来时，用它校正本地策略；
-    // 本地判 null 时不加回工具，避免首包已经下发的工具集和实际执行不一致。
+    // 决策模型的 image_intent 随 start 事件回来时校正本地策略；即使本地
+    // 规则没识别出通用图片请求，也可以按模型判断启用 generate_image。
     let effectiveImageStrategy = imageStrategy;
 
     // ID 必须在 state updater 外生成。React StrictMode 会重复执行 updater，
     // 在 updater 内自减 ref 会让同一条乐观消息拿到不稳定/重复的负数 ID，
     // 触发 React 的重复 key 警告。
-    const optimisticId = optimisticMessageIdRef.current--;
-    const optimisticTimestamp = Date.now();
-    setConversations((current) =>
-      current.map((conversation) => {
-        if (conversation.id !== conversationId) return conversation;
-        if (editMessageId) {
-          // 编辑：替换目标用户消息，并丢弃它之后的所有回复（后端同样会删除）。
-          const index = conversation.messages.findIndex(
-            (item) => item.id === editMessageId && item.role === "user",
-          );
-          if (index < 0) return conversation;
-          const messages = conversation.messages.slice(0, index + 1);
-          const target = messages[index];
-          if (target.role === "user") {
-            messages[index] = {
-              ...target,
-              text: displayText,
-              timestamp: Date.now(),
+    if (!resumingInteraction) {
+      const optimisticId = optimisticMessageIdRef.current--;
+      const optimisticTimestamp = Date.now();
+      setConversations((current) =>
+        current.map((conversation) => {
+          if (conversation.id !== conversationId) return conversation;
+          if (editMessageId) {
+            // 编辑：替换目标用户消息，并丢弃它之后的所有回复（后端同样会删除）。
+            const index = conversation.messages.findIndex(
+              (item) => item.id === editMessageId && item.role === "user",
+            );
+            if (index < 0) return conversation;
+            const messages = conversation.messages.slice(0, index + 1);
+            const target = messages[index];
+            if (target.role === "user") {
+              messages[index] = {
+                ...target,
+                text: displayText,
+                timestamp: Date.now(),
+              };
+            }
+            return {
+              ...conversation,
+              messages,
+              last: displayText || conversation.last,
+              time: "刚刚",
             };
           }
           return {
             ...conversation,
-            messages,
-            last: displayText || conversation.last,
+            messages: [
+              ...conversation.messages,
+              {
+                id: optimisticId,
+                role: "user",
+                text: displayText,
+                timestamp: optimisticTimestamp,
+                attachments: attachments.length
+                  ? attachments.map((item) => ({
+                      name: item.name,
+                      url: item.previewUrl,
+                      isImage: item.isImage,
+                    }))
+                  : undefined,
+              },
+            ],
+            last:
+              displayText ||
+              (attachments.some((item) => item.isImage) ? "[图片]" : "[附件]"),
             time: "刚刚",
           };
-        }
-        return {
-          ...conversation,
-          messages: [
-            ...conversation.messages,
-            {
-              id: optimisticId,
-              role: "user",
-              text: displayText,
-              timestamp: optimisticTimestamp,
-              attachments: attachments.length
-                ? attachments.map((item) => ({
-                    name: item.name,
-                    url: item.previewUrl,
-                    isImage: item.isImage,
-                  }))
-                : undefined,
-            },
-          ],
-          last:
-            displayText ||
-            (attachments.some((item) => item.isImage) ? "[图片]" : "[附件]"),
-          time: "刚刚",
-        };
-      }),
-    );
+        }),
+      );
+    }
     setFollowSignal((value) => value + 1);
     setThinking(speaking);
     setThinkingConversationId(conversationId);
@@ -1086,12 +1158,13 @@ export function useDialogueChat({
         const requestTools = storyMode
           ? []
           : getDialogueToolDefs(activeAgentId);
-        let toolResults: ToolResultPayload[] = [];
+        let toolResults: ToolResultPayload[] = [...initialToolResults];
         let toolRoundReasoning = "";
         let forceFinal = false;
         /** 连续多少轮工具结果全部失败（用于提前收尾，避免模型不停重试） */
         let failedToolRounds = 0;
         const toolAttempts = new Map<string, number>();
+        let webSearchCallCount = 0;
         let lastToolSignature = "";
         // 摄像头等客户端工具产生的图片，在下一次模型请求中作为多模态输入发送。
         const pendingCameraImages: string[] = [];
@@ -1102,15 +1175,18 @@ export function useDialogueChat({
         let generatedSelfie: { markdown: string; fileName: string } | null = null;
         // 本地记忆上下文与工具轮无关：一次发送只读一次，避免每个工具轮都
         // 重新扫描整个记忆库（笔记多的时候这一步本身就要几百毫秒）。
-        const obviousFastChat = isObviousFastChat(text);
+        const obviousFastChat =
+          !resumingInteraction && isObviousFastChat(text);
         const clientMemoryContext = obviousFastChat
           ? ""
-          : await loadLocalMemoryContext(text);
+          : resumingInteraction
+            ? ""
+            : await loadLocalMemoryContext(text);
         // 虚拟生命开关按会话独立配置
         const lifeEnabledNow = lifeEnabledRef.current;
         // 身份状态：每轮自动带上，不需要用户提醒
         const identityContext =
-          lifeEnabledNow && !obviousFastChat
+          lifeEnabledNow && !obviousFastChat && !resumingInteraction
             ? await loadIdentityContext()
             : "";
         reportClientTiming('context_ready', {
@@ -1339,7 +1415,7 @@ export function useDialogueChat({
               toolResults: toolResults.length ? toolResults : undefined,
               assistantReasoningContent: toolRoundReasoning || undefined,
               clientContext: {
-                ...getClientRuntimeContext(),
+                ...getClientRuntimeContext(activeAgentId),
                 body_profile: effectiveBodyProfile(activeAgentId),
                 ...(effectiveImageStrategy
                   ? { image_strategy: formatImageStrategy(effectiveImageStrategy) }
@@ -1821,10 +1897,12 @@ export function useDialogueChat({
           if (
             dsmlCalls.length === 0 &&
             (assistantText.includes("<||DSML||") ||
-              assistantText.includes("<tool_call>"))
+              assistantText.includes("<tool_call>") ||
+              /\bselect_capability\s*\{/.test(assistantText))
           ) {
             const split = splitDsmlText(assistantText);
             assistantText = split.text;
+            visibleAssistantText = split.text;
             dsmlCalls = split.calls;
           }
           for (const call of dsmlCalls) {
@@ -1937,6 +2015,7 @@ export function useDialogueChat({
           }
 
           const results: ToolResultPayload[] = [];
+          let blockedExtraWebSearch = false;
           for (const call of pendingToolCalls) {
             const signature = toolCallSignature(call);
             if (signature !== lastToolSignature) {
@@ -1984,8 +2063,25 @@ export function useDialogueChat({
               call.name === "desktop_control_stop" &&
               Boolean(taskBeforeStop) &&
               (taskBeforeStop?.successfulActions ?? 0) === 0;
+            if (call.name === "web_search") {
+              webSearchCallCount += 1;
+            }
+            const blockedWebSearch =
+              call.name === "web_search" && webSearchCallCount > 2;
+            if (blockedWebSearch) blockedExtraWebSearch = true;
             let result: ToolResultPayload;
-            if (blockedPrematureStop) {
+            if (blockedWebSearch) {
+              result = {
+                tool_call_id: call.tool_call_id,
+                name: call.name,
+                arguments: call.arguments,
+                content: JSON.stringify({
+                  ok: false,
+                  error:
+                    "联网搜索最多执行两次，请立即基于已有搜索结果给出最终答复。",
+                }),
+              };
+            } else if (blockedPrematureStop) {
               result = {
                 tool_call_id: call.tool_call_id,
                 name: call.name,
@@ -2054,7 +2150,10 @@ export function useDialogueChat({
               }
               persistDesktopTasks(desktopTasksRef.current);
             }
-            if (result.name === "generate_selfie") {
+            if (
+              result.name === "generate_selfie" ||
+              result.name === "generate_image"
+            ) {
               try {
                 const parsed = JSON.parse(result.content) as {
                   ok?: boolean;
@@ -2131,6 +2230,9 @@ export function useDialogueChat({
           if (failedToolRounds >= 3) {
             forceFinal = true;
           }
+          if (blockedExtraWebSearch) {
+            forceFinal = true;
+          }
           commitAssistantText(false);
         }
 
@@ -2179,7 +2281,7 @@ export function useDialogueChat({
 
         if (!storyMode && finalReplyText.trim()) {
           void syncClientReplyToWechat(conversationId, finalReplyText.trim());
-          if (agentName && tickTurn(soulKey)) {
+          if (agentName && !resumingInteraction && tickTurn(soulKey)) {
             void distillSoul(
               soulKey,
               `用户：${text}\nAI：${finalReplyText.trim()}`,
@@ -2273,6 +2375,64 @@ export function useDialogueChat({
         drainQueue();
       }
     })();
+  };
+
+  /**
+   * 恢复历史记录里的选择/审批：沿用原 tool_call_id 把卡片结果交回后端，
+   * 不伪造一条新的用户请求。旧记录已经过期时由 InteractionCard 降级成新消息。
+   */
+  const resolvePersistedInteraction = (
+    tool: ToolRecord,
+    result: InteractionResult,
+  ) => {
+    if (isSendingRef.current) {
+      message.warning("当前回复还在生成，请完成后再选择");
+      return;
+    }
+    const conversationId = activeIdRef.current;
+    const request = buildRequestForTool({
+      tool_call_id: tool.id,
+      name: tool.name,
+      arguments: tool.args,
+    });
+    if (
+      !conversationId ||
+      !request ||
+      !isInteractionTool(tool.name) ||
+      !tool.id
+    ) {
+      return;
+    }
+
+    const content = serializeInteractionResult(request, result);
+    const status =
+      result.cancelled || result.ok === false
+        ? ("error" as const)
+        : ("done" as const);
+    setConversations((current) =>
+      current.map((conversation) =>
+        conversation.id === conversationId
+          ? {
+              ...conversation,
+              messages: conversation.messages.map((message) =>
+                message.role === "ai" && message.tools
+                  ? {
+                      ...message,
+                      tools: message.tools.map((item) =>
+                        item.id === tool.id
+                          ? { ...item, status, result: content }
+                          : item,
+                      ),
+                    }
+                  : message,
+              ),
+            }
+          : conversation,
+      ),
+    );
+    void send(undefined, [], [], [], {
+      resumeInteraction: { tool, result },
+    });
   };
 
   // 让队列续发始终使用最新一次渲染的 send 闭包（activeId/工具集等）。
@@ -2381,6 +2541,9 @@ export function useDialogueChat({
     stop,
     isSending: isSendingVisual,
     waitingForInteraction,
+    sendingConversationIds: sendingIds,
+    waitingInteractionIds,
+    resolvePersistedInteraction,
     queuedMessages,
     updateQueuedMessage,
     removeQueuedMessage,

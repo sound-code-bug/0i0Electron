@@ -17,6 +17,7 @@ export const DESKTOP_CONTROL_TOOL_NAMES = new Set([
   'desktop_control_start',
   'desktop_control_stop',
   'desktop_observe',
+  'desktop_screenshot',
   'desktop_act',
   'desktop_wait',
   'desktop_windows',
@@ -161,6 +162,7 @@ export const DESKTOP_CONTROL_TOOLS = [
         '优先传 element_id；没有可交互元素时才用 x/y 坐标。' +
         '打开或启动应用时使用 action=launch，app 传应用显示名、可执行文件名或路径；' +
         '已运行的微信、夸克等应用会优先聚焦现有窗口，成功结果会返回目标窗口 observation。' +
+        '切换已打开窗口到前台时使用 action=focus（activate / bring_to_front 会作为兼容别名处理），并传 hwnd 或 app。' +
         '不要猜坐标；不要输入密码、验证码或支付信息，除非用户明确要求并确认。' +
         '没有收到成功的工具结果时，禁止声称已经打开、点击或输入。',
       parameters: {
@@ -182,6 +184,8 @@ export const DESKTOP_CONTROL_TOOLS = [
               'scroll',
               'drag',
               'focus',
+              'activate',
+              'bring_to_front',
               'launch',
               'open_path',
             ],
@@ -416,7 +420,75 @@ export async function executeDesktopControlTool(call: {
         result = await api.observe(args as DesktopControlObserveOptions)
         rememberObservationId(result)
         break
+      case 'desktop_screenshot': {
+        const hwnd = String(args.window_hwnd ?? args.hwnd ?? '').trim()
+        result = hwnd
+          ? await api.focus({
+              hwnd,
+              include_screenshot: true,
+            })
+          : await api.observe({
+              include_screenshot: true,
+              max_elements:
+                typeof args.max_elements === 'number'
+                  ? args.max_elements
+                  : 120,
+              max_depth:
+                typeof args.max_depth === 'number' ? args.max_depth : 6,
+              raw_walker: args.raw_walker === true,
+            })
+        rememberObservationId(result)
+        break
+      }
       case 'desktop_act':
+        {
+          const requestedAction = String(args.action ?? '')
+            .trim()
+            .toLowerCase()
+          if (
+            typeof args.element_id !== 'string' &&
+            (typeof args.target === 'string' ||
+              typeof args.target === 'number')
+          ) {
+            args.element_id = String(args.target)
+          }
+          const windowFocusAction =
+            requestedAction === 'focus' ||
+            requestedAction === 'activate' ||
+            requestedAction === 'bring_to_front' ||
+            requestedAction === 'foreground'
+          const hasWindowTarget =
+            typeof args.hwnd === 'string' ||
+            typeof args.app === 'string' ||
+            typeof args.title_contains === 'string'
+          if (
+            windowFocusAction &&
+            hasWindowTarget &&
+            typeof args.element_id !== 'string'
+          ) {
+            result = await api.focus({
+              app: typeof args.app === 'string' ? args.app : undefined,
+              title_contains:
+                typeof args.title_contains === 'string'
+                  ? args.title_contains
+                  : undefined,
+              hwnd: typeof args.hwnd === 'string' ? args.hwnd : undefined,
+              include_screenshot:
+                typeof args.observe_after === 'boolean'
+                  ? args.observe_after
+                  : true,
+            })
+            rememberObservationId(result)
+            break
+          }
+          if (
+            requestedAction === 'activate' ||
+            requestedAction === 'bring_to_front' ||
+            requestedAction === 'foreground'
+          ) {
+            args.action = 'focus'
+          }
+        }
         // 兼容模型把“打开文件”误写成 desktop_act(action=open_path)。
         // 打开文件本来就有独立且更安全的 desktop_open_path。
         if (args.action === 'open_path' && typeof args.path === 'string') {
