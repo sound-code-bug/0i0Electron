@@ -1415,7 +1415,10 @@ export function useDialogueChat({
               toolResults: toolResults.length ? toolResults : undefined,
               assistantReasoningContent: toolRoundReasoning || undefined,
               clientContext: {
-                ...getClientRuntimeContext(activeAgentId),
+                ...getClientRuntimeContext(
+                  activeAgentId,
+                  Boolean(active?.proactiveEnabled),
+                ),
                 body_profile: effectiveBodyProfile(activeAgentId),
                 ...(effectiveImageStrategy
                   ? { image_strategy: formatImageStrategy(effectiveImageStrategy) }

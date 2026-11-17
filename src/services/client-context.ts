@@ -32,6 +32,7 @@ export interface ClientRuntimeContext {
     memory_read: boolean
     memory_write: boolean
     proactive: boolean
+    proactive_enabled: boolean
   }
 }
 
@@ -49,7 +50,10 @@ function localIsoString(date: Date): string {
 }
 
 /** 采集当前客户端能力，供后端在系统提示里描述可用工具。 */
-export function getClientRuntimeContext(agentId?: number): ClientRuntimeContext {
+export function getClientRuntimeContext(
+  agentId?: number,
+  proactiveEnabled = false,
+): ClientRuntimeContext {
   const now = new Date()
   const permissions = getAgentSystemPermissions(agentId)
   const configuredAttachBase = (
@@ -129,6 +133,7 @@ export function getClientRuntimeContext(agentId?: number): ClientRuntimeContext 
       memory_read: permissions.memory_read,
       memory_write: permissions.memory_write,
       proactive: permissions.proactive,
+      proactive_enabled: proactiveEnabled,
     },
   }
 }
