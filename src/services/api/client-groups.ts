@@ -52,14 +52,15 @@ export function getGroups(): Promise<ApiResp<GroupConversation[]>> {
   return get('/client/groups')
 }
 
-/** 创建群聊（角色群聊 type=1 / 剧情群聊 type=2） */
+/** 创建角色群聊（type=1） */
 export function createGroup(data: {
   name?: string
   type: number
   agent_ids: number[]
   story_agent_id?: number
 }): Promise<ApiResp<GroupConversation>> {
-  return post('/client/groups', data)
+  // 创建失败时不能让弹窗永久停在“创建中”。
+  return post('/client/groups', data, { timeout: 20_000 })
 }
 
 /** 群聊历史消息 */

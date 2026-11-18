@@ -29,6 +29,7 @@ import {
 } from "@/services/camera-session";
 import CharacterIdentitySidebar from "./components/CharacterIdentitySidebar";
 import ConversationSidebar from "./components/ConversationSidebar";
+import CreateGroupDialog from "@/components/groups/CreateGroupDialog";
 import ContentContextMenu, {
   type ContentMenuItem,
 } from "./components/ContentContextMenu";
@@ -137,6 +138,7 @@ export default function Dialogue() {
   const [rightOpen, setRightOpen] = useState(
     () => typeof window === "undefined" || window.innerWidth >= 1280,
   );
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
 
   useEffect(() => {
     let lastWidth = window.innerWidth;
@@ -933,8 +935,7 @@ export default function Dialogue() {
   }, [active?.messages, thinkingMode]);
 
   const createConversation = () => {
-    message.info("请先从角色或剧情广场选择要对话的对象");
-    navigate("/characters/agents");
+    setCreateGroupOpen(true);
   };
 
   const autoSendRequested = searchParams.get("autosend") === "1";
@@ -1055,6 +1056,16 @@ export default function Dialogue() {
             onStartProactive={(id) => void handleStartProactive(id)}
             onClearHistory={(id) => void handleClearConversationHistory(id)}
             onDelete={(id) => void handleDeleteConversation(id)}
+          />
+
+          <CreateGroupDialog
+            open={createGroupOpen}
+            onClose={() => setCreateGroupOpen(false)}
+            onSuccess={(group) => {
+              setCreateGroupOpen(false);
+              setLeftOpen(false);
+              navigate(`/groups/${group.uuid}`);
+            }}
           />
 
           <CharacterIdentitySidebar

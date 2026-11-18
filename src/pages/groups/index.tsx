@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Plus, Users, Sparkles, Search, ArrowUpRight, X } from "lucide-react";
 import { ScrollArea } from "@/layout";
 import GroupAvatar from "@/components/groups/GroupAvatar";
+import WeChatCreateGroupDialog from "@/components/groups/CreateGroupDialog";
 
 import { getAgents, type Agent } from "@/services/api/client-characters";
 import {
@@ -20,7 +21,7 @@ import {
 import { message } from "@/components/ui/message";
 import { AppPageShell } from "@/layout";
 
-/** 群聊列表页：我的群聊 + 新建群聊（角色群聊 / 剧情群聊） */
+/** 群聊列表页：我的角色群聊 + 新建群聊 */
 export default function GroupsPage() {
   const navigate = useNavigate();
   const [groups, setGroups] = useState<GroupConversation[]>([]);
@@ -51,13 +52,10 @@ export default function GroupsPage() {
       )
     : groups;
 
-  const storyCount = groups.filter((g) => g.type === 2).length;
-  const roleCount = groups.length - storyCount;
-
   return (
     <AppPageShell
       title="群聊"
-      description="管理角色群聊与剧情群聊"
+      description="管理角色群聊"
       icon={Users}
       scroll={false}
     >
@@ -100,7 +98,7 @@ export default function GroupsPage() {
                 <p className="mt-2 text-[12px] text-(--color-text-secondary)">
                   {loading
                     ? "载入中…"
-                    : `共 ${groups.length} 个 · 角色 ${roleCount} · 剧情 ${storyCount}`}
+                    : `共 ${groups.length} 个角色群聊`}
                 </p>
               </div>
 
@@ -168,7 +166,7 @@ export default function GroupsPage() {
         </div>
       </ScrollArea>
 
-      <CreateGroupDialog
+      <WeChatCreateGroupDialog
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         onSuccess={(g) => {
@@ -191,7 +189,6 @@ function GroupCard({
   index: number;
   onClick: () => void;
 }) {
-  const isStory = group.type === 2;
   const membersText = group.members.map((m) => m.name).join("、");
   const preview = group.last_message || `${membersText} 的群聊`;
   const memberCount = group.members.length;
@@ -221,29 +218,15 @@ function GroupCard({
                    h-6 px-2 rounded-full
                    text-[10px] font-medium tracking-wider uppercase
                    border"
-        style={
-          isStory
-            ? {
-                background:
-                  "color-mix(in srgb, var(--color-accent) 12%, transparent)",
-                borderColor:
-                  "color-mix(in srgb, var(--color-accent) 35%, transparent)",
-                color: "var(--color-accent)",
-              }
-            : {
-                background:
-                  "color-mix(in srgb, var(--color-text-primary) 5%, transparent)",
-                borderColor: "var(--color-border)",
-                color: "var(--color-text-secondary)",
-              }
-        }
+        style={{
+          background:
+            "color-mix(in srgb, var(--color-text-primary) 5%, transparent)",
+          borderColor: "var(--color-border)",
+          color: "var(--color-text-secondary)",
+        }}
       >
-        {isStory ? (
-          <Sparkles className="size-2.5" strokeWidth={2.5} />
-        ) : (
-          <Users className="size-2.5" strokeWidth={2.5} />
-        )}
-        {isStory ? "剧情" : "角色"}
+        <Users className="size-2.5" strokeWidth={2.5} />
+        角色
       </span>
 
       {/* 头部：头像 + 名称 */}
@@ -254,9 +237,7 @@ function GroupCard({
             className="absolute -bottom-2 left-1/2 -translate-x-1/2
                        w-8 h-2 rounded-full opacity-60 blur-md"
             style={{
-              background: isStory
-                ? "var(--color-accent)"
-                : "var(--color-text-primary)",
+              background: "var(--color-text-primary)",
             }}
           />
         </div>
@@ -370,7 +351,7 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
         还没有群聊
       </h3>
       <p className="mt-2 text-[12.5px] leading-relaxed text-(--color-text-secondary)">
-        创建角色群聊或剧情群聊后，会话会集中显示在这里。
+        创建角色群聊后，会话会集中显示在这里。
       </p>
 
       <button
@@ -392,7 +373,7 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
 }
 
 /* ==================== 新建群聊弹窗 ==================== */
-function CreateGroupDialog({
+function LegacyCreateGroupDialog({
   open,
   onClose,
   onSuccess,
@@ -401,28 +382,30 @@ function CreateGroupDialog({
   onClose: () => void;
   onSuccess: (g: GroupConversation) => void;
 }) {
-  const [type, setType] = useState<1 | 2>(1);
   const [name, setName] = useState("");
   const [characters, setCharacters] = useState<Agent[]>([]);
-  const [stories, setStories] = useState<Agent[]>([]);
+  const [existingGroups, setExistingGroups] = useState<GroupConversation[]>([]);
   const [selected, setSelected] = useState<number[]>([]);
-  const [storyAgentId, setStoryAgentId] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [charKeyword, setCharKeyword] = useState("");
+  const [groupsOpen, setGroupsOpen] = useState(false);
+  // Legacy markup kept below until it is physically removed; the active UI is
+  // the dedicated two-pane component in components/groups/CreateGroupDialog.
+  const [type, setType] = useState<1 | 2>(1);
+  const [stories] = useState<Agent[]>([]);
+  const [storyAgentId, setStoryAgentId] = useState<number | null>(null);
   const [storyKeyword, setStoryKeyword] = useState("");
 
   useEffect(() => {
     if (!open) return;
-    setType(1);
     setName("");
     setSelected([]);
-    setStoryAgentId(null);
     setCharKeyword("");
-    setStoryKeyword("");
-    void Promise.all([getAgents({ category: 1 }), getAgents({ category: 2 })])
-      .then(([c, s]) => {
+    setGroupsOpen(false);
+    void Promise.all([getAgents({ category: 1 }), getGroups()])
+      .then(([c, groups]) => {
         setCharacters(c.data?.data ?? []);
-        setStories(s.data?.data ?? []);
+        setExistingGroups(groups.data ?? []);
       })
       .catch(() => {});
   }, [open]);
@@ -438,42 +421,52 @@ function CreateGroupDialog({
     });
   };
 
+  const selectExistingGroup = (group: GroupConversation) => {
+    const available = new Set(characters.map((character) => character.id));
+    const memberIds = group.members
+      .map((member) => Number(member.agent_id))
+      .filter((id) => available.has(id))
+      .slice(0, 5);
+    setSelected(memberIds);
+    setGroupsOpen(false);
+  };
+
   const filteredCharacters = charKeyword.trim()
     ? characters.filter((c) =>
         c.name.toLowerCase().includes(charKeyword.trim().toLowerCase()),
       )
     : characters;
-
   const filteredStories = storyKeyword.trim()
-    ? stories.filter((s) =>
-        s.name.toLowerCase().includes(storyKeyword.trim().toLowerCase()),
+    ? stories.filter((story) =>
+        story.name.toLowerCase().includes(storyKeyword.trim().toLowerCase()),
       )
     : stories;
 
   const selectedCharacters = characters.filter((c) => selected.includes(c.id));
-  const selectedStory = stories.find((s) => s.id === storyAgentId) || null;
-
-  const canSubmit =
-    selected.length >= 2 &&
-    selected.length <= 5 &&
-    (type !== 2 || storyAgentId !== null);
+  const selectedStory =
+    stories.find((story) => story.id === storyAgentId) ?? null;
+  const groupedCharacters = filteredCharacters.reduce<
+    Record<string, Agent[]>
+  >((groups, character) => {
+    const key = /^[A-Za-z]/.test(character.name)
+      ? character.name[0].toUpperCase()
+      : "角色";
+    (groups[key] ??= []).push(character);
+    return groups;
+  }, {});
+  const canSubmit = selected.length >= 2 && selected.length <= 5;
 
   const handleCreate = async () => {
     if (selected.length < 2 || selected.length > 5) {
       message.warning("请选择 2~5 个角色成员");
       return;
     }
-    if (type === 2 && !storyAgentId) {
-      message.warning("剧情群聊请选择一个剧情 Agent");
-      return;
-    }
     setSubmitting(true);
     try {
       const res = await createGroup({
         name: name.trim() || undefined,
-        type,
+        type: 1,
         agent_ids: selected,
-        ...(type === 2 && storyAgentId ? { story_agent_id: storyAgentId } : {}),
       });
       if (res.status === 200 && res.data) {
         message.success("群聊创建成功");
@@ -545,26 +538,9 @@ function CreateGroupDialog({
                 </DialogTitle>
               </DialogHeader>
 
-              {/* 步骤指示 */}
-              <div className="relative mt-5 flex items-center gap-2 text-[11px]">
-                <StepDot index={1} label="选择类型" done={type !== null} />
-                <StepLine />
-                <StepDot
-                  index={2}
-                  label={type === 2 ? "剧情与成员" : "选择成员"}
-                  done={
-                    selected.length >= 2 &&
-                    (type !== 2 || storyAgentId !== null)
-                  }
-                />
-                <StepLine />
-                <StepDot
-                  index={3}
-                  label="命名群聊"
-                  done={name.trim().length > 0}
-                  optional
-                />
-              </div>
+              <p className="mt-2 text-[12px] text-(--color-text-secondary)">
+                从联系人中选择 2–5 个角色
+              </p>
             </div>
 
             {/* ============ 主体（滚动） ============ */}

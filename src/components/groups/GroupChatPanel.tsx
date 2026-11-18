@@ -1020,12 +1020,11 @@ export default function GroupChatPanel({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="truncate text-sm font-semibold text-(--color-text-primary)">{group.name}</span>
-                  <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${group.type === 2 ? 'bg-purple-500/10 text-purple-500' : 'bg-(--color-accent)/10 text-(--color-accent)'}`}>
-                    {group.type === 2 ? '剧情群聊' : '角色群聊'}
+                  <span className="shrink-0 rounded bg-(--color-accent)/10 px-1.5 py-0.5 text-[10px] text-(--color-accent)">
+                    角色群聊
                   </span>
                 </div>
                 <p className="mt-0.5 truncate text-xs text-(--color-text-secondary)">
-                  {group.type === 2 && group.story_name ? `剧本：${group.story_name} · ` : ''}
                   成员：{group.members.map((m) => m.name).join('、')}
                 </p>
               </div>
@@ -1048,7 +1047,6 @@ export default function GroupChatPanel({
       {!showHeader && group ? (
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-(--color-border) bg-(--color-bg-secondary) px-4 py-2">
           <p className="min-w-0 truncate text-[11px] text-(--color-text-secondary)">
-            {group.type === 2 && group.story_name ? `剧本：${group.story_name} · ` : ''}
             成员：{group.members.map((m) => m.name).join('、')}
           </p>
           <div className="flex shrink-0 items-center gap-2">
