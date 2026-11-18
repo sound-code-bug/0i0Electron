@@ -865,16 +865,8 @@ export default function GroupChatPanel({
           )}
         </div>
         <div className="min-w-0">
-          <p className="mb-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-(--color-text-secondary)">
-            <span className="truncate">{m.speaker_name}</span>
-            {m.model_name ? (
-              <span
-                className="max-w-[180px] truncate rounded bg-(--color-surface-muted) px-1.5 py-0.5 text-[9px] text-(--color-text-secondary)/75"
-                title={m.model_name}
-              >
-                {m.model_name}
-              </span>
-            ) : null}
+          <p className="mb-0.5 text-[11px] text-(--color-text-secondary)">
+            {m.speaker_name}
           </p>
           {m.is_image ? (
             <img

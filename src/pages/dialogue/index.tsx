@@ -11,7 +11,6 @@ import { useConfirm } from "@/components/ui/use-confirm";
 import { getClientToken } from "@/services/api";
 import { getUserPoints } from "@/services/api/client-points";
 import { ackBatchProactive, toggleCurrent } from "@/services/api/client-proactive";
-import { detectGroupConversation } from "@/services/api/client-groups";
 import {
   clearConversationMessages,
   deleteConversation,
@@ -31,6 +30,7 @@ import {
 import CharacterIdentitySidebar from "./components/CharacterIdentitySidebar";
 import ConversationSidebar from "./components/ConversationSidebar";
 import CreateGroupDialog from "@/components/groups/CreateGroupDialog";
+import GroupChatPanel from "@/components/groups/GroupChatPanel";
 import ContentContextMenu, {
   type ContentMenuItem,
 } from "./components/ContentContextMenu";
@@ -176,27 +176,6 @@ export default function Dialogue() {
   const pendingAgentId = searchParams.get("agent");
   const pendingAgentsId = searchParams.get("agents");
   const conversationUuidParam = searchParams.get("uuid");
-
-  useEffect(() => {
-    if (!conversationUuidParam || !getClientToken()) return;
-    let cancelled = false;
-    void detectGroupConversation(conversationUuidParam)
-      .then((response) => {
-        if (
-          !cancelled &&
-          response.status === 200 &&
-          response.data?.group?.uuid
-        ) {
-          navigate(`/groups/${response.data.group.uuid}`, { replace: true });
-        }
-      })
-      .catch(() => {
-        // 普通单聊探测失败时继续使用对话页。
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [conversationUuidParam, navigate]);
 
   const resolveBrowserControl = useCallback((control: BrowserControlApi) => {
     browserControlRef.current = control;
@@ -414,18 +393,10 @@ export default function Dialogue() {
   // 窄窗口里会话列表是抽屉：选中会话后自动收起，避免还挡在对话上。
   const handleSelectConversation = useCallback(
     (id: string) => {
-      const selected = conversations.find(
-        (conversation) => conversation.id === id,
-      );
-      if (selected?.type === "group") {
-        navigate(`/groups/${id}`);
-        if (window.innerWidth < 1024) setLeftOpen(false);
-        return;
-      }
       activateConversation(id);
       if (window.innerWidth < 1024) setLeftOpen(false);
     },
-    [activateConversation, conversations, navigate],
+    [activateConversation],
   );
 
   /**
@@ -450,11 +421,6 @@ export default function Dialogue() {
   const isWechatConversation = Boolean(activeId && wechatUuids.has(activeId));
   const isGroup = active?.type === "group";
   const isStory = active?.type === "story";
-  useEffect(() => {
-    if (active?.type === "group") {
-      navigate(`/groups/${active.id}`, { replace: true });
-    }
-  }, [active?.id, active?.type, navigate]);
   // 账户积分：用于无积分时直接禁用发送
   const [accountPoints, setAccountPoints] = useState<number | null>(null);
   useEffect(() => {
@@ -1098,8 +1064,9 @@ export default function Dialogue() {
             onClose={() => setCreateGroupOpen(false)}
             onSuccess={(group) => {
               setCreateGroupOpen(false);
-              setLeftOpen(false);
-              navigate(`/groups/${group.uuid}`);
+              navigate(`/dialogue?uuid=${encodeURIComponent(group.uuid)}`, {
+                replace: true,
+              });
             }}
           />
 
@@ -1138,6 +1105,27 @@ export default function Dialogue() {
             } ${rightOpen ? "min-[1280px]:mr-[var(--dlg-right-w)]" : ""}`}
           >
             <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {isGroup && active ? (
+              <GroupChatPanel
+                uuid={activeId}
+                showHeader
+                onDeleted={() => {
+                  setActiveId("");
+                  setConversations((current) =>
+                    current.filter((item) => item.id !== activeId),
+                  );
+                  navigate("/dialogue", { replace: true });
+                }}
+                onConversationsChanged={() => {
+                  void getConversations(1, 200)
+                    .then((response) =>
+                      mergeServerConversations(response.data?.data ?? []),
+                    )
+                    .catch(() => {});
+                }}
+              />
+            ) : (
+              <>
             <DialogueHeader
               leftOpen={leftOpen}
               rightOpen={rightOpen}
@@ -1320,6 +1308,8 @@ export default function Dialogue() {
                 />
               </div>
             </div>
+              </>
+            )}
             </main>
 
             <BrowserSidebar
