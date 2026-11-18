@@ -37,6 +37,22 @@ import { loadLocalMemoryContext } from '@/services/local-memory-context'
 import { loadIdentityContext } from '@/services/skill-runtime'
 import InteractionCard from '@/pages/dialogue/components/InteractionCard'
 import type { ToolRecord } from '@/pages/dialogue/types'
+import DialogueComposer from '@/pages/dialogue/components/DialogueComposer'
+import {
+  collectAttachmentFileIds,
+  collectAttachmentLocalFiles,
+  resolveAttachmentImages,
+  type ComposerAttachment,
+} from '@/components/composer/attachments'
+import {
+  startCameraSession,
+  stopCameraSession,
+  useCameraSession,
+} from '@/services/camera-session'
+import {
+  setTerminalApprovalMode,
+  useTerminalApprovalMode,
+} from '@/services/terminal-approval-mode'
 import { getClientToken } from '@/services/api'
 import { attachUrl } from '@/utils/attach'
 import { prepareIconReference } from '@/utils/image-reference'
@@ -152,6 +168,9 @@ export default function GroupChatPanel({
   const authUserInfo = useAuthStore((s) => s.userInfo)
   const userAvatar = authUserInfo?.avatar || authUserInfo?.user_pic || ''
   const userName = authUserInfo?.user_nickname || '我'
+  const cameraSession = useCameraSession()
+  const terminalApprovalMode = useTerminalApprovalMode()
+  const [showHints, setShowHints] = useState(true)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -397,6 +416,14 @@ export default function GroupChatPanel({
     toolResults?: ToolResultPayload[]
     assistantReasoningContent?: string
     images?: string[]
+    fileIds?: number[]
+    localFiles?: Array<{
+      name: string
+      path: string
+      size: number
+      extension: string
+    }>
+    clientContext?: Record<string, unknown>
     clientSoul?: string
     clientMemoryContext?: string
     identityContext?: string
@@ -427,6 +454,9 @@ export default function GroupChatPanel({
         assistantReasoningContent:
           input.assistantReasoningContent,
         images: input.images,
+        fileIds: input.fileIds,
+        localFiles: input.localFiles,
+        clientContext: input.clientContext,
         tools: getDialogueToolDefs(responderAgentId || undefined),
         clientSoul: input.clientSoul,
         clientMemoryContext: input.clientMemoryContext,
@@ -649,9 +679,12 @@ export default function GroupChatPanel({
     })
   }
 
-  const handleSend = async () => {
-    const text = input.trim()
-    if (!text || sending) return
+  const handleSend = async (
+    textArg?: string,
+    attachments: ComposerAttachment[] = [],
+  ) => {
+    const text = (textArg ?? input).trim()
+    if ((!text && attachments.length === 0) || sending) return
     if (imageGenMode) {
       await handleImageSend(text)
       return
@@ -662,7 +695,7 @@ export default function GroupChatPanel({
       speaker_agent_id: null,
       speaker_name: '我',
       speaker_icon: '',
-      content: text,
+      content: text || '[附件]',
     }
     setMessages((prev) => [...prev, userMsg])
     setInput('')
@@ -681,6 +714,13 @@ export default function GroupChatPanel({
       const targetMember = group?.members.find(
         (member) => member.agent_id === targetAgentId,
       )
+      const [attachmentImages, fileIds, localFiles] = await Promise.all([
+        resolveAttachmentImages(
+          attachments.filter((item) => item.isImage),
+        ).catch(() => []),
+        Promise.resolve(collectAttachmentFileIds(attachments)),
+        Promise.resolve(collectAttachmentLocalFiles(attachments)),
+      ])
       const [clientMemoryContext, identityContext, soul] =
         await Promise.all([
           loadLocalMemoryContext(text).catch(() => ''),
@@ -701,6 +741,9 @@ export default function GroupChatPanel({
         clientMemoryContext:
           clientMemoryContext || undefined,
         identityContext: identityContext || undefined,
+        images: attachmentImages,
+        fileIds,
+        localFiles,
         // 群聊成员始终拥有连续情绪和关系；主动消息开关只控制是否主动开口。
         virtualLifeEnabled: true,
         signal: controller.signal,
@@ -1046,23 +1089,6 @@ export default function GroupChatPanel({
         </div>
       ) : null}
 
-      {!showHeader && group ? (
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-(--color-border) bg-(--color-bg-secondary) px-4 py-2">
-          <p className="min-w-0 truncate text-[11px] text-(--color-text-secondary)">
-            成员：{group.members.map((m) => m.name).join('、')}
-          </p>
-          <div className="flex shrink-0 items-center gap-2">
-            <Button variant="secondary" size="sm" className="cursor-pointer" onClick={handleRename}>
-              <Pencil className="size-3" />
-              重命名
-            </Button>
-            <Button variant="secondary" size="sm" className="cursor-pointer" onClick={handleDelete}>
-              删除群聊
-            </Button>
-          </div>
-        </div>
-      ) : null}
-
       {/* 消息列表 */}
       <ScrollArea className="min-h-0 flex-1" viewportRef={viewportRef}>
         <div className="px-5 py-4">
@@ -1145,7 +1171,7 @@ export default function GroupChatPanel({
 
       {/* 输入区（无可用成员时不显示） */}
       {group && group.members.length === 0 ? null : (
-        <div className="w-full shrink-0 border-t border-(--color-border)">
+        <div className="hidden">
           {/* 工具行：与角色对话一致（流式/分段/自动滚动 + 技能 + 生成图片 + 主动） */}
           <div className="mx-auto flex w-full max-w-2xl items-center justify-between pt-2 px-4">
             <div
@@ -1273,6 +1299,52 @@ export default function GroupChatPanel({
           </div>
         </div>
       )}
+      {group && group.members.length > 0 ? (
+        <DialogueComposer
+          isGroup
+          isStory={false}
+          responderName={
+            atMember?.name ??
+            group.members.find(
+              (member) =>
+                member.agent_id === group.next_agent_id,
+            )?.name
+          }
+          showHints={showHints}
+          sending={sending}
+          waitingForInteraction={Boolean(interactionTool)}
+          onShowHintsChange={setShowHints}
+          onSend={(text, attachments) =>
+            void handleSend(text, attachments)
+          }
+          onStop={stopSending}
+          proactiveEnabled={proactiveEnabled}
+          onToggleProactive={(enabled) =>
+            void handleToggleProactive(enabled)
+          }
+          cameraSessionActive={cameraSession.status === 'active'}
+          terminalApprovalMode={terminalApprovalMode}
+          onToggleCameraSession={() => {
+            if (
+              cameraSession.status === 'active' ||
+              cameraSession.status === 'starting'
+            ) {
+              stopCameraSession()
+              return
+            }
+            void startCameraSession().catch((error) => {
+              message.error(
+                error instanceof Error
+                  ? error.message
+                  : '摄像头开启失败',
+              )
+            })
+          }}
+          onTerminalApprovalModeChange={(mode) =>
+            setTerminalApprovalMode(mode)
+          }
+        />
+      ) : null}
     </div>
   )
 }

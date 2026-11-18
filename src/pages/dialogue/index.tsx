@@ -1105,10 +1105,32 @@ export default function Dialogue() {
             } ${rightOpen ? "min-[1280px]:mr-[var(--dlg-right-w)]" : ""}`}
           >
             <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <DialogueHeader
+              leftOpen={leftOpen}
+              rightOpen={rightOpen}
+              title={active?.type === "group"
+                ? active.title
+                : responderName || active?.title || "对话"}
+              persona={headerPersona}
+              roleplayCharacter={roleplayCharacter}
+              fallbackAvatar={characters[speaking]?.avatar}
+              accentColor={activeDisplay?.color}
+              browserOpen={browserOpen}
+              conversation={active}
+              conversations={orderedConversations}
+              activeId={activeId}
+              tagline={activeTagline}
+              lifeEnabled={lifeEnabled}
+              onSelectConversation={handleSelectConversation}
+              onCreateConversation={createConversation}
+              onToggleLeft={() => setLeftOpen((value) => !value)}
+              onToggleRight={() => setRightOpen((value) => !value)}
+              onToggleBrowser={toggleBrowser}
+            />
             {isGroup && active ? (
               <GroupChatPanel
                 uuid={activeId}
-                showHeader
+                showHeader={false}
                 onDeleted={() => {
                   setActiveId("");
                   setConversations((current) =>
@@ -1126,27 +1148,6 @@ export default function Dialogue() {
               />
             ) : (
               <>
-            <DialogueHeader
-              leftOpen={leftOpen}
-              rightOpen={rightOpen}
-              title={responderName || active?.title || "对话"}
-              persona={headerPersona}
-              roleplayCharacter={roleplayCharacter}
-              fallbackAvatar={characters[speaking]?.avatar}
-              accentColor={activeDisplay?.color}
-              browserOpen={browserOpen}
-              conversation={active}
-              conversations={orderedConversations}
-              activeId={activeId}
-              tagline={activeTagline}
-              lifeEnabled={lifeEnabled}
-              onSelectConversation={handleSelectConversation}
-              onCreateConversation={createConversation}
-              onToggleLeft={() => setLeftOpen((value) => !value)}
-              onToggleRight={() => setRightOpen((value) => !value)}
-              onToggleBrowser={toggleBrowser}
-            />
-
             <div className="relative min-h-0 flex-1" data-dialogue-viewport>
               <MessageTimeline
                 // 未开启思考模式时不展示任何推理内容（包括历史里遗留的 reasoning）

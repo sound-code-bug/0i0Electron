@@ -1,0 +1,1 @@
+import{Zt as e,_r as t,hr as n}from"./index-CClaztJR.js";var r=e();function i(){let{id:e=``}=t();return(0,r.jsx)(n,{replace:!0,to:`/dialogue?uuid=${encodeURIComponent(e)}`})}export{i as default};

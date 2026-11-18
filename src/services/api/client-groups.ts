@@ -140,6 +140,14 @@ export interface GroupChatOptions {
   clientMemoryContext?: string
   identityContext?: string
   virtualLifeEnabled?: boolean
+  fileIds?: number[]
+  localFiles?: Array<{
+    name: string
+    path: string
+    size: number
+    extension: string
+  }>
+  clientContext?: Record<string, unknown>
 }
 
 export async function streamGroupChat(
@@ -185,6 +193,13 @@ export async function streamGroupChat(
         : {}),
       ...(typeof options?.virtualLifeEnabled === 'boolean'
         ? { virtual_life_enabled: options.virtualLifeEnabled }
+        : {}),
+      ...(options?.fileIds?.length ? { file_ids: options.fileIds } : {}),
+      ...(options?.localFiles?.length
+        ? { local_files: options.localFiles }
+        : {}),
+      ...(options?.clientContext
+        ? { client_context: options.clientContext }
         : {}),
       stream: options?.stream === false ? 0 : 1,
       split_reply: options?.splitReply === false ? 0 : 1,

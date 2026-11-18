@@ -455,7 +455,7 @@ export default function DialogueComposer({
                 active={cameraSessionActive}
                 onClick={onToggleCameraSession}
               />
-              {!isGroup && onToggleProactive && (
+              {onToggleProactive && (
                 <ModeChip
                   icon={BellRing}
                   label="主动回复"
