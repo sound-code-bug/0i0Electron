@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { animate, stagger } from 'animejs'
-import { ArrowUp, AtSign, Bot, ChevronLeft, Image, Pencil, Sparkles, Square, X } from 'lucide-react'
+import { ArrowUp, AtSign, Bot, ChevronLeft, Coins, Image, Pencil, Sparkles, Square, X } from 'lucide-react'
 import { ScrollArea } from '@/layout'
 import GroupAvatar from '@/components/groups/GroupAvatar'
 import { Switch } from '@/components/ui/switch'
@@ -899,8 +899,8 @@ export default function GroupChatPanel({
       ? splitLines(media.text)
       : [media.text.trim()].filter(Boolean)
     return (
-      <div key={m.id} data-group-message className="flex items-start gap-2.5">
-        <div className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-(--color-accent)/15 text-xs font-semibold text-(--color-accent)">
+      <div key={m.id} data-group-message className="flex w-full items-start gap-3">
+        <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-(--dlg-border) bg-(--color-accent)/15 text-[13px] font-medium text-(--color-accent)">
           {m.speaker_icon ? (
             <img src={attachUrl(m.speaker_icon)} alt={m.speaker_name} className="size-full object-cover" />
           ) : (
@@ -908,7 +908,7 @@ export default function GroupChatPanel({
           )}
         </div>
         <div className="min-w-0">
-          <p className="mb-0.5 text-[11px] text-(--color-text-secondary)">
+          <p className="mb-1 text-[11.5px] font-medium text-(--dlg-text)">
             {m.speaker_name}
           </p>
           {m.is_image ? (
@@ -916,29 +916,33 @@ export default function GroupChatPanel({
               src={attachUrl(m.content)}
               alt="群聊图片"
               onLoad={scrollToBottom}
-              className="max-w-[70%] rounded-2xl border border-(--color-border)"
+              className="max-w-[85%] rounded-2xl border border-(--dlg-border)"
             />
           ) : (
-            <div className="flex flex-col gap-1.5 pr-20">
+            <div className="flex flex-col gap-1.5">
               {media.images.map((url, index) => (
                 <img
                   key={`${url}-${index}`}
                   src={attachUrl(url)}
                   alt={m.speaker_name}
                   onLoad={scrollToBottom}
-                  className="max-w-[70%] rounded-2xl border border-(--color-border)"
+                  className="max-w-[85%] rounded-2xl border border-(--dlg-border)"
                 />
               ))}
               {segments.map((seg, i) => (
                 <div
                   key={i}
-                  className="w-fit rounded-2xl rounded-tl-md border border-(--color-border) bg-(--color-bg-primary) px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-(--color-text-primary)"
+                  className="markdown-body w-fit max-w-[85%] rounded-2xl border border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] whitespace-pre-wrap text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]"
                 >
                   {seg}
                 </div>
               ))}
             </div>
           )}
+          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-(--dlg-text-muted)">
+            <Coins className="size-3" strokeWidth={1.8} />
+            <span>本次消耗 {m.points_consumed ?? 0} 积分</span>
+          </div>
         </div>
       </div>
     )
@@ -1091,7 +1095,7 @@ export default function GroupChatPanel({
 
       {/* 消息列表 */}
       <ScrollArea className="min-h-0 flex-1" viewportRef={viewportRef}>
-        <div className="px-5 py-4">
+        <div className="py-4">
           {messages.length === 0 ? (
             <p className="py-10 text-center text-xs text-(--color-text-secondary)">
               {group && group.members.length === 0
@@ -1099,7 +1103,7 @@ export default function GroupChatPanel({
                 : '群聊已创建，发一句话开始吧'}
             </p>
           ) : (
-            <div ref={messageListRef} className="mx-auto flex w-full max-w-3xl flex-col gap-3">
+            <div ref={messageListRef} className="mx-auto w-full max-w-[780px] space-y-6 px-6">
               {messages.map((m) =>
                 m.role === 'invite'
                   ? renderInvite(m)
@@ -1107,24 +1111,19 @@ export default function GroupChatPanel({
                     ? renderNarrator(m)
                     : m.role === 'user'
                       ? (
-                        <div key={m.id} data-group-message className="flex items-start justify-end gap-2.5">
-                          {m.is_image ? (
-                            <img
-                              src={attachUrl(m.content)}
-                              alt="我生成的图片"
-                              onLoad={scrollToBottom}
-                              className="max-w-[70%] rounded-2xl border border-(--color-border)"
-                            />
-                          ) : (
-                            <div className="max-w-[70%] rounded-2xl rounded-tr-md bg-(--color-accent) px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-white">
-                              {m.content}
-                            </div>
-                          )}
-                          <div className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-(--color-accent)/15 text-xs font-semibold text-(--color-accent)">
-                            {userAvatar ? (
-                              <img src={attachUrl(userAvatar)} alt={userName} className="size-full object-cover" />
+                        <div key={m.id} data-group-message className="flex justify-end">
+                          <div className="relative max-w-[80%] text-left">
+                            {m.is_image ? (
+                              <img
+                                src={attachUrl(m.content)}
+                                alt="我生成的图片"
+                                onLoad={scrollToBottom}
+                                className="size-24 rounded-xl object-cover"
+                              />
                             ) : (
-                              <span>{userName.slice(0, 1) || '我'}</span>
+                              <div className="rounded-2xl border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] whitespace-pre-wrap text-(--dlg-text) shadow-[var(--dlg-bubble-user-shadow)]">
+                                {m.content}
+                              </div>
                             )}
                           </div>
                         </div>
