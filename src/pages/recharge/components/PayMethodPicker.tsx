@@ -1,5 +1,4 @@
-import { Check, ShieldCheck } from 'lucide-react'
-import { CreditCard, Smartphone, Wallet, type LucideIcon } from 'lucide-react'
+import { Check, CreditCard, Smartphone, Wallet, type LucideIcon } from 'lucide-react'
 import type { PayMethodId } from '../data'
 
 export interface PaymentMethodOption {
@@ -13,7 +12,11 @@ const PAY_METHOD_ICONS: Record<string, LucideIcon> = {
   card: CreditCard,
 }
 
-/** 支付方式选择 */
+/**
+ * 支付方式：结算栏内的紧凑选择器。
+ * 原来是一整块独立 Card（标题 + 每项 8px 图标底 + 右侧对勾），
+ * 在 320px 宽的侧栏里放不下，所以改成两列小按钮。
+ */
 export default function PayMethodPicker({
   methods,
   selected,
@@ -23,45 +26,42 @@ export default function PayMethodPicker({
   selected: PayMethodId
   onSelect: (id: PayMethodId) => void
 }) {
+  if (methods.length === 0) {
+    return (
+      <p className="m-0 rounded-lg border border-dashed border-(--color-border) px-3 py-2.5 text-center text-[11px] text-(--color-text-secondary)">
+        暂未开通在线支付，请联系管理员
+      </p>
+    )
+  }
+
   return (
-    <section className="rounded-[10px] border border-(--color-border) bg-(--color-bg-secondary) p-4 transition-colors">
-      <div className="mb-4 flex items-center gap-1.5 text-xs font-medium text-(--color-text-secondary)">
-        <ShieldCheck className="size-3.5 text-(--color-accent)" />
-        选择支付方式
-      </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {methods.length === 0 && (
-          <p className="col-span-full rounded-lg border border-dashed border-(--color-border) px-3 py-4 text-center text-[11.5px] text-(--color-text-secondary)">
-            暂未开通在线支付，请联系管理员
-          </p>
-        )}
-        {methods.map(({ id, label }) => {
-          const Icon = PAY_METHOD_ICONS[id] ?? CreditCard
-          const active = id === selected
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => onSelect(id)}
-              className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3.5 py-3 text-xs transition-all duration-200 ${
-                active
-                  ? 'border-(--color-accent) bg-(--color-accent)/5 text-(--color-text-primary)'
-                  : 'border-(--color-border) text-(--color-text-secondary) hover:border-(--color-accent)/40 hover:text-(--color-text-primary)'
+    <div className="flex flex-wrap gap-2">
+      {methods.map(({ id, label }) => {
+        const Icon = PAY_METHOD_ICONS[id] ?? CreditCard
+        const active = id === selected
+
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => onSelect(id)}
+            aria-pressed={active}
+            className={`flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] transition-colors duration-150 ${
+              active
+                ? 'border-(--color-accent) bg-(--color-accent)/5 font-medium text-(--color-text-primary)'
+                : 'border-(--color-border) text-(--color-text-secondary) hover:border-(--color-accent)/45'
+            }`}
+          >
+            <Icon
+              className={`size-3.5 shrink-0 ${
+                active ? 'text-(--color-accent)' : 'text-(--color-text-secondary)'
               }`}
-            >
-              <span
-                className={`flex size-8 shrink-0 items-center justify-center rounded-lg ${
-                  active ? 'bg-(--color-accent)/10 text-(--color-accent)' : 'bg-(--color-sidebar-hover) text-(--color-text-secondary)'
-                }`}
-              >
-                <Icon className="size-4.5" />
-              </span>
-              <span className="flex-1 text-left font-medium">{label}</span>
-              {active && <Check className="size-4 text-(--color-accent)" />}
-            </button>
-          )
-        })}
-      </div>
-    </section>
+            />
+            <span className="truncate">{label}</span>
+            {active && <Check className="ml-auto size-3 shrink-0 text-(--color-accent)" />}
+          </button>
+        )
+      })}
+    </div>
   )
 }

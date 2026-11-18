@@ -10,6 +10,7 @@ import { message } from "@/components/ui/message";
 import { useConfirm } from "@/components/ui/use-confirm";
 import { getClientToken } from "@/services/api";
 import { getUserPoints } from "@/services/api/client-points";
+import { getAgentDetail } from "@/services/api/client-characters";
 import { ackBatchProactive, toggleCurrent } from "@/services/api/client-proactive";
 import {
   clearConversationMessages,
@@ -31,6 +32,7 @@ import CharacterIdentitySidebar from "./components/CharacterIdentitySidebar";
 import ConversationSidebar from "./components/ConversationSidebar";
 import CreateGroupDialog from "@/components/groups/CreateGroupDialog";
 import GroupChatPanel from "@/components/groups/GroupChatPanel";
+import GroupMembersSidebar from "./components/GroupMembersSidebar";
 import ContentContextMenu, {
   type ContentMenuItem,
 } from "./components/ContentContextMenu";
@@ -72,7 +74,10 @@ import {
 } from "./hooks/usePinnedConversations";
 import { useDialoguePersona } from "./hooks/useDialoguePersona";
 import { useAgentMemory } from "@/components/chat-panel/hooks/useAgentMemory";
-import { toDialogueConversation } from "./utils/dialogue-data";
+import {
+  toDialogueCharacter,
+  toDialogueConversation,
+} from "./utils/dialogue-data";
 import {
   getActiveConversationUuid,
   setActiveConversationUuid,
@@ -91,6 +96,9 @@ export default function Dialogue() {
   const [conversations, setConversations] =
     useState<DialogueConversation[]>(initialConversations);
   const [activeId, setActiveId] = useState("");
+  const [storyParticipants, setStoryParticipants] = useState<
+    Array<{ id: number; name: string; avatar: string; description: string }>
+  >([]);
   const [speaking, setSpeaking] = useState<DialogueCharacterId>("su");
   const [showHints, setShowHints] = useState(true);
   // 对话只有一种模式：流式 + 思考，默认固定开启。
@@ -421,6 +429,45 @@ export default function Dialogue() {
   const isWechatConversation = Boolean(activeId && wechatUuids.has(activeId));
   const isGroup = active?.type === "group";
   const isStory = active?.type === "story";
+  useEffect(() => {
+    if (
+      isStory &&
+      (cameraSession.status === "active" ||
+        cameraSession.status === "starting")
+    ) {
+      stopCameraSession();
+    }
+  }, [cameraSession.status, isStory]);
+  useEffect(() => {
+    setStoryParticipants([]);
+    if (active?.type !== "story" || !active.agentId) return;
+
+    let cancelled = false;
+    void getAgentDetail(active.agentId)
+      .then((response) => {
+        if (cancelled || response.status !== 200) return;
+        const participants = Array.isArray(response.data?.participants)
+          ? response.data.participants
+              .map((participant) => ({
+                id: Number(participant.id) || 0,
+                name: String(participant.name ?? "").trim(),
+                avatar: String(participant.avatar ?? "").trim(),
+                description: String(participant.description ?? "").trim(),
+              }))
+              .filter(
+                (participant) => participant.id > 0 && participant.name,
+              )
+          : [];
+        setStoryParticipants(participants);
+      })
+      .catch(() => {
+        if (!cancelled) setStoryParticipants([]);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [active?.agentId, active?.id, active?.type]);
   // 账户积分：用于无积分时直接禁用发送
   const [accountPoints, setAccountPoints] = useState<number | null>(null);
   useEffect(() => {
@@ -803,27 +850,85 @@ export default function Dialogue() {
     };
   });
   const roleplayCharacter = useMemo<DialogueCharacter | undefined>(() => {
-    if (active?.type !== "roleplay") return undefined;
-    const fallback = characters[active.charId];
-    const name = active.agentName || fallback?.name || "角色";
+    if (!active || (active.type !== "roleplay" && active.type !== "story")) {
+      return undefined;
+    }
+    const fallback =
+      active.type === "roleplay"
+        ? characters[active.charId]
+        : characters[String(active.agentId)];
+    const name =
+      active.agentName ||
+      fallback?.name ||
+      active.title ||
+      (active.type === "story" ? "剧情角色" : "角色");
+    const storyAvatar = active.type === "story" ? active.avatar : "";
+    const storyAvatarUrl =
+      /^(https?:|data:|file:|\/)/i.test(storyAvatar) ||
+      /\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(storyAvatar)
+        ? storyAvatar
+        : "";
     return {
       id: `agent-${active.id}`,
       name,
-      avatar: active.agentAvatar || Array.from(name)[0] || "角",
-      color: active.agentColor || fallback?.color || "#64748B",
-      tagline: active.agentTagline || fallback?.tagline || "",
+      avatar:
+        (active.type === "roleplay" ? active.agentAvatar : fallback?.avatar) ||
+        Array.from(name)[0] ||
+        "角",
+      color:
+        (active.type === "roleplay" ? active.agentColor : fallback?.color) ||
+        fallback?.color ||
+        (active.type === "story" ? "#A78BFA" : "#64748B"),
+      tagline:
+        (active.type === "roleplay"
+          ? active.agentTagline
+          : fallback?.tagline) ||
+        (active.type === "story" ? active.subtitle : "") ||
+        "",
       status: "在线",
       emotion: "自然",
-      avatarUrl: active.agentAvatarUrl,
+      avatarUrl:
+        active.type === "roleplay"
+          ? active.agentAvatarUrl
+          : fallback?.avatarUrl || storyAvatarUrl || undefined,
     };
   }, [active]);
+
+  const storyParticipantCharacters = useMemo(
+    () =>
+      Object.fromEntries(
+        storyParticipants.map((participant) => {
+          const id = String(participant.id);
+          return [
+            id,
+            toDialogueCharacter(id, {
+              name: participant.name,
+              avatar: participant.avatar,
+              description: participant.description,
+            }),
+          ];
+        }),
+      ),
+    [storyParticipants],
+  );
 
   const sessionMembers = useMemo<DialogueCharacterId[]>(() => {
     if (!active) return [];
     if (active.type === "group") return active.members;
-    if (active.type === "story") return active.scene.members;
+    if (active.type === "story") {
+      return Array.from(
+        new Set(
+          [
+            active.agentId ? String(active.agentId) : "",
+            ...(storyParticipants.length > 0
+              ? storyParticipants.map((participant) => String(participant.id))
+              : active.scene.members),
+          ].filter(Boolean),
+        ),
+      );
+    }
     return [active.charId];
-  }, [active]);
+  }, [active, storyParticipants]);
 
   const toggleCameraSession = useCallback(async () => {
     if (
@@ -1019,6 +1124,9 @@ export default function Dialogue() {
     <DialogueIdentityProvider activeId={activeId}>
       <DialogueCharactersProvider
         members={active?.type === "roleplay" ? [] : sessionMembers}
+          initialCharacters={
+            active?.type === "story" ? storyParticipantCharacters : undefined
+          }
       >
         <div className="dialogue-root relative flex h-full w-full overflow-hidden bg-(--dlg-bg) font-sans text-(--dlg-text)">
           <DynamicBackground
@@ -1070,8 +1178,15 @@ export default function Dialogue() {
             }}
           />
 
+          {/* 群聊专用成员状态面板：逐成员展示状态，与单聊身份侧栏语义不同，不复用 */}
+          <GroupMembersSidebar
+            visible={rightOpen && isGroup}
+            groupUuid={isGroup ? activeId : undefined}
+            onClose={() => setRightOpen(false)}
+          />
+
           <CharacterIdentitySidebar
-            visible={rightOpen}
+            visible={rightOpen && !isGroup}
             members={sessionMembers}
             speaking={speaking}
             isStory={isStory}
@@ -1163,6 +1278,9 @@ export default function Dialogue() {
                 streamMode={streamMode}
                 followSignal={followSignal}
                 roleplayCharacter={roleplayCharacter}
+                fallbackCharacter={isStory ? roleplayCharacter : undefined}
+                storyMode={isStory}
+                characterOverrideScope={isStory ? "message" : "conversation"}
                 historyLoading={historyStates[activeId]?.loading ?? false}
                 historyHasMore={historyStates[activeId]?.hasMore ?? false}
                 historyLoadingOlder={

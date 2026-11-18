@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { animate, stagger } from 'animejs'
-import { ArrowDown, ArrowUp, AtSign, Bot, ChevronLeft, Coins, Image, Pencil, Sparkles, Square, X } from 'lucide-react'
-import { ScrollArea } from '@/layout'
+import { ChevronLeft, Pencil, Sparkles } from 'lucide-react'
 import GroupAvatar from '@/components/groups/GroupAvatar'
-import { Switch } from '@/components/ui/switch'
 import {
   deleteGroup,
   getGroupMessages,
@@ -16,7 +13,11 @@ import {
   type GroupMessage,
 } from '@/services/api/client-groups'
 import { ackBatchProactive } from '@/services/api/client-proactive'
-import { getMySkills, type Skill } from '@/services/api/client-characters'
+import {
+  clearCachedGroupMessages,
+  loadCachedGroupMessages,
+  saveCachedGroupMessages,
+} from '@/services/message-cache'
 import {
   generateClientImage,
   parseSSEStream,
@@ -36,11 +37,19 @@ import {
 import { loadLocalMemoryContext } from '@/services/local-memory-context'
 import { loadIdentityContext } from '@/services/skill-runtime'
 import InteractionCard from '@/pages/dialogue/components/InteractionCard'
-import type { ToolRecord } from '@/pages/dialogue/types'
+import type { ProcessStage, ToolRecord } from '@/pages/dialogue/types'
 import DialogueComposer from '@/pages/dialogue/components/DialogueComposer'
-import Message from '@/pages/dialogue/components/Message'
-import type { DialogueMessage } from '@/pages/dialogue/data'
-import { useChatScroll } from '@/pages/dialogue/hooks/useChatScroll'
+import MessageTimeline from '@/pages/dialogue/components/MessageTimeline'
+import type {
+  DialogueCharacter,
+  DialogueCharacterId,
+  DialogueMessage,
+} from '@/pages/dialogue/data'
+import {
+  applyStageEvent,
+  createPreviewStages,
+  stagesFromStart,
+} from '@/pages/dialogue/utils/process-stage'
 import {
   collectAttachmentFileIds,
   collectAttachmentLocalFiles,
@@ -61,46 +70,6 @@ import { attachUrl } from '@/utils/attach'
 import { prepareIconReference } from '@/utils/image-reference'
 import { message } from '@/components/ui/message'
 import { Button } from '@/components/ui/button'
-import Editor from '@/components/editor/Editor'
-import { useAuthStore } from '@/stores/authStore'
-import { shouldReduceMotion } from '@/utils/motion'
-
-interface FunctionChip {
-  key: string
-  label: string
-  active: boolean
-  onClick: () => void
-}
-
-function FunctionChips({
-  chips,
-  disabled = false,
-}: {
-  chips: FunctionChip[]
-  disabled?: boolean
-}) {
-  return (
-    <ul className="flex flex-nowrap items-center gap-2 overflow-x-auto">
-      {chips.map(({ key, label, active, onClick }) => (
-        <li
-          key={key}
-          onClick={() => {
-            if (!disabled) onClick()
-          }}
-          className={`shrink-0 cursor-pointer rounded-full border px-2.5 py-0.5 text-xs transition-colors select-none ${
-            disabled ? 'pointer-events-none opacity-50' : ''
-          } ${
-            active
-              ? 'border-(--color-accent)/35 bg-(--color-accent)/10 text-(--color-accent)'
-              : 'border-(--color-border) text-(--color-text-secondary)'
-          }`}
-        >
-          {label}
-        </li>
-      ))}
-    </ul>
-  )
-}
 
 interface GroupChatPanelProps {
   uuid: string
@@ -114,6 +83,70 @@ interface GroupChatPanelProps {
   onConversationsChanged?: () => void
   /** 当前会话被标记为已读时的本地回调（传入 uuid，用于乐观更新未读数） */
   onConversationRead?: (uuid: string) => void
+}
+
+/** 每页历史条数，与单聊 / 剧情保持一致 */
+const GROUP_HISTORY_PAGE_SIZE = 20
+
+/** 群聊历史分页状态，语义对齐 useDialogueHistory 的 ConversationHistoryState */
+interface GroupHistoryState {
+  loaded: boolean
+  loadingOlder: boolean
+  hasMore: boolean
+  nextBeforeId: number | null
+  /** 最后一次从接口拉取的时间（本地缓存的新鲜度依据） */
+  fetchedAt: number
+}
+
+const EMPTY_GROUP_HISTORY: GroupHistoryState = {
+  loaded: false,
+  loadingOlder: false,
+  hasMore: false,
+  nextBeforeId: null,
+  fetchedAt: 0,
+}
+
+/**
+ * 流式正文草稿：一轮请求里正在生成、但还没落库的那段文字。
+ * 落库后由后端 `agent_msg` 带真实 id / 积分替换，草稿只做展示。
+ */
+interface GroupStreamDraft {
+  agentId: number
+  name: string
+  icon: string
+  content: string
+  startedAt: number
+}
+
+/**
+ * 轮询回来的消息与服务端 ID 合并。
+ * 本地乐观用户消息使用负数临时 ID；当服务端落库版本到达时，
+ * 用相同正文的临时消息原位替换，避免同一条输入显示两遍。
+ */
+function mergeIncomingGroupMessages(
+  current: GroupMessage[],
+  incoming: GroupMessage[],
+): GroupMessage[] {
+  const merged = [...current]
+  for (const message of incoming) {
+    if (merged.some((item) => item.id === message.id)) continue
+
+    if (message.role === 'user') {
+      const optimisticIndex = merged.findIndex(
+        (item) =>
+          item.role === 'user' &&
+          item.id < 0 &&
+          item.content.trim() === message.content.trim(),
+      )
+      if (optimisticIndex >= 0) {
+        merged[optimisticIndex] = message
+        continue
+      }
+    }
+
+    merged.push(message)
+  }
+  return merged
 }
 
 /**
@@ -131,31 +164,37 @@ export default function GroupChatPanel({
   const [group, setGroup] = useState<GroupConversation | null>(null)
   const [messages, setMessages] = useState<GroupMessage[]>([])
   const [loading, setLoading] = useState(true)
-  const [input, setInput] = useState('')
+  /** 历史分页状态：与单聊/剧情同一套语义（首屏一页 + 上滑补页 + 本地缓存） */
+  const [history, setHistory] = useState<GroupHistoryState>(EMPTY_GROUP_HISTORY)
+  const historyRef = useRef<GroupHistoryState>(EMPTY_GROUP_HISTORY)
+  /** 最新已落库消息 ID，轮询只取它之后的新消息。 */
+  const serverMessageIdRef = useRef(0)
+  /** 并发保护：上滑连续触发时只放行一次补页 */
+  const loadingOlderRef = useRef(false)
+  /**
+   * 生成过程状态：与角色对话共用同一个 Thinking 面板
+   * （正在理解你的消息 → 整理上下文 → 组织回复 → 工具执行）。
+   * 群聊此前传 thinking={null}，等待期只有空气泡，看不到任何进度。
+   */
+  const [thinking, setThinking] = useState<DialogueCharacterId | null>(null)
+  const [thinkingStages, setThinkingStages] = useState<ProcessStage[]>([])
+  const [thinkingStartedAt, setThinkingStartedAt] = useState<number | null>(null)
+  const [thinkingReasoning, setThinkingReasoning] = useState('')
+  /**
+   * 流式正文草稿：与角色对话一致，边收 chunk 边渲染气泡。
+   * 群聊此前由后端用 `!$isGroupConversation` 拦掉了 chunk，只能等整段 agent_msg，
+   * 所以回复是「一次性弹出」。草稿只负责展示，agent_msg 到达后由真实消息替换。
+   */
+  const [streamDraft, setStreamDraft] = useState<GroupStreamDraft | null>(null)
   const [sending, setSending] = useState(false)
-  const [atAgentId, setAtAgentId] = useState<number | null>(null)
-  const [mentionOpen, setMentionOpen] = useState(false)
-  /** @ 按钮 + 下拉容器 ref，用于点击外部关闭 */
-  const mentionRef = useRef<HTMLDivElement | null>(null)
-  /** 编辑器清空信号（发送成功后自增，触发 Editor 清空） */
-  const [clearSignal, setClearSignal] = useState(0)
-  /** @ 成员文本插入信号（选择成员后自增，触发 Editor 在光标处插入） */
-  const [mentionSignal, setMentionSignal] = useState<{ n: number; text: string } | undefined>(undefined)
-  const [points, setPoints] = useState<{ consumed: number; remaining: number | null } | null>(null)
   /** 功能开关（与角色对话一致：流式对话/分段回复/自动滚动） */
-  const [groupOptions, setGroupOptions] = useState({
+  const groupOptions = {
     streamMode: true,
     segmentedMode: true,
     autoScroll: true,
-  })
-  /** 生成图片模式：输入描述后回车直接生成图片 */
-  const [imageGenMode, setImageGenMode] = useState(false)
+  }
   /** 主动消息开关 */
   const [proactiveEnabled, setProactiveEnabled] = useState(false)
-  /** 技能 */
-  const [allSkills, setAllSkills] = useState<Skill[]>([])
-  const [skillIds, setSkillIds] = useState<number[]>([])
-  const [skillsOpen, setSkillsOpen] = useState(false)
   /** 当前群聊回合的工具过程，与单聊共用同一执行器。 */
   const [toolCards, setToolCards] = useState<ToolRecord[]>([])
   const [interactionTool, setInteractionTool] = useState<ToolRecord | null>(null)
@@ -163,20 +202,10 @@ export default function GroupChatPanel({
   const [generatedInviteIds, setGeneratedInviteIds] = useState<Set<number>>(new Set())
   /** 正在生成图片的邀请消息 id */
   const [generatingInviteId, setGeneratingInviteId] = useState<number | null>(null)
-  const {
-    viewportRef,
-    showScrollToBottom,
-    scrollToBottom,
-    followIfNeeded,
-    resetToBottom,
-  } = useChatScroll<HTMLDivElement>()
-  const messageListRef = useRef<HTMLDivElement>(null)
-  const animatedMessageCountRef = useRef(0)
+  // 滚动统一交给 MessageTimeline 内部的 useChatScroll：
+  // 自增 followSignal 只用于「用户主动发送后强制回到最新」。
+  const [followSignal, setFollowSignal] = useState(0)
   const abortRef = useRef<AbortController | null>(null)
-  /** 当前登录用户（发送者头像/昵称，群聊内用自己的头像展示） */
-  const authUserInfo = useAuthStore((s) => s.userInfo)
-  const userAvatar = authUserInfo?.avatar || authUserInfo?.user_pic || ''
-  const userName = authUserInfo?.user_nickname || '我'
   const cameraSession = useCameraSession()
   const terminalApprovalMode = useTerminalApprovalMode()
   const [showHints, setShowHints] = useState(true)
@@ -198,99 +227,165 @@ export default function GroupChatPanel({
     return lastAssistantIndex < lastUserIndex
   }, [messages])
 
+  const patchHistory = useCallback((patch: Partial<GroupHistoryState>) => {
+    historyRef.current = { ...historyRef.current, ...patch }
+    setHistory(historyRef.current)
+  }, [])
+
+  const callbacksRef = useRef({
+    onConversationRead,
+    onConversationsChanged,
+  })
+  const activeUuidRef = useRef(uuid)
+  const loadRequestRef = useRef<{
+    loadingUuid: string | null
+    loadedUuid: string | null
+  }>({ loadingUuid: null, loadedUuid: null })
+
+  useEffect(() => {
+    callbacksRef.current = {
+      onConversationRead,
+      onConversationsChanged,
+    }
+  }, [onConversationRead, onConversationsChanged])
+
+  useEffect(() => {
+    activeUuidRef.current = uuid
+  }, [uuid])
+
   const load = useCallback(async () => {
+    // StrictMode 会重复执行挂载 effect；同一个会话只允许首屏加载一次。
+    if (
+      loadRequestRef.current.loadingUuid === uuid ||
+      loadRequestRef.current.loadedUuid === uuid
+    ) {
+      return
+    }
+    loadRequestRef.current.loadingUuid = uuid
+    const isCurrentRequest = () => activeUuidRef.current === uuid
     setLoading(true)
+    patchHistory({ ...EMPTY_GROUP_HISTORY })
+
+    // 与单聊/剧情一致：先用本地加密缓存出首屏，再请求接口静默校正。
+    const cached = await loadCachedGroupMessages<GroupMessage>(uuid)
+    if (!isCurrentRequest()) return
+    if (cached && cached.messages.length > 0) {
+      setMessages(cached.messages)
+      patchHistory({
+        loaded: true,
+        hasMore: cached.hasMore,
+        nextBeforeId: cached.nextBeforeId,
+        fetchedAt: cached.fetchedAt,
+      })
+    }
+
     try {
-      const res = await getGroupMessages(uuid)
+      const res = await getGroupMessages(uuid, {
+        limit: GROUP_HISTORY_PAGE_SIZE,
+      })
+      if (!isCurrentRequest()) return
       if (res.status === 200 && res.data) {
         setGroup(res.data.group)
         setProactiveEnabled(res.data.group.proactive_enabled === 1)
         setMessages(Array.isArray(res.data.messages) ? res.data.messages : [])
+        patchHistory({
+          loaded: true,
+          hasMore: Boolean(res.data.has_more),
+          nextBeforeId: res.data.next_before_id ?? null,
+          fetchedAt: Date.now(),
+        })
+        loadRequestRef.current.loadedUuid = uuid
       }
     } catch {
       // 静默
     } finally {
-      setLoading(false)
+      if (loadRequestRef.current.loadingUuid === uuid) {
+        loadRequestRef.current.loadingUuid = null
+      }
+      if (isCurrentRequest()) setLoading(false)
     }
     // 进入群聊：标记已读（更新 last_read_message_id），先本地乐观清零，再异步通知后端
-    onConversationRead?.(uuid)
+    callbacksRef.current.onConversationRead?.(uuid)
     void ackBatchProactive(uuid)
       .then((res) => {
-        if (res.status === 200) {
-          onConversationsChanged?.()
+        if (res.status === 200 && Number(res.data?.acked_count ?? 0) > 0) {
+          callbacksRef.current.onConversationsChanged?.()
         } else {
-          console.warn('[GroupChatPanel] ackBatchProactive non-200:', res)
+          if (res.status !== 200) {
+            console.warn('[GroupChatPanel] ackBatchProactive non-200:', res)
+          }
         }
       })
       .catch((err) => {
         console.warn('[GroupChatPanel] ackBatchProactive failed:', err)
       })
-  }, [uuid, onConversationsChanged, onConversationRead])
+  }, [uuid, patchHistory])
+
+  /** 上滑到顶时补一页更早的消息（MessageTimeline 内部负责锚定滚动位置） */
+  const loadOlderMessages = useCallback(async (): Promise<boolean> => {
+    const state = historyRef.current
+    if (loadingOlderRef.current) return false
+    if (!state.hasMore || state.nextBeforeId === null) return false
+    const beforeId = state.nextBeforeId
+    loadingOlderRef.current = true
+    patchHistory({ loadingOlder: true })
+    try {
+      const res = await getGroupMessages(uuid, {
+        limit: GROUP_HISTORY_PAGE_SIZE,
+        before_id: beforeId,
+      })
+      const older = Array.isArray(res.data?.messages) ? res.data.messages : []
+      if (older.length === 0) {
+        patchHistory({ loadingOlder: false, hasMore: false, nextBeforeId: null })
+        return false
+      }
+      setMessages((prev) => {
+        const ids = new Set(prev.map((item) => item.id))
+        const fresh = older.filter((item) => !ids.has(item.id))
+        return fresh.length > 0 ? [...fresh, ...prev] : prev
+      })
+      patchHistory({
+        loadingOlder: false,
+        hasMore: Boolean(res.data?.has_more),
+        nextBeforeId: res.data?.next_before_id ?? null,
+      })
+      return older.length > 0
+    } catch {
+      patchHistory({ loadingOlder: false })
+      return false
+    } finally {
+      loadingOlderRef.current = false
+    }
+  }, [uuid, patchHistory])
+
+  /** 消息变化后防抖落盘，下次进入群聊先读缓存 */
+  useEffect(() => {
+    if (!uuid || messages.length === 0) return
+    const timer = window.setTimeout(() => {
+      void saveCachedGroupMessages<GroupMessage>(uuid, {
+        messages,
+        fetchedAt: historyRef.current.fetchedAt || Date.now(),
+        hasMore: historyRef.current.hasMore,
+        nextBeforeId: historyRef.current.nextBeforeId,
+      })
+    }, 800)
+    return () => window.clearTimeout(timer)
+  }, [uuid, messages])
+
+  useEffect(() => {
+    for (const message of messages) {
+      if (message.id > serverMessageIdRef.current) {
+        serverMessageIdRef.current = message.id
+      }
+    }
+  }, [messages])
 
   useEffect(() => {
     void load()
   }, [load])
 
-  // 加载可选技能列表：只列「已安装且已启用」的技能（与角色对话一致，未安装的不可选）
-  useEffect(() => {
-    void getMySkills()
-      .then((res) =>
-        setAllSkills(
-          (res.data?.data ?? [])
-            .filter((s) => s.is_enabled)
-            .map((s) => ({
-              id: s.skill_id,
-              name: s.name,
-              category: s.category,
-              remark: s.remark,
-            })) as Skill[],
-        ),
-      )
-      .catch(() => { })
-  }, [])
-
-  // 点击 @ 容器外部时关闭成员下拉列表
-  useEffect(() => {
-    if (!mentionOpen) return
-    const onMouseDown = (e: MouseEvent) => {
-      if (mentionRef.current && !mentionRef.current.contains(e.target as Node)) {
-        setMentionOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', onMouseDown)
-    return () => document.removeEventListener('mousedown', onMouseDown)
-  }, [mentionOpen])
-
-  // 自动滚动只在用户原本位于底部时跟随。用户上滑阅读历史后，
-  // 新消息和图片加载都不能把视口强行拉回底部。
-  useEffect(() => {
-    if (!groupOptions.autoScroll) return
-    let rafId = 0
-    cancelAnimationFrame(rafId)
-    rafId = requestAnimationFrame(() => followIfNeeded())
-    return () => cancelAnimationFrame(rafId)
-  }, [messages, loading, groupOptions.autoScroll, followIfNeeded])
-
-  useEffect(() => {
-    animatedMessageCountRef.current = 0
-    resetToBottom()
-  }, [resetToBottom, uuid])
-
-  useEffect(() => {
-    const list = messageListRef.current
-    if (!list) return
-    const nodes = Array.from(list.querySelectorAll<HTMLElement>('[data-group-message]'))
-    const fresh = nodes.slice(animatedMessageCountRef.current)
-    animatedMessageCountRef.current = nodes.length
-    if (!fresh.length || shouldReduceMotion()) return
-    animate(fresh, {
-      opacity: [0, 1],
-      translateY: [8, 0],
-      duration: 320,
-      delay: stagger(35),
-      ease: 'out(3)',
-    })
-  }, [messages.length])
+  // 自动跟随、贴底与切换会话时的重置都由 MessageTimeline 负责，
+  // 这里不再维护第二套滚动状态，避免两个容器互相抢视口。
 
   useEffect(() => {
     return () => abortRef.current?.abort()
@@ -301,16 +396,14 @@ export default function GroupChatPanel({
     const timer = setInterval(() => {
       // 未登录时跳过，避免无效请求（退出登录后停留在本页不继续轮询）
       if (!getClientToken()) return
-      void pollGroupMessages(uuid)
+      void pollGroupMessages(uuid, serverMessageIdRef.current)
         .then((res) => {
           const raw = res.data?.messages
           const incoming = Array.isArray(raw) ? raw : []
           if (incoming.length === 0) return
-          setMessages((prev) => {
-            const ids = new Set(prev.map((m) => m.id))
-            const fresh = incoming.filter((m) => !ids.has(m.id))
-            return fresh.length ? [...prev, ...fresh] : prev
-          })
+          setMessages((prev) =>
+            mergeIncomingGroupMessages(prev, incoming),
+          )
         })
         .catch(() => { })
     }, 60000)
@@ -382,49 +475,6 @@ export default function GroupChatPanel({
     }
   }
 
-  const atMember = group?.members.find((m) => m.agent_id === atAgentId)
-
-  /** 生成图片模式：输入描述直接生成图片（用户主动生成，无参考图/无脸部要求） */
-  const handleImageSend = async (text: string) => {
-    setSending(true)
-    setInput('')
-    setClearSignal((n) => n + 1)
-    try {
-      const res = await generateClientImage({
-        prompt: text,
-        source: 'conversation',
-      })
-      if (res.status !== 200 || !res.data?.image_url) {
-        throw new Error(res.info || '图片生成失败')
-      }
-      let imgId = -Date.now()
-      try {
-        const saved = await storeGroupImage(uuid, { image_url: res.data.image_url, speaker_agent_id: 0 })
-        if (saved.data?.id) imgId = saved.data.id
-      } catch (e: any) {
-        console.warn('[group-image] 图片落库失败', e)
-      }
-      const imgMsg: GroupMessage = {
-        id: imgId,
-        role: 'user',
-        speaker_agent_id: null,
-        speaker_name: '我',
-        speaker_icon: '',
-        content: res.data.image_url,
-        is_image: true,
-        ts: Date.now(),
-      }
-      setMessages((prev) => [...prev, imgMsg])
-      message.success('图片生成成功')
-    } catch (e: any) {
-      message.error(e?.message || '图片生成失败')
-    } finally {
-      setSending(false)
-      setImageGenMode(false)
-      setAtAgentId(null)
-    }
-  }
-
   /**
    * 一个群聊回合可能包含多次模型/工具往返。每次工具结果都回到发起调用的
    * 同一成员，并复用单聊的 executeAgentTool，因此桌面操作、浏览器、终端、
@@ -461,11 +511,30 @@ export default function GroupChatPanel({
       arguments: string
     }> = []
 
+    // 与角色对话一致：请求发出的瞬间就铺占位计划，而不是等首包。
+    // 群聊在首包之前服务端要先跑决策模型/记忆召回（普通闲聊还会整段缓冲），
+    // 这段等待窗可能长达数秒；只靠 start 事件的话，面板要到回复快出来时才出现，
+    // 看起来就像「群聊没有加载过程」。这里用服务端给的 next_agent_id 预测本轮发言人，
+    // 真实 speaker_agent_id 到达后会被 start 覆盖。
+    const predictedAgentId =
+      input.atAgentId ||
+      (group?.next_agent_id &&
+      group.members.some((member) => member.agent_id === group.next_agent_id)
+        ? group.next_agent_id
+        : group?.members[0]?.agent_id || 0)
+    const thinkingAgentId = predictedAgentId || responderAgentId
+    if (thinkingAgentId) setThinking(String(thinkingAgentId))
+    if (round === 0) {
+      setThinkingStages(createPreviewStages())
+      setThinkingStartedAt(Date.now())
+    }
+    setThinkingReasoning('')
+
     const { stream } = await streamGroupChat(
       uuid,
       input.message,
       input.atAgentId,
-      skillIds,
+      [],
       input.signal,
       {
         stream: groupOptions.streamMode,
@@ -491,6 +560,38 @@ export default function GroupChatPanel({
         if (event === 'start') {
           responderAgentId =
             Number(payload.speaker_agent_id ?? responderAgentId) || 0
+          if (responderAgentId) setThinking(String(responderAgentId))
+          // 每一轮都是一次新请求：上一轮的部分正文不跨轮保留，
+          // 否则工具轮的草稿会和最终落库内容叠在一起。
+          setStreamDraft(null)
+          // 首包带回准备阶段的耗时，替换「正在理解你的消息…」占位行
+          setThinkingStages((current) =>
+            stagesFromStart(payload, Date.now(), round, current),
+          )
+          return
+        }
+        if (event === 'chunk') {
+          const delta = String(payload.content ?? '')
+          if (!delta) return
+          setStreamDraft((current) => {
+            if (current && current.agentId === responderAgentId) {
+              return { ...current, content: current.content + delta }
+            }
+            const member = group?.members.find(
+              (item) => item.agent_id === responderAgentId,
+            )
+            return {
+              agentId: responderAgentId,
+              name: member?.name ?? '成员',
+              icon: member?.icon ?? '',
+              content: delta,
+              startedAt: Date.now(),
+            }
+          })
+          return
+        }
+        if (event === 'stage') {
+          setThinkingStages((current) => applyStageEvent(current, payload))
           return
         }
         if (event === 'agent_msg') {
@@ -525,16 +626,19 @@ export default function GroupChatPanel({
             ts: Date.now(),
           }
           if (msg.content.trim()) {
+            // 正文开始到达，过程面板让位给气泡（与角色对话一致）
+            setThinking(null)
+            // 真实消息（带服务端 id 与积分）落地，草稿退场
+            setStreamDraft(null)
             setMessages((prev) =>
-              prev.some((item) => item.id === msg.id)
-                ? prev
-                : [...prev, msg],
+              mergeIncomingGroupMessages(prev, [msg]),
             )
           }
           return
         }
         if (event === 'reasoning') {
           reasoning += String(payload.content ?? '')
+          setThinkingReasoning(reasoning)
           return
         }
         if (event === 'tool_call') {
@@ -570,13 +674,6 @@ export default function GroupChatPanel({
           return
         }
         if (event === 'done') {
-          setPoints({
-            consumed: Number(payload.points_consumed ?? 0),
-            remaining:
-              typeof payload.remaining_points === 'number'
-                ? payload.remaining_points
-                : null,
-          })
           return
         }
         if (event === 'error') {
@@ -700,15 +797,11 @@ export default function GroupChatPanel({
   }
 
   const handleSend = async (
-    textArg?: string,
+    textArg: string,
     attachments: ComposerAttachment[] = [],
   ) => {
-    const text = (textArg ?? input).trim()
+    const text = textArg.trim()
     if ((!text && attachments.length === 0) || sending) return
-    if (imageGenMode) {
-      await handleImageSend(text)
-      return
-    }
     const userMsg: GroupMessage = {
       id: -Date.now(),
       role: 'user',
@@ -716,21 +809,18 @@ export default function GroupChatPanel({
       speaker_name: '我',
       speaker_icon: '',
       content: text || '[附件]',
+      ts: Date.now(),
     }
     // 用户主动发送消息时回到最新位置；单纯收到新消息时不打断上滑阅读。
-    scrollToBottom()
+    setFollowSignal((n) => n + 1)
     setMessages((prev) => [...prev, userMsg])
-    setInput('')
-    setClearSignal((n) => n + 1)
     setSending(true)
-    setPoints(null)
     setToolCards([])
     setInteractionTool(null)
     const controller = new AbortController()
     abortRef.current = controller
     try {
       const targetAgentId =
-        atAgentId ??
         group?.next_agent_id ??
         group?.members[0]?.agent_id
       const targetMember = group?.members.find(
@@ -791,13 +881,20 @@ export default function GroupChatPanel({
       }
     } finally {
       setSending(false)
-      setAtAgentId(null)
+      // 本轮结束（成功/失败/中断）一律收起过程面板
+      setThinking(null)
+      setThinkingStages([])
+      setThinkingStartedAt(null)
+      setThinkingReasoning('')
+      // 没有 agent_msg 的异常结束（中断/报错）不能让草稿留在时间线上
+      setStreamDraft(null)
     }
   }
 
   const handleDelete = async () => {
     try {
       await deleteGroup(uuid)
+      void clearCachedGroupMessages(uuid)
       message.success('群聊已删除')
       onDeleted?.()
     } catch {
@@ -845,30 +942,6 @@ export default function GroupChatPanel({
     setSending(false)
   }, [])
 
-  const toggleSkill = (id: number) => {
-    setSkillIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
-  }
-
-  /** 按换行拆分为多个气泡 */
-  const splitLines = (text: string) =>
-    text
-      .split(/\n+/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-
-  /** 群聊正文里的 Markdown 图片直接显示为图片，不把本地/远程路径当文本露出来。 */
-  const splitGroupImages = (text: string) => {
-    const images: string[] = []
-    const cleaned = text.replace(
-      /!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g,
-      (_match, url: string) => {
-        if (url) images.push(url)
-        return '\n'
-      },
-    )
-    return { images, text: cleaned }
-  }
-
   const toDialogueMessage = (
     message: GroupMessage,
     includeTools = false,
@@ -910,23 +983,6 @@ export default function GroupChatPanel({
     }
   }
 
-  const renderNarrator = (m: GroupMessage) => {
-    const segments = groupOptions.segmentedMode ? splitLines(m.content) : [m.content]
-    return (
-      <div key={m.id} data-group-message className="flex flex-col items-center gap-1.5">
-        {segments.map((seg, i) => (
-          <div
-            key={i}
-            className="flex max-w-[85%] items-center gap-1.5 rounded-lg bg-purple-500/10 px-3 py-1.5 text-[11px] leading-relaxed text-purple-500"
-          >
-            {i === 0 && <Sparkles className="size-3 shrink-0" />}
-            <span>{seg}</span>
-          </div>
-        ))}
-      </div>
-    )
-  }
-
   const renderInvite = (m: GroupMessage) => {
     const done = generatedInviteIds.has(m.id)
     return (
@@ -956,161 +1012,89 @@ export default function GroupChatPanel({
     )
   }
 
-  const renderSpeaker = (m: GroupMessage) => {
-    const media = splitGroupImages(m.content)
-    const segments = groupOptions.segmentedMode
-      ? splitLines(media.text)
-      : [media.text.trim()].filter(Boolean)
-    return (
-      <div key={m.id} data-group-message className="flex w-full items-start gap-3">
-        <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-(--dlg-border) bg-(--color-accent)/15 text-[13px] font-medium text-(--color-accent)">
-          {m.speaker_icon ? (
-            <img src={attachUrl(m.speaker_icon)} alt={m.speaker_name} className="size-full object-cover" />
-          ) : (
-            <span>{m.speaker_name.slice(0, 1)}</span>
-          )}
-        </div>
-        <div className="min-w-0">
-          <p className="mb-1 text-[11.5px] font-medium text-(--dlg-text)">
-            {m.speaker_name}
-          </p>
-          {m.is_image ? (
-            <img
-              src={attachUrl(m.content)}
-              alt="群聊图片"
-              onLoad={() => followIfNeeded()}
-              className="max-w-[85%] rounded-2xl border border-(--dlg-border)"
-            />
-          ) : (
-            <div className="flex flex-col gap-1.5">
-              {media.images.map((url, index) => (
-                <img
-                  key={`${url}-${index}`}
-                  src={attachUrl(url)}
-                  alt={m.speaker_name}
-                  onLoad={() => followIfNeeded()}
-                  className="max-w-[85%] rounded-2xl border border-(--dlg-border)"
-                />
-              ))}
-              {segments.map((seg, i) => (
-                <div
-                  key={i}
-                  className="markdown-body w-fit max-w-[85%] rounded-2xl border border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] whitespace-pre-wrap text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]"
-                >
-                  {seg}
-                </div>
-              ))}
-            </div>
-          )}
-          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-(--dlg-text-muted)">
-            <Coins className="size-3" strokeWidth={1.8} />
-            <span>本次消耗 {m.points_consumed ?? 0} 积分</span>
-          </div>
-        </div>
-      </div>
+  /**
+   * 群聊消息统一翻译成 DialogueMessage，交给与角色/剧情共用的 MessageTimeline。
+   * 头像、说话人、积分由 Message 依据 speakerName / speakerAvatarUrl 渲染，
+   * 这里只处理群聊特有的 narrator 与 invite 两种角色。
+   */
+  /** 过程面板里的说话人：取本轮成员的头像与昵称，与角色对话一致 */
+  const thinkingCharacter = useMemo<DialogueCharacter | undefined>(() => {
+    if (!thinking) return undefined
+    const member = group?.members.find(
+      (item) => String(item.agent_id) === thinking,
     )
+    if (!member) return undefined
+    return {
+      id: `group-${thinking}`,
+      name: member.name,
+      avatar: (member.name || '成').slice(0, 1),
+      color: '#64748B',
+      tagline: '',
+      status: '',
+      emotion: '',
+      avatarUrl: member.icon || undefined,
+    }
+  }, [thinking, group])
+
+  const timelineMessages = useMemo<DialogueMessage[]>(() => {
+    const result: DialogueMessage[] = []
+    for (const message of messages) {
+      if (message.role === 'narrator') {
+        result.push({
+          id: message.id,
+          key: `group-narration:${message.id}`,
+          role: 'narration',
+          text: message.content,
+          timestamp: message.ts,
+        })
+        continue
+      }
+
+      if (message.role === 'invite') {
+        // 空正文占位，真正的邀请卡由 renderGroupOverride 渲染。
+        result.push({
+          id: message.id,
+          key: `group-invite:${message.id}`,
+          role: 'ai',
+          charId: `group-invite-${message.id}`,
+          speakerName: message.speaker_name,
+          timestamp: message.ts,
+          lines: [],
+        })
+        continue
+      }
+
+      result.push(
+        toDialogueMessage(message, message.id === lastAssistantMessageId),
+      )
+    }
+
+    // 正在流式生成、还没落库的那一条：用稳定 key 保证逐字更新时不重挂载。
+    if (streamDraft && streamDraft.content.trim()) {
+      result.push({
+        id: -1,
+        key: 'group-streaming',
+        role: 'ai',
+        charId: `group-${streamDraft.agentId}`,
+        speakerName: streamDraft.name,
+        speakerAvatarUrl: streamDraft.icon || undefined,
+        agentId: streamDraft.agentId || undefined,
+        timestamp: streamDraft.startedAt,
+        lines: [streamDraft.content],
+        streaming: true,
+      })
+    }
+    return result
+  }, [messages, lastAssistantMessageId, toolCards, streamDraft])
+
+  /** 邀请卡不是标准气泡，走 MessageTimeline 的自定义渲染口子。 */
+  const renderGroupOverride = (item: DialogueMessage) => {
+    if (item.role !== 'ai' || !item.key?.startsWith('group-invite:')) {
+      return null
+    }
+    const source = messages.find((message) => message.id === item.id)
+    return source ? renderInvite(source) : null
   }
-
-  /** 功能标签开关（与角色对话一致） */
-  const functionChips: FunctionChip[] = useMemo(
-    () => [
-      {
-        key: 'stream',
-        label: '流式对话',
-        active: groupOptions.streamMode,
-        onClick: () =>
-          setGroupOptions((p) => {
-            const nextStream = !p.streamMode
-            return { ...p, streamMode: nextStream }
-          }),
-      },
-      {
-        key: 'segmented',
-        label: '分段回复',
-        active: groupOptions.segmentedMode,
-        onClick: () => setGroupOptions((p) => ({ ...p, segmentedMode: !p.segmentedMode })),
-      },
-      {
-        key: 'autoScroll',
-        label: '自动滚动',
-        active: groupOptions.autoScroll,
-        onClick: () => setGroupOptions((p) => ({ ...p, autoScroll: !p.autoScroll })),
-      },
-    ],
-    [groupOptions],
-  )
-
-  /** 输入区底部工具栏（与角色对话一致：已选技能标签 + Enter 提示 + 发送/停止按钮） */
-  const tools = useCallback(() => {
-    const selectedSkills = allSkills.filter((s) => skillIds.includes(s.id))
-    return (
-      <div>
-        {selectedSkills.length > 0 && (
-          <div className="flex flex-nowrap items-center gap-1 overflow-x-auto px-3 pt-2 min-h-8">
-            {selectedSkills.map((s, i) => (
-              <span
-                key={`${s.id}-${i}`}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-500"
-              >
-                <Sparkles className="size-3" />
-                {s.name}
-                <X
-                  className="size-3 shrink-0 cursor-pointer opacity-60 hover:opacity-100"
-                  onClick={() => toggleSkill(s.id)}
-                />
-              </span>
-            ))}
-          </div>
-        )}
-        <div className="flex items-center justify-between px-3 py-2.5">
-          <div className="flex items-center gap-1.5">
-            {/* @ 成员按钮 + 成员下拉列表 */}
-            <div ref={mentionRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setMentionOpen((v) => !v)}
-                title="@ 某个成员"
-                className={`flex size-6 cursor-pointer items-center justify-center rounded-md transition-colors ${mentionOpen
-                    ? 'bg-(--color-border) text-(--color-accent)'
-                    : 'text-(--color-text-secondary) hover:bg-(--color-border) hover:text-(--color-accent)'
-                  }`}
-              >
-                <AtSign className="size-3.5" />
-              </button>
-              {mentionOpen && group && (
-                <div className="absolute bottom-full left-0 z-10 mb-1 max-h-52 w-44 overflow-y-auto rounded-lg border border-(--color-border) bg-(--color-bg-primary) py-1 shadow-lg">
-                  {group.members.map((m) => (
-                    <button
-                      key={m.agent_id}
-                      type="button"
-                      onClick={() => {
-                        setAtAgentId(m.agent_id)
-                        setMentionSignal((s) => ({ n: (s?.n ?? 0) + 1, text: `@${m.name} ` }))
-                        setMentionOpen(false)
-                      }}
-                      className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-xs text-(--color-text-primary) hover:bg-(--color-sidebar-hover)"
-                    >
-                      {m.icon && <img src={attachUrl(m.icon)} className="size-4 rounded-full" alt="" />}
-                      <span className="truncate">{m.name}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            <span className="text-[11px] text-(--color-text-secondary)">Enter 发送，Shift + Enter 换行</span>
-          </div>
-          <button
-            className="flex size-7 items-center justify-center rounded-full bg-(--color-accent) text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
-            disabled={!sending && !input.trim()}
-            onClick={sending ? stopSending : () => void handleSend()}
-            title={sending ? '停止生成' : '发送'}
-          >
-            {sending ? <Square className="size-3 fill-current" /> : <ArrowUp className="size-4" />}
-          </button>
-        </div>
-      </div>
-    )
-  }, [input, sending, stopSending, handleSend, allSkills, skillIds, toggleSkill, group, mentionOpen, setAtAgentId, setMentionSignal])
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
@@ -1156,229 +1140,89 @@ export default function GroupChatPanel({
         </div>
       ) : null}
 
-      {/* 消息列表 */}
-      <ScrollArea className="min-h-0 flex-1" viewportRef={viewportRef}>
-        <div className="py-4">
-          {messages.length === 0 ? (
-            <p className="py-10 text-center text-xs text-(--color-text-secondary)">
-              {group && group.members.length === 0
-                ? '群聊暂无可用成员，请重新创建群聊'
-                : '群聊已创建，发一句话开始吧'}
-            </p>
-          ) : (
-            <div ref={messageListRef} className="mx-auto w-full max-w-[780px] space-y-6 px-6">
-              {messages.map((message) => {
-                if (message.role === 'invite') {
-                  return renderInvite(message)
-                }
-                if (message.role === 'narrator') {
-                  return renderNarrator(message)
-                }
-                return (
-                  <div key={message.id} data-group-message>
-                    <Message
-                      item={toDialogueMessage(
-                        message,
-                        message.id === lastAssistantMessageId,
-                      )}
-                      isLatest={false}
-                      agentId={message.speaker_agent_id ?? undefined}
-                      streamMode={groupOptions.streamMode}
-                    />
-                  </div>
-                )
-              })}
-              {toolCards.length > 0 && showStandaloneTools ? (
-                <div className="ml-10 flex max-w-[78%] flex-col gap-2">
-                  {toolCards.map((tool) => (
-                    <div
-                      key={tool.id}
-                      data-group-message
-                      className="rounded-xl border border-(--color-border) bg-(--color-bg-primary) px-3 py-2 text-xs text-(--color-text-secondary)"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`size-1.5 rounded-full ${
-                            tool.status === 'running'
-                              ? 'animate-pulse bg-amber-500'
-                              : tool.status === 'done'
-                                ? 'bg-emerald-500'
-                                : 'bg-red-500'
-                          }`}
-                        />
-                        <span className="min-w-0 flex-1 truncate">
-                          {tool.label ||
-                            describeToolCall(tool.name, tool.args)}
-                        </span>
-                      </div>
-                      {interactionTool?.id === tool.id ? (
-                        <InteractionCard
-                          tool={interactionTool}
-                          className="mt-2"
-                        />
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          )}
-        </div>
-      </ScrollArea>
-      {showScrollToBottom ? (
-        <button
-          type="button"
-          onClick={() => scrollToBottom()}
-          className="absolute bottom-28 right-6 z-20 grid size-9 place-items-center rounded-full border border-(--dlg-border) bg-(--dlg-surface) text-(--dlg-text-secondary) shadow-lg backdrop-blur-md transition hover:text-(--dlg-text)"
-          title="回到最新消息"
-          aria-label="回到最新消息"
-        >
-          <ArrowDown className="size-4" />
-        </button>
-      ) : null}
-
-      {/* 输入区（无可用成员时不显示） */}
-      {group && group.members.length === 0 ? null : (
-        <div className="hidden">
-          {/* 工具行：与角色对话一致（流式/分段/自动滚动 + 技能 + 生成图片 + 主动） */}
-          <div className="mx-auto flex w-full max-w-2xl items-center justify-between pt-2 px-4">
-            <div
-              className="min-w-0 flex-1 overflow-x-auto [&::-webkit-scrollbar]:hidden"
-              style={{ scrollbarWidth: 'none' as any }}
-            >
-                <div className="flex w-max items-center gap-2">
-                  <FunctionChips chips={functionChips} disabled={sending} />
-
-                {/* 技能选择（随对话注入） */}
-                <div className="relative shrink-0">
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => setSkillsOpen((v) => !v)}
-                    title={skillsOpen ? '关闭技能选择' : '选择技能（随对话注入）'}
-                    className={`flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] leading-none transition-colors disabled:opacity-50
-                      ${skillIds.length > 0
-                        ? 'border-(--color-accent) bg-(--color-accent)/10 text-(--color-accent)'
-                        : 'border-(--color-border) text-(--color-text-secondary) hover:border-(--color-accent)/50 hover:text-(--color-accent)'
-                      }`}
-                  >
-                    <Sparkles className="size-3.5" />
-                    {skillIds.length > 0 ? `技能 ${skillIds.length}` : '技能'}
-                  </button>
-                  {skillsOpen && (
-                    <div className="absolute right-0 z-10 mt-1 w-56 overflow-hidden rounded-lg border border-(--color-border) bg-(--color-bg-primary) py-1 shadow-lg">
-                      <p className="px-3 py-1 text-[10px] text-(--color-text-secondary)">
-                        技能（发言时 AI 会遵守）
-                      </p>
-                      {allSkills.length === 0 && (
-                        <p className="px-3 py-1.5 text-[11px] text-(--color-text-secondary)">
-                          还没有已启用的工具，请先到「工具」页安装
-                        </p>
-                      )}
-                      {allSkills.map((s) => {
-                        const active = skillIds.includes(s.id)
-                        return (
-                          <button
-                            key={s.id}
-                            type="button"
-                            onClick={() => toggleSkill(s.id)}
-                            className={`flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors ${active
-                                ? 'bg-(--color-accent)/10 text-(--color-accent)'
-                                : 'text-(--color-text-primary) hover:bg-(--color-sidebar-hover)'
-                              }`}
-                          >
-                            <span className="truncate flex-1">{s.name}</span>
-                            {active && <span>✓</span>}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* 生成图片按钮：切换选中状态，输入描述后回车才发送"生成图片"指令 */}
-                <button
-                  type="button"
-                  disabled={sending}
-                  onClick={() => setImageGenMode((v) => !v)}
-                  title={imageGenMode ? '取消图片生成' : '选中后输入图片描述，回车生成图片'}
-                  className={`flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] leading-none transition-colors disabled:opacity-50
-                    ${imageGenMode
-                      ? 'border-(--color-accent) bg-(--color-accent)/10 text-(--color-accent)'
-                      : 'border-(--color-border) text-(--color-text-secondary) hover:border-(--color-accent)/50 hover:text-(--color-accent)'
-                    }`}
-                >
-                  <Image className="size-3.5" />
-                  生成图片
-                </button>
-              </div>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2">
-              {/* 主动对话开关（与角色对话一致） */}
-              <label className="flex cursor-pointer items-center gap-1.5" title="开启后成员会主动发起对话">
-                <Bot
-                  className={`size-3.5 ${proactiveEnabled ? 'text-(--color-accent)' : 'text-(--color-text-secondary)'}`}
-                />
-                <span
-                  className={`text-[11px] leading-none ${proactiveEnabled ? 'text-(--color-text-primary)' : 'text-(--color-text-secondary)'
-                    }`}
-                >
-                  主动
-                </span>
-                <Switch
-                  checked={proactiveEnabled}
-                  onCheckedChange={(v) => void handleToggleProactive(v)}
-                  disabled={sending}
-                  className="scale-75 origin-right"
-                />
-              </label>
-            </div>
-          </div>
-
-          <div className="relative mx-auto w-full max-w-2xl shrink-0 px-4 py-3">
-            {atMember && (
-              <div className="mb-2 flex items-center gap-1.5 text-[11px] text-(--color-accent)">
-                <AtSign className="size-3" />
-                <span>{atMember.name}</span>
-                <button
-                  type="button"
-                  onClick={() => setAtAgentId(null)}
-                  className="ml-1 cursor-pointer text-(--color-text-secondary) hover:text-red-400"
-                >
-                  ✕
-                </button>
-              </div>
-            )}
-            <Editor
-              placeholder={imageGenMode ? '输入图片描述，回车生成图片…' : '对全体成员说…'}
-              onChange={setInput}
-              tools={tools()}
-              clearSignal={clearSignal}
-              insertSignal={mentionSignal}
-              onEnter={() => void handleSend()}
-            />
-            {points && (
-              <p className="mt-1 px-3 text-[11px] text-(--color-text-secondary)">
-                本轮回合消耗 {points.consumed} 积分
-                {typeof points.remaining === 'number' ? ` · 剩余 ${points.remaining}` : ''}
+      {/* 消息列表：与角色对话、剧情对话共用同一个 MessageTimeline */}
+      <div className="relative min-h-0 flex-1">
+        <MessageTimeline
+          messages={timelineMessages}
+          conversationId={uuid}
+          thinking={thinking}
+          thinkingStages={thinkingStages}
+          thinkingStartedAt={thinkingStartedAt}
+          thinkingReasoning={thinkingReasoning}
+          thinkingTools={toolCards}
+          roleplayCharacter={thinkingCharacter}
+          characterOverrideScope="message"
+          streamMode={groupOptions.streamMode}
+          followSignal={followSignal}
+          historyLoading={loading}
+          historyHasMore={history.hasMore}
+          historyLoadingOlder={history.loadingOlder}
+          onLoadOlder={loadOlderMessages}
+          renderOverride={renderGroupOverride}
+          emptyState={
+            messages.length === 0 && !loading ? (
+              <p className="py-10 text-center text-xs text-(--color-text-secondary)">
+                {group && group.members.length === 0
+                  ? '群聊暂无可用成员，请重新创建群聊'
+                  : '群聊已创建，发一句话开始吧'}
               </p>
-            )}
-          </div>
-        </div>
-      )}
-      {group && group.members.length > 0 ? (
+            ) : undefined
+          }
+          footer={
+            toolCards.length > 0 && showStandaloneTools ? (
+              <div className="ml-10 flex max-w-[78%] flex-col gap-2">
+                {toolCards.map((tool) => (
+                  <div
+                    key={tool.id}
+                    className="rounded-xl border border-(--color-border) bg-(--color-bg-primary) px-3 py-2 text-xs text-(--color-text-secondary)"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`size-1.5 rounded-full ${
+                          tool.status === 'running'
+                            ? 'animate-pulse bg-amber-500'
+                            : tool.status === 'done'
+                              ? 'bg-emerald-500'
+                              : 'bg-red-500'
+                        }`}
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        {tool.label ||
+                          describeToolCall(tool.name, tool.args)}
+                      </span>
+                    </div>
+                    {interactionTool?.id === tool.id ? (
+                      <InteractionCard
+                        tool={interactionTool}
+                        className="mt-2"
+                      />
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : null
+          }
+        />
+      </div>
+
+      <div className="mx-auto w-full max-w-[780px] px-6 pb-5 pt-3">
         <DialogueComposer
           isGroup
           isStory={false}
           responderName={
-            atMember?.name ??
-            group.members.find(
+            group?.members.find(
               (member) =>
                 member.agent_id === group.next_agent_id,
             )?.name
           }
           showHints={showHints}
+          disabled={!loading && (!group || group.members.length === 0)}
+          submitDisabled={loading}
+          disabledHint={
+            loading
+              ? '群聊加载中…'
+              : '群聊不存在或暂无可用成员'
+          }
           sending={sending}
           waitingForInteraction={Boolean(interactionTool)}
           onShowHintsChange={setShowHints}
@@ -1387,9 +1231,10 @@ export default function GroupChatPanel({
           }
           onStop={stopSending}
           proactiveEnabled={proactiveEnabled}
-          onToggleProactive={(enabled) =>
+          onToggleProactive={(enabled) => {
+            if (!group) return
             void handleToggleProactive(enabled)
-          }
+          }}
           cameraSessionActive={cameraSession.status === 'active'}
           terminalApprovalMode={terminalApprovalMode}
           onToggleCameraSession={() => {
@@ -1412,7 +1257,7 @@ export default function GroupChatPanel({
             setTerminalApprovalMode(mode)
           }
         />
-      ) : null}
+      </div>
     </div>
   )
 }

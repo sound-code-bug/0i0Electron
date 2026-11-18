@@ -51,6 +51,12 @@ const PANEL_TABS: Array<{ key: PanelTab; label: string }> = [
   { key: "doing", label: "她在做什么" },
 ];
 
+const STORY_PANEL_TABS: Array<{ key: PanelTab; label: string }> = [
+  { key: "config", label: "剧情配置" },
+  { key: "user", label: "用户身份" },
+  { key: "doing", label: "角色动态" },
+];
+
 export default function CharacterIdentitySidebar({
   visible,
   members,
@@ -93,6 +99,7 @@ export default function CharacterIdentitySidebar({
     ? ""
     : identity.globalAvatarUrl;
   const activeAgentId = Number(agentId ?? speaking);
+  const panelTabs = isStory ? STORY_PANEL_TABS : PANEL_TABS;
 
   return (
     <div
@@ -177,23 +184,24 @@ export default function CharacterIdentitySidebar({
               </div>
             )}
             {members.map((memberId) => {
+              const resolvedCharacter =
+                loadedCharacters[memberId] || characters[memberId];
               const character =
-                roleplayCharacter && members.length === 1
-                  ? roleplayCharacter
-                  : loadedCharacters[memberId] ||
-                  characters[memberId] || {
-                    id: memberId,
-                    name: "角色",
-                    avatar: "角",
-                    color: "#64748B",
-                    tagline: "",
-                    status: "",
-                    emotion: "",
-                  };
+                resolvedCharacter ||
+                roleplayCharacter || {
+                  id: memberId,
+                  name: "角色",
+                  avatar: "角",
+                  color: "#64748B",
+                  tagline: "",
+                  status: "",
+                  emotion: "",
+                };
               const characterAvatarUrl =
-                roleplayCharacter && members.length === 1
+                resolvedCharacter?.avatarUrl ||
+                (roleplayCharacter
                   ? roleplayCharacter.avatarUrl
-                  : character.avatarUrl;
+                  : character.avatarUrl);
               const isSpeaking = speaking === memberId;
               return (
                 <button
@@ -352,7 +360,7 @@ export default function CharacterIdentitySidebar({
                   role="tablist"
                   aria-label="角色面板页签"
                 >
-                  {PANEL_TABS.map((tab) => (
+                  {panelTabs.map((tab) => (
                     <button
                       key={tab.key}
                       type="button"
@@ -376,7 +384,7 @@ export default function CharacterIdentitySidebar({
                     onToggleLife={onToggleLife}
                   />
                 )}
-                {panelTab === "config" && (
+                {panelTab === "config" && !isStory && (
                   <AgentSystemPermissions agentId={activeAgentId} />
                 )}
               </div>

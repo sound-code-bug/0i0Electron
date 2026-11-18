@@ -65,11 +65,22 @@ export function createGroup(data: {
   return post('/client/groups', data, { timeout: 20_000 })
 }
 
-/** 群聊历史消息 */
+/** 群聊历史消息（与单聊一致：从新到旧分页，before_id 游标取更早一页） */
 export function getGroupMessages(
   uuid: string,
-): Promise<ApiResp<{ group: GroupConversation; messages: GroupMessage[] }>> {
-  return get(`/client/groups/${uuid}/messages`)
+  params?: { limit?: number; before_id?: number },
+): Promise<
+  ApiResp<{
+    group: GroupConversation
+    messages: GroupMessage[]
+    has_more?: boolean
+    next_before_id?: number | null
+  }>
+> {
+  return get(`/client/groups/${uuid}/messages`, {
+    limit: params?.limit ?? 20,
+    ...(params?.before_id ? { before_id: params.before_id } : {}),
+  })
 }
 
 /** 静默探测旧链接是否其实是群聊，用于迁移历史的 /dialogue?uuid= 群聊地址。 */
@@ -87,8 +98,9 @@ export function detectGroupConversation(
 /** 群聊主动消息轮询（返回新增消息） */
 export function pollGroupMessages(
   uuid: string,
+  since?: number,
 ): Promise<ApiResp<{ messages: GroupMessage[] }>> {
-  return get(`/client/groups/${uuid}/poll`, undefined, {
+  return get(`/client/groups/${uuid}/poll`, since && since > 0 ? { since } : undefined, {
     repeatable: true,
     skipErrorToast: true,
     skipReport: true,
@@ -283,4 +295,72 @@ export async function streamGroupChat(
     throw new Error('浏览器不支持 ReadableStream')
   }
   return { stream, response }
+}
+
+/** 群成员情绪层次（主导 / 夹杂 / 微带） */
+export interface GroupMemberEmotionLayer {
+  kind: string
+  label: string
+  intensity: number
+  role: string
+}
+
+/** 群成员正在做的事 */
+export interface GroupMemberActivity {
+  label: string
+  note?: string
+  at?: string
+}
+
+/** 群成员与用户的关系 */
+export interface GroupMemberRelationship {
+  stage: string
+  familiarity: number
+  trust: number
+  affection?: number
+  intimacy?: number
+  conflict?: number
+}
+
+/** 群成员发言意愿（展示层派生指标，不参与发言人轮换） */
+export interface GroupMemberWillingness {
+  score: number
+  level: 'high' | 'medium' | 'low'
+  reason: string
+}
+
+/** 群成员状态：右侧面板逐成员展示 */
+export interface GroupMemberState {
+  agent_id: number
+  name: string
+  icon: string
+  mood: string
+  valence: number
+  arousal: number
+  emotion_layers: GroupMemberEmotionLayer[]
+  /** awake / busy / asleep 等，来自虚拟生命 */
+  availability: string
+  activity: GroupMemberActivity | null
+  relationship: GroupMemberRelationship
+  last_spoke_at: string | null
+  last_spoke_ts: number | null
+  is_next_speaker: boolean
+  speak_willingness: GroupMemberWillingness
+  /** virtual_life=虚拟生命（含情绪层次） persona=人格状态兜底 */
+  source: 'virtual_life' | 'persona'
+}
+
+export interface GroupMemberStatesPayload {
+  uuid: string
+  name: string
+  next_agent_id: number | null
+  members: GroupMemberState[]
+  updated_at: string
+}
+
+/** 群成员状态（只读）：右侧面板数据源 */
+export async function getGroupMemberStates(uuid: string) {
+  return get<ApiResp<GroupMemberStatesPayload>>(
+    `/client/groups/${uuid}/members/state`,
+  )
 }

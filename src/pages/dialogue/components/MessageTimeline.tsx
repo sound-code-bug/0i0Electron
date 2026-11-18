@@ -163,6 +163,16 @@ interface MessageTimelineProps {
   streamMode: boolean;
   followSignal: number;
   roleplayCharacter?: DialogueCharacter;
+  /** 缺少明确发言人时使用的默认角色（主要用于剧情对白）。 */
+  fallbackCharacter?: DialogueCharacter;
+  /** 剧情模式不显示角色头像，只显示姓名；临时人物自动标注 NPC。 */
+  storyMode?: boolean;
+  /**
+   * 角色信息覆盖范围：
+   * - conversation：当前会话的所有 AI 消息都使用该角色（角色对话默认行为）
+   * - message：仅 charId 匹配的消息使用该角色（群聊按成员区分）
+   */
+  characterOverrideScope?: "conversation" | "message";
   historyLoading?: boolean;
   historyHasMore?: boolean;
   historyLoadingOlder?: boolean;
@@ -173,6 +183,15 @@ interface MessageTimelineProps {
   /** 编辑一条已发送的用户消息 */
   onEditMessage?: (messageId: number, text: string) => void;
   editDisabled?: boolean;
+  /**
+   * 非标准消息的自定义渲染（群聊邀请卡等）。
+   * 返回非空节点时替代默认气泡，返回 null 则走常规渲染。
+   */
+  renderOverride?: (item: DialogueMessage, index: number) => ReactNode | null;
+  /** 追加在滚动内容末尾的节点（群聊的独立工具过程等）。 */
+  footer?: ReactNode;
+  /** 没有任何消息时展示的空态，替代默认的加载指示。 */
+  emptyState?: ReactNode;
 }
 
 export function shouldShowThinkingPanel(
@@ -204,6 +223,9 @@ export default function MessageTimeline({
   streamMode,
   followSignal,
   roleplayCharacter,
+  fallbackCharacter,
+  storyMode = false,
+  characterOverrideScope = "conversation",
   historyLoading = false,
   historyHasMore = false,
   historyLoadingOlder = false,
@@ -213,8 +235,24 @@ export default function MessageTimeline({
   onResolveInteraction,
   onEditMessage,
   editDisabled = false,
+  renderOverride,
+  footer,
+  emptyState,
 }: MessageTimelineProps) {
   const dialogueCharacters = useDialogueCharactersContext();
+  const knownStorySpeakers = useMemo(
+    () =>
+      new Set(
+        [
+          "众人",
+          fallbackCharacter?.name,
+          ...Object.values(dialogueCharacters.byId).map(
+            (character) => character.name,
+          ),
+        ].filter((name): name is string => Boolean(name)),
+      ),
+    [dialogueCharacters.byId, fallbackCharacter?.name],
+  );
   const contentRef = useRef<HTMLDivElement>(null);
   const loadingOlderRef = useRef(false);
   const pendingPrependRef = useRef<{
@@ -407,6 +445,7 @@ export default function MessageTimeline({
         character={
           roleplayCharacter ??
           dialogueCharacters.byId[thinking] ??
+          fallbackCharacter ??
           characters[thinking] ?? {
             id: thinking,
             name: "角色",
@@ -421,6 +460,7 @@ export default function MessageTimeline({
         tools={unrepresentedThinkingTools}
         stages={thinkingStages}
         startedAt={thinkingStartedAt}
+        hideAvatar={storyMode}
       />
     ) : null;
 
@@ -580,6 +620,22 @@ export default function MessageTimeline({
               previous?.timestamp,
               item.timestamp,
             )
+            const override = renderOverride?.(item, index) ?? null
+            const missingSpeaker =
+              !item.speakerName?.trim() ||
+              item.speakerName === "角色" ||
+              item.speakerName === "成员"
+            const characterOverride =
+              roleplayCharacter &&
+              item.role === "ai" &&
+              (
+                characterOverrideScope === "conversation" ||
+                String(item.charId) === String(roleplayCharacter.id)
+              )
+                ? roleplayCharacter
+                : item.role === "ai" && missingSpeaker
+                  ? fallbackCharacter
+                  : undefined
             return (
               <Fragment key={dialogueMessageKey(item)}>
                 <div data-message-row>
@@ -587,32 +643,37 @@ export default function MessageTimeline({
                     <TimeSeparator time={formatTimeSeparator(item.timestamp)} />
                   ) : null}
                   <MessageErrorBoundary>
-                    <Message
-                      item={item}
-                      agentId={item.role === "ai" ? item.agentId ?? agentId : undefined}
-                      isLatest={index === displayMessages.length - 1}
-                      hasLaterMessage={index < displayMessages.length - 1}
-                      streamMode={streamMode}
-                      characterOverride={roleplayCharacter}
-                      onOpenLink={onOpenLink}
-                      onSelectChoice={onSelectChoice}
-                      onResolveInteraction={onResolveInteraction}
-                      onEditMessage={onEditMessage}
-                      editDisabled={editDisabled}
-                    />
+                    {override ?? (
+                      <Message
+                        item={item}
+                        agentId={item.role === "ai" ? item.agentId ?? agentId : undefined}
+                        isLatest={index === displayMessages.length - 1}
+                        hasLaterMessage={index < displayMessages.length - 1}
+                        streamMode={streamMode}
+                        characterOverride={characterOverride}
+                        storyMode={storyMode}
+                        knownSpeakerNames={knownStorySpeakers}
+                        onOpenLink={onOpenLink}
+                        onSelectChoice={onSelectChoice}
+                        onResolveInteraction={onResolveInteraction}
+                        onEditMessage={onEditMessage}
+                        editDisabled={editDisabled}
+                      />
+                    )}
                   </MessageErrorBoundary>
                 </div>
               </Fragment>
             )
           })}
-          {historyLoading && messages.length === 0 && (
+          {emptyState ?? (historyLoading && messages.length === 0 && (
             <div className="flex justify-center">
               <LoaderCircle
                 className="size-5 animate-spin text-(--dlg-text-muted)"
                 aria-label="正在加载对话"
               />
             </div>
-          )}
+          ))}
+          {footer}
           {thinkingNode}
         </div>
       </div>

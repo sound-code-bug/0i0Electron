@@ -467,6 +467,11 @@ export function toDialogueConversation(
       agentId: item.agent_id,
       textModel: item.text_model,
       type: "story",
+      agentName:
+        item.agent_name?.trim() ||
+        item.title?.trim() ||
+        item.story_name?.trim() ||
+        "剧情角色",
       title: item.title,
       subtitle: item.story_name ?? "",
       avatar: item.agent_icon || "剧",

@@ -13,14 +13,21 @@ const DialogueCharactersContext = createContext<DialogueCharactersValue | null>(
 
 interface DialogueCharactersProviderProps {
   members: DialogueCharacterId[];
+  /** 接口已经返回的角色资料，可先于详情请求用于姓名和 NPC 判定。 */
+  initialCharacters?: Record<string, DialogueCharacter>;
   children: ReactNode;
 }
 
 export function DialogueCharactersProvider({
   members,
+  initialCharacters = {},
   children,
 }: DialogueCharactersProviderProps) {
-  const byId = useDialogueCharacters(members);
+  const loadedCharacters = useDialogueCharacters(members);
+  const byId = useMemo(
+    () => ({ ...initialCharacters, ...loadedCharacters }),
+    [initialCharacters, loadedCharacters],
+  );
   const byName = useMemo(
     () =>
       Object.fromEntries(

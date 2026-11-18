@@ -167,6 +167,8 @@ interface MessageProps {
   agentId?: number;
   streamMode?: boolean;
   characterOverride?: DialogueCharacter;
+  storyMode?: boolean;
+  knownSpeakerNames?: ReadonlySet<string>;
   onOpenLink?: (url: string) => void;
   onSelectChoice?: (text: string) => void;
   /** 历史交互记录仍可恢复时，回传原工具调用结果。 */
@@ -199,6 +201,8 @@ export default function Message({
   hasLaterMessage = false,
   agentId,
   characterOverride,
+  storyMode = false,
+  knownSpeakerNames,
   onOpenLink,
   onSelectChoice,
   onResolveInteraction,
@@ -582,6 +586,26 @@ export default function Message({
     emotion: "",
     avatarUrl: item.speakerAvatarUrl,
   };
+  const rawSpeakerName = item.speakerName?.trim() ?? "";
+  const genericSpeaker =
+    !rawSpeakerName ||
+    rawSpeakerName === "角色" ||
+    rawSpeakerName === "成员";
+  const isNpc =
+    storyMode &&
+    !genericSpeaker &&
+    Boolean(knownSpeakerNames) &&
+    !knownSpeakerNames?.has(rawSpeakerName);
+  const displayName =
+    storyMode && item.role === "ai"
+      ? genericSpeaker
+        ? character.name
+        : isNpc
+          ? /（NPC）$/.test(rawSpeakerName)
+            ? rawSpeakerName
+            : `${rawSpeakerName}（NPC）`
+          : rawSpeakerName || character.name
+      : character.name;
   // 去重：后端会在后续消息里重复带上同一轮的工具记录，且每次重试的 tool_call_id
   // 都不同。按 tool_call_id 归并同一执行，保留最后一条最新状态；没有 id 的旧记录
   // 才回退到「工具名 + 参数」。不同 id 的同类调用是独立的真实执行，不能误合并。
@@ -608,8 +632,7 @@ export default function Message({
       !interactionSnapshot.pending[tool.id] &&
       !interactionSnapshot.resolved[tool.id],
   );
-  const avatarNode =
-    character.avatarUrl && !avatarFailed ? (
+  const avatarNode = storyMode ? null : character.avatarUrl && !avatarFailed ? (
       <img
         src={attachUrl(character.avatarUrl)}
         alt={character.name}
@@ -678,7 +701,7 @@ export default function Message({
               className="text-[11.5px] font-medium"
               style={{ color: character.color }}
             >
-              {character.name}
+              {displayName}
             </span>
             <MemoryBadge count={item.memoryUsed} />
           </div>

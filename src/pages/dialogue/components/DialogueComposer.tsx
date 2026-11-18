@@ -83,6 +83,8 @@ interface DialogueComposerProps {
   disabled?: boolean;
   /** disabled 时的输入框提示文案（默认是微信会话提示） */
   disabledHint?: string;
+  /** 允许继续编辑和添加附件，但暂时禁止发送（例如群聊详情仍在加载） */
+  submitDisabled?: boolean;
   sending?: boolean;
   /** The current tool is paused until the user answers an interaction card. */
   waitingForInteraction?: boolean;
@@ -106,6 +108,7 @@ export default function DialogueComposer({
   showHints,
   disabled = false,
   disabledHint,
+  submitDisabled = false,
   sending = false,
   waitingForInteraction = false,
   onShowHintsChange,
@@ -132,6 +135,8 @@ export default function DialogueComposer({
   /** 已发送的附件仍被气泡引用，保留到页面卸载时统一回收 */
   const sentAttachmentsRef = useRef<ComposerAttachment[]>([]);
   const identity = useDialogueIdentity();
+  const submitBlocked = disabled || submitDisabled;
+  const allowFileAttachments = !isStory;
 
   useEffect(() => {
     attachmentsRef.current = attachments;
@@ -144,6 +149,14 @@ export default function DialogueComposer({
     },
     [],
   );
+
+  useEffect(() => {
+    if (allowFileAttachments) return;
+    setAttachments((current) => {
+      current.forEach(releaseComposerAttachment);
+      return [];
+    });
+  }, [allowFileAttachments]);
 
   const insertIntoInput = useCallback((value: string) => {
     setInput((current) => appendInputText(current, value));
@@ -183,6 +196,10 @@ export default function DialogueComposer({
   }, [approvalOpen]);
 
   const addFiles = useCallback((files: File[]) => {
+    if (!allowFileAttachments) {
+      message.warning("剧情模式仅支持纯文字对话");
+      return;
+    }
     if (files.length === 0) return;
     const available = MAX_ATTACHMENTS - attachmentsRef.current.length;
     if (available <= 0) {
@@ -209,7 +226,7 @@ export default function DialogueComposer({
         );
       });
     });
-  }, []);
+  }, [allowFileAttachments]);
 
   const removeAttachment = useCallback((id: string) => {
     setAttachments((current) => {
@@ -242,7 +259,7 @@ export default function DialogueComposer({
    * 少数场景（部分截图工具）只在 items 里给 file，所以两处都取。
    */
   const handlePaste = (event: ClipboardEvent<HTMLElement>) => {
-    if (disabled) return;
+    if (disabled || !allowFileAttachments) return;
     const clipboard = event.clipboardData;
     if (!clipboard) return;
 
@@ -263,6 +280,7 @@ export default function DialogueComposer({
   // 拖拽整窗生效：文件拖到程序任意位置都算「拖进当前对话」，
   // 不再要求精确落在输入框上。window 级监听避免嵌套元素反复触发 dragleave。
   useEffect(() => {
+    if (!allowFileAttachments) return;
     const hasFiles = (event: globalThis.DragEvent) =>
       Array.from(event.dataTransfer?.types ?? []).includes("Files");
 
@@ -301,7 +319,7 @@ export default function DialogueComposer({
       window.removeEventListener("dragleave", onDragLeave);
       window.removeEventListener("drop", onDrop);
     };
-  }, [addFiles, disabled]);
+  }, [addFiles, allowFileAttachments, disabled]);
 
   const uploading = attachments.some(
     (item) => item.uploadStatus === "uploading",
@@ -309,7 +327,7 @@ export default function DialogueComposer({
 
   const submit = () => {
     const text = input.trim();
-    if (disabled || (!text && attachments.length === 0)) return;
+    if (submitBlocked || (!text && attachments.length === 0)) return;
     if (uploading) {
       message.warning("附件上传中，请稍候");
       return;
@@ -327,7 +345,7 @@ export default function DialogueComposer({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!disabled && event.key === "Enter" && !event.shiftKey) {
+    if (!submitBlocked && event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       submit();
     }
@@ -335,7 +353,7 @@ export default function DialogueComposer({
   };
 
   const canSubmit =
-    !disabled &&
+    !submitBlocked &&
     !uploading &&
     (Boolean(input.trim()) || attachments.length > 0);
   const handlePrimaryAction = () => {
@@ -435,12 +453,14 @@ export default function DialogueComposer({
           <div className="toolbar flex items-center justify-between px-3 pb-2.5">
             <div className="flex min-w-0 flex-1 items-center gap-1">
               {/* 高频动作在左：附件优先，其次语音 */}
-              <DialogueIconButton
-                icon={Paperclip}
-                label="添加附件"
-                onClick={() => fileInputRef.current?.click()}
-                size="sm"
-              />
+              {allowFileAttachments && (
+                <DialogueIconButton
+                  icon={Paperclip}
+                  label="添加附件"
+                  onClick={() => fileInputRef.current?.click()}
+                  size="sm"
+                />
+              )}
               <DialogueIconButton
                 icon={Mic}
                 label={listening ? "停止语音输入" : "语音输入"}
@@ -449,12 +469,14 @@ export default function DialogueComposer({
                 size="sm"
               />
 
-              <ModeChip
-                icon={Camera}
-                label="视觉"
-                active={cameraSessionActive}
-                onClick={onToggleCameraSession}
-              />
+              {!isStory && (
+                <ModeChip
+                  icon={Camera}
+                  label="视觉"
+                  active={cameraSessionActive}
+                  onClick={onToggleCameraSession}
+                />
+              )}
               {onToggleProactive && (
                 <ModeChip
                   icon={BellRing}
@@ -487,6 +509,7 @@ export default function DialogueComposer({
                   />
                 )}
               </span>
+              {!isStory && (
               <div ref={approvalRef} className="relative shrink-0">
                 <button
                   type="button"
@@ -543,6 +566,7 @@ export default function DialogueComposer({
                   </div>
                 )}
               </div>
+              )}
               {sending && canSubmit && !listening && (
                 <button
                   type="button"

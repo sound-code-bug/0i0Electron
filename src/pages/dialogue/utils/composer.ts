@@ -49,7 +49,9 @@ export function getComposerPlaceholder({
   identityName,
   responderName,
 }: ComposerPlaceholderOptions) {
-  if (isGroup) return "对全体成员说…";
+  if (isGroup) {
+    return `以「${identityName || "你"}」的身份对 ${responderName || "全体成员"} 说…`;
+  }
   if (isStory) return "或自由说点什么，影响剧情走向…";
   return `以「${identityName || "你"}」的身份对 ${responderName || "角色"} 说…`;
 }

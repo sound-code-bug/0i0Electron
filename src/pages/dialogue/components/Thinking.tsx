@@ -22,6 +22,8 @@ interface ThinkingProps {
   stages?: ProcessStage[];
   /** 本轮开始时间，用于显示总耗时 */
   startedAt?: number | null;
+  /** 剧情模式只显示姓名和生成状态，不显示角色头像。 */
+  hideAvatar?: boolean;
 }
 
 /** 生成中每 250ms 刷新一次计时；没有开始时间时不做任何事。 */
@@ -71,6 +73,7 @@ export default function Thinking({
   tools = [],
   stages = [],
   startedAt = null,
+  hideAvatar = false,
 }: ThinkingProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -172,8 +175,7 @@ export default function Thinking({
     if (list) list.scrollTop = list.scrollHeight;
   }, [rowSignature]);
 
-  const avatarNode =
-    character.avatarUrl && !avatarFailed ? (
+  const avatarNode = hideAvatar ? null : character.avatarUrl && !avatarFailed ? (
       <img
         src={attachUrl(character.avatarUrl)}
         alt={character.name}

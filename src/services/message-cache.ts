@@ -83,3 +83,83 @@ export async function clearCachedMessages(uuid?: string): Promise<void> {
     // 忽略
   }
 }
+
+/**
+ * 群聊消息缓存。
+ *
+ * 复用同一套加密文件格式（主进程只负责加密任意 JSON），但 key 加前缀隔离：
+ * 群聊消息是 GroupMessage（带 speaker_name / invite / narrator），
+ * 与单聊的 DialogueMessage 结构不同，共用 key 会互相覆盖成错的结构。
+ */
+const GROUP_CACHE_PREFIX = 'group:'
+
+export interface CachedGroupMessages<T> {
+  messages: T[]
+  fetchedAt: number
+  hasMore: boolean
+  nextBeforeId: number | null
+}
+
+export async function loadCachedGroupMessages<T>(
+  uuid: string,
+): Promise<CachedGroupMessages<T> | null> {
+  const ipc = bridge()
+  if (!ipc || !uuid) return null
+  try {
+    const result = (await ipc.invoke(
+      'message-cache:load',
+      `${GROUP_CACHE_PREFIX}${uuid}`,
+    )) as {
+      ok?: boolean
+      data?: {
+        messages?: unknown
+        fetchedAt?: number
+        hasMore?: boolean
+        nextBeforeId?: number | null
+      } | null
+    } | null
+    if (!result?.ok || !result.data) return null
+    const messages = result.data.messages
+    if (!Array.isArray(messages)) return null
+    return {
+      messages: messages as T[],
+      fetchedAt: Number(result.data.fetchedAt) || 0,
+      hasMore: Boolean(result.data.hasMore),
+      nextBeforeId:
+        typeof result.data.nextBeforeId === 'number'
+          ? result.data.nextBeforeId
+          : null,
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function saveCachedGroupMessages<T>(
+  uuid: string,
+  data: Omit<CachedGroupMessages<T>, 'messages'> & { messages: T[] },
+): Promise<void> {
+  const ipc = bridge()
+  if (!ipc || !uuid || data.messages.length === 0) return
+  try {
+    await ipc.invoke('message-cache:save', {
+      uuid: `${GROUP_CACHE_PREFIX}${uuid}`,
+      messages: data.messages,
+      fetchedAt: data.fetchedAt,
+      hasMore: data.hasMore,
+      nextBeforeId: data.nextBeforeId,
+    })
+  } catch {
+    // 缓存失败不影响对话
+  }
+}
+
+export async function clearCachedGroupMessages(uuid: string): Promise<void> {
+  const ipc = bridge()
+  if (!ipc || !uuid) return
+  try {
+    await ipc.invoke('message-cache:clear', `${GROUP_CACHE_PREFIX}${uuid}`)
+  } catch {
+    // 忽略
+  }
+}
