@@ -467,6 +467,7 @@ export default function GroupChatPanel({
                 )?.icon ??
                 '',
             ),
+            model_name: String(payload.model_name ?? ''),
             content: String(payload.content ?? ''),
             points_consumed: Number(
               payload.points_consumed ?? 0,
@@ -683,9 +684,7 @@ export default function GroupChatPanel({
       const [clientMemoryContext, identityContext, soul] =
         await Promise.all([
           loadLocalMemoryContext(text).catch(() => ''),
-          proactiveEnabled
-            ? loadIdentityContext().catch(() => '')
-            : Promise.resolve(''),
+          loadIdentityContext().catch(() => ''),
           targetAgentId
             ? loadAgentMemory(
                 agentSoulKey(targetAgentId, targetMember?.name),
@@ -702,7 +701,8 @@ export default function GroupChatPanel({
         clientMemoryContext:
           clientMemoryContext || undefined,
         identityContext: identityContext || undefined,
-        virtualLifeEnabled: proactiveEnabled,
+        // 群聊成员始终拥有连续情绪和关系；主动消息开关只控制是否主动开口。
+        virtualLifeEnabled: true,
         signal: controller.signal,
       })
       if (group?.members.length) {
@@ -865,7 +865,17 @@ export default function GroupChatPanel({
           )}
         </div>
         <div className="min-w-0">
-          <p className="mb-0.5 text-[11px] text-(--color-text-secondary)">{m.speaker_name}</p>
+          <p className="mb-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-(--color-text-secondary)">
+            <span className="truncate">{m.speaker_name}</span>
+            {m.model_name ? (
+              <span
+                className="max-w-[180px] truncate rounded bg-(--color-surface-muted) px-1.5 py-0.5 text-[9px] text-(--color-text-secondary)/75"
+                title={m.model_name}
+              >
+                {m.model_name}
+              </span>
+            ) : null}
+          </p>
           {m.is_image ? (
             <img
               src={attachUrl(m.content)}

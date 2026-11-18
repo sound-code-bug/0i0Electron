@@ -39,6 +39,8 @@ export interface GroupMessage {
   speaker_agent_id: number | null
   speaker_name: string
   speaker_icon: string
+  /** 本轮实际调用的 LLM 名称 */
+  model_name?: string
   content: string
   /** 是否为图片消息（content 为图片地址） */
   is_image?: boolean
@@ -68,6 +70,18 @@ export function getGroupMessages(
   uuid: string,
 ): Promise<ApiResp<{ group: GroupConversation; messages: GroupMessage[] }>> {
   return get(`/client/groups/${uuid}/messages`)
+}
+
+/** 静默探测旧链接是否其实是群聊，用于迁移历史的 /dialogue?uuid= 群聊地址。 */
+export function detectGroupConversation(
+  uuid: string,
+): Promise<ApiResp<{ group: GroupConversation; messages: GroupMessage[] }>> {
+  return get(`/client/groups/${uuid}/messages`, undefined, {
+    repeatable: true,
+    skipErrorToast: true,
+    skipReport: true,
+    timeout: 8_000,
+  })
 }
 
 /** 群聊主动消息轮询（返回新增消息） */
