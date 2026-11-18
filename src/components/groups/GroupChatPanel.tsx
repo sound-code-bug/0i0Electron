@@ -38,6 +38,8 @@ import { loadIdentityContext } from '@/services/skill-runtime'
 import InteractionCard from '@/pages/dialogue/components/InteractionCard'
 import type { ToolRecord } from '@/pages/dialogue/types'
 import DialogueComposer from '@/pages/dialogue/components/DialogueComposer'
+import Message from '@/pages/dialogue/components/Message'
+import type { DialogueMessage } from '@/pages/dialogue/data'
 import {
   collectAttachmentFileIds,
   collectAttachmentLocalFiles,
@@ -171,6 +173,23 @@ export default function GroupChatPanel({
   const cameraSession = useCameraSession()
   const terminalApprovalMode = useTerminalApprovalMode()
   const [showHints, setShowHints] = useState(true)
+  const lastAssistantMessageId = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index]?.role === 'assistant') {
+        return messages[index].id
+      }
+    }
+    return null
+  }, [messages])
+  const showStandaloneTools = useMemo(() => {
+    let lastUserIndex = -1
+    let lastAssistantIndex = -1
+    messages.forEach((message, index) => {
+      if (message.role === 'user') lastUserIndex = index
+      if (message.role === 'assistant') lastAssistantIndex = index
+    })
+    return lastAssistantIndex < lastUserIndex
+  }, [messages])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -847,6 +866,47 @@ export default function GroupChatPanel({
     return { images, text: cleaned }
   }
 
+  const toDialogueMessage = (
+    message: GroupMessage,
+    includeTools = false,
+  ): DialogueMessage => {
+    if (message.role === 'user') {
+      return {
+        id: message.id,
+        role: 'user',
+        text: message.content,
+        timestamp: message.ts,
+        ...(message.is_image
+          ? {
+              attachments: [
+                {
+                  name: '图片',
+                  url: message.content,
+                  isImage: true,
+                },
+              ],
+            }
+          : {}),
+      }
+    }
+
+    return {
+      id: message.id,
+      role: 'ai',
+      charId: `group-${message.speaker_agent_id ?? message.speaker_name}`,
+      speakerName: message.speaker_name,
+      speakerAvatarUrl: message.speaker_icon || undefined,
+      agentId: message.speaker_agent_id ?? undefined,
+      timestamp: message.ts,
+      lines: [message.content],
+      imageUrl: message.is_image ? message.content : undefined,
+      pointsConsumed: message.points_consumed ?? 0,
+      tools: includeTools && toolCards.length > 0
+        ? toolCards
+        : undefined,
+    }
+  }
+
   const renderNarrator = (m: GroupMessage) => {
     const segments = groupOptions.segmentedMode ? splitLines(m.content) : [m.content]
     return (
@@ -1104,33 +1164,28 @@ export default function GroupChatPanel({
             </p>
           ) : (
             <div ref={messageListRef} className="mx-auto w-full max-w-[780px] space-y-6 px-6">
-              {messages.map((m) =>
-                m.role === 'invite'
-                  ? renderInvite(m)
-                  : m.role === 'narrator'
-                    ? renderNarrator(m)
-                    : m.role === 'user'
-                      ? (
-                        <div key={m.id} data-group-message className="flex justify-end">
-                          <div className="relative max-w-[80%] text-left">
-                            {m.is_image ? (
-                              <img
-                                src={attachUrl(m.content)}
-                                alt="我生成的图片"
-                                onLoad={scrollToBottom}
-                                className="size-24 rounded-xl object-cover"
-                              />
-                            ) : (
-                              <div className="rounded-2xl border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] whitespace-pre-wrap text-(--dlg-text) shadow-[var(--dlg-bubble-user-shadow)]">
-                                {m.content}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      )
-                      : renderSpeaker(m),
-              )}
-              {toolCards.length > 0 ? (
+              {messages.map((message) => {
+                if (message.role === 'invite') {
+                  return renderInvite(message)
+                }
+                if (message.role === 'narrator') {
+                  return renderNarrator(message)
+                }
+                return (
+                  <div key={message.id} data-group-message>
+                    <Message
+                      item={toDialogueMessage(
+                        message,
+                        message.id === lastAssistantMessageId,
+                      )}
+                      isLatest={false}
+                      agentId={message.speaker_agent_id ?? undefined}
+                      streamMode={groupOptions.streamMode}
+                    />
+                  </div>
+                )
+              })}
+              {toolCards.length > 0 && showStandaloneTools ? (
                 <div className="ml-10 flex max-w-[78%] flex-col gap-2">
                   {toolCards.map((tool) => (
                     <div
