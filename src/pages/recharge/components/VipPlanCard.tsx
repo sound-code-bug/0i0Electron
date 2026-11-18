@@ -108,9 +108,13 @@ export default function VipPlanCard({
         </div>
       </dl>
 
-      {duration && (
-        <p className="m-0 mt-2 truncate text-[10px] leading-4 text-(--color-text-muted)">
-          {plan.description ? `${duration}畅玩 · ${plan.description}` : `${duration}畅玩`}
+      {/* 后台备注（后台「一句话说明」）；没配时退化成「约 N 天畅玩」 */}
+      {(plan.description || duration) && (
+        <p
+          className="m-0 mt-2 truncate text-[10px] leading-4 text-(--color-text-secondary)"
+          title={plan.description || `${duration}畅玩`}
+        >
+          {plan.description || `${duration}畅玩`}
         </p>
       )}
     </button>

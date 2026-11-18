@@ -1,4 +1,4 @@
-import { Check, Coins, MessageSquareText, ShieldCheck } from 'lucide-react'
+import { Check, Coins, ShieldCheck } from 'lucide-react'
 import {
   durationText,
   roundsText,

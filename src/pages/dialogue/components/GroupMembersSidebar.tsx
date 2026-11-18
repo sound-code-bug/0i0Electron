@@ -133,9 +133,9 @@ function MemberStateCard({ member }: { member: GroupMemberState }) {
       </div>
 
       {/* 情绪层次 */}
-      {member.emotion_layers.length > 0 ? (
+      {(member.emotion_layers ?? []).length > 0 ? (
         <div className="mt-2.5 space-y-1">
-          {member.emotion_layers.map((layer) => (
+          {(member.emotion_layers ?? []).map((layer) => (
             <div key={`${member.agent_id}-${layer.kind}`} className="flex items-center gap-2">
               <span className="w-7 shrink-0 text-[9.5px] text-(--dlg-text-muted)/80">{layer.role}</span>
               <span className="w-12 shrink-0 text-[10.5px] text-(--dlg-text)">{layer.label}</span>

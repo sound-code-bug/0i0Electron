@@ -11,10 +11,10 @@ import {
  * 积分套餐卡片网格。
  *
  * 卡片信息分三层：
- *   1. 价格层 —— 价格、划线原价、每积分单价（判断贵不贵）
- *   2. 数量层 —— 到账积分、赠送比例（判断给得多不多）
- *   3. 折算层 —— 约多少轮对话、约能玩多久（把抽象积分换成真实时长）
- * 三列小指标条是这一版新增的：之前只有「约 N 轮」一行，卡片显得空。
+ *   1. 数量层 —— 到账积分、赠送比例（判断给得多不多）
+ *   2. 价格层 —— 价格、划线原价、每积分单价（判断贵不贵）
+ *   3. 折算层 —— 约多少轮对话，把抽象积分换成用户能感知的量
+ * 最后一行是后台的「一句话说明」（description），过长截断、悬停看全。
  */
 export default function PointsPlans({
   plans,
@@ -159,33 +159,22 @@ export default function PointsPlans({
 
                 <div className="mt-3 h-px bg-(--color-border)" />
 
-                {/* 折算层：轮数 / 时长，把积分换成用户能感知的量 */}
-                <dl className="m-0 mt-2.5 grid grid-cols-2 gap-2">
-                  <div className="min-w-0 flex justify-between items-center">
-                    <dt className="mt-0.5 text-[10px] leading-3 text-(--color-text-secondary)">
-                      对话轮数
-                    </dt>
-                    <dd className="m-0 truncate text-[11.5px] font-medium leading-4 tabular-nums text-(--color-text-primary)">
-                      {rounds || '—'}
-                    </dd>
-                  </div>
-                  {/* <div className="min-w-0">
-                    <dd className="m-0 truncate text-[11.5px] font-medium leading-4 tabular-nums text-(--color-text-primary)">
-                      {duration || '—'}
-                    </dd>
-                    <dt className="mt-0.5 text-[10px] leading-3 text-(--color-text-secondary)">
-                      畅玩时长
-                    </dt>
-                  </div> */}
+                {/* 折算层：把积分换成用户能感知的轮数（左标签 / 右数值） */}
+                <dl className="m-0 mt-2.5 flex items-center justify-between gap-2">
+                  <dt className="text-[10px] leading-3 text-(--color-text-secondary)">对话轮数</dt>
+                  <dd className="m-0 truncate text-[11.5px] font-medium leading-4 tabular-nums text-(--color-text-primary)">
+                    {rounds || '—'}
+                  </dd>
                 </dl>
 
-                {/* 后台备注（后台「一句话说明」）：放最后一行，过长截断，悬停看全 */}
-                {plan.description && (
+                {/* 后台备注（后台「一句话说明」）：放最后一行，过长截断，悬停看全。
+                    没配备注时退化成「约 N 天畅玩」，保证这一行不空。 */}
+                {(plan.description || duration) && (
                   <p
-                    className="m-0 mt-2 truncate text-[10px] leading-4 text-(--color-text-muted)"
-                    title={plan.description}
+                    className="m-0 mt-2 truncate text-[10px] leading-4 text-(--color-text-secondary)"
+                    title={plan.description || `${duration}畅玩`}
                   >
-                    {plan.description}
+                    {plan.description || `${duration}畅玩`}
                   </p>
                 )}
               </button>

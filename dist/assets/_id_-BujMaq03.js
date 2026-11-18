@@ -1,0 +1,1 @@
+import{$t as e,_r as t,yr as n}from"./index-hq2lb1LD.js";var r=e();function i(){let{id:e=``}=n();return(0,r.jsx)(t,{replace:!0,to:`/dialogue?uuid=${encodeURIComponent(e)}`})}export{i as default};
