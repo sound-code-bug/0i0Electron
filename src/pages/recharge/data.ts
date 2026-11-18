@@ -23,7 +23,7 @@ export interface VipPlan {
   id: string
   name: string
   duration: string
-  /** 时长天数（价格换算每日成本用） */
+  /** 时长天数，卡片上显示「N 天有效」 */
   days: number
   price: number
   points: number
@@ -48,52 +48,10 @@ export const CUSTOM_MIN = 1
 export const CUSTOM_MAX = 10000
 
 /**
- * 每 1 积分的单价文案，例如 ¥0.0083。
- * 套餐价格普遍在 0.004–0.01 元/积分区间，固定两位小数会全部显示成 ¥0.01，
- * 所以按量级动态保留位数。
+ * 只保留「给多少积分 / 多少钱」两类信息。
+ * 「约 N 天畅玩」「多少积分/天」「每天成本」「每积分单价」这些折算值
+ * 依赖用量假设，卖的时候容易变成承诺，一律不展示（2026-11-18 用户要求）。
  */
-export function unitPriceText(amount: number, points: number): string {
-  if (!Number.isFinite(amount) || !Number.isFinite(points) || points <= 0) return ''
-  return `¥${Number.parseFloat((amount / points).toFixed(4))}`
-}
-
-/** 会员每日成本文案，例如 ¥1.30/天 */
-export function perDayText(price: number, days: number): string {
-  if (!Number.isFinite(price) || !Number.isFinite(days) || days <= 0) return ''
-  return `¥${(price / days).toFixed(2)}/天`
-}
-
-/**
- * 折算「一轮对话」的积分成本。
- * 取实测均值：剧情约 5.3 积分/轮、角色约 3.9 积分/轮，统一按 5 计，
- * 让「积分」这个抽象单位变成用户能判断的「能聊多久」。
- */
-export const POINTS_PER_ROUND = 5
-
-/** 「约 1,320 轮」文案；不足 1 轮返回空串 */
-export function roundsText(points: number): string {
-  if (!Number.isFinite(points) || points <= 0) return ''
-  const rounds = Math.floor(points / POINTS_PER_ROUND)
-  if (rounds < 1) return ''
-  return `约 ${rounds.toLocaleString()} 轮`
-}
-
-/**
- * 一天的积分消耗：重剧情用户每天约 30–35 轮，按 5 积分/轮取 170。
- * 用来把「积分」再折算成「能玩多久」，比单看轮数更有时间感。
- */
-export const POINTS_PER_DAY = 170
-
-/** 「约 18 天 / 约 5 个月」文案；超过 60 天自动换成月，避免出现「约 152 天」 */
-export function durationText(points: number): string {
-  if (!Number.isFinite(points) || points <= 0) return ''
-  const days = points / POINTS_PER_DAY
-  if (days < 1) return '不足 1 天'
-  if (days < 45) return `约 ${Math.round(days)} 天`
-  const months = days / 30
-  if (months < 12) return `约 ${Math.round(months)} 个月`
-  return `约 ${(days / 365).toFixed(1)} 年`
-}
 
 /** 赠送比例，例如 +8%；无赠送返回空串 */
 export function bonusPercentText(bonus: number, points: number): string {

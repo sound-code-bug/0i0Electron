@@ -320,7 +320,7 @@ export default function RechargePage() {
   // ── 当前选中套餐 ──
   const plan = pointsPlans.find((p) => p.id === selectedPlan) ?? pointsPlans[0]
   const vip = vipPlans.find((v) => v.id === selectedVip) ?? vipPlans[0]
-  // 三档会员每天额度一致，单价最低的一档自动标「最划算」，调价后标签会跟着走
+  // 三档会员到账积分一致，单价最低的一档自动标「最划算」，调价后标签跟着走
   const bestVipId = vipPlans.reduce<string>((best, item) => {
     if (!item.points || !item.price) return best
     const current = vipPlans.find((v) => v.id === best)
@@ -659,7 +659,7 @@ export default function RechargePage() {
                   </div>
                 )}
                 <p className="mt-3 text-[10.5px] leading-4 text-(--color-text-secondary)">
-                  三档会员每天可用额度一致，区别只在单价：锁定时长越长，每天越便宜。
+                  三档会员到账积分与权益一致，区别只在有效期与总价：买得越久越省。
                 </p>
               </section>
             )}

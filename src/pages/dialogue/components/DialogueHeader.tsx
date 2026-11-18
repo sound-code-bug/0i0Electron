@@ -181,7 +181,7 @@ export default function DialogueHeader({
             title={rightOpen ? "收起角色信息面板" : "展开角色信息面板"}
             onClick={onToggleRight}
             className={cn(
-              "relative grid size-8 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-full border text-[11px] transition-all duration-200 outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35",
+              "relative grid size-8 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-md border text-[11px] transition-all duration-200 outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35",
               rightOpen
                 ? "border-(--color-accent)/55 text-(--dlg-text) ring-2 ring-(--color-accent)/18"
                 : "border-(--dlg-border) text-(--dlg-text-muted) hover:border-(--color-accent)/45 hover:text-(--dlg-text)",
@@ -199,7 +199,7 @@ export default function DialogueHeader({
               <img
                 src={attachUrl(avatarUrl)}
                 alt={roleplayCharacter?.name ?? "角色头像"}
-                className="size-full rounded-full object-cover"
+                className="size-full rounded-md object-cover"
               />
             ) : (
               avatarText

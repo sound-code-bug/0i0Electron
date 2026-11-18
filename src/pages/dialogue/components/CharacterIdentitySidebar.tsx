@@ -147,7 +147,7 @@ export default function CharacterIdentitySidebar({
                 }}
               >
                 <div
-                  className="flex size-9 shrink-0 items-center justify-center rounded-full text-sm"
+                  className="flex size-9 shrink-0 items-center justify-center rounded-md text-sm"
                   style={{
                     background: "#5B8DEF30",
                     border: "1px solid #5B8DEF50",
@@ -158,7 +158,7 @@ export default function CharacterIdentitySidebar({
                     <img
                       src={attachUrl(userAvatarUrl)}
                       alt={userName}
-                      className="size-full rounded-full object-cover"
+                      className="size-full rounded-md object-cover"
                     />
                   ) : (
                     userAvatar
@@ -221,7 +221,7 @@ export default function CharacterIdentitySidebar({
                   }}
                 >
                   <div
-                    className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full text-sm"
+                    className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-md text-sm"
                     style={{
                       background: `color-mix(in srgb, ${character.color} 18%, transparent)`,
                       border: `1px solid color-mix(in srgb, ${character.color} 38%, transparent)`,
@@ -232,7 +232,7 @@ export default function CharacterIdentitySidebar({
                       <img
                         src={attachUrl(characterAvatarUrl)}
                         alt={character.name}
-                        className="size-full rounded-full object-cover"
+                        className="size-full rounded-md object-cover"
                       />
                     ) : (
                       character.avatar
@@ -512,10 +512,10 @@ export default function CharacterIdentitySidebar({
                 <img
                   src={attachUrl(identity.globalAvatarUrl)}
                   alt="当前用户头像"
-                  className="size-9 shrink-0 rounded-full object-cover"
+                  className="size-9 shrink-0 rounded-md object-cover"
                 />
               ) : (
-                <div className="flex size-9 items-center justify-center rounded-full bg-(--dlg-surface-strong) text-sm text-(--dlg-text-mid)">
+                <div className="flex size-9 items-center justify-center rounded-md bg-(--dlg-surface-strong) text-sm text-(--dlg-text-mid)">
                   {identity.currentLocalIdentity?.avatar ||
                     identity.globalIdentity.avatar ||
                     identity.globalIdentity.name?.[0] ||

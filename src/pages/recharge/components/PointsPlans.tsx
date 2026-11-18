@@ -1,20 +1,15 @@
 import { Check } from 'lucide-react'
-import {
-  bonusPercentText,
-  durationText,
-  roundsText,
-  unitPriceText,
-  type RechargePlan,
-} from '../data'
+import { bonusPercentText, type RechargePlan } from '../data'
 
 /**
  * 积分套餐卡片网格。
  *
- * 卡片信息分三层：
- *   1. 数量层 —— 到账积分、赠送比例（判断给得多不多）
- *   2. 价格层 —— 价格、划线原价、每积分单价（判断贵不贵）
- *   3. 折算层 —— 约多少轮对话，把抽象积分换成用户能感知的量
+ * 卡片信息三层，全部围绕「给多少 / 多少钱」：
+ *   1. 发放方式 —— 一次性到账，有赠送时标出明细
+ *   2. 到账积分 —— 视觉重心，附带赠送比例
+ *   3. 价格 —— 实付、划线原价、省多少
  * 最后一行是后台的「一句话说明」（description），过长截断、悬停看全。
+ * 不展示「约 N 轮 / 约 N 天畅玩」「每积分单价」这类折算值。
  */
 export default function PointsPlans({
   plans,
@@ -65,7 +60,7 @@ export default function PointsPlans({
           Array.from({ length: 6 }).map((_, index) => (
             <div
               key={index}
-              className="h-[168px] animate-pulse rounded-xl border border-(--color-border) bg-(--color-bg-secondary)"
+              className="h-[140px] animate-pulse rounded-xl border border-(--color-border) bg-(--color-bg-secondary)"
             />
           ))
         ) : plans.length === 0 ? (
@@ -78,8 +73,6 @@ export default function PointsPlans({
             const active = plan.id === selected
             const badge = plan.tag ?? (plan.id === bestValueId ? '最划算' : undefined)
             const bonusPercent = bonusPercentText(plan.bonus, plan.points)
-            const rounds = roundsText(total)
-            const duration = durationText(total)
             const saved =
               plan.originalAmount && plan.originalAmount > plan.amount
                 ? Number((plan.originalAmount - plan.amount).toFixed(2))
@@ -134,7 +127,7 @@ export default function PointsPlans({
                   )}
                 </div>
 
-                {/* 价格行：实付 / 划线原价 / 每积分单价 */}
+                {/* 价格行：实付 / 划线原价 / 省多少 */}
                 <div className="mt-2.5 flex items-baseline gap-1.5">
                   <span
                     className={`text-[18px] font-semibold tabular-nums ${active ? 'text-(--color-accent)' : 'text-(--color-text-primary)'
@@ -152,29 +145,18 @@ export default function PointsPlans({
                       </span>
                     </>
                   )}
-                  <span className="ml-auto text-[10.5px] text-(--color-text-secondary)">
-                    {unitPriceText(plan.amount, total)}/积分
-                  </span>
                 </div>
 
-                <div className="mt-3 h-px bg-(--color-border)" />
+                <div className="flex-1" />
+                <div className="mt-2 h-px bg-(--color-border)" />
 
-                {/* 折算层：把积分换成用户能感知的轮数（左标签 / 右数值） */}
-                <dl className="m-0 mt-2.5 flex items-center justify-between gap-2">
-                  <dt className="text-[10px] leading-3 text-(--color-text-secondary)">对话轮数</dt>
-                  <dd className="m-0 truncate text-[11.5px] font-medium leading-4 tabular-nums text-(--color-text-primary)">
-                    {rounds || '—'}
-                  </dd>
-                </dl>
-
-                {/* 后台备注（后台「一句话说明」）：放最后一行，过长截断，悬停看全。
-                    没配备注时退化成「约 N 天畅玩」，保证这一行不空。 */}
-                {(plan.description || duration) && (
+                {/* 后台备注（后台「一句话说明」）：放最后一行，过长截断，悬停看全 */}
+                {plan.description && (
                   <p
                     className="m-0 mt-2 truncate text-[10px] leading-4 text-(--color-text-secondary)"
-                    title={plan.description || `${duration}畅玩`}
+                    title={plan.description}
                   >
-                    {plan.description || `${duration}畅玩`}
+                    {plan.description}
                   </p>
                 )}
               </button>

@@ -608,7 +608,7 @@ export default function MessageTimeline({
       >
         <div
           ref={contentRef}
-          className="mx-auto max-w-[780px] space-y-6 px-6"
+          className="mx-auto max-w-[780px] space-y-4 px-5"
           role="log"
           aria-label="对话消息"
         >

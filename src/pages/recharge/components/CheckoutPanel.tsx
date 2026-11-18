@@ -1,12 +1,5 @@
 import { Check, Coins, ShieldCheck } from 'lucide-react'
-import {
-  durationText,
-  roundsText,
-  unitPriceText,
-  type OrderSummary,
-  type PayMethodId,
-  type RechargeTab,
-} from '../data'
+import type { OrderSummary, PayMethodId, RechargeTab } from '../data'
 import type { PaymentMethodOption } from './PayMethodPicker'
 import PayMethodPicker from './PayMethodPicker'
 
@@ -43,9 +36,6 @@ export default function CheckoutPanel({
   onRecharge: () => void
 }) {
   const hasAmount = order.amount > 0
-  const unit = unitPriceText(order.amount, order.points)
-  const rounds = roundsText(order.points)
-  const duration = durationText(order.points)
   const bonus = order.bonus ?? 0
   const label = order.label ?? (tab === 'vip' && vipName ? vipName : '')
   const balanceAfter = balance + order.points
@@ -77,7 +67,7 @@ export default function CheckoutPanel({
 
       <div className="my-3 h-px bg-(--color-border)" />
 
-      {/* 订单明细：商品 / 到账 / 赠送 / 单价，付款前逐项可核对 */}
+      {/* 订单明细：商品 / 到账 / 赠送，付款前逐项可核对 */}
       <div className="rounded-lg border border-(--color-border) bg-(--color-bg-primary)/60 px-3 py-2.5">
         <div className="flex items-center justify-between gap-3 text-[11.5px]">
           <span className="min-w-0 truncate font-medium text-(--color-text-primary)">
@@ -101,12 +91,6 @@ export default function CheckoutPanel({
               </dd>
             </div>
           )}
-          {hasAmount && unit && (
-            <div className="flex items-baseline justify-between gap-3">
-              <dt className="shrink-0 text-(--color-text-secondary)">单价</dt>
-              <dd className="m-0 tabular-nums text-(--color-text-secondary)">{unit}/积分</dd>
-            </div>
-          )}
         </dl>
       </div>
 
@@ -121,11 +105,6 @@ export default function CheckoutPanel({
           ¥{hasAmount ? order.amount : '—'}
         </span>
       </div>
-      {hasAmount && (rounds || duration) && (
-        <p className="m-0 mt-1.5 text-right text-[10.5px] text-(--color-text-secondary)">
-          {rounds}对话{duration ? ` · ${duration}畅玩` : ''}
-        </p>
-      )}
 
       <div className="my-3 h-px bg-(--color-border)" />
 

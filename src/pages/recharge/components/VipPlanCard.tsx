@@ -1,9 +1,10 @@
 import { Check } from 'lucide-react'
-import { durationText, perDayText, roundsText, unitPriceText, type VipPlan } from '../data'
+import type { VipPlan } from '../data'
 
 /**
- * 会员套餐卡：与积分卡同一套三层结构（价格 / 数量 / 折算），
- * 只把「畅玩时长」换成「每日成本」——判断年卡值不值，比的是每天多少钱。
+ * 会员套餐卡：只讲三件事——多长有效、多少钱、到账多少积分。
+ * 不展示「每天成本」「约 N 天畅玩」「约 N 轮」这类折算值：
+ * 折算依赖用量假设，容易被当成承诺。
  */
 export default function VipPlanCard({
   plan,
@@ -21,9 +22,6 @@ export default function VipPlanCard({
     plan.originalAmount && plan.originalAmount > plan.price
       ? Number((plan.originalAmount - plan.price).toFixed(2))
       : 0
-  const rounds = roundsText(plan.points)
-  const duration = durationText(plan.points)
-  const perDay = perDayText(plan.price, plan.days)
   const badge = plan.tag ?? fallbackBadge
 
   return (
@@ -60,9 +58,6 @@ export default function VipPlanCard({
         <span className="text-[17px] font-semibold leading-none text-(--color-text-primary)">
           {plan.name}
         </span>
-        <span className="ml-auto text-[10.5px] text-(--color-text-secondary)">
-          {unitPriceText(plan.price, plan.points)}/积分
-        </span>
       </div>
 
       <div className="mt-2.5 flex items-baseline gap-1.5">
@@ -87,34 +82,20 @@ export default function VipPlanCard({
 
       <div className="mt-3 h-px bg-(--color-border)" />
 
-      <dl className="m-0 mt-2.5 grid grid-cols-3 gap-1.5">
-        <div className="min-w-0">
-          <dd className="m-0 truncate text-[11.5px] font-medium leading-4 tabular-nums text-(--color-text-primary)">
-            {plan.points.toLocaleString()}
-          </dd>
-          <dt className="mt-0.5 text-[10px] leading-3 text-(--color-text-secondary)">积分</dt>
-        </div>
-        <div className="min-w-0">
-          <dd className="m-0 truncate text-[11.5px] font-medium leading-4 tabular-nums text-(--color-text-primary)">
-            {rounds.replace('约 ', '') || '—'}
-          </dd>
-          <dt className="mt-0.5 text-[10px] leading-3 text-(--color-text-secondary)">对话</dt>
-        </div>
-        <div className="min-w-0">
-          <dd className="m-0 truncate text-[11.5px] font-medium leading-4 tabular-nums text-(--color-text-primary)">
-            {perDay || '—'}
-          </dd>
-          <dt className="mt-0.5 text-[10px] leading-3 text-(--color-text-secondary)">每天成本</dt>
-        </div>
-      </dl>
+      <div className="mt-2.5 flex items-baseline justify-between gap-2">
+        <span className="text-[10px] leading-3 text-(--color-text-secondary)">到账积分</span>
+        <span className="text-[11.5px] font-medium leading-4 tabular-nums text-(--color-text-primary)">
+          {plan.points.toLocaleString()}
+        </span>
+      </div>
 
-      {/* 后台备注（后台「一句话说明」）；没配时退化成「约 N 天畅玩」 */}
-      {(plan.description || duration) && (
+      {/* 后台备注（后台「一句话说明」）；没配就不占行 */}
+      {plan.description && (
         <p
           className="m-0 mt-2 truncate text-[10px] leading-4 text-(--color-text-secondary)"
-          title={plan.description || `${duration}畅玩`}
+          title={plan.description}
         >
-          {plan.description || `${duration}畅玩`}
+          {plan.description}
         </p>
       )}
     </button>

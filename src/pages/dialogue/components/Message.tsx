@@ -4,7 +4,6 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Coins,
   Copy,
   FileText,
   Pencil,
@@ -384,7 +383,7 @@ export default function Message({
     const visit = item.visitFrom;
     return (
       <div className="flex items-start gap-3">
-        <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-(--dlg-border) bg-(--dlg-surface-strong) text-[11px] font-medium text-(--dlg-text-muted)">
+        <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md border border-(--dlg-border) bg-(--dlg-surface-strong) text-[11px] font-medium text-(--dlg-text-muted)">
           {visit.avatarUrl ? (
             <img
               src={visit.avatarUrl}
@@ -404,7 +403,7 @@ export default function Message({
               来串门
             </span>
           </div>
-          <div className="markdown-body w-fit max-w-full rounded-2xl rounded-tl-md border border-dashed border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
+          <div className="markdown-body w-fit max-w-full rounded-2xl rounded-tl-md border border-dashed border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
             <StreamingMarkdown
               text={item.text}
               streaming={false}
@@ -495,7 +494,7 @@ export default function Message({
                 }}
                 rows={Math.min(6, Math.max(2, draft.split("\n").length))}
                 placeholder="编辑消息…"
-                className="block w-full resize-none bg-transparent text-[15px] font-light leading-[1.85] text-(--dlg-text) outline-none placeholder:text-(--dlg-text-faint)"
+                className="block w-full resize-none bg-transparent text-[14px] font-light leading-[1.7] text-(--dlg-text) outline-none placeholder:text-(--dlg-text-faint)"
               />
               <div className="mt-1 flex items-center justify-between gap-3">
                 <span className="text-[10.5px] leading-tight text-(--dlg-text-faint)">
@@ -522,7 +521,7 @@ export default function Message({
             </div>
           ) : (
             item.text && (
-              <div className="rounded-2xl border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] text-(--dlg-text) shadow-[var(--dlg-bubble-user-shadow)]">
+              <div className="rounded-2xl border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-user-shadow)]">
                 <p className="whitespace-pre-wrap">
                   {splitActionSegments(item.text).map((segment, index) =>
                     segment.type === "action" ? (
@@ -637,11 +636,11 @@ export default function Message({
         src={attachUrl(character.avatarUrl)}
         alt={character.name}
         onError={() => setAvatarFailed(true)}
-        className="h-10 w-10 max-w-none shrink-0 aspect-square rounded-full border border-(--dlg-border) object-cover"
+        className="h-8 w-8 max-w-none shrink-0 aspect-square rounded-md border border-(--dlg-border) object-cover"
       />
     ) : (
       <span
-        className="flex size-10 shrink-0 items-center justify-center rounded-full border border-(--dlg-border) text-[13px] font-medium text-white"
+        className="flex size-8 shrink-0 items-center justify-center rounded-md border border-(--dlg-border) text-[11px] font-medium text-white"
         style={{ background: character.color }}
         aria-hidden="true"
       >
@@ -692,13 +691,13 @@ export default function Message({
 
   return (
     <>
-      <div className="flex w-full items-start gap-3">
+      <div className="flex w-full items-start gap-2.5">
         {avatarNode}
         <div className="min-w-0 flex-1">
           {/* 名字、记忆与气泡共用同一条左边缘，头像和标题并排 */}
-          <div className="flex min-h-5 flex-wrap items-center gap-2">
+          <div className="flex min-h-4 flex-wrap items-center gap-2">
             <span
-              className="text-[11.5px] font-medium"
+              className="text-[11px] font-medium"
               style={{ color: character.color }}
             >
               {displayName}
@@ -706,7 +705,7 @@ export default function Message({
             <MemoryBadge count={item.memoryUsed} />
           </div>
 
-          <div className="mt-1.5 space-y-2">
+          <div className="mt-1 space-y-1.5">
             {item.reasoning && (
               <ReasoningBlock
                 messageId={String(item.id)}
@@ -730,7 +729,7 @@ export default function Message({
                   <ToolChips tools={chipTools} live={item.streaming} />
                 )}
                 {showBubble && (
-                  <div className="markdown-body w-fit max-w-[85%] rounded-2xl border border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
+                  <div className="markdown-body w-fit max-w-[85%] rounded-2xl border border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
                     {reply && (
                       <StreamingMarkdown
                         text={markActionSpans(reply)}
@@ -754,7 +753,7 @@ export default function Message({
             ))}
             {/* 等待用户操作时给一条明确的对话气泡，避免只剩一个转圈的工具卡片 */}
             {waitingForUser && (
-              <div className="w-fit max-w-[85%] rounded-2xl border border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-4 py-2.5 text-[15px] font-light leading-[1.85] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
+              <div className="w-fit max-w-[85%] rounded-2xl border border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
                 <p>需要你在浏览器里登录一下，我就在这儿等着。</p>
                 <p className="mt-1 text-[12px] font-normal text-(--dlg-text-muted)">
                   登录好了我会自己继续，你不用特意叫我。
@@ -784,23 +783,6 @@ export default function Message({
                   onFallbackSelect={onSelectChoice}
                 />
               ))}
-            {item.role === "ai" && (
-              <div className="flex items-center gap-1.5 text-[11px] text-(--dlg-text-muted)">
-                <Coins className="size-3" strokeWidth={1.8} />
-                <span>
-                  {typeof item.pointsConsumed === "number"
-                    ? `本次消耗 ${item.pointsConsumed} 积分`
-                    : item.streaming
-                      ? "积分结算中…"
-                      : "本次消耗 0 积分"}
-                </span>
-                {typeof item.remainingPoints === "number" && (
-                  <span className="text-(--dlg-text-faint)">
-                    · 剩余 {item.remainingPoints} 积分
-                  </span>
-                )}
-              </div>
-            )}
             {fallbackChoice && onSelectChoice && (
               <FallbackChoiceCard
                 choice={fallbackChoice}
