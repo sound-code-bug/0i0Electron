@@ -32,6 +32,7 @@ import {
   shouldShowMessageTimeSeparator,
 } from "../utils/format";
 import { dialogueMessageKey } from "../utils/dialogue-data";
+import { useChatScroll } from "../hooks/useChatScroll";
 
 class MessageErrorBoundary extends Component<
   { children: ReactNode },
@@ -214,16 +215,21 @@ export default function MessageTimeline({
   editDisabled = false,
 }: MessageTimelineProps) {
   const dialogueCharacters = useDialogueCharactersContext();
-  const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const loadingOlderRef = useRef(false);
-  const lastScrollTopRef = useRef(0);
   const pendingPrependRef = useRef<{
     firstMessageId: DialogueMessage["id"] | undefined;
     scrollHeight: number;
     scrollTop: number;
   } | null>(null);
-  const [isNearBottom, setIsNearBottom] = useState(true);
+  const {
+    viewportRef: scrollRef,
+    showScrollToBottom,
+    scrollToBottom,
+    followIfNeeded,
+    resetToBottom,
+    stopFollowing,
+  } = useChatScroll<HTMLDivElement>();
   const visibleMessages = useMemo(
     () => mergeAdjacentToolMessages(messages),
     [messages],
@@ -418,56 +424,44 @@ export default function MessageTimeline({
       />
     ) : null;
 
-  const scrollToBottom = (behavior: ScrollBehavior = "smooth") => {
-    const container = scrollRef.current;
-    if (!container) return;
-    container.scrollTo({ top: container.scrollHeight, behavior });
-  };
-
   useEffect(() => {
-    setIsNearBottom(true);
+    resetToBottom();
     // 发送是强制跟随：新消息、思考面板、输入区高度变化都可能延后改变滚动高度，
     // 只在 180ms 补一次会停在半路，所以在一段时间内多次补滚。
     let frame = 0;
     const scroll = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        scrollToBottom("auto");
-        frame = requestAnimationFrame(() => scrollToBottom("auto"));
+        followIfNeeded("auto");
+        frame = requestAnimationFrame(() => followIfNeeded("auto"));
       });
     };
     scroll();
     const timers = [80, 200, 420, 800].map((delay) =>
-      window.setTimeout(() => scrollToBottom("auto"), delay),
+      window.setTimeout(() => followIfNeeded("auto"), delay),
     );
     return () => {
       cancelAnimationFrame(frame);
       timers.forEach((timer) => window.clearTimeout(timer));
     };
-  }, [followSignal]);
+  }, [followIfNeeded, followSignal, resetToBottom]);
 
   useEffect(() => {
-    setIsNearBottom(true);
     pendingPrependRef.current = null;
     loadingOlderRef.current = false;
-    requestAnimationFrame(() => {
-      const container = scrollRef.current;
-      if (container) lastScrollTopRef.current = container.scrollTop;
-      scrollToBottom("auto");
-    });
-  }, [conversationId]);
+    resetToBottom();
+  }, [conversationId, resetToBottom]);
 
   useEffect(() => {
-    if (!isNearBottom) return;
     // 流式内容/思考面板变化时直接置底；smooth 会被连续更新不断打断。
-    scrollToBottom("auto");
+    followIfNeeded("auto");
   }, [
     messages,
     thinking,
     unrepresentedThinkingTools,
     thinkingStages,
     thinkingReasoning,
-    isNearBottom,
+    followIfNeeded,
   ]);
 
   // 输入区/队列面板高度变化会改变滚动容器可视高度；贴底时同步补一次。
@@ -476,13 +470,13 @@ export default function MessageTimeline({
     const container = scrollRef.current;
     if (!container || typeof ResizeObserver === "undefined") return;
     const keepBottom = () => {
-      if (isNearBottom) container.scrollTop = container.scrollHeight;
+      followIfNeeded("auto");
     };
     const observer = new ResizeObserver(keepBottom);
     observer.observe(container);
     if (contentRef.current) observer.observe(contentRef.current);
     return () => observer.disconnect();
-  }, [isNearBottom]);
+  }, [followIfNeeded, scrollRef]);
 
   useLayoutEffect(() => {
     const pending = pendingPrependRef.current;
@@ -518,7 +512,7 @@ export default function MessageTimeline({
     }
 
     loadingOlderRef.current = true;
-    setIsNearBottom(false);
+    stopFollowing();
     pendingPrependRef.current = {
       firstMessageId: messages[0]?.id,
       scrollHeight: container.scrollHeight,
@@ -568,12 +562,7 @@ export default function MessageTimeline({
         onScroll={() => {
           const container = scrollRef.current;
           if (!container) return;
-          const { scrollTop, scrollHeight, clientHeight } = container;
-          // 过滤首屏渲染和自动置底产生的 scroll，只响应用户向上滚动。
-          const scrollingUp = scrollTop < lastScrollTopRef.current - 1;
-          lastScrollTopRef.current = scrollTop;
-          setIsNearBottom(scrollHeight - scrollTop - clientHeight < 150);
-          if (scrollingUp && scrollTop <= 200) void loadOlderMessages();
+          if (container.scrollTop <= 200) void loadOlderMessages();
         }}
         className="dialogue-timeline scrollbar-hide h-full overflow-y-auto"
       >
@@ -628,13 +617,12 @@ export default function MessageTimeline({
         </div>
       </div>
 
-      {!isNearBottom && (
+      {showScrollToBottom && (
         <DialogueIconButton
           icon={ArrowDown}
           label="回到最新消息"
           onClick={() => {
-            setIsNearBottom(true);
-            scrollToBottom();
+            scrollToBottom("smooth");
           }}
           size="lg"
           className="dialogue-scroll-bottom-btn absolute right-8 z-40 border border-(--dlg-border) bg-(--dlg-surface) backdrop-blur-md"

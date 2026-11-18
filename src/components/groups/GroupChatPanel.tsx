@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { animate, stagger } from 'animejs'
-import { ArrowUp, AtSign, Bot, ChevronLeft, Coins, Image, Pencil, Sparkles, Square, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, AtSign, Bot, ChevronLeft, Coins, Image, Pencil, Sparkles, Square, X } from 'lucide-react'
 import { ScrollArea } from '@/layout'
 import GroupAvatar from '@/components/groups/GroupAvatar'
 import { Switch } from '@/components/ui/switch'
@@ -40,6 +40,7 @@ import type { ToolRecord } from '@/pages/dialogue/types'
 import DialogueComposer from '@/pages/dialogue/components/DialogueComposer'
 import Message from '@/pages/dialogue/components/Message'
 import type { DialogueMessage } from '@/pages/dialogue/data'
+import { useChatScroll } from '@/pages/dialogue/hooks/useChatScroll'
 import {
   collectAttachmentFileIds,
   collectAttachmentLocalFiles,
@@ -162,7 +163,13 @@ export default function GroupChatPanel({
   const [generatedInviteIds, setGeneratedInviteIds] = useState<Set<number>>(new Set())
   /** 正在生成图片的邀请消息 id */
   const [generatingInviteId, setGeneratingInviteId] = useState<number | null>(null)
-  const viewportRef = useRef<HTMLDivElement>(null)
+  const {
+    viewportRef,
+    showScrollToBottom,
+    scrollToBottom,
+    followIfNeeded,
+    resetToBottom,
+  } = useChatScroll<HTMLDivElement>()
   const messageListRef = useRef<HTMLDivElement>(null)
   const animatedMessageCountRef = useRef(0)
   const abortRef = useRef<AbortController | null>(null)
@@ -254,26 +261,20 @@ export default function GroupChatPanel({
     return () => document.removeEventListener('mousedown', onMouseDown)
   }, [mentionOpen])
 
-  const scrollToBottom = useCallback(() => {
-    const el = viewportRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [])
-
-  // 自动滚动：开启时内容变化后置底（rAF 合并，避免流式高频更新强制同步布局）
+  // 自动滚动只在用户原本位于底部时跟随。用户上滑阅读历史后，
+  // 新消息和图片加载都不能把视口强行拉回底部。
   useEffect(() => {
     if (!groupOptions.autoScroll) return
     let rafId = 0
-    const scroll = () => {
-      cancelAnimationFrame(rafId)
-      rafId = requestAnimationFrame(scrollToBottom)
-    }
-    scroll()
+    cancelAnimationFrame(rafId)
+    rafId = requestAnimationFrame(() => followIfNeeded())
     return () => cancelAnimationFrame(rafId)
-  }, [messages, loading, groupOptions.autoScroll, scrollToBottom])
+  }, [messages, loading, groupOptions.autoScroll, followIfNeeded])
 
   useEffect(() => {
     animatedMessageCountRef.current = 0
-  }, [uuid])
+    resetToBottom()
+  }, [resetToBottom, uuid])
 
   useEffect(() => {
     const list = messageListRef.current
@@ -716,6 +717,8 @@ export default function GroupChatPanel({
       speaker_icon: '',
       content: text || '[附件]',
     }
+    // 用户主动发送消息时回到最新位置；单纯收到新消息时不打断上滑阅读。
+    scrollToBottom()
     setMessages((prev) => [...prev, userMsg])
     setInput('')
     setClearSignal((n) => n + 1)
@@ -975,7 +978,7 @@ export default function GroupChatPanel({
             <img
               src={attachUrl(m.content)}
               alt="群聊图片"
-              onLoad={scrollToBottom}
+              onLoad={() => followIfNeeded()}
               className="max-w-[85%] rounded-2xl border border-(--dlg-border)"
             />
           ) : (
@@ -985,7 +988,7 @@ export default function GroupChatPanel({
                   key={`${url}-${index}`}
                   src={attachUrl(url)}
                   alt={m.speaker_name}
-                  onLoad={scrollToBottom}
+                  onLoad={() => followIfNeeded()}
                   className="max-w-[85%] rounded-2xl border border-(--dlg-border)"
                 />
               ))}
@@ -1110,7 +1113,7 @@ export default function GroupChatPanel({
   }, [input, sending, stopSending, handleSend, allSkills, skillIds, toggleSkill, group, mentionOpen, setAtAgentId, setMentionSignal])
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="relative flex h-full min-h-0 flex-col">
       {/* 群头部 */}
       {showHeader ? (
         <div className="flex shrink-0 items-center gap-3 border-b border-(--color-border) px-4 py-3">
@@ -1222,6 +1225,17 @@ export default function GroupChatPanel({
           )}
         </div>
       </ScrollArea>
+      {showScrollToBottom ? (
+        <button
+          type="button"
+          onClick={() => scrollToBottom()}
+          className="absolute bottom-28 right-6 z-20 grid size-9 place-items-center rounded-full border border-(--dlg-border) bg-(--dlg-surface) text-(--dlg-text-secondary) shadow-lg backdrop-blur-md transition hover:text-(--dlg-text)"
+          title="回到最新消息"
+          aria-label="回到最新消息"
+        >
+          <ArrowDown className="size-4" />
+        </button>
+      ) : null}
 
       {/* 输入区（无可用成员时不显示） */}
       {group && group.members.length === 0 ? null : (
