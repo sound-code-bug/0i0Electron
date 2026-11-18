@@ -159,7 +159,7 @@ export default function GroupsPage() {
                     key={g.uuid}
                     group={g}
                     index={i}
-                    onClick={() => navigate(`/dialogue?group=${g.uuid}`)}
+                    onClick={() => navigate(`/groups/${g.uuid}`)}
                   />
                 ))}
               </div>

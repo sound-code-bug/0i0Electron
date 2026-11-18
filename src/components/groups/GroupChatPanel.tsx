@@ -17,7 +17,26 @@ import {
 } from '@/services/api/client-groups'
 import { ackBatchProactive } from '@/services/api/client-proactive'
 import { getMySkills, type Skill } from '@/services/api/client-characters'
-import { generateClientImage, parseSSEStream, type SSEPayload } from '@/services/api/client-chat'
+import {
+  generateClientImage,
+  parseSSEStream,
+  type SSEPayload,
+  type ToolResultPayload,
+} from '@/services/api/client-chat'
+import {
+  describeToolCall,
+  executeAgentTool,
+} from '@/services/agent-tools'
+import { getDialogueToolDefs } from '@/services/dialogue-toolset'
+import { finishComputerUseTask } from '@/services/computer-use-recorder'
+import {
+  agentSoulKey,
+  loadAgentMemory,
+} from '@/services/agent-memory'
+import { loadLocalMemoryContext } from '@/services/local-memory-context'
+import { loadIdentityContext } from '@/services/skill-runtime'
+import InteractionCard from '@/pages/dialogue/components/InteractionCard'
+import type { ToolRecord } from '@/pages/dialogue/types'
 import { getClientToken } from '@/services/api'
 import { attachUrl } from '@/utils/attach'
 import { prepareIconReference } from '@/utils/image-reference'
@@ -118,6 +137,9 @@ export default function GroupChatPanel({
   const [allSkills, setAllSkills] = useState<Skill[]>([])
   const [skillIds, setSkillIds] = useState<number[]>([])
   const [skillsOpen, setSkillsOpen] = useState(false)
+  /** 当前群聊回合的工具过程，与单聊共用同一执行器。 */
+  const [toolCards, setToolCards] = useState<ToolRecord[]>([])
+  const [interactionTool, setInteractionTool] = useState<ToolRecord | null>(null)
   /** 已确认生成图片的邀请消息 id */
   const [generatedInviteIds, setGeneratedInviteIds] = useState<Set<number>>(new Set())
   /** 正在生成图片的邀请消息 id */
@@ -364,6 +386,268 @@ export default function GroupChatPanel({
     }
   }
 
+  /**
+   * 一个群聊回合可能包含多次模型/工具往返。每次工具结果都回到发起调用的
+   * 同一成员，并复用单聊的 executeAgentTool，因此桌面操作、浏览器、终端、
+   * 技能脚本、审批、摄像头和图片工具在群聊里拥有同样的实际执行能力。
+   */
+  const runGroupTurn = async (input: {
+    message: string
+    atAgentId?: number
+    toolResults?: ToolResultPayload[]
+    assistantReasoningContent?: string
+    images?: string[]
+    clientSoul?: string
+    clientMemoryContext?: string
+    identityContext?: string
+    virtualLifeEnabled?: boolean
+    round?: number
+    signal: AbortSignal
+  }): Promise<void> => {
+    const round = input.round ?? 0
+    let reasoning = ''
+    let streamError = ''
+    let responderAgentId = input.atAgentId ?? 0
+    const pendingCalls: Array<{
+      tool_call_id: string
+      name: string
+      arguments: string
+    }> = []
+
+    const { stream } = await streamGroupChat(
+      uuid,
+      input.message,
+      input.atAgentId,
+      skillIds,
+      input.signal,
+      {
+        stream: groupOptions.streamMode,
+        splitReply: groupOptions.segmentedMode,
+        toolResults: input.toolResults,
+        assistantReasoningContent:
+          input.assistantReasoningContent,
+        images: input.images,
+        tools: getDialogueToolDefs(responderAgentId || undefined),
+        clientSoul: input.clientSoul,
+        clientMemoryContext: input.clientMemoryContext,
+        identityContext: input.identityContext,
+        virtualLifeEnabled: input.virtualLifeEnabled,
+      },
+    )
+
+    await parseSSEStream(
+      stream,
+      (event, payload: SSEPayload) => {
+        if (event === 'start') {
+          responderAgentId =
+            Number(payload.speaker_agent_id ?? responderAgentId) || 0
+          return
+        }
+        if (event === 'agent_msg') {
+          const msg: GroupMessage = {
+            id: Number(payload.id ?? Date.now()),
+            role:
+              (payload.role as GroupMessage['role']) ?? 'assistant',
+            speaker_agent_id: payload.speaker_agent_id
+              ? Number(payload.speaker_agent_id)
+              : responderAgentId || null,
+            speaker_name: String(
+              payload.speaker_name ??
+                group?.members.find(
+                  (member) =>
+                    member.agent_id === responderAgentId,
+                )?.name ??
+                '成员',
+            ),
+            speaker_icon: String(
+              payload.speaker_icon ??
+                group?.members.find(
+                  (member) =>
+                    member.agent_id === responderAgentId,
+                )?.icon ??
+                '',
+            ),
+            content: String(payload.content ?? ''),
+            points_consumed: Number(
+              payload.points_consumed ?? 0,
+            ),
+            ts: Date.now(),
+          }
+          if (msg.content.trim()) {
+            setMessages((prev) =>
+              prev.some((item) => item.id === msg.id)
+                ? prev
+                : [...prev, msg],
+            )
+          }
+          return
+        }
+        if (event === 'reasoning') {
+          reasoning += String(payload.content ?? '')
+          return
+        }
+        if (event === 'tool_call') {
+          const call = {
+            tool_call_id: String(payload.tool_call_id ?? ''),
+            name: String(payload.name ?? ''),
+            arguments: String(payload.arguments ?? '{}'),
+          }
+          if (
+            call.tool_call_id &&
+            !pendingCalls.some(
+              (item) =>
+                item.tool_call_id === call.tool_call_id,
+            )
+          ) {
+            pendingCalls.push(call)
+            const record: ToolRecord = {
+              id: call.tool_call_id,
+              name: call.name,
+              args: call.arguments,
+              label: describeToolCall(
+                call.name,
+                call.arguments,
+              ),
+              status: 'running',
+            }
+            setToolCards((prev) =>
+              prev.some((item) => item.id === record.id)
+                ? prev
+                : [...prev, record],
+            )
+          }
+          return
+        }
+        if (event === 'done') {
+          setPoints({
+            consumed: Number(payload.points_consumed ?? 0),
+            remaining:
+              typeof payload.remaining_points === 'number'
+                ? payload.remaining_points
+                : null,
+          })
+          return
+        }
+        if (event === 'error') {
+          streamError = String(
+            payload.message ?? '群聊生成失败',
+          )
+        }
+      },
+      () => {},
+      input.signal,
+    )
+
+    if (streamError) throw new Error(streamError)
+    if (pendingCalls.length === 0) {
+      if (toolCards.length > 0) {
+        finishComputerUseTask(uuid, 'done')
+      }
+      return
+    }
+    if (round >= 8) {
+      const exhausted = pendingCalls.map((call) => ({
+        tool_call_id: call.tool_call_id,
+        name: call.name,
+        arguments: call.arguments,
+        content: JSON.stringify({
+          ok: false,
+          error: '工具调用轮次已达上限，请基于已有结果给出最终答复。',
+        }),
+      }))
+      await runGroupTurn({
+        ...input,
+        message: '',
+        atAgentId: responderAgentId,
+        toolResults: exhausted,
+        assistantReasoningContent: reasoning,
+        round: round + 1,
+      })
+      return
+    }
+
+    const results: ToolResultPayload[] = []
+    const toolImages: string[] = []
+    for (const call of pendingCalls) {
+      let result: ToolResultPayload
+      const running: ToolRecord = {
+        id: call.tool_call_id,
+        name: call.name,
+        args: call.arguments,
+        label: describeToolCall(call.name, call.arguments),
+        status: 'running',
+      }
+      setInteractionTool(running)
+      try {
+        result = await executeAgentTool(call, {
+          conversationId: uuid,
+          agentId: responderAgentId || undefined,
+          agentName: group?.members.find(
+            (member) =>
+              member.agent_id === responderAgentId,
+          )?.name,
+          agentAvatar: group?.members.find(
+            (member) =>
+              member.agent_id === responderAgentId,
+          )?.icon,
+          signal: input.signal,
+          supportsInteraction: true,
+        })
+      } catch (error) {
+        result = {
+          tool_call_id: call.tool_call_id,
+          name: call.name,
+          arguments: call.arguments,
+          content: JSON.stringify({
+            ok: false,
+            error:
+              error instanceof Error
+                ? error.message
+                : String(error),
+          }),
+        }
+      } finally {
+        setInteractionTool(null)
+      }
+      results.push(result)
+      if (result.clientImages?.length) {
+        toolImages.push(...result.clientImages)
+      }
+      let ok = true
+      try {
+        const parsed = JSON.parse(result.content) as {
+          ok?: boolean
+        }
+        ok = parsed.ok !== false
+      } catch {
+        ok = true
+      }
+      setToolCards((prev) =>
+        prev.map((item) =>
+          item.id === call.tool_call_id
+            ? {
+                ...item,
+                status: ok ? 'done' : 'error',
+                result: result.content,
+              }
+            : item,
+        ),
+      )
+    }
+
+    await runGroupTurn({
+      ...input,
+      message: '',
+      atAgentId: responderAgentId,
+      toolResults: results,
+      assistantReasoningContent: reasoning,
+      images: toolImages.length
+        ? [...(input.images ?? []), ...toolImages]
+        : input.images,
+      round: round + 1,
+    })
+  }
+
   const handleSend = async () => {
     const text = input.trim()
     if (!text || sending) return
@@ -384,47 +668,58 @@ export default function GroupChatPanel({
     setClearSignal((n) => n + 1)
     setSending(true)
     setPoints(null)
+    setToolCards([])
+    setInteractionTool(null)
     const controller = new AbortController()
     abortRef.current = controller
     try {
-      const { stream } = await streamGroupChat(
-        uuid,
-        text,
-        atAgentId ?? undefined,
-        skillIds,
-        controller.signal,
-        {
-          stream: groupOptions.streamMode,
-          splitReply: groupOptions.segmentedMode,
-        },
+      const targetAgentId =
+        atAgentId ??
+        group?.next_agent_id ??
+        group?.members[0]?.agent_id
+      const targetMember = group?.members.find(
+        (member) => member.agent_id === targetAgentId,
       )
-      await parseSSEStream(
-        stream,
-        (event, payload: SSEPayload) => {
-          if (event === 'agent_msg') {
-            const msg: GroupMessage = {
-              id: Number(payload.id ?? Date.now()),
-              role: (payload.role as GroupMessage['role']) ?? 'assistant',
-              speaker_agent_id: payload.speaker_agent_id ? Number(payload.speaker_agent_id) : null,
-              speaker_name: String(payload.speaker_name ?? '成员'),
-              speaker_icon: String(payload.speaker_icon ?? ''),
-              content: String(payload.content ?? ''),
-              ts: Date.now(),
-            }
-            // 与轮询共用同一消息列表：按 id 去重，避免同一条消息重复显示
-            setMessages((prev) => (prev.some((x) => x.id === msg.id) ? prev : [...prev, msg]))
-          } else if (event === 'done') {
-            setPoints({
-              consumed: Number(payload.points_consumed ?? 0),
-              remaining: typeof payload.remaining_points === 'number' ? payload.remaining_points : null,
-            })
-          } else if (event === 'error') {
-            message.error(String(payload.message ?? '群聊生成失败'))
-          }
-        },
-        () => { },
-        controller.signal,
-      )
+      const [clientMemoryContext, identityContext, soul] =
+        await Promise.all([
+          loadLocalMemoryContext(text).catch(() => ''),
+          proactiveEnabled
+            ? loadIdentityContext().catch(() => '')
+            : Promise.resolve(''),
+          targetAgentId
+            ? loadAgentMemory(
+                agentSoulKey(targetAgentId, targetMember?.name),
+              ).catch(() => null)
+            : Promise.resolve(null),
+        ])
+      await runGroupTurn({
+        message: text,
+        atAgentId: targetAgentId,
+        clientSoul:
+          soul?.content
+            ?.replace(/<!--[\s\S]*?-->/g, '')
+            .trim() || undefined,
+        clientMemoryContext:
+          clientMemoryContext || undefined,
+        identityContext: identityContext || undefined,
+        virtualLifeEnabled: proactiveEnabled,
+        signal: controller.signal,
+      })
+      if (group?.members.length) {
+        const currentIndex = Math.max(
+          0,
+          group.members.findIndex(
+            (member) => member.agent_id === targetAgentId,
+          ),
+        )
+        const nextMember =
+          group.members[(currentIndex + 1) % group.members.length]
+        setGroup((current) =>
+          current
+            ? { ...current, next_agent_id: nextMember.agent_id }
+            : current,
+        )
+      }
     } catch (e: any) {
       if (!(e instanceof DOMException && e.name === 'AbortError')) {
         message.error(e?.message || '发送失败')
@@ -496,6 +791,19 @@ export default function GroupChatPanel({
       .map((s) => s.trim())
       .filter(Boolean)
 
+  /** 群聊正文里的 Markdown 图片直接显示为图片，不把本地/远程路径当文本露出来。 */
+  const splitGroupImages = (text: string) => {
+    const images: string[] = []
+    const cleaned = text.replace(
+      /!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g,
+      (_match, url: string) => {
+        if (url) images.push(url)
+        return '\n'
+      },
+    )
+    return { images, text: cleaned }
+  }
+
   const renderNarrator = (m: GroupMessage) => {
     const segments = groupOptions.segmentedMode ? splitLines(m.content) : [m.content]
     return (
@@ -543,7 +851,10 @@ export default function GroupChatPanel({
   }
 
   const renderSpeaker = (m: GroupMessage) => {
-    const segments = groupOptions.segmentedMode ? splitLines(m.content) : [m.content]
+    const media = splitGroupImages(m.content)
+    const segments = groupOptions.segmentedMode
+      ? splitLines(media.text)
+      : [media.text.trim()].filter(Boolean)
     return (
       <div key={m.id} data-group-message className="flex items-start gap-2.5">
         <div className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-(--color-accent)/15 text-xs font-semibold text-(--color-accent)">
@@ -564,6 +875,15 @@ export default function GroupChatPanel({
             />
           ) : (
             <div className="flex flex-col gap-1.5 pr-20">
+              {media.images.map((url, index) => (
+                <img
+                  key={`${url}-${index}`}
+                  src={attachUrl(url)}
+                  alt={m.speaker_name}
+                  onLoad={scrollToBottom}
+                  className="max-w-[70%] rounded-2xl border border-(--color-border)"
+                />
+              ))}
               {segments.map((seg, i) => (
                 <div
                   key={i}
@@ -785,6 +1105,39 @@ export default function GroupChatPanel({
                       )
                       : renderSpeaker(m),
               )}
+              {toolCards.length > 0 ? (
+                <div className="ml-10 flex max-w-[78%] flex-col gap-2">
+                  {toolCards.map((tool) => (
+                    <div
+                      key={tool.id}
+                      data-group-message
+                      className="rounded-xl border border-(--color-border) bg-(--color-bg-primary) px-3 py-2 text-xs text-(--color-text-secondary)"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`size-1.5 rounded-full ${
+                            tool.status === 'running'
+                              ? 'animate-pulse bg-amber-500'
+                              : tool.status === 'done'
+                                ? 'bg-emerald-500'
+                                : 'bg-red-500'
+                          }`}
+                        />
+                        <span className="min-w-0 flex-1 truncate">
+                          {tool.label ||
+                            describeToolCall(tool.name, tool.args)}
+                        </span>
+                      </div>
+                      {interactionTool?.id === tool.id ? (
+                        <InteractionCard
+                          tool={interactionTool}
+                          className="mt-2"
+                        />
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </div>
           )}
         </div>

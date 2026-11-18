@@ -1070,11 +1070,6 @@ export interface RegenerateOptions {
   splitReply?: boolean;
 }
 
-/** SSE 重新生成连接数限制 */
-let regenAbortController: AbortController | null = null;
-/** SSE 编辑消息连接数限制 */
-let editAbortController: AbortController | null = null;
-
 /** 从失败响应中提取后端 info 作为错误消息（积分不足等业务提示） */
 async function extractErrorMessage(
   response: Response,
@@ -1102,9 +1097,9 @@ export async function streamRegenerate(
   opts: RegenerateOptions = {},
   signal?: AbortSignal,
 ): Promise<{ stream: ReadableStream<Uint8Array>; response: Response }> {
-  regenAbortController?.abort();
-  regenAbortController = new AbortController();
-  const effectiveSignal = signal ?? regenAbortController.signal;
+  // 重新生成按调用方的 conversationId/AbortSignal 隔离；模块级单例会
+  // 在另一个对话重新生成时错误取消当前对话。
+  const effectiveSignal = signal;
   const response = await clientFetch(`${API_BASE_URL}/client/chat/regenerate`, {
     method: "POST",
     headers: {
@@ -1137,9 +1132,8 @@ export async function streamEditMessage(
   params: { content: string } & RegenerateOptions,
   signal?: AbortSignal,
 ): Promise<{ stream: ReadableStream<Uint8Array>; response: Response }> {
-  editAbortController?.abort();
-  editAbortController = new AbortController();
-  const effectiveSignal = signal ?? editAbortController.signal;
+  // 编辑并重生成同样由调用方按会话管理取消。
+  const effectiveSignal = signal;
   const response = await clientFetch(
     `${API_BASE_URL}/client/conversations/${conversationUuid}/messages/${messageId}`,
     {
@@ -1167,19 +1161,15 @@ export async function streamEditMessage(
   return { stream, response };
 }
 
-/** SSE 流式对话连接数限制：防止并发重复调用 */
-let chatAbortController: AbortController | null = null;
-
 /** SSE 流式对话：连接 /client/chat，返回 ReadableStream 供逐行消费 */
 export async function streamChat(
   params: ChatRequest,
   signal?: AbortSignal,
 ): Promise<{ stream: ReadableStream<Uint8Array>; response: Response }> {
-  // 取消上一次未完成的流式请求，防止并发重复调用
-  chatAbortController?.abort();
-  chatAbortController = new AbortController();
-
-  const effectiveSignal = signal ?? chatAbortController.signal;
+  // 不同 conversationId 的请求必须可以同时存在。这里不能使用模块级单例
+  // AbortController，否则在一个对话发送消息会直接取消另一个对话的 SSE。
+  // 同一会话的防重入和取消由 useDialogueChat 按 conversationId 管理。
+  const effectiveSignal = signal;
   const isEdit =
     typeof params.editMessageId === "number" && params.editMessageId > 0;
   if (isEdit && !params.conversationUuid) {

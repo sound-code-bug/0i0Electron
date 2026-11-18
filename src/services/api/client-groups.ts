@@ -1,6 +1,7 @@
 import { del, get, post, put, resolveApiBaseURL } from '@/utils/request'
 import { clientFetch } from './index'
 import type { ApiResp } from './client-characters'
+import type { ToolResultPayload } from './client-chat'
 
 /** API 基地址：Web 走同源 /Api，Electron 自动使用正式域名。 */
 const API_BASE_URL = resolveApiBaseURL()
@@ -23,6 +24,8 @@ export interface GroupConversation {
   story_icon?: string | null
   /** 主动消息开关 0=关 1=开 */
   proactive_enabled?: number
+  /** 下一轮默认发言成员，由服务端按轮次给出 */
+  next_agent_id?: number | null
   members: GroupMember[]
   last_message?: string
   last_message_at?: string
@@ -110,6 +113,18 @@ export interface GroupChatOptions {
   stream?: boolean
   /** 分段回复（按换行拆分为多个气泡） */
   splitReply?: boolean
+  /** 客户端工具执行结果，回到同一成员继续本轮 */
+  toolResults?: ToolResultPayload[]
+  /** 工具续轮所需的上游思考内容 */
+  assistantReasoningContent?: string
+  /** 摄像头等工具产生的参考图 */
+  images?: string[]
+  /** 与单聊一致的本地 Function Calling 定义 */
+  tools?: unknown[]
+  clientSoul?: string
+  clientMemoryContext?: string
+  identityContext?: string
+  virtualLifeEnabled?: boolean
 }
 
 export async function streamGroupChat(
@@ -129,6 +144,33 @@ export async function streamGroupChat(
       message,
       ...(atAgentId ? { at_agent_id: atAgentId } : {}),
       ...(skillIds.length ? { skill_ids: skillIds } : {}),
+      ...(options?.toolResults?.length
+        ? {
+            tool_results: options.toolResults.map(
+              ({ clientImages: _clientImages, ...tool }) => tool,
+            ),
+          }
+        : {}),
+      ...(options?.assistantReasoningContent
+        ? {
+            assistant_reasoning_content:
+              options.assistantReasoningContent,
+          }
+        : {}),
+      ...(options?.images?.length ? { images: options.images } : {}),
+      ...(options?.tools?.length ? { tools: options.tools } : {}),
+      ...(options?.clientSoul
+        ? { client_soul: options.clientSoul }
+        : {}),
+      ...(options?.clientMemoryContext
+        ? { client_memory_context: options.clientMemoryContext }
+        : {}),
+      ...(options?.identityContext
+        ? { identity_context: options.identityContext }
+        : {}),
+      ...(typeof options?.virtualLifeEnabled === 'boolean'
+        ? { virtual_life_enabled: options.virtualLifeEnabled }
+        : {}),
       stream: options?.stream === false ? 0 : 1,
       split_reply: options?.splitReply === false ? 0 : 1,
     }),
@@ -141,6 +183,70 @@ export async function streamGroupChat(
     }
     const body = await response.json().catch(() => null)
     throw new Error(body?.info || `群聊发言失败（${response.status}）`)
+  }
+  if (options?.stream === false) {
+    const body = (await response.json().catch(() => null)) as
+      | ApiResp<Record<string, unknown>>
+      | null
+    if (!body || body.status !== 200 || !body.data) {
+      throw new Error(body?.info || '群聊生成失败')
+    }
+    const data = body.data
+    const frames: string[] = []
+    const emit = (event: string, payload: unknown) => {
+      frames.push(
+        `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`,
+      )
+    }
+    emit('start', {
+      conversation_id: data.conversation_id,
+      speaker_agent_id: data.speaker_agent_id,
+      speaker_name: data.speaker_name,
+      speaker_icon: data.speaker_icon,
+      decision_analysis: data.decision_analysis,
+      intent_analysis: data.intent_analysis,
+    })
+    if (data.reasoning_content) {
+      emit('reasoning', { content: data.reasoning_content })
+    }
+    const toolCalls = Array.isArray(data.tool_calls)
+      ? data.tool_calls
+      : []
+    for (const call of toolCalls) {
+      emit('tool_call', call)
+    }
+    if (data.awaiting_tools === true || toolCalls.length) {
+      emit('awaiting_tools', {
+        conversation_id: data.conversation_id,
+        tool_calls: toolCalls,
+      })
+    } else if (typeof data.content === 'string' && data.content.trim()) {
+      emit('agent_msg', {
+        id: `fallback-${Date.now()}`,
+        role: 'assistant',
+        speaker_agent_id: data.speaker_agent_id,
+        speaker_name: data.speaker_name,
+        speaker_icon: data.speaker_icon,
+        content: data.content,
+        points_consumed: data.points_consumed,
+      })
+    }
+    emit('done', {
+      conversation_id: data.conversation_id,
+      points_consumed: data.points_consumed,
+      remaining_points: data.remaining_points,
+      awaiting_tools: data.awaiting_tools === true,
+    })
+    const encoded = new TextEncoder().encode(frames.join(''))
+    return {
+      response,
+      stream: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoded)
+          controller.close()
+        },
+      }),
+    }
   }
   const stream = response.body
   if (!stream) {

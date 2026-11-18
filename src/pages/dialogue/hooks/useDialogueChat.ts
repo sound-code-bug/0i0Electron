@@ -34,6 +34,7 @@ import {
   resolveImageFollowUp,
   resolveImageStrategy,
 } from "@/services/image-strategy";
+import { ConversationRequestRegistry } from "../utils/conversation-request-registry";
 import { setVisibleBrowserAllowed } from "@/services/browser-tools";
 import { syncClientReplyToWechat } from "@/services/wechat-sync";
 import {
@@ -313,6 +314,32 @@ interface QueuedDialogueMessage {
   reason: "generating" | "sleeping";
 }
 
+interface ConversationThinkingState {
+  character: DialogueCharacterId | null;
+  reasoning: string;
+  tools: ToolRecord[];
+  stages: ProcessStage[];
+  startedAt: number | null;
+}
+
+const PENDING_CONVERSATION_KEY = "__pending_conversation__";
+
+function emptyThinkingState(): ConversationThinkingState {
+  return {
+    character: null,
+    reasoning: "",
+    tools: [],
+    stages: [],
+    startedAt: null,
+  };
+}
+
+function resolveStateAction<T>(value: SetStateAction<T>, current: T): T {
+  return typeof value === "function"
+    ? (value as (previous: T) => T)(current)
+    : value;
+}
+
 /** 队列面板只需要展示这些字段，附件只给数量。 */
 export interface QueuedMessagePreview {
   id: string;
@@ -353,15 +380,37 @@ export function useDialogueChat({
   thinkingMode,
   lifeEnabled,
 }: UseDialogueChatOptions) {
-  const [thinking, setThinking] = useState<DialogueCharacterId | null>(null);
-  const [thinkingConversationId, setThinkingConversationId] = useState<
-    string | null
-  >(null);
-  const [thinkingReasoning, setThinkingReasoning] = useState("");
-  const [thinkingTools, setThinkingTools] = useState<ToolRecord[]>([]);
-  // 生成过程时间线：准备阶段 → 思考 → 组织回复 → 工具 → 检查内容
-  const [thinkingStages, setThinkingStages] = useState<ProcessStage[]>([]);
-  const [thinkingStartedAt, setThinkingStartedAt] = useState<number | null>(null);
+  // 活跃生成状态按 conversationId 隔离。两个对话并行时，切换界面不会
+  // 用后一个对话的思考状态覆盖前一个对话的运行状态。
+  const [thinkingByConversation, setThinkingByConversation] = useState<
+    Record<string, ConversationThinkingState>
+  >({});
+  const updateConversationThinking = useCallback(
+    (
+      conversationId: string,
+      updater: (
+        current: ConversationThinkingState,
+      ) => ConversationThinkingState,
+    ) => {
+      if (!conversationId) return;
+      setThinkingByConversation((current) => ({
+        ...current,
+        [conversationId]: updater(
+          current[conversationId] ?? emptyThinkingState(),
+        ),
+      }));
+    },
+    [],
+  );
+  const clearConversationThinking = useCallback((conversationId: string) => {
+    if (!conversationId) return;
+    setThinkingByConversation((current) => {
+      if (!(conversationId in current)) return current;
+      const next = { ...current };
+      delete next[conversationId];
+      return next;
+    });
+  }, []);
   const [sendingIds, setSendingIds] = useState<Set<string>>(() => new Set());
   const [initialDesktopTasks] = useState(loadDesktopTasks);
   const desktopTasksRef = useRef<Map<string, DesktopTaskState>>(
@@ -379,11 +428,11 @@ export function useDialogueChat({
     return task;
   }, []);
   const isSending = activeId ? sendingIds.has(activeId) : false;
-  const hasActiveConversationStatus =
-    Boolean(activeId) && thinkingConversationId === activeId;
-  const activeThinkingTools = hasActiveConversationStatus
-    ? thinkingTools
-    : [];
+  const activeThinking = activeId
+    ? thinkingByConversation[activeId]
+    : undefined;
+  const hasActiveConversationStatus = Boolean(activeThinking);
+  const activeThinkingTools = activeThinking?.tools ?? [];
   const interactionSnapshot = useInteractionSnapshot();
   const waitingInteractionIds = new Set(
     Object.values(interactionSnapshot.pending)
@@ -435,14 +484,14 @@ export function useDialogueChat({
   const sleepingRef = useRef(false);
   sleepingRef.current =
     lifeEnabled && personaSnapshot?.availability === "asleep";
-  // 防重入：AI 回复生成期间拦截重复发送，避免并发 SSE 连接
-  const isSendingRef = useRef(false);
-  /** 当前真正占用单流锁的会话；用于 stop 只停当前会话，不影响后台会话 */
-  const sendingConversationIdRef = useRef("");
-  const abortRef = useRef<AbortController | null>(null);
+  /**
+   * 请求锁按 conversationId 隔离：同一个对话仍只允许一个生成任务，
+   * 不同对话可以同时持有各自的 SSE 连接。
+   */
+  const requestRegistryRef = useRef(new ConversationRequestRegistry());
   const activeIdRef = useRef(activeId);
   const queuedRef = useRef<QueuedDialogueMessage[]>([]);
-  const drainingRef = useRef(false);
+  const drainingConversationsRef = useRef<Set<string>>(new Set());
   const sendRef = useRef<
     | ((
         textArg?: string,
@@ -471,20 +520,27 @@ export function useDialogueChat({
   }, []);
 
   /** 生成结束/停止后，自动发送当前会话排队中的下一条。 */
-  const drainQueue = useCallback(() => {
-    if (drainingRef.current || isSendingRef.current) return;
+  const drainQueue = useCallback((conversationIdArg?: string) => {
+    const conversationId = conversationIdArg ?? activeIdRef.current;
+    if (!conversationId) return;
+    if (
+      drainingConversationsRef.current.has(conversationId) ||
+      requestRegistryRef.current.has(conversationId)
+    ) {
+      return;
+    }
     // 睡着时谁都不能把队列发出去；等 availability 变 awake 的 effect 再唤醒。
     if (sleepingRef.current) return;
     const index = queuedRef.current.findIndex(
-      (entry) => entry.conversationId === activeIdRef.current,
+      (entry) => entry.conversationId === conversationId,
     );
     if (index < 0) return;
     const [next] = queuedRef.current.splice(index, 1);
     syncQueuedView();
     if (!next) return;
-    drainingRef.current = true;
+    drainingConversationsRef.current.add(conversationId);
     window.setTimeout(() => {
-      drainingRef.current = false;
+      drainingConversationsRef.current.delete(conversationId);
       void sendRef.current?.(
         next.text,
         next.attachments,
@@ -507,7 +563,9 @@ export function useDialogueChat({
       );
     }
     syncQueuedView();
-    if (!isSendingRef.current) drainQueue();
+    if (activeId && !requestRegistryRef.current.has(activeId)) {
+      drainQueue(activeId);
+    }
   }, [activeId, drainQueue, syncQueuedView]);
 
   // 切会话先清掉上一个会话的生命快照，避免顶栏短暂显示别人的“睡着了/在看书”。
@@ -577,7 +635,9 @@ export function useDialogueChat({
   // 她醒来后自动把睡着时排队的消息按顺序发出去。
   useEffect(() => {
     if (!lifeEnabled || personaSnapshot?.availability === "asleep") return;
-    if (!isSendingRef.current) drainQueue();
+    if (!requestRegistryRef.current.has(activeIdRef.current)) {
+      drainQueue(activeIdRef.current);
+    }
   }, [lifeEnabled, personaSnapshot?.availability, drainQueue]);
 
   useEffect(() => {
@@ -794,7 +854,10 @@ export function useDialogueChat({
       return;
     }
 
-    if (isSendingRef.current) {
+    const requestedConversationId = activeIdRef.current;
+    const initialRequestKey =
+      requestedConversationId || PENDING_CONVERSATION_KEY;
+    if (requestRegistryRef.current.has(initialRequestKey)) {
       if (resumingInteraction) {
         message.warning("当前回复还在生成，请完成后再选择");
         return;
@@ -805,9 +868,14 @@ export function useDialogueChat({
       enqueueForLater("generating");
       return;
     }
-    isSendingRef.current = true;
-    const abortController = new AbortController();
-    abortRef.current = abortController;
+    const acquiredController =
+      requestRegistryRef.current.acquire(initialRequestKey);
+    if (!acquiredController) return;
+    const abortController = acquiredController;
+    let requestKey = initialRequestKey;
+    const releaseRequest = () => {
+      requestRegistryRef.current.release(requestKey, abortController);
+    };
     const clientTurnStartedAt = performance.now();
     const reportClientTiming = (
       stage: string,
@@ -816,9 +884,46 @@ export function useDialogueChat({
       window.ipcRenderer?.send?.('client-chat-timing', {
         stage,
         ms: Math.round(performance.now() - clientTurnStartedAt),
+        conversationKey: requestKey,
         ...details,
       })
     }
+    let firstContentReported = false
+    const reportFirstContent = (round: number) => {
+      if (firstContentReported) return
+      firstContentReported = true
+      reportClientTiming('first_content', { round })
+    }
+
+    const obviousFastChat =
+      !resumingInteraction && isObviousFastChat(text);
+    const lifeEnabledNow = lifeEnabledRef.current;
+    const clientMemoryPromise = !obviousFastChat && !resumingInteraction
+      ? loadLocalMemoryContext(text).catch(() => "")
+      : Promise.resolve("");
+    const identityPromise =
+      lifeEnabledNow && !obviousFastChat && !resumingInteraction
+        ? loadIdentityContext().catch(() => "")
+        : Promise.resolve("");
+    const soulPromise = agentName
+      ? loadAgentMemory(soulKey).catch(() => null)
+      : Promise.resolve(null);
+    const cameraPromise =
+      getCameraSessionSnapshot().status === "active"
+        ? captureCameraSessionFrame().catch(() => null)
+        : Promise.resolve(null);
+    const conversationPromise = activeId
+      ? Promise.resolve({ id: activeId, error: null as Error | null })
+      : ensurePendingConversation()
+          .then((id) => ({
+            id: id || "",
+            error: null as Error | null,
+          }))
+          .catch((error: unknown) => ({
+            id: "",
+            error:
+              error instanceof Error ? error : new Error("创建会话失败"),
+          }));
 
     let images: string[] = [];
     try {
@@ -826,7 +931,7 @@ export function useDialogueChat({
         images = await resolveAttachmentImages(attachments);
       }
     } catch (error) {
-      isSendingRef.current = false;
+      releaseRequest();
       message.error(
         error instanceof Error ? error.message : "图片附件处理失败",
       );
@@ -834,51 +939,77 @@ export function useDialogueChat({
     }
     reportClientTiming('images_ready', { imageCount: images.length })
 
-    let conversationKeyframe: string | undefined;
-    if (getCameraSessionSnapshot().status === "active") {
-      try {
-        const frame = await captureCameraSessionFrame();
-        if (frame?.changed) conversationKeyframe = frame.imageDataUrl;
-      } catch {
-        // 视觉会话失败不能阻塞普通文字聊天
-      }
-    }
-
-    let clientSoul = "";
-    if (agentName) {
-      const soul = await loadAgentMemory(soulKey).catch(() => null);
-      clientSoul =
-        soul?.content
-          ?.replace(/<!--[\s\S]*?-->/g, "")
-          .trim() || "";
-    }
+    const [cameraFrame, soul, preparedConversation] = await Promise.all([
+      cameraPromise,
+      soulPromise,
+      conversationPromise,
+    ]);
+    const conversationKeyframe =
+      cameraFrame?.changed ? cameraFrame.imageDataUrl : undefined;
+    const clientSoul =
+      soul?.content
+        ?.replace(/<!--[\s\S]*?-->/g, "")
+        .trim() || "";
     reportClientTiming('soul_ready', { soulChars: clientSoul.length })
 
-    let conversationId = activeId;
+    let conversationId = preparedConversation.id;
     const startActiveId = activeId;
     const storyMode = active?.type === "story";
     if (resumingInteraction && !conversationId) {
-      isSendingRef.current = false;
+      releaseRequest();
       message.warning("找不到这条交互所属的会话");
       return;
     }
-    if (!conversationId) {
-      try {
-        conversationId = (await ensurePendingConversation()) || "";
-      } catch (error) {
-        isSendingRef.current = false;
-        message.error(error instanceof Error ? error.message : "创建会话失败");
-        return;
-      }
+    if (!conversationId && preparedConversation.error) {
+      releaseRequest();
+      message.error(preparedConversation.error.message);
+      return;
     }
     if (!conversationId) {
-      isSendingRef.current = false;
+      releaseRequest();
       message.warning("请先选择会话或从角色广场进入对话");
       return;
     }
     reportClientTiming('conversation_ready', { hasConversation: Boolean(conversationId) })
-    sendingConversationIdRef.current = conversationId;
+    if (requestKey !== conversationId) {
+      requestRegistryRef.current.move(
+        requestKey,
+        conversationId,
+        abortController,
+      );
+      requestKey = conversationId;
+    }
     markSending(conversationId);
+
+    /**
+     * 后面的 SSE 事件都只更新本 conversationId 的过程状态。两个对话并行
+     * 时，各自的思考、工具和阶段不会互相覆盖。
+     */
+    const patchThinking = (
+      updater: (
+        current: ConversationThinkingState,
+      ) => ConversationThinkingState,
+    ) => updateConversationThinking(conversationId, updater);
+    const setThinking = (character: DialogueCharacterId | null) => {
+      patchThinking((current) => ({ ...current, character }));
+    };
+    const setThinkingReasoning = (reasoning: string) => {
+      patchThinking((current) => ({ ...current, reasoning }));
+    };
+    const setThinkingTools = (tools: ToolRecord[]) => {
+      patchThinking((current) => ({ ...current, tools }));
+    };
+    const setThinkingStages = (
+      stages: SetStateAction<ProcessStage[]>,
+    ) => {
+      patchThinking((current) => ({
+        ...current,
+        stages: resolveStateAction(stages, current.stages),
+      }));
+    };
+    const setThinkingStartedAt = (startedAt: number | null) => {
+      patchThinking((current) => ({ ...current, startedAt }));
+    };
 
     // 本轮带图就更新缓存；没带图时沿用该会话最近一次用户图，
     // 这样「这和我发你的衣服不像」这种追问也能把原图交给生成工具。
@@ -1021,7 +1152,6 @@ export function useDialogueChat({
     }
     setFollowSignal((value) => value + 1);
     setThinking(speaking);
-    setThinkingConversationId(conversationId);
     setThinkingReasoning("");
     setThinkingTools([]);
     setThinkingStages(createPreviewStages());
@@ -1173,22 +1303,12 @@ export function useDialogueChat({
         // 本轮自拍工具成功出图后记下 markdown：模型偶尔会忘记把它写进正文，
         // 收尾时兜底补上，保证「让我看效果」一定能看到图。
         let generatedSelfie: { markdown: string; fileName: string } | null = null;
-        // 本地记忆上下文与工具轮无关：一次发送只读一次，避免每个工具轮都
-        // 重新扫描整个记忆库（笔记多的时候这一步本身就要几百毫秒）。
-        const obviousFastChat =
-          !resumingInteraction && isObviousFastChat(text);
-        const clientMemoryContext = obviousFastChat
-          ? ""
-          : resumingInteraction
-            ? ""
-            : await loadLocalMemoryContext(text);
-        // 虚拟生命开关按会话独立配置
-        const lifeEnabledNow = lifeEnabledRef.current;
-        // 身份状态：每轮自动带上，不需要用户提醒
-        const identityContext =
-          lifeEnabledNow && !obviousFastChat && !resumingInteraction
-            ? await loadIdentityContext()
-            : "";
+        // 本地记忆、身份、SOUL、摄像头和会话准备在收件阶段已并行启动，
+        // 这里只汇集结果，避免首包前串行叠加多个本地 I/O。
+        const [clientMemoryContext, identityContext] = await Promise.all([
+          clientMemoryPromise,
+          identityPromise,
+        ]);
         reportClientTiming('context_ready', {
           fastChat: obviousFastChat,
           memoryChars: clientMemoryContext.length,
@@ -1472,7 +1592,6 @@ export function useDialogueChat({
                 }
                 if (event.startsWith("story_") || event === "story") {
                   setThinking(null);
-                  setThinkingConversationId(null);
                 }
                 if (
                   event === "story_narration" ||
@@ -1729,6 +1848,7 @@ export function useDialogueChat({
                   const legacyVisible = legacyToolCallFilter.push(payload.content);
                   const visibleChunk = dsmlFilter.push(legacyVisible);
                   if (visibleChunk !== "") {
+                    reportFirstContent(round)
                     assistantText += visibleChunk;
                     queueAssistantText(visibleChunk);
                     // 兜底：老版本后端没有 stage 事件时，第一段正文也应当把时间线切到「组织回复」。
@@ -1944,7 +2064,6 @@ export function useDialogueChat({
                 Boolean(assistantText.trim()),
             );
             setThinking(null);
-            setThinkingConversationId(null);
             syncPersistedReplyPoints(streamingMessageId, finalReplyText);
             break;
           }
@@ -2297,7 +2416,6 @@ export function useDialogueChat({
         }
 
         setThinking(null);
-        setThinkingConversationId(null);
         setThinkingReasoning("");
         setThinkingTools([]);
         setThinkingStages([]);
@@ -2357,25 +2475,19 @@ export function useDialogueChat({
             .catch(() => undefined);
         }
       } finally {
-        // 这次发送可能已经被 stop() 或下一次发送接管：abortRef 不再指向自己时，
-        // 清理会把新流的生成态一起关掉（并放开 isSending，导致两条流并发）。
-        // 不依赖成功/失败分支各自清理，保证任何退出路径都不会遗留生成态。
-        if (abortRef.current !== abortController) return;
-        stopConversationStreaming();
-        setThinking(null);
-        setThinkingConversationId(null);
-        setThinkingReasoning("");
-        setThinkingTools([]);
-        setThinkingStages([]);
-        setThinkingStartedAt(null);
-        isSendingRef.current = false;
-        clearSending(conversationId);
-        if (sendingConversationIdRef.current === conversationId) {
-          sendingConversationIdRef.current = "";
+        // 只清理本 conversationId 自己的请求。其他对话的请求可能仍在运行，
+        // 不能因为它们同时存在就跳过自己的收尾。
+        if (requestRegistryRef.current.get(requestKey) !== abortController) {
+          return;
         }
-        abortRef.current = null;
-        // 当前回复结束后，自动续发排队中的下一条。
-        drainQueue();
+        stopConversationStreaming();
+        clearConversationThinking(conversationId);
+        requestRegistryRef.current.release(requestKey, abortController);
+        clearSending(conversationId);
+        // 当前回复结束后，自动续发当前会话排队中的下一条。
+        if (activeIdRef.current === conversationId) {
+          drainQueue(conversationId);
+        }
       }
     })();
   };
@@ -2388,11 +2500,11 @@ export function useDialogueChat({
     tool: ToolRecord,
     result: InteractionResult,
   ) => {
-    if (isSendingRef.current) {
+    const conversationId = activeIdRef.current;
+    if (conversationId && requestRegistryRef.current.has(conversationId)) {
       message.warning("当前回复还在生成，请完成后再选择");
       return;
     }
-    const conversationId = activeIdRef.current;
     const request = buildRequestForTool({
       tool_call_id: tool.id,
       name: tool.name,
@@ -2453,43 +2565,33 @@ export function useDialogueChat({
 
   const stop = (options: { drainQueue?: boolean } = {}) => {
     // 只允许停止「当前会话」的请求；切到别的会话时不能把后台会话 abort 掉。
-    const currentSendingId = sendingConversationIdRef.current;
-    if (!currentSendingId || currentSendingId !== activeIdRef.current) {
-      return;
-    }
-    abortRef.current?.abort();
-    abortRef.current = null;
+    const stoppedId = activeIdRef.current;
+    const controller = stoppedId
+      ? requestRegistryRef.current.get(stoppedId)
+      : undefined;
+    if (!stoppedId || !controller) return;
+    requestRegistryRef.current.abort(stoppedId);
     void window.terminalTools?.cancel?.();
-    isSendingRef.current = false;
-    clearSending(currentSendingId);
-    sendingConversationIdRef.current = "";
+    clearSending(stoppedId);
     // 中止是「立即生效」：不等被中止的请求自己走完 finally，
     // 否则气泡会一直转圈，而且旧流的 finally 会和新一次发送抢状态。
-    const stoppedId = activeIdRef.current;
-    if (stoppedId) {
-      desktopTasksRef.current.delete(stoppedId);
-      persistDesktopTasks(desktopTasksRef.current);
-      void window.desktopControl?.stop().catch(() => undefined);
-      setConversations((current) =>
-        current.map((conversation) =>
-          conversation.id === stoppedId
-            ? {
-                ...conversation,
-                messages: endDialogueStreaming(conversation.messages),
-              }
-            : conversation,
-        ),
-      );
-    }
-    setThinking(null);
-    setThinkingConversationId(null);
-    setThinkingReasoning("");
-    setThinkingTools([]);
-    setThinkingStages([]);
-    setThinkingStartedAt(null);
+    desktopTasksRef.current.delete(stoppedId);
+    persistDesktopTasks(desktopTasksRef.current);
+    void window.desktopControl?.stop().catch(() => undefined);
+    setConversations((current) =>
+      current.map((conversation) =>
+        conversation.id === stoppedId
+          ? {
+              ...conversation,
+              messages: endDialogueStreaming(conversation.messages),
+            }
+          : conversation,
+      ),
+    );
+    clearConversationThinking(stoppedId);
     // 默认停止后继续下一条；插队发送会显式关闭自动续发，先移除目标再单独发送。
     if (options.drainQueue !== false) {
-      drainQueue();
+      drainQueue(stoppedId);
     }
   };
 
@@ -2521,7 +2623,11 @@ export function useDialogueChat({
         { fromQueue: true },
       );
 
-    if (isSendingRef.current) {
+    const activeConversationId = activeIdRef.current;
+    if (
+      activeConversationId &&
+      requestRegistryRef.current.has(activeConversationId)
+    ) {
       stop({ drainQueue: false });
       // Give AbortController and tool cancellation one turn to settle before
       // starting the intercepted message, keeping the single-stream barrier.
@@ -2555,11 +2661,19 @@ export function useDialogueChat({
     /** 服务端虚拟生命快照（关系阶段/心情），用于页头展示 */
     personaSnapshot,
     // 生成态绑定到发起它的会话，切换会话时自动隐藏，避免旧会话动画残留。
-    thinking: hasActiveConversationStatus ? thinking : null,
-    thinkingReasoning: hasActiveConversationStatus ? thinkingReasoning : "",
+    thinking: hasActiveConversationStatus
+      ? activeThinking?.character ?? null
+      : null,
+    thinkingReasoning: hasActiveConversationStatus
+      ? activeThinking?.reasoning ?? ""
+      : "",
     thinkingTools: activeThinkingTools,
-    thinkingStages: hasActiveConversationStatus ? thinkingStages : [],
-    thinkingStartedAt: hasActiveConversationStatus ? thinkingStartedAt : null,
+    thinkingStages: hasActiveConversationStatus
+      ? activeThinking?.stages ?? []
+      : [],
+    thinkingStartedAt: hasActiveConversationStatus
+      ? activeThinking?.startedAt ?? null
+      : null,
     followSignal,
   };
 }
