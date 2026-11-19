@@ -15,6 +15,8 @@ dist-electron
 /playwright-*.png
 release
 *.local
+/file/
+/images/
 
 # Editor directories and files
 .vscode/.debug.env

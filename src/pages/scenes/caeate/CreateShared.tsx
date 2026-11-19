@@ -20,6 +20,8 @@ export interface CreateForm {
   cover: string;
   identity: string;
   personality: string;
+  /** 角色立场：我看重什么 / 我看不惯什么 / 我不会让步的 */
+  stance: string;
   storySetting: string;
   userSetting: string;
   narration: string;
@@ -37,6 +39,7 @@ export const INITIAL_FORM: CreateForm = {
   cover: "",
   identity: "",
   personality: "",
+  stance: "",
   storySetting: "",
   userSetting: "",
   narration: "",
@@ -51,6 +54,7 @@ export const LIMITS = {
   description: 100,
   identity: 500,
   personality: 500,
+  stance: 1000,
   storySetting: 500,
   userSetting: 500,
   narration: 10000,

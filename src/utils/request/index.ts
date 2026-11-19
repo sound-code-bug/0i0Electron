@@ -83,7 +83,37 @@ export function setErrorNotifier(fn: ErrorNotifier | null): void {
   notifier = fn
 }
 
+/**
+ * 工具执行期间屏蔽全局错误提示。
+ *
+ * 工具失败属于任务过程：错误原文已经作为工具结果回传给模型，并展示在
+ * 「工具执行记录」里。再弹一次全局 toast 等于同一件事报两遍，而且很多
+ * 失败只是模型的一次试探（例如 computer_use 不可用时改走 desktop_act），
+ * 对用户来说是无意义的红色提示。
+ */
+let silencedErrorToastDepth = 0
+
+/** 当前是否处于工具执行期（错误只进执行记录，不弹提示）。 */
+export function isErrorToastSilenced(): boolean {
+  return silencedErrorToastDepth > 0
+}
+
+/** 在回调执行期间屏蔽全局错误提示；嵌套调用按层计数，异常也会恢复。 */
+export async function withoutErrorToast<T>(task: () => Promise<T>): Promise<T> {
+  silencedErrorToastDepth += 1
+  try {
+    return await task()
+  } finally {
+    silencedErrorToastDepth = Math.max(0, silencedErrorToastDepth - 1)
+  }
+}
+
 function notify(message: string, error: unknown): void {
+  if (silencedErrorToastDepth > 0) {
+    // 仍然写控制台，排查时能看到；只是不打扰用户。
+    console.warn('[request] 工具执行中的错误已静默：', message, error)
+    return
+  }
   if (notifier) {
     notifier(message, error)
   }

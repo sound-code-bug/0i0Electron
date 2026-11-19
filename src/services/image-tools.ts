@@ -1,6 +1,7 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
 import type { ImageStrategy } from '@/services/image-strategy'
 import { generateClientImage, getAgentInfo } from '@/services/api/client-chat'
+import { saveGeneratedImageLocally } from '@/services/generated-image-store'
 import { attachUrl } from '@/utils/attach'
 import {
   effectiveBodyProfileFields,
@@ -109,7 +110,9 @@ export const IMAGE_TOOLS = [
         '即使头像本身是二次元/CG，也要把同一个人转成真人照片；' +
         '只有用户明确要求动漫、油画、水彩、像素或 3D 时才改 style，不要擅自换画风。' +
         '背景地点写进 background，色调/光线/氛围写进 mood；不要每张都重复窗边、卧室、暖光、柔光。' +
-        '生成成功后必须把返回的 markdown 原样写进回复正文，图片才会显示在对话里；不要只发路径。',
+        '生成成功后必须把返回的 markdown 原样写进回复正文，图片才会显示在对话里；不要只发路径。' +
+        '生成的图片会另存到客户端安装目录 images/YYYYMMDD/，结果里的 local_path 是本地文件路径；' +
+        '用户之后让你「再看一下那张图」「照着刚才那张再改」时，用 desktop_read_file 读 local_path 就能看到图片本身。',
       parameters: {
         type: 'object',
         properties: {
@@ -175,7 +178,9 @@ export const IMAGE_TOOLS = [
         '必须忠实保留用户指定的主体、数量、构图、文字、场景和画风，不要自动把主体替换成角色本人，' +
         '也不要套用自拍取景、头像一致性或人物体型约束。' +
         '用户提供参考图并要求基于参考图创作时，设置 use_user_image=true。' +
-        '生成成功后必须把返回的 markdown 原样写进回复正文。',
+        '生成成功后必须把返回的 markdown 原样写进回复正文。' +
+        '生成的图片会另存到客户端安装目录 images/YYYYMMDD/，结果里的 local_path 是本地文件路径；' +
+        '之后需要再看这张图（例如用户让你基于它继续改、或确认画成了什么样），用 desktop_read_file 读 local_path 即可看到图片本身。',
       parameters: {
         type: 'object',
         properties: {
@@ -217,6 +222,35 @@ export const IMAGE_TOOLS = [
 export function getImageToolDefs(): unknown[] {
   if (typeof window === 'undefined') return []
   return IMAGE_TOOLS as unknown as unknown[]
+}
+
+/**
+ * 出图成功后把图片另存到安装目录 images/YYYYMMDD/，并把本地路径写进结果。
+ *
+ * 图片本体仍在服务端（气泡用 image_url 显示）；本地那份是给模型回头
+ * 「再看一眼」用的：desktop_read_file 可以直接把它读成多模态图片。
+ */
+async function attachLocalCopy(
+  payload: Record<string, unknown>,
+  imageUrl: string,
+): Promise<Record<string, unknown>> {
+  const stored = await saveGeneratedImageLocally(imageUrl)
+  if (!stored.ok || !stored.path) {
+    return {
+      ...payload,
+      local_path: '',
+      local_dir: '',
+      local_error: stored.error || '本地保存失败',
+    }
+  }
+  return {
+    ...payload,
+    local_path: stored.path,
+    local_dir: stored.dir || '',
+    local_hint:
+      `图片已另存到 ${stored.path}。之后要再看这张图，用 desktop_read_file 读这个路径；` +
+      `要找当天其它生成的图片，用 desktop_list_dir 列 ${stored.dir || '该目录'}。`,
+  }
 }
 
 function parseArgs(raw: string): Record<string, unknown> {
@@ -329,12 +363,18 @@ export async function executeImageTool(
       if (response.status !== 200 || !imageUrl) {
         return fail({ ok: false, error: response.info || '图片生成失败' })
       }
-      return fail({
-        ok: true,
-        image_url: imageUrl,
-        markdown: `![图片](${imageUrl})`,
-        message: '图片已生成。把 markdown 字段原样写进回复，图片就会显示在对话里。',
-      })
+      return fail(
+        await attachLocalCopy(
+          {
+            ok: true,
+            image_url: imageUrl,
+            markdown: `![图片](${imageUrl})`,
+            message:
+              '图片已生成。把 markdown 字段原样写进回复，图片就会显示在对话里。',
+          },
+          imageUrl,
+        ),
+      )
     } catch (error) {
       return fail({
         ok: false,
@@ -533,12 +573,18 @@ export async function executeImageTool(
       return fail({ ok: false, error: res.info || '图片生成失败' })
     }
 
-    return fail({
-      ok: true,
-      image_url: imageUrl,
-      markdown: `![自拍](${imageUrl})`,
-      message: '图片已生成。把 markdown 字段原样写进回复，图片就会显示在对话里。',
-    })
+    return fail(
+      await attachLocalCopy(
+        {
+          ok: true,
+          image_url: imageUrl,
+          markdown: `![自拍](${imageUrl})`,
+          message:
+            '图片已生成。把 markdown 字段原样写进回复，图片就会显示在对话里。',
+        },
+        imageUrl,
+      ),
+    )
   } catch (error) {
     return fail({
       ok: false,

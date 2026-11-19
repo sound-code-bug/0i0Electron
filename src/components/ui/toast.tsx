@@ -57,15 +57,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ toast }}>
       {children}
-      {/* Toast 容器：固定定位 */}
-      <div className="pointer-events-none fixed left-1/2 top-6 z-[9999] flex -translate-x-1/2 flex-col items-center gap-2">
+      {/* Toast 容器：固定定位。
+          w-max 不能省：fixed + left-1/2 且没给 width 时，宽度是 shrink-to-fit，
+          可用的只有视口右半边，短提示也会被挤成两行。 */}
+      <div className="pointer-events-none fixed left-1/2 top-[6.5rem] z-[9999] flex w-max max-w-[calc(100vw_-_2rem)] -translate-x-1/2 flex-col items-center gap-2">
         {toasts.map((item) => (
           <div
             key={item.id}
-            className={`pointer-events-auto flex animate-toast-in items-center gap-2 rounded-xl border px-4 py-2.5 text-sm shadow-lg backdrop-blur transition-all ${BG_MAP[item.type]}`}
+            className={`pointer-events-auto flex animate-toast-in items-center gap-2 rounded-xl border px-3.5 py-2 text-sm shadow-lg backdrop-blur transition-all ${BG_MAP[item.type]}`}
           >
             {ICON_MAP[item.type]}
-            <span className="text-(--color-text-primary)">{item.message}</span>
+            <span className="max-w-[min(480px,calc(100vw_-_7rem))] break-words text-(--color-text-primary)">{item.message}</span>
             <button
               type="button"
               onClick={() => dismiss(item.id)}

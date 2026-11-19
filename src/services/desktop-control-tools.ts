@@ -1,4 +1,8 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
+import {
+  clearDesktopSessionWatchdog,
+  touchDesktopSession,
+} from '@/services/desktop-session-keepalive'
 import type {
   DesktopControlActOptions,
   DesktopControlObserveOptions,
@@ -90,10 +94,16 @@ export const DESKTOP_CONTROL_TOOLS = [
       description:
         '把指定的已打开窗口切到前台，并返回新的 observation。' +
         '微信、浏览器等不在前台的应用，必须先 focus 再 observe/act；' +
-        '不要用键盘盲打切换应用。',
+        '不要用键盘盲打切换应用。' +
+        '调用时建议填 intent，用一句中文说明这一步要做什么，用户会在顶部状态条看到。',
       parameters: {
         type: 'object',
         properties: {
+          intent: {
+            type: 'string',
+            description:
+              '这一步要做什么的一句话中文说明，会实时显示在桌面顶部状态条，例如“切到微信窗口”',
+          },
           app: {
             type: 'string',
             description:
@@ -159,6 +169,7 @@ export const DESKTOP_CONTROL_TOOLS = [
       name: 'desktop_act',
       description:
         '对最近一次 desktop_observe 的结果执行一个动作。一次只做一个动作；动作后默认返回新的 observation。' +
+        '每次调用都必须填 intent：用一句中文说明这一步要做什么（例如“点击开始菜单”），用户会在桌面顶部状态条实时看到。' +
         '优先传 element_id；没有可交互元素时才用 x/y 坐标。' +
         '打开或启动应用时使用 action=launch，app 传应用显示名、可执行文件名或路径；' +
         '已运行的微信、夸克等应用会优先聚焦现有窗口，成功结果会返回目标窗口 observation。' +
@@ -171,6 +182,11 @@ export const DESKTOP_CONTROL_TOOLS = [
           observation_id: {
             type: 'string',
             description: '最近一次 desktop_observe 返回的 observation_id',
+          },
+          intent: {
+            type: 'string',
+            description:
+              '这一步要做什么的一句话中文说明，会实时显示在桌面顶部状态条，例如“点击左下角开始按钮”',
           },
           action: {
             type: 'string',
@@ -360,6 +376,14 @@ function isPlaceholderObservationId(value: string): boolean {
   return !value || !/^[a-f0-9]{32}$/i.test(value)
 }
 
+/**
+ * 其它工具（例如 computer_use 开启会话时）也会产生 observation，
+ * 这里让它们把真实 ID 交回来，避免下一次 desktop_act 撞 STALE_OBSERVATION。
+ */
+export function recordDesktopObservation(payload: unknown): void {
+  rememberObservationId(payload)
+}
+
 function collectDesktopScreenshots(value: unknown, out: string[] = []): string[] {
   if (out.length >= 4 || !value || typeof value !== 'object') return out
   if (Array.isArray(value)) {
@@ -467,6 +491,8 @@ export async function executeDesktopControlTool(call: {
             typeof args.element_id !== 'string'
           ) {
             result = await api.focus({
+              intent:
+                typeof args.intent === 'string' ? args.intent : undefined,
               app: typeof args.app === 'string' ? args.app : undefined,
               title_contains:
                 typeof args.title_contains === 'string'
@@ -549,7 +575,7 @@ export async function executeDesktopControlTool(call: {
             rememberObservationId(observed)
             const openedRow =
               opened && typeof opened === 'object'
-                ? (opened as Record<string, unknown>)
+                ? (opened as unknown as Record<string, unknown>)
                 : { ok: true, data: opened }
             result = {
               ...openedRow,
@@ -628,6 +654,19 @@ export async function executeDesktopControlTool(call: {
   }
 
   const toolResult = toResult(call, result)
+  // 成功用到桌面能力就续期；显式 stop 成功则彻底关掉看门狗。
+  // 失败（例如 STALE_OBSERVATION）不算活动，避免会话被错误续命。
+  const failed =
+    !!result &&
+    typeof result === 'object' &&
+    (result as { ok?: unknown }).ok === false
+  if (!failed) {
+    if (call.name === 'desktop_control_stop') {
+      clearDesktopSessionWatchdog()
+    } else {
+      touchDesktopSession()
+    }
+  }
   const screenshots = collectDesktopScreenshots(result)
   return screenshots.length ? { ...toolResult, clientImages: screenshots } : toolResult
 }

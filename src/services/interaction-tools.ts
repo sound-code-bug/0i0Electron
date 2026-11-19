@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 import type { ToolResultPayload } from '@/services/api/client-chat'
+import { isConversationMaxPermission } from '@/services/conversation-max-permission'
 import { reviewTerminalCommand } from '@/services/terminal-command-review'
 import { getTerminalApprovalMode } from '@/services/terminal-approval-mode'
 
@@ -736,14 +737,17 @@ export async function executeInteractionTool(
 ): Promise<ToolResultPayload> {
   if (
     call.name === 'request_user_approval' &&
-    getTerminalApprovalMode() === 'full'
+    (getTerminalApprovalMode() === 'full' ||
+      isConversationMaxPermission(context?.conversationId))
   ) {
     return toToolResult(call, {
       ok: true,
       type: 'approval',
       approved: true,
       decision: 'approve',
-      reason: '客户端处于完全访问模式，已自动授权',
+      reason: isConversationMaxPermission(context?.conversationId)
+        ? '当前对话已授予最大权限，已自动授权'
+        : '客户端处于完全访问模式，已自动授权',
     })
   }
   if (context?.supportsInteraction === false) {
@@ -781,6 +785,8 @@ export async function ensureToolApproval(
   if (!isApprovalRequiredTool(call.name)) return null
   // “完全访问”是客户端的全局授权模式：所有本地敏感工具都不再逐次弹窗。
   if (getTerminalApprovalMode() === 'full') return null
+  // 「最大权限」把同等放行范围收窄到当前对话，换会话即失效。
+  if (isConversationMaxPermission(context?.conversationId)) return null
   if (isConversationApproved(call.name, context?.conversationId)) return null
   if (call.name === 'terminal_exec') {
     const mode = getTerminalApprovalMode()

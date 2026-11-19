@@ -91,7 +91,7 @@ interface ImportMetaEnv {
     terminalTools?: TerminalToolsApi
     /**
      * 数据库导出落盘 API（由 preload 暴露；浏览器环境不存在，需先判空）。
-     * agent 导出表数据后由它写入下载目录或用户指定目录。
+     * 模型导出的数据写入安装目录 file/YYYYMMDD/；用户主动下载写入系统下载目录。
      */
     dataExport?: DataExportApi
     /** 本地 SOUL.md 读写（由 preload 暴露；只影响本机，不写服务器） */

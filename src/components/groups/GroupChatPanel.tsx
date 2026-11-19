@@ -546,7 +546,7 @@ export default function GroupChatPanel({
         fileIds: input.fileIds,
         localFiles: input.localFiles,
         clientContext: input.clientContext,
-        tools: getDialogueToolDefs(responderAgentId || undefined),
+        tools: getDialogueToolDefs(responderAgentId || undefined, uuid),
         clientSoul: input.clientSoul,
         clientMemoryContext: input.clientMemoryContext,
         identityContext: input.identityContext,
@@ -1237,6 +1237,7 @@ export default function GroupChatPanel({
           }}
           cameraSessionActive={cameraSession.status === 'active'}
           terminalApprovalMode={terminalApprovalMode}
+          conversationId={uuid}
           onToggleCameraSession={() => {
             if (
               cameraSession.status === 'active' ||

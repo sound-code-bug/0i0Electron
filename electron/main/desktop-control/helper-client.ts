@@ -33,6 +33,10 @@ export class HelperClient {
   constructor(
     private readonly helperPath: string,
     private readonly onExit?: (reason: string) => void,
+    private readonly onEvent?: (
+      method: string,
+      params: Record<string, unknown>,
+    ) => void,
   ) {}
 
   isRunning(): boolean {
@@ -162,7 +166,18 @@ export class HelperClient {
       return
     }
 
-    if (response.id === null || response.id === undefined) return
+    // 无 id 的消息是 helper 主动推送的事件（如用户点击 click.event），
+    // 交给 onEvent 回调，不走 request/response 匹配。
+    if (response.id === null || response.id === undefined) {
+      const method = (response as RpcResponse & { method?: unknown }).method
+      if (typeof method === 'string' && this.onEvent) {
+        const params = (response as RpcResponse & {
+          params?: Record<string, unknown>
+        }).params
+        this.onEvent(method, params && typeof params === 'object' ? params : {})
+      }
+      return
+    }
     const id = Number(response.id)
     if (!Number.isFinite(id)) return
 

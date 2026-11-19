@@ -141,6 +141,118 @@ function parseLegacyToolCallBlocks(blocks: string[]): DsmlToolCall[] {
   return calls
 }
 
+function parseSelectCapabilityTagBlocks(blocks: string[]): DsmlToolCall[] {
+  const calls: DsmlToolCall[] = []
+  for (const block of blocks) {
+    const body = block
+      .replace(/^<selectcapability\b[^>]*>/i, '')
+      .replace(/<\/selectcapability>$/i, '')
+      .trim()
+
+    const capabilityGroups: string[] = []
+    const skillIds: number[] = []
+    const capabilityMatch = body.match(
+      /(?:capability(?:_?groups?|_keys?)?|capabilities)\s*:\s*\[([^\]]*)\]/i,
+    )
+    if (capabilityMatch?.[1]) {
+      for (const value of capabilityMatch[1].split(/[,，]+/)) {
+        const key = value.trim().replace(/^["'“”「」]+|["'“”「」]+$/g, '')
+        if (key) capabilityGroups.push(key)
+      }
+    }
+    const skillMatch = body.match(/skill_?ids?\s*:\s*\[([^\]]*)\]/i)
+    if (skillMatch?.[1]) {
+      for (const value of skillMatch[1].split(/[,，]+/)) {
+        const id = Number(value.trim().replace(/^["'“”「」]+|["'“”「」]+$/g, ''))
+        if (Number.isFinite(id) && id > 0) skillIds.push(Math.trunc(id))
+      }
+    }
+
+    if (capabilityGroups.length === 0 && skillIds.length === 0) continue
+    calls.push({
+      tool_call_id: `text_capability_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+      name: 'select_capability',
+      arguments: JSON.stringify({
+        capability_groups: [...new Set(capabilityGroups)],
+        skill_ids: [...new Set(skillIds)],
+        reason: '模型以文本形式请求选择能力',
+      }),
+    })
+  }
+  return calls
+}
+
+/**
+ * 兼容部分模型把能力选择写成：
+ * <selectcapability>{capabilitygroups:[computer,script],skillids:[9008]}</selectcapability>
+ */
+export function createSelectCapabilityTagStreamFilter(): DsmlStreamFilter {
+  const openMarker = '<selectcapability>'
+  const closeMarker = '</selectcapability>'
+  const markers = [openMarker, closeMarker]
+  let pending = ''
+  let open = false
+  const blocks: string[] = []
+
+  return {
+    push(chunk: string): string {
+      pending += chunk
+      let out = ''
+      for (;;) {
+        if (!open) {
+          const index = pending.toLowerCase().indexOf(openMarker)
+          if (index < 0) {
+            if (
+              blocks.length > 0 &&
+              /^[\s。.；;，,]*$/.test(pending)
+            ) {
+              pending = ''
+              break
+            }
+            const hold = markerPrefixLengthFor(pending, markers)
+            out += pending.slice(0, pending.length - hold)
+            pending = pending.slice(pending.length - hold)
+            break
+          }
+          out += pending.slice(0, index)
+          pending = pending.slice(index)
+          open = true
+          continue
+        }
+
+        const close = pending.toLowerCase().indexOf(closeMarker)
+        if (close < 0) {
+          if (pending.length > 32768) {
+            out += pending
+            pending = ''
+            open = false
+          }
+          break
+        }
+        const end = close + closeMarker.length
+        blocks.push(pending.slice(0, end))
+        pending = pending.slice(end)
+        open = false
+      }
+      return out
+    },
+    flush(): string {
+      if (open) {
+        pending = ''
+        return ''
+      }
+      const rest = pending
+      pending = ''
+      // 模型常把标签包在两句标点之间，例如「正文。\n<selectcapability>…</selectcapability>。」。
+      // 标签被吃掉后，剩下的孤立标点不应进入气泡。
+      return /^[\s。.；;，,]*$/.test(rest) ? '' : rest
+    },
+    takeCalls(): DsmlToolCall[] {
+      return parseSelectCapabilityTagBlocks(blocks.splice(0, blocks.length))
+    },
+  }
+}
+
 /**
  * 兼容模型直接输出：
  *   select_capability {"skill_ids":["9008"],"capability_groups":["desktop","terminal"]}
@@ -327,26 +439,49 @@ export function createDsmlStreamFilter(): DsmlStreamFilter {
 /** 一次性清洗整段文本（非流式响应用）。 */
 export function splitDsmlText(text: string): { text: string; calls: DsmlToolCall[] } {
   const normalized = normalizeDsmlMarkup(text)
+  const capabilityBlocks =
+    normalized.match(/<selectcapability\b[^>]*>[\s\S]*?<\/selectcapability>/gi) ??
+    []
+  const capabilityCalls = parseSelectCapabilityTagBlocks(capabilityBlocks)
+  const withoutCapabilityTags =
+    capabilityBlocks.length > 0
+      ? normalized.replace(
+          /<selectcapability\b[^>]*>[\s\S]*?<\/selectcapability>/gi,
+          '',
+        )
+      : normalized
+  const capabilityClean = withoutCapabilityTags
+    .replace(/<\/?selectcapability\b[^>]*>/gi, '')
+    .replace(/^\s*[。.；;，,]\s*$/gm, '')
+    .trim()
+
   if (!normalized.includes(OPEN)) {
     const legacyBlocks =
-      normalized.match(/<tool_call>[\s\S]*?<\/tool_call>/gi) ?? []
-    const legacyText = normalized
+      capabilityClean.match(/<tool_call>[\s\S]*?<\/tool_call>/gi) ?? []
+    const legacyText = capabilityClean
       .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '')
       .trim()
     const bare = splitBareSelectCapabilityText(legacyText)
     return {
       text: bare.text,
-      calls: [...parseLegacyToolCallBlocks(legacyBlocks), ...bare.calls],
+      calls: [
+        ...capabilityCalls,
+        ...parseLegacyToolCallBlocks(legacyBlocks),
+        ...bare.calls,
+      ],
     }
   }
 
-  const blocks = normalized.match(/<\|{2}DSML\|{2}[\s\S]*?<\/\|{2}DSML\|{2}\s*calls\s*>/g) ?? []
+  const blocks = capabilityClean.match(/<\|{2}DSML\|{2}[\s\S]*?<\/\|{2}DSML\|{2}\s*calls\s*>/g) ?? []
   const calls = parseBlocks(blocks)
-  const cleaned = normalized
+  const cleaned = capabilityClean
     .replace(/<\|{2}DSML\|{2}[\s\S]*?<\/\|{2}DSML\|{2}\s*calls\s*>/g, '')
     .replace(/<\|{2}DSML\|{2}[\s\S]*$/g, '')
     .trim()
 
   const bare = splitBareSelectCapabilityText(cleaned)
-  return { text: bare.text, calls: [...calls, ...bare.calls] }
+  return {
+    text: bare.text,
+    calls: [...capabilityCalls, ...calls, ...bare.calls],
+  }
 }

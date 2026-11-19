@@ -27,6 +27,11 @@ import {
   getDialogueToolDefs,
   isDesktopControlRequest,
 } from "@/services/dialogue-toolset";
+import {
+  appendSelfBuiltTools,
+  applyPendingCapabilityExpansion,
+  buildRoutedTools,
+} from "@/services/capability-router";
 import { DESKTOP_CONTROL_TOOL_NAMES } from "@/services/desktop-control-tools";
 import {
   formatImageStrategy,
@@ -61,6 +66,7 @@ import { toRunningRecord } from "../utils/sse-reducer";
 import {
   createDsmlStreamFilter,
   createLegacyToolCallStreamFilter,
+  createSelectCapabilityTagStreamFilter,
   splitDsmlText,
 } from "@/utils/dsml";
 import { extractToolHistoryReply } from "../utils/tool-history";
@@ -79,6 +85,7 @@ import {
   MAX_IDENTICAL_TOOL_CALLS,
   MAX_TOOL_ROUNDS,
   repeatedToolCallResult,
+  resolveToolRoundBudget,
   toolCallSignature,
 } from "../utils/tool-loop";
 import { useAuthStore } from "@/stores/authStore";
@@ -324,6 +331,17 @@ interface ConversationThinkingState {
 
 const PENDING_CONVERSATION_KEY = "__pending_conversation__";
 
+/**
+ * 乐观消息 ID 必须全局唯一：hook 重挂载或页面重载后 ref 会回到初始值，
+ * 若仍以 -1 起步就会和上一次留下的 -1 消息撞 key。这里用「时间戳 + 自增」
+ * 生成负数 ID，保证跨对话、跨挂载、跨刷新都不重复。
+ */
+let optimisticMessageSeq = 0;
+function createOptimisticMessageId(): number {
+  optimisticMessageSeq += 1;
+  return -(Date.now() * 1000 + (optimisticMessageSeq % 1000));
+}
+
 function emptyThinkingState(): ConversationThinkingState {
   return {
     character: null,
@@ -476,7 +494,6 @@ export function useDialogueChat({
     sceneNote?: string;
     sceneText?: string;
   } | null>(null);
-  const optimisticMessageIdRef = useRef(-1);
   /** 当前会话的虚拟生命开关，发送/排队时始终读取最新值 */
   const lifeEnabledRef = useRef(lifeEnabled);
   lifeEnabledRef.current = lifeEnabled;
@@ -498,7 +515,11 @@ export function useDialogueChat({
         attachments?: ComposerAttachment[],
         skillIds?: number[],
         contextBindings?: HomeContextBinding[],
-        options?: { editMessageId?: number; fromQueue?: boolean },
+        options?: {
+          editMessageId?: number;
+          fromQueue?: boolean;
+          deferredWhileAsleep?: boolean;
+        },
       ) => Promise<void>)
     | null
   >(null);
@@ -546,7 +567,10 @@ export function useDialogueChat({
         next.attachments,
         next.skillIds,
         next.contextBindings,
-        { fromQueue: true },
+        {
+          fromQueue: true,
+          deferredWhileAsleep: next.reason === "sleeping",
+        },
       );
     }, 0);
   }, [syncQueuedView]);
@@ -771,6 +795,8 @@ export function useDialogueChat({
     options: {
       editMessageId?: number;
       fromQueue?: boolean;
+      /** 排队时角色在睡觉：请求带上标记，醒来后由服务端补发。 */
+      deferredWhileAsleep?: boolean;
       /** 从历史选择卡片恢复原工具轮，不新增一条空用户消息。 */
       resumeInteraction?: { tool: ToolRecord; result: InteractionResult };
     } = {},
@@ -847,11 +873,12 @@ export function useDialogueChat({
       syncQueuedView();
     };
 
-    // 睡着时先不请求模型：消息留在队列里，等 availability 变成 awake 再发。
-    if (sleepingRef.current && !options.fromQueue) {
-      enqueueForLater("sleeping");
-      message.info("她睡着了，醒来后会回复你");
-      return;
+    // 睡着不再拦消息：用户发一句话就是把她叫醒，服务端会把状态改成 awake，
+    // 并在上下文里告诉她「刚才睡着、是被这条消息叫醒的」。
+    // 原来这里靠 availability 变回 awake 才放行，心跳一停就永远发不出去。
+    if (sleepingRef.current) {
+      // 顶栏立刻跟上「被叫醒」，不必等 30s 轮询；服务端下一轮快照会纠正。
+      setPersonaSnapshot((current) => ({ ...current, availability: "awake" }));
     }
 
     const requestedConversationId = activeIdRef.current;
@@ -1094,10 +1121,9 @@ export function useDialogueChat({
     let effectiveImageStrategy = imageStrategy;
 
     // ID 必须在 state updater 外生成。React StrictMode 会重复执行 updater，
-    // 在 updater 内自减 ref 会让同一条乐观消息拿到不稳定/重复的负数 ID，
-    // 触发 React 的重复 key 警告。
+    // 在 updater 内生成会让同一条乐观消息拿到不稳定/重复的负数 ID。
     if (!resumingInteraction) {
-      const optimisticId = optimisticMessageIdRef.current--;
+      const optimisticId = createOptimisticMessageId();
       const optimisticTimestamp = Date.now();
       setConversations((current) =>
         current.map((conversation) => {
@@ -1130,6 +1156,7 @@ export function useDialogueChat({
               ...conversation.messages,
               {
                 id: optimisticId,
+                key: `local-user-${optimisticId}`,
                 role: "user",
                 text: displayText,
                 timestamp: optimisticTimestamp,
@@ -1287,7 +1314,14 @@ export function useDialogueChat({
         persistDesktopTasks(desktopTasksRef.current);
         const requestTools = storyMode
           ? []
-          : getDialogueToolDefs(activeAgentId);
+          : await buildRoutedTools(
+              conversationId,
+              getDialogueToolDefs(activeAgentId, conversationId),
+              text,
+              initialToolResults.length > 0,
+            );
+        /** 工具循环里可能要补进「刚造出来的工具」，因此必须是可变的 */
+        let toolsForRequest = requestTools;
         let toolResults: ToolResultPayload[] = [...initialToolResults];
         let toolRoundReasoning = "";
         let forceFinal = false;
@@ -1314,7 +1348,13 @@ export function useDialogueChat({
           memoryChars: clientMemoryContext.length,
           identityChars: identityContext.length,
         })
-        for (let round = 0; round <= MAX_TOOL_ROUNDS + 1; round += 1) {
+        // 工具轮预算：普通任务 8 轮，一旦出现桌面控制工具就升到 24 轮。
+        let toolRoundBudget = MAX_TOOL_ROUNDS;
+        for (let round = 0; round <= toolRoundBudget + 1; round += 1) {
+          // 上一轮里模型可能刚造了一个工具。注册表已刷新，这里把新工具补进
+          // 本轮请求，否则模型看得到结果、却看不到对应的 schema，只能凭记忆
+          // 手写参数去调，失败率很高。
+          toolsForRequest = appendSelfBuiltTools(toolsForRequest);
           // 每次请求使用独立气泡，保留工具轮次里的文字、思考和工具状态，
           // 不能复用并清空上一条消息，否则中间内容会全部消失。
           streamingMessageId = conversationMessageBaseId + round * 1000;
@@ -1340,6 +1380,7 @@ export function useDialogueChat({
           // 模型把工具调用写成 DSML 文本时的兜底：扣住标记，不让它进气泡。
           const dsmlFilter = createDsmlStreamFilter();
           const legacyToolCallFilter = createLegacyToolCallStreamFilter();
+          const capabilityTagFilter = createSelectCapabilityTagStreamFilter();
           const roundTools: ToolRecord[] = [];
           // 实时活动区只承载当前轮。上一轮已经由消息气泡保存，不能让它的
           // 思考和工具在下一轮的等待阶段再次出现。
@@ -1531,17 +1572,23 @@ export function useDialogueChat({
                   ? contextBindings
                   : undefined,
               tools:
-                requestTools.length && !forceFinal ? requestTools : undefined,
+                toolsForRequest.length && !forceFinal
+                  ? toolsForRequest
+                  : undefined,
               toolResults: toolResults.length ? toolResults : undefined,
               assistantReasoningContent: toolRoundReasoning || undefined,
               clientContext: {
                 ...getClientRuntimeContext(
                   activeAgentId,
                   Boolean(active?.proactiveEnabled),
+                  conversationId,
                 ),
                 body_profile: effectiveBodyProfile(activeAgentId),
                 ...(effectiveImageStrategy
                   ? { image_strategy: formatImageStrategy(effectiveImageStrategy) }
+                  : {}),
+                ...(options.deferredWhileAsleep
+                  ? { deferred_while_asleep: true }
                   : {}),
               },
               clientSoul: clientSoul || undefined,
@@ -1846,7 +1893,9 @@ export function useDialogueChat({
                 }
                 if (event === "chunk" && typeof payload.content === "string") {
                   const legacyVisible = legacyToolCallFilter.push(payload.content);
-                  const visibleChunk = dsmlFilter.push(legacyVisible);
+                  const capabilityVisible =
+                    capabilityTagFilter.push(legacyVisible);
+                  const visibleChunk = dsmlFilter.push(capabilityVisible);
                   if (visibleChunk !== "") {
                     reportFirstContent(round)
                     assistantText += visibleChunk;
@@ -2007,20 +2056,24 @@ export function useDialogueChat({
           // 流结束：交出被扣住的尾部正文，并把 DSML 文本工具调用升级成真正的工具调用。
           // 后端新版本已经解析过一遍；这里保证老后端 / 代理改写时也不会把标记显示成气泡。
           const legacyTail = legacyToolCallFilter.flush();
+          const capabilityTail =
+            capabilityTagFilter.push(legacyTail) + capabilityTagFilter.flush();
           const dsmlTail =
-            dsmlFilter.push(legacyTail) + dsmlFilter.flush();
+            dsmlFilter.push(capabilityTail) + dsmlFilter.flush();
           if (dsmlTail !== "") {
             assistantText += dsmlTail;
             queueAssistantText(dsmlTail);
           }
           let dsmlCalls = [
             ...legacyToolCallFilter.takeCalls(),
+            ...capabilityTagFilter.takeCalls(),
             ...dsmlFilter.takeCalls(),
           ];
           if (
             dsmlCalls.length === 0 &&
             (assistantText.includes("<||DSML||") ||
               assistantText.includes("<tool_call>") ||
+              assistantText.includes("<selectcapability") ||
               /\bselect_capability\s*\{/.test(assistantText))
           ) {
             const split = splitDsmlText(assistantText);
@@ -2029,7 +2082,17 @@ export function useDialogueChat({
             dsmlCalls = split.calls;
           }
           for (const call of dsmlCalls) {
-            if (pendingToolCalls.some((item) => item.tool_call_id === call.tool_call_id)) {
+            const duplicateCapabilitySelection =
+              call.name === "select_capability" &&
+              pendingToolCalls.some(
+                (item) =>
+                  item.name === "select_capability" &&
+                  toolCallSignature(item) === toolCallSignature(call),
+              )
+            if (
+              duplicateCapabilitySelection ||
+              pendingToolCalls.some((item) => item.tool_call_id === call.tool_call_id)
+            ) {
               continue;
             }
             pendingToolCalls.push(call);
@@ -2079,7 +2142,13 @@ export function useDialogueChat({
           setThinkingReasoning("");
           setThinkingTools([]);
 
-          if (round >= MAX_TOOL_ROUNDS) {
+          // 桌面任务需要更多轮：本轮的调用里有桌面工具就提高预算。
+          toolRoundBudget = resolveToolRoundBudget(
+            pendingToolCalls.map((call) => call.name),
+            toolRoundBudget,
+          );
+
+          if (round >= toolRoundBudget) {
             toolRoundReasoning = assistantReasoning;
             const exhaustedResults = pendingToolCalls.map((call) => ({
               tool_call_id: call.tool_call_id,
@@ -2335,6 +2404,17 @@ export function useDialogueChat({
             pendingToolCalls,
             results,
           );
+
+          // select_capability 刚把新能力组展开成工具名时，续轮必须重新裁剪
+          // 工具集：否则模型「选完了」，请求里仍然只有上一轮那批基础工具，
+          // 服务端再怎么按能力组过滤也补不出客户端没上报的 schema。
+          const expandedTools = applyPendingCapabilityExpansion(
+            conversationId,
+            getDialogueToolDefs(activeAgentId, conversationId),
+          );
+          if (expandedTools) {
+            toolsForRequest = appendSelfBuiltTools(expandedTools);
+          }
 
           // 连续多轮工具全部失败时不要再让模型换参数重试：
           // 典型场景是结果始终没回传，模型会一直重试同一个动作。

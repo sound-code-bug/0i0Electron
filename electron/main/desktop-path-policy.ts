@@ -175,6 +175,53 @@ export function matchedSensitiveWriteRoot(target: string): string {
 }
 
 /**
+ * 模型产出文件的日期目录名：YYYYMMDD，例如 20260101。
+ *
+ * 按「本机当天」分文件夹，用户找模型生成的文件时只要看当天那一层。
+ * 用本机时间而不是 UTC，避免出现「晚上 8 点生成的文件跑到前一天目录」。
+ */
+export function modelOutputDateStamp(now: Date = new Date()): string {
+  return [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+  ].join('')
+}
+
+/**
+ * 模型创建文件的统一目录：<安装目录 / 开发目录>/file/<YYYYMMDD>。
+ *
+ * 开发时 installationRoot 为项目根目录（如 H:\0i0\0i0Electron），
+ * 打包后为 exe 所在目录；与 soul / skill 目录取的是同一个根。
+ * 例如 file/20260101/ 下放当天生成的所有文件。
+ */
+export function modelOutputDirectory(
+  installationRoot: string,
+  now: Date = new Date(),
+): string {
+  return path.join(installationRoot, 'file', modelOutputDateStamp(now))
+}
+
+/**
+ * 模型生成图片的日期目录：<安装目录 / 开发目录>/images/<YYYYMMDD>。
+ *
+ * 与 file/YYYYMMDD 并排：file 放模型写出来的文本/文档，images 专门放
+ * 模型生成的图片。模型想「再看一眼自己刚画的那张」时按这个规律找，
+ * 同一张图也能被 desktop_read_file 以多模态方式读回。
+ */
+export function modelImageDirectory(
+  installationRoot: string,
+  now: Date = new Date(),
+): string {
+  return path.join(installationRoot, 'images', modelOutputDateStamp(now))
+}
+
+/** 判断 target 是否等于 root 或位于 root 内部。 */
+export function isPathInside(target: string, root: string): boolean {
+  return isSameOrInsidePath(target, root)
+}
+
+/**
  * 路径策略：除 Windows 自身 ACL 之外不再做产品级读写白名单。
  *
  * 产品定位是「把当前 Windows 用户能操作的权限全部交给 0i0」：

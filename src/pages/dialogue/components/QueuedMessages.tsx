@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Check,
   ChevronDown,
@@ -26,8 +26,46 @@ interface QueuedMessagesProps {
 }
 
 /**
+ * 单行操作按钮：只放图标，文案走 title / aria-label，悬停才出现。
+ * 队列面板是窄条（约 560px），三个文字按钮会把消息正文挤成两行，
+ * 所以正文只占一行截断，操作区固定在右侧。
+ */
+function QueueAction({
+  label,
+  onClick,
+  tone = "muted",
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  tone?: "muted" | "accent" | "danger";
+  children: ReactNode;
+}) {
+  const toneClass =
+    tone === "accent"
+      ? "text-(--dlg-accent-text) hover:bg-(--dlg-accent-text)/12 hover:text-(--dlg-accent-text)"
+      : tone === "danger"
+        ? "text-(--dlg-text-faint) hover:bg-red-500/10 hover:text-red-500"
+        : "text-(--dlg-text-muted) hover:bg-(--dlg-hover) hover:text-(--dlg-text)";
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={label}
+      aria-label={label}
+      className={`inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors ${toneClass}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
  * 生成中的消息队列：默认只显示「N 条排队消息」，点击展开具体内容。
  * 生成结束后由 useDialogueChat 按顺序自动发送。
+ *
+ * 展开后每条消息压成一行：序号 + 正文（超出截断，悬停看全文）+ 右侧三个图标操作。
  */
 export default function QueuedMessages({
   items,
@@ -73,95 +111,104 @@ export default function QueuedMessages({
 
   const renderItem = (item: QueuedMessageItem, index: number) => {
     const editing = editingId === item.id;
+
+    if (editing) {
+      return (
+        <div
+          key={item.id}
+          className="border-b border-(--dlg-border-soft) px-2.5 py-2 last:border-b-0"
+        >
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              saveEdit(item.id);
+            }}
+          >
+            <div className="flex items-start gap-2">
+              <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-(--dlg-surface-strong) text-[10px] tabular-nums text-(--dlg-text-muted)">
+                {index + 1}
+              </span>
+              <textarea
+                autoFocus
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                rows={2}
+                className="min-w-0 flex-1 resize-none rounded-lg border border-(--dlg-border) bg-(--dlg-bg) px-2.5 py-1.5 text-[12px] leading-relaxed text-(--dlg-text) outline-none focus:border-(--dlg-accent-text)"
+              />
+              <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
+                <QueueAction
+                  label="保存"
+                  tone="accent"
+                  onClick={() => saveEdit(item.id)}
+                >
+                  <Check className="size-3.5" />
+                </QueueAction>
+                <QueueAction
+                  label="取消"
+                  onClick={() => {
+                    setEditingId("");
+                    setDraft("");
+                  }}
+                >
+                  <X className="size-3.5" />
+                </QueueAction>
+              </div>
+            </div>
+          </form>
+        </div>
+      );
+    }
+
     return (
       <div
         key={item.id}
-        className="border-b border-(--dlg-border-soft) px-3 py-2.5 last:border-b-0"
+        className="flex items-center gap-2 border-b border-(--dlg-border-soft) px-2.5 py-1.5 last:border-b-0"
       >
-        <div className="flex items-start gap-2.5">
-          <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-(--dlg-surface-strong) text-[10px] tabular-nums text-(--dlg-text-muted)">
-            {index + 1}
+        <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-(--dlg-surface-strong) text-[10px] tabular-nums text-(--dlg-text-muted)">
+          {index + 1}
+        </span>
+
+        <span
+          className="min-w-0 flex-1 truncate text-[12px] leading-5 text-(--dlg-text)"
+          title={item.text || "（仅附件）"}
+        >
+          {item.text || "（仅附件）"}
+        </span>
+
+        {item.attachmentCount > 0 && (
+          <span
+            className="flex shrink-0 items-center gap-0.5 text-[10px] text-(--dlg-text-faint)"
+            title={`${item.attachmentCount} 个附件`}
+          >
+            <Paperclip className="size-3" aria-hidden="true" />
+            {item.attachmentCount}
           </span>
-          <div className="min-w-0 flex-1">
-            {editing ? (
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  saveEdit(item.id);
-                }}
-              >
-                <textarea
-                  autoFocus
-                  value={draft}
-                  onChange={(event) => setDraft(event.target.value)}
-                  rows={2}
-                  className="w-full resize-none rounded-lg border border-(--dlg-border) bg-(--dlg-bg) px-2.5 py-2 text-[12px] leading-relaxed text-(--dlg-text) outline-none focus:border-(--dlg-accent-text)"
-                />
-                <div className="mt-1.5 flex justify-end gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingId("");
-                      setDraft("");
-                    }}
-                    className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-(--dlg-text-muted) hover:bg-(--dlg-hover)"
-                  >
-                    <X className="size-3" />
-                    取消
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={!draft.trim()}
-                    className="inline-flex h-7 items-center gap-1 rounded-md bg-(--dlg-accent-text)/10 px-2 text-[11px] font-medium text-(--dlg-accent-text) disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    <Check className="size-3" />
-                    保存
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <p className="whitespace-pre-wrap break-words text-[12px] leading-relaxed text-(--dlg-text)">
-                {item.text || "（仅附件）"}
-              </p>
-            )}
-            {item.attachmentCount > 0 && (
-              <p className="mt-1 flex items-center gap-1 text-[10px] text-(--dlg-text-faint)">
-                <Paperclip className="size-3" aria-hidden="true" />
-                {item.attachmentCount} 个附件
-              </p>
-            )}
-            {!editing && (
-              <div className="mt-2 flex flex-wrap items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingId(item.id);
-                    setDraft(item.text);
-                  }}
-                  className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-(--dlg-text-muted) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
-                >
-                  <Pencil className="size-3" />
-                  编辑
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSendNow(item.id)}
-                  className="inline-flex h-7 items-center gap-1 rounded-md bg-(--dlg-accent-text)/10 px-2 text-[11px] font-medium text-(--dlg-accent-text) transition-colors hover:bg-(--dlg-accent-text)/15"
-                >
-                  <SendHorizontal className="size-3" />
-                  发送（插队）
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onRemove(item.id)}
-                  className="ml-auto inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-(--dlg-text-faint) transition-colors hover:bg-red-500/10 hover:text-red-500"
-                >
-                  <Trash2 className="size-3" />
-                  删除
-                </button>
-              </div>
-            )}
-          </div>
+        )}
+
+        <div className="flex shrink-0 items-center gap-0.5">
+          <QueueAction
+            label="编辑"
+            onClick={() => {
+              setEditingId(item.id);
+              setDraft(item.text);
+            }}
+          >
+            <Pencil className="size-3.5" />
+          </QueueAction>
+          <QueueAction
+            label="发送（插队）"
+            tone="accent"
+            onClick={() => onSendNow(item.id)}
+          >
+            <SendHorizontal className="size-3.5" />
+          </QueueAction>
+          <QueueAction
+            label="删除"
+            tone="danger"
+            onClick={() => onRemove(item.id)}
+          >
+            <Trash2 className="size-3.5" />
+          </QueueAction>
         </div>
       </div>
     );

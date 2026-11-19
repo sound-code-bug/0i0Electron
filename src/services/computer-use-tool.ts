@@ -1,54 +1,41 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
-import {
-  addComputerAction,
-  createComputerTask,
-  nextComputerStep,
-  updateComputerTask,
-} from '@/services/api/computer-use'
-import { riskLabel, riskForDesktopAction } from '@/services/computer-use-policy'
-import { ensureToolApproval } from '@/services/interaction-tools'
-import {
-  clearComputerTaskControl,
-  isComputerTaskCancelled,
-  isComputerTaskPaused,
-} from '@/services/computer-use-control'
+import { recordDesktopObservation } from '@/services/desktop-control-tools'
+import { touchDesktopSession } from '@/services/desktop-session-keepalive'
+import type { DesktopControlSessionInfo } from '@/types/desktop-control'
 
 /**
- * 自主 Computer Use 循环：Observe → Plan → Act → Verify → Repeat。
+ * 「操作电脑」入口：开启一次可见的桌面控制会话，并返回当前屏幕快照。
  *
- * 每一轮把当前截图交给后端视觉规划模型，拿到一个动作后在本机执行；
- * 下一轮重新截图，由同一个模型验证结果并决定下一步。任务和每一步动作
- * 都写入 computer_tasks / computer_actions。
+ * 早先这里是「截图 → 后端视觉模型规划 → 本机执行」的闭环，但服务端的
+ * computer use 接口已经整体下线（/client/computer/* 全部 404），所以
+ * 模型每次调用都拿不到下一步动作，表现为「说要操作电脑，鼠标却一动不动」。
+ *
+ * 现在改成客户端闭环：开启会话 + 返回观察结果，由主模型自己用
+ * desktop_act 一步一个动作往前推，每次动作后都能看到新截图。
+ * 这样鼠标真的会移动，点击也会在落点画光环，且不再依赖已下线的接口。
  */
 export const COMPUTER_USE_TOOL = {
   type: 'function',
   function: {
     name: 'computer_use',
     description:
-      '自主完成一个电脑操作目标：循环截图 → 视觉规划 → 执行鼠标/键盘/窗口动作 → 再截图验证，直到完成或失败。用户给出多步桌面任务（打开软件、整理文件、在应用里完成一系列操作）时优先使用。每一步都会记录到电脑操作任务。需要已配置视觉模型。',
+      '开启一次「操作电脑」会话：屏幕出现红框和「0i0 正在操作电脑」状态条，返回当前窗口截图与可交互元素。' +
+      '会话开启后必须用 desktop_act 一步一步执行（点击 / 输入 / 滚动 / 拖拽），每次动作都会返回新的截图和 observation_id。' +
+      '用户说「你来操作我的电脑」「帮我点开某个软件」「帮我在这台电脑上做某事」时使用；只调用一次，不要重复开启。',
     parameters: {
       type: 'object',
       properties: {
         goal: {
           type: 'string',
-          description: '要完成的完整目标，例如“打开微信，给资深前端交流群发送：大家好”',
+          description: '要完成的完整目标，例如“打开微信，给文件传输助手发一条消息”',
         },
-        max_steps: {
+        duration_minutes: {
           type: 'number',
-          description: '最多执行多少步，默认 20，上限 40',
+          description: '本次授权时长（分钟），默认 10，最长 60',
         },
-        model_id: {
-          type: 'number',
-          description: '可选：指定视觉模型 ID；不传则使用服务端配置的 VLM',
-        },
-        dry_run: {
+        include_screenshot: {
           type: 'boolean',
-          description: '只规划不执行，返回下一步动作；用于让用户确认高风险任务',
-        },
-        allow_high_risk: {
-          type: 'boolean',
-          description:
-            '仅在用户明确确认后设为 true，允许执行启动程序、关闭窗口、写剪贴板等高风险动作',
+          description: '是否在结果里返回当前屏幕截图，默认 true',
         },
       },
       required: ['goal'],
@@ -56,298 +43,15 @@ export const COMPUTER_USE_TOOL = {
   },
 } as const
 
-interface DesktopToolResult {
-  ok?: boolean
-  error?: string
-  data?: {
-    image?: string
-    width?: number
-    height?: number
-    [key: string]: unknown
-  }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-function summarize(value: unknown): string {
+function parseArgs(raw: string): Record<string, unknown> {
+  if (!raw) return {}
   try {
-    return JSON.stringify(value).slice(0, 300)
+    const parsed = JSON.parse(raw) as unknown
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, unknown>)
+      : {}
   } catch {
-    return String(value).slice(0, 300)
-  }
-}
-
-export async function executeComputerUseTool(
-  call: { tool_call_id: string; name: string; arguments: string },
-  context?: {
-    conversationId?: string
-    agentId?: number
-    goal?: string
-    signal?: AbortSignal
-  },
-): Promise<ToolResultPayload> {
-  let args: {
-    goal?: string
-    max_steps?: number
-    model_id?: number
-    dry_run?: boolean
-    allow_high_risk?: boolean
-  } = {}
-  try {
-    args = JSON.parse(call.arguments || '{}')
-  } catch {
-    args = {}
-  }
-  const goal = String(args.goal ?? context?.goal ?? '').trim()
-  const maxSteps = Math.max(1, Math.min(40, Number(args.max_steps) || 20))
-  const desktop = typeof window !== 'undefined' ? window.desktopTools : undefined
-
-  if (!goal) {
-    return result(call, { ok: false, error: '缺少 goal' })
-  }
-  if (!desktop) {
-    return result(call, { ok: false, error: '电脑操作仅在桌面客户端可用' })
-  }
-
-  const taskResponse = await createComputerTask({
-    goal,
-    agent_id: context?.agentId,
-    max_steps: maxSteps,
-  }).catch(() => null)
-  const taskId =
-    taskResponse && taskResponse.status === 200 ? taskResponse.data?.id : undefined
-
-  const history: Array<Record<string, unknown>> = []
-  let lastImage: string | undefined
-  let lastSummary = ''
-
-  try {
-    for (let step = 1; step <= maxSteps; step += 1) {
-      if (context?.signal?.aborted) throw new Error('用户已停止电脑操作')
-
-      if (taskId && isComputerTaskCancelled(taskId)) {
-        clearComputerTaskControl(taskId)
-        await updateComputerTask(taskId, {
-          status: 'cancelled',
-          summary: '用户终止了任务',
-        }).catch(() => undefined)
-        return result(call, {
-          ok: false,
-          cancelled: true,
-          task_id: taskId,
-          steps: step - 1,
-          error: '用户终止了电脑操作任务',
-        })
-      }
-
-      while (taskId && isComputerTaskPaused(taskId)) {
-        if (isComputerTaskCancelled(taskId)) break
-        await sleep(1000)
-      }
-
-      const shot = (await desktop.tool('desktop_control', {
-        action: 'screenshot',
-      })) as DesktopToolResult
-      if (!shot?.ok || !shot.data?.image) {
-        throw new Error(shot?.error || '截图失败')
-      }
-      lastImage = shot.data.image
-
-      const plan = await nextComputerStep({
-        goal,
-        screenshot: shot.data.image,
-        history,
-        model_id: args.model_id,
-      })
-      let decision = plan.data
-      if (plan.status !== 200 || !decision) {
-        // 没有配置 VLM 时退回 OCR 文本 + 文字模型规划。
-        const detail = String(plan.info ?? '')
-        if (!/视觉模型|VLM/i.test(detail)) {
-          throw new Error(detail || '视觉模型没有返回下一步')
-        }
-        const ocr = (await desktop.tool('desktop_control', {
-          action: 'ocr',
-        })) as DesktopToolResult & {
-          data?: { text?: string; lines?: Array<Record<string, unknown>> }
-        }
-        const ocrText = String(ocr?.data?.text ?? '').trim()
-        if (!ocrText) {
-          throw new Error(`${detail}；OCR 也没有识别到文字`)
-        }
-        // 文字规划器需要行/词坐标，不能只给纯文本。
-        const ocrContext = JSON.stringify({
-          text: ocrText,
-          lines: (ocr?.data?.lines ?? []).slice(0, 120),
-        })
-        const textPlan = await nextComputerStep({
-          goal,
-          screenshot: shot.data.image,
-          history,
-          model_id: args.model_id,
-          text_context: ocrContext,
-        })
-        if (textPlan.status !== 200 || !textPlan.data) {
-          throw new Error(textPlan.info || '文字规划模型没有返回下一步')
-        }
-        decision = textPlan.data
-      }
-      lastSummary = decision.reason || decision.expect || ''
-      history.push({
-        step,
-        action: 'plan',
-        reason: decision.reason,
-        expect: decision.expect,
-      })
-
-      if (decision.done || decision.action === 'done') {
-        if (taskId) {
-          await updateComputerTask(taskId, {
-            status: 'done',
-            current_step: step,
-            summary: lastSummary || '任务完成',
-          }).catch(() => undefined)
-          clearComputerTaskControl(taskId)
-        }
-        return result(
-          call,
-          {
-            ok: true,
-            done: true,
-            task_id: taskId,
-            steps: step,
-            summary: lastSummary || '任务完成',
-            model: decision.model,
-          },
-          lastImage,
-        )
-      }
-
-      if (args.dry_run) {
-        if (taskId) {
-          await updateComputerTask(taskId, {
-            status: 'paused',
-            current_step: step,
-            summary: `待确认：${decision.action} ${summarize(decision.arguments)}`,
-          }).catch(() => undefined)
-        }
-        return result(call, {
-          ok: true,
-          dry_run: true,
-          task_id: taskId,
-          action: decision.action,
-          arguments: decision.arguments,
-          risk: riskForDesktopAction(decision.action, decision.arguments),
-          reason: decision.reason,
-          expect: decision.expect,
-        })
-      }
-
-      const actionArguments = {
-        action: decision.action,
-        ...(decision.arguments ?? {}),
-      }
-      const risk = riskForDesktopAction(
-        decision.action,
-        decision.arguments ?? {},
-      )
-      if (risk === 'high' && !args.allow_high_risk) {
-        // 高风险动作逐步交给现有审批系统；完全访问模式下会自动放行。
-        const denied = await ensureToolApproval(
-          {
-            tool_call_id: `${call.tool_call_id}-step-${step}`,
-            name: 'desktop_control',
-            arguments: JSON.stringify(actionArguments),
-          },
-          {
-            conversationId: context?.conversationId,
-            supportsInteraction: true,
-            signal: context?.signal,
-          },
-        )
-        if (denied) {
-          if (taskId) {
-            await updateComputerTask(taskId, {
-              status: 'cancelled',
-              summary: `用户拒绝了${riskLabel(risk)}动作：${decision.action}`,
-            }).catch(() => undefined)
-            clearComputerTaskControl(taskId)
-          }
-          return denied
-        }
-      }
-
-      const actionResult = (await desktop.tool(
-        'desktop_control',
-        actionArguments,
-      )) as DesktopToolResult
-
-      const ok = actionResult?.ok !== false
-      const summary = ok
-        ? summarize(actionResult?.data ?? {})
-        : String(actionResult?.error ?? '执行失败')
-
-      if (decision.action !== 'screenshot') {
-        history.push({
-          step,
-          action: decision.action,
-          arguments: decision.arguments,
-          ok,
-          summary,
-        })
-      }
-
-      if (taskId) {
-        await addComputerAction(taskId, {
-          step,
-          action: decision.action,
-          arguments: decision.arguments,
-          status: ok ? 'done' : 'error',
-          result_summary: summary,
-        }).catch(() => undefined)
-        await updateComputerTask(taskId, { current_step: step }).catch(
-          () => undefined,
-        )
-      }
-
-      if (!ok) {
-        // 失败不立刻终止：下一轮重新截图，让规划器根据新画面调整。
-        await sleep(900)
-        continue
-      }
-      await sleep(700)
-    }
-
-    if (taskId) {
-      await updateComputerTask(taskId, {
-        status: 'failed',
-        summary: `达到最大步数 ${maxSteps}，任务未确认完成`,
-      }).catch(() => undefined)
-      clearComputerTaskControl(taskId)
-    }
-    return result(
-      call,
-      {
-        ok: false,
-        done: false,
-        task_id: taskId,
-        steps: maxSteps,
-        error: `达到最大步数 ${maxSteps}，任务仍未确认完成。请缩小目标后重试。`,
-      },
-      lastImage,
-    )
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    if (taskId) {
-      await updateComputerTask(taskId, {
-        status: 'failed',
-        error: message,
-      }).catch(() => undefined)
-      clearComputerTaskControl(taskId)
-    }
-    return result(call, { ok: false, error: message, task_id: taskId }, lastImage)
+    return {}
   }
 }
 
@@ -362,5 +66,131 @@ function result(
     arguments: call.arguments || '{}',
     content: JSON.stringify(payload),
     ...(image ? { clientImages: [image] } : {}),
+  }
+}
+
+export async function executeComputerUseTool(
+  call: { tool_call_id: string; name: string; arguments: string },
+  _context?: {
+    conversationId?: string
+    agentId?: number
+    signal?: AbortSignal
+  },
+): Promise<ToolResultPayload> {
+  const desktop =
+    typeof window !== 'undefined' ? window.desktopControl : undefined
+  if (!desktop) {
+    return result(call, {
+      ok: false,
+      error: '电脑操作仅在桌面客户端可用：当前环境没有桌面控制桥接',
+    })
+  }
+
+  const args = parseArgs(call.arguments)
+  const goal = String(args.goal ?? '').trim()
+  if (!goal) {
+    return result(call, {
+      ok: false,
+      error: '缺少 goal：请说明要在这台电脑上完成什么',
+    })
+  }
+  const durationMinutes = Math.min(
+    60,
+    Math.max(1, Math.trunc(Number(args.duration_minutes) || 10)),
+  )
+  const includeScreenshot = args.include_screenshot !== false
+
+  let session: DesktopControlSessionInfo | undefined
+  let openedSession = false
+
+  try {
+    const status = (await desktop.status()) as {
+      ok?: boolean
+      error?: string
+      data?: DesktopControlSessionInfo
+    }
+    session = status?.data
+
+    if (!session?.active) {
+      const started = (await desktop.start({
+        duration_minutes: durationMinutes,
+        note: goal.slice(0, 40),
+      })) as {
+        ok?: boolean
+        error?: string
+        canceled?: boolean
+        data?: DesktopControlSessionInfo
+      }
+      if (!started?.ok || !started.data?.active) {
+        return result(call, {
+          ok: false,
+          canceled: started?.canceled === true,
+          error:
+            started?.error ||
+            '无法开启桌面控制会话（未获得授权或 helper 未就绪）',
+          hint:
+            'helper 不存在时先在 electron/main/desktop-control/helper 运行 build.ps1；' +
+            '权限被关掉时在设置里开启「桌面控制」。',
+        })
+      }
+      session = started.data
+      openedSession = true
+    }
+    // 会话已经可用：开始空闲计时。任务结束后没人 stop 时由看门狗收尾。
+    touchDesktopSession()
+
+    const observation = (await desktop.observe({
+      include_screenshot: includeScreenshot,
+      max_elements: 120,
+      max_depth: 6,
+    })) as {
+      ok?: boolean
+      error?: string
+      data?: Record<string, unknown>
+    }
+    if (!observation?.ok) {
+      return result(call, {
+        ok: false,
+        session,
+        error: observation?.error || '观察屏幕失败',
+      })
+    }
+
+    const data = observation.data ?? {}
+    recordDesktopObservation(observation)
+    const elements = Array.isArray(data.elements)
+      ? data.elements.slice(0, 80)
+      : []
+    const secureDesktop = data.secure_desktop === true
+
+    return result(
+      call,
+      {
+        ok: true,
+        session,
+        opened_session: openedSession,
+        goal,
+        secure_desktop: secureDesktop,
+        observation_id: typeof data.observation_id === 'string'
+          ? data.observation_id
+          : '',
+        foreground: data.foreground ?? null,
+        elements,
+        instruction: secureDesktop
+          ? '当前是锁屏/安全桌面，无法注入输入。请让用户先解锁屏幕，再继续。'
+          : '会话已开启：系统光标会真实移动，点击落点会显示光环。' +
+            '接下来每次只做一个动作：desktop_act（带上 observation_id，缺了就先用 desktop_observe）。' +
+            '每次调用 desktop_act / desktop_focus 都必须填 intent：一句中文说明这一步要做什么' +
+            '（例如“点击开始菜单”“在搜索框输入记事本”），用户会在桌面顶部状态条实时看到「第 N 步」。' +
+            '动作结果会返回新的 observation_id 和截图，再决定下一步。' +
+            '不要重复调用 computer_use；目标完成后调用 desktop_control_stop 收起红框和状态条。',
+      },
+      includeScreenshot && typeof data.image === 'string'
+        ? data.image
+        : undefined,
+    )
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return result(call, { ok: false, session, error: message })
   }
 }

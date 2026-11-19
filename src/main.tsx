@@ -23,6 +23,14 @@ function AppBoot() {
   return null
 }
 
+/**
+ * 桌面客户端标记：窗口是透明的（为了去掉系统那圈 1px 边框），
+ * 外框的圆角和细线由 .app-window 自绘，这里先给根节点打标。
+ */
+if (typeof window !== 'undefined' && (window as unknown as { ipcRenderer?: unknown }).ipcRenderer) {
+  document.documentElement.classList.add('electron-shell')
+}
+
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
     <HashRouter>

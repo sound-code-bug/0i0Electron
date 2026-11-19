@@ -270,6 +270,10 @@ interface HeaderProps {
   sidebarCollapsed?: boolean;
   /** 程序菜单是否已完全隐藏 */
   navHidden?: boolean;
+  /** 窄屏（导航为抽屉） */
+  narrow?: boolean;
+  /** 窄屏抽屉是否展开 */
+  narrowNavOpen?: boolean;
   onToggleSidebar?: () => void;
 }
 
@@ -279,6 +283,8 @@ export function Header({
   wechatSlot,
   sidebarCollapsed = false,
   navHidden = false,
+  narrow = false,
+  narrowNavOpen = false,
   onToggleSidebar,
 }: HeaderProps) {
   const location = useLocation();
@@ -510,13 +516,13 @@ export function Header({
     <div
       ref={barRef}
       role="menubar"
-      className="[-webkit-app-region:drag] relative z-[500] flex h-9 shrink-0 items-stretch gap-0.5 border-b border-(--color-border) bg-(--color-bg-sidebar) px-2"
+      className="[-webkit-app-region:drag] relative z-[500] flex h-9 shrink-0 items-stretch gap-0.5 border-b border-(--color-border) bg-(--color-bg-sidebar) px-2 max-[520px]:px-1.5"
     >
-      <div className="flex shrink-0 items-center gap-1.5 pr-3">
+      <div className="flex shrink-0 items-center gap-1.5 pr-3 max-[520px]:gap-1 max-[520px]:pr-1.5">
         <span className="flex size-6 items-center justify-center rounded-md bg-(--color-accent) text-[9px] font-bold text-white">
           {APP_LOGO}
         </span>
-        <span className="text-[13px] font-semibold text-(--color-text-primary)">
+        <span className="text-[13px] font-semibold text-(--color-text-primary) max-[520px]:hidden">
           {APP_NAME}
         </span>
       </div>
@@ -525,16 +531,31 @@ export function Header({
         <button
           type="button"
           title={
-            navHidden
-              ? "显示程序菜单"
-              : sidebarCollapsed
-                ? "展开侧边栏"
-                : "收起侧边栏"
+            narrow
+              ? narrowNavOpen
+                ? "关闭导航"
+                : "打开导航"
+              : navHidden
+                ? "显示程序菜单"
+                : sidebarCollapsed
+                  ? "展开侧边栏"
+                  : "收起侧边栏"
           }
           onClick={onToggleSidebar}
-          className="[-webkit-app-region:no-drag] my-1 ml-0.5 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)"
+          className={cn(
+            "[-webkit-app-region:no-drag] my-1 ml-0.5 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)",
+            (narrow ? narrowNavOpen : navHidden || sidebarCollapsed)
+              ? "bg-(--color-sidebar-hover) text-(--color-text-primary)"
+              : "text-(--color-text-secondary)",
+          )}
         >
-          {navHidden || sidebarCollapsed ? (
+          {narrow ? (
+            narrowNavOpen ? (
+              <PanelLeftClose className="size-4" />
+            ) : (
+              <PanelLeftOpen className="size-4" />
+            )
+          ) : navHidden || sidebarCollapsed ? (
             <PanelLeftOpen className="size-4" />
           ) : (
             <PanelLeftClose className="size-4" />
@@ -549,7 +570,7 @@ export function Header({
       {overflowItems.length > 0 &&
         renderTop({ id: "overflow", label: "更多", items: overflowItems }, true)}
 
-      <div className="ml-1 flex shrink-0 items-center gap-0.5">
+      <div className="ml-1 flex shrink-0 items-center gap-0.5 max-[520px]:ml-0.5">
         {isLoggedIn && (
           <div className="[-webkit-app-region:no-drag]">
             {notificationsSlot}
@@ -559,7 +580,7 @@ export function Header({
 
         {isElectron && (
           <>
-            <div className="mx-1 h-4 w-px bg-(--color-border)" />
+            <div className="mx-1 h-4 w-px bg-(--color-border) max-[520px]:mx-0.5" />
             {windowControls.map(({ action, label, icon: Icon }) => (
               <button
                 key={action}

@@ -7,6 +7,7 @@ import {
   Mic,
   Paperclip,
   Check,
+  ShieldAlert,
   ShieldCheck,
   Square,
   X,
@@ -38,6 +39,10 @@ import {
   TERMINAL_APPROVAL_MODE_OPTIONS,
   type TerminalApprovalMode,
 } from "@/services/terminal-approval-mode";
+import {
+  setConversationMaxPermission,
+  useConversationMaxPermission,
+} from "@/services/conversation-max-permission";
 
 const MAX_ATTACHMENTS = 4;
 
@@ -97,6 +102,10 @@ interface DialogueComposerProps {
   /* ---- 以下原本在顶栏，现统一收进输入区工具条 ---- */
   cameraSessionActive: boolean;
   terminalApprovalMode: TerminalApprovalMode;
+  /** 当前会话 uuid：会话级「最大权限」授权按它落地 */
+  conversationId?: string;
+  /** 开启 / 关闭本对话最大权限（页面层可在这里插入二次确认） */
+  onMaxPermissionChange?: (enabled: boolean) => void | Promise<void>;
   onToggleCameraSession: () => void;
   onTerminalApprovalModeChange: (mode: TerminalApprovalMode) => void;
 }
@@ -119,6 +128,8 @@ export default function DialogueComposer({
   onToggleProactive,
   cameraSessionActive,
   terminalApprovalMode,
+  conversationId,
+  onMaxPermissionChange,
   onToggleCameraSession,
   onTerminalApprovalModeChange,
 }: DialogueComposerProps) {
@@ -173,6 +184,29 @@ export default function DialogueComposer({
     textarea.style.height = "auto";
     textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`;
   }, [input]);
+
+  /**
+   * 打开 / 切换会话后自动聚焦输入框：进来就能直接打字。
+   * - 有交互卡片等回答时让出焦点：此时数字键要用来选选项，抢焦点会让按键既输入又选中
+   * - 焦点已在别的输入控件上（编辑某条消息、搜会话）时不抢，避免打断用户正在做的事
+   */
+  useEffect(() => {
+    if (disabled || waitingForInteraction) return;
+    const frame = requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active && active !== document.body && active !== textarea) {
+        const editingElsewhere =
+          active.tagName === "INPUT" ||
+          active.tagName === "TEXTAREA" ||
+          active.isContentEditable;
+        if (editingElsewhere) return;
+      }
+      textarea.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [conversationId, disabled, waitingForInteraction]);
 
   // 点外面 / Esc 关闭弹出层
   useEffect(() => {
@@ -373,6 +407,16 @@ export default function DialogueComposer({
       (option) => option.value === terminalApprovalMode,
     ) ?? TERMINAL_APPROVAL_MODE_OPTIONS[0];
 
+  /** 会话级「最大权限」：只对当前对话放行全部能力，换会话自动失效 */
+  const maxGranted = useConversationMaxPermission(conversationId);
+  const handleToggleMaxPermission = () => {
+    if (!conversationId) return;
+    const next = !maxGranted;
+    if (onMaxPermissionChange) void onMaxPermissionChange(next);
+    else setConversationMaxPermission(conversationId, next);
+    setApprovalOpen(false);
+  };
+
   return (
     <div className="flex justify-center">
       {/* 整窗拖放提示：文件可以丢在程序任意位置，不止输入框 */}
@@ -515,31 +559,89 @@ export default function DialogueComposer({
                   type="button"
                   aria-haspopup="menu"
                   aria-expanded={approvalOpen}
-                  title={approvalOption.description}
+                  title={
+                    maxGranted
+                      ? "本对话已授予最大权限，点击查看或关闭"
+                      : approvalOption.description
+                  }
                   onClick={() => {
                     setApprovalOpen((value) => !value);
                   }}
-                  className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-1.5 text-[10px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${terminalApprovalMode === "full"
-                      ? "border-red-500/45 text-red-500"
-                      : terminalApprovalMode === "auto"
-                        ? "border-(--color-accent)/45 bg-(--color-accent)/10 text-(--color-accent)"
-                        : "border-(--dlg-border) text-(--dlg-text-muted) hover:bg-(--dlg-hover)"
+                  className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-1.5 text-[10px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${maxGranted
+                      ? "border-red-500/60 bg-red-500/10 text-red-500"
+                      : terminalApprovalMode === "full"
+                        ? "border-red-500/45 text-red-500"
+                        : terminalApprovalMode === "auto"
+                          ? "border-(--color-accent)/45 bg-(--color-accent)/10 text-(--color-accent)"
+                          : "border-(--dlg-border) text-(--dlg-text-muted) hover:bg-(--dlg-hover)"
                     }`}
                 >
-                  <ShieldCheck className="size-3.5 shrink-0" strokeWidth={1.8} />
-                  <span>{approvalOption.label}</span>
+                  {maxGranted ? (
+                    <ShieldAlert className="size-3.5 shrink-0" strokeWidth={1.8} />
+                  ) : (
+                    <ShieldCheck className="size-3.5 shrink-0" strokeWidth={1.8} />
+                  )}
+                  <span>{maxGranted ? "最大权限" : approvalOption.label}</span>
                   <ChevronDown
                     className={`size-3 shrink-0 transition-transform ${approvalOpen ? "rotate-180" : ""}`}
                     strokeWidth={2}
                   />
                 </button>
                 {approvalOpen && (
-                  <div className="absolute bottom-9 right-0 z-50 w-60 overflow-hidden rounded-xl border border-(--dlg-border) bg-(--dlg-panel) p-1 shadow-xl backdrop-blur-xl">
+                  <div className="absolute bottom-9 right-0 z-50 w-[min(17rem,calc(100vw_-_2rem))] overflow-hidden rounded-xl border border-(--dlg-border) bg-(--dlg-panel) p-1 shadow-xl backdrop-blur-xl">
+                    {/* 本对话专项授权：点击查看范围，可一键关闭 */}
+                    <div className="rounded-lg px-2.5 py-2">
+                      <div className="flex items-center gap-1.5">
+                        <ShieldAlert
+                          className="size-3.5 shrink-0 text-red-500"
+                          strokeWidth={1.9}
+                        />
+                        <span className="text-xs font-medium text-(--dlg-text)">
+                          最大权限
+                        </span>
+                        <span className="rounded border border-red-500/40 px-1 text-[9px] leading-4 text-red-500">
+                          仅本对话
+                        </span>
+                        {maxGranted && (
+                          <span className="ml-auto text-[9px] text-red-500">
+                            已开启
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-[10px] leading-relaxed text-(--dlg-text-muted)">
+                        {maxGranted
+                          ? "本对话内不再逐项询问：终端命令、文件读写、桌面点击 / 关闭 / 查看、浏览器、摄像头、脚本与自建工具全部放行。"
+                          : "给这个对话最高授权：终端、文件、桌面点击 / 关闭 / 查看、浏览器、摄像头全部直接执行，不再逐项确认。换到别的对话自动失效。"}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleToggleMaxPermission}
+                        disabled={!conversationId}
+                        title={
+                          conversationId
+                            ? undefined
+                            : "先发送一条消息，创建会话后才能授权"
+                        }
+                        className={`mt-1.5 flex h-6.5 w-full cursor-pointer items-center justify-center gap-1 rounded-md border text-[10px] transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${maxGranted
+                            ? "border-red-500/45 text-red-500 hover:bg-red-500/10"
+                            : "border-red-500/45 bg-red-500/8 text-red-500 hover:bg-red-500/14"
+                          }`}
+                      >
+                        {maxGranted ? "关闭授权" : "开启最大权限"}
+                      </button>
+                    </div>
+
+                    <div className="mx-1 my-1 h-px bg-(--dlg-border)" />
+
                     {TERMINAL_APPROVAL_MODE_OPTIONS.map((option) => (
                       <button
                         key={option.value}
                         type="button"
                         onClick={() => {
+                          // 切回逐项审核时，本对话的最大权限一并撤销，避免状态打架
+                          if (maxGranted && conversationId) {
+                            setConversationMaxPermission(conversationId, false);
+                          }
                           onTerminalApprovalModeChange(option.value);
                           setApprovalOpen(false);
                         }}

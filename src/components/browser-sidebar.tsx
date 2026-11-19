@@ -28,9 +28,10 @@ export type { BrowserControlApi, BrowserSidebarProps } from './browser/browser-t
 const DEFAULT_WIDTH_RATIO = 0.45
 const MIN_WIDTH = 320
 const WIDTH_STORAGE_KEY = '0i0:browser-sidebar-width'
-const MAX_WIDTH_RATIO = 0.75
-/** 侧浏览器停靠时给对话消息区保留的最小宽度 */
-const MIN_CHAT_WIDTH = 520
+/** 拖动时给左侧对话区保留的最小宽度 */
+const CHAT_MIN_WIDTH = 360
+/** 展开 / 收起动画时长，与样式里的 duration 保持一致 */
+const PANEL_TRANSITION_MS = 320
 
 const EMPTY_STATE: BrowserViewState = {
   url: '',
@@ -428,48 +429,73 @@ export default function BrowserSidebar({
     if (Number.isFinite(saved) && saved >= MIN_WIDTH) return Math.round(saved)
     return Math.round(window.innerWidth * DEFAULT_WIDTH_RATIO)
   })
+  /** 拖拽过程中的真实宽度：直接写 DOM，不经过 React，避免整棵树每帧重渲染 */
+  const widthRef = useRef(sidebarWidth)
   const draggingRef = useRef(false)
+  /** 拖拽调宽时关掉 width 过渡，否则每一帧都会被动画拖慢 */
+  const [resizing, setResizing] = useState(false)
   const startXRef = useRef(0)
   const startWidthRef = useRef(0)
+  const pointerXRef = useRef(0)
+  const rafRef = useRef<number | null>(null)
+
+  // state 是唯一事实来源：初始化 / 双击复位 / 窗口变化都从它同步到 CSS 变量
+  useEffect(() => {
+    widthRef.current = sidebarWidth
+    sidebarRef.current?.style.setProperty('--browser-w', `${sidebarWidth}px`)
+  }, [sidebarWidth])
 
   /**
-   * 停靠到对话页后按「可用区域」算宽度：给消息区留出最小宽度。
-   * 初始宽度按整窗 45% 计算，在 1920 宽屏上会把对话列压成一条。
+   * 拖动上限：给左侧对话区留 360px。除此之外不设固定最大宽度，
+   * 拖到多宽就是多宽。
    */
-  useEffect(() => {
-    if (!isOpen) return
+  const availableWidth = useCallback(() => {
     const parent = sidebarRef.current?.parentElement
-    if (!parent) return
-    const available = parent.clientWidth
-    if (available <= 0) return
-    const max = Math.max(MIN_WIDTH, available - MIN_CHAT_WIDTH)
-    setSidebarWidth((prev) => Math.min(prev, max))
-  }, [isOpen])
+    const total = parent?.clientWidth ?? window.innerWidth
+    return Math.max(MIN_WIDTH, total - CHAT_MIN_WIDTH)
+  }, [])
+
+  /**
+   * 拖拽期直接改 CSS 变量：内外两层同时跟随，一次写入，不触发 React 重渲染。
+   * 之前每帧 setState 会连同标签栏、地址栏、webview 一起重渲染，这才是卡顿的主因。
+   */
+  const applyDragWidth = useCallback(
+    (next: number) => {
+      const clamped = Math.max(
+        MIN_WIDTH,
+        Math.min(Math.round(next), availableWidth()),
+      )
+      widthRef.current = clamped
+      sidebarRef.current?.style.setProperty('--browser-w', `${clamped}px`)
+    },
+    [availableWidth],
+  )
 
   useEffect(() => {
-    const onPointerMove = (event: PointerEvent) => {
-      if (!draggingRef.current || !sidebarRef.current) return
-      const parent = sidebarRef.current.parentElement
-      if (!parent) return
-      const delta = startXRef.current - event.clientX
-      const next = startWidthRef.current + delta
-      const max = Math.max(
-        MIN_WIDTH,
-        Math.min(
-          Math.round(parent.clientWidth * MAX_WIDTH_RATIO),
-          parent.clientWidth - MIN_CHAT_WIDTH,
-        ),
+    const flush = () => {
+      rafRef.current = null
+      applyDragWidth(
+        startWidthRef.current + (startXRef.current - pointerXRef.current),
       )
-      setSidebarWidth(Math.max(MIN_WIDTH, Math.min(next, max)))
+    }
+    const onPointerMove = (event: PointerEvent) => {
+      if (!draggingRef.current) return
+      pointerXRef.current = event.clientX
+      // 一帧只算一次：高频 pointermove 下也不会写出比屏幕刷新更多的样式
+      if (rafRef.current !== null) return
+      rafRef.current = window.requestAnimationFrame(flush)
     }
     const endDrag = () => {
+      if (!draggingRef.current) return
       draggingRef.current = false
-      if (sidebarRef.current) {
-        localStorage.setItem(
-          WIDTH_STORAGE_KEY,
-          String(Math.round(sidebarRef.current.clientWidth)),
-        )
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
       }
+      setResizing(false)
+      // 落库：把最终宽度交回 state，后续重渲染和持久化都以它为准
+      setSidebarWidth(widthRef.current)
+      localStorage.setItem(WIDTH_STORAGE_KEY, String(Math.round(widthRef.current)))
       const webviews = sidebarRef.current?.querySelectorAll('webview')
       webviews?.forEach((webview) => {
         ;(webview as HTMLElement).style.pointerEvents = ''
@@ -489,24 +515,24 @@ export default function BrowserSidebar({
       window.removeEventListener('blur', endDrag)
       document.documentElement.removeEventListener('mouseleave', endDrag)
     }
-  }, [])
+  }, [applyDragWidth])
 
+  // 窗口变窄时只收不放，保证面板不会超出容器
   useEffect(() => {
     const onResize = () => {
-      setSidebarWidth((prev) => {
-        const ratio = prev / window.innerWidth
-        return Math.round(window.innerWidth * ratio)
-      })
+      setSidebarWidth((prev) => Math.min(prev, availableWidth()))
     }
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
-  }, [])
+  }, [availableWidth])
 
   const onDragStart = (event: React.PointerEvent) => {
     if (!sidebarRef.current || event.button !== 0) return
     draggingRef.current = true
+    setResizing(true)
     startXRef.current = event.clientX
-    startWidthRef.current = sidebarRef.current.clientWidth
+    pointerXRef.current = event.clientX
+    startWidthRef.current = widthRef.current
     document.body.style.cursor = 'col-resize'
     document.body.style.userSelect = 'none'
     sidebarRef.current.querySelectorAll('webview').forEach((webview) => {
@@ -527,18 +553,45 @@ export default function BrowserSidebar({
     }
   }, [])
 
-  const mounted = isOpen || backgroundMounted
+  /**
+   * 收起时把「已展开」标记多保留一帧动画的时间。
+   * webview 一旦卸载会重新加载页面，直接跟着 isOpen 走会在滑动过程中闪白。
+   */
+  const [expanded, setExpanded] = useState(isOpen)
+  useEffect(() => {
+    if (isOpen) {
+      setExpanded(true)
+      return
+    }
+    const timer = window.setTimeout(() => setExpanded(false), PANEL_TRANSITION_MS)
+    return () => window.clearTimeout(timer)
+  }, [isOpen])
+
+  const mounted = isOpen || expanded || backgroundMounted
 
   return (
+    /* 外框只做「宽度 + 透明度」过渡：内层宽度固定，收起时内容被裁掉而不是被压扁，
+       这样 webview 不会在动画过程中反复重排、对话区也不会先塌一下。 */
     <div
       ref={sidebarRef}
-      className={`relative flex shrink-0 flex-col border-l border-[var(--color-border)] bg-[var(--color-bg-secondary)] ${isOpen ? '' : 'hidden'}`}
+      aria-hidden={!isOpen}
+      inert={!isOpen}
+      className={`relative h-full shrink-0 overflow-hidden ${
+        resizing
+          ? ''
+          : 'transition-[width,opacity] duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
+      } ${isOpen ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
       style={{
-        width: `${sidebarWidth}px`,
-        minWidth: MIN_WIDTH,
-        maxWidth: `min(${MAX_WIDTH_RATIO * 100}%, calc(100% - ${MIN_CHAT_WIDTH}px))`,
+        /* 宽度统一走 CSS 变量：拖拽时只改这一个值，内外两层同步，不触发重渲染。
+           只保留「对话区至少 360px」这一条边界，不设固定最大宽度。 */
+        width: isOpen ? 'var(--browser-w)' : 0,
+        ['--browser-w' as string]: `${sidebarWidth}px`,
       }}
     >
+      <div
+        className="absolute inset-y-0 right-0 flex flex-col border-l border-[var(--color-border)] bg-[var(--color-bg-secondary)]"
+        style={{ width: 'var(--browser-w)' }}
+      >
       <BrowserResizeHandle
         onPointerDown={onDragStart}
         onReset={resetWidth}
@@ -605,6 +658,7 @@ export default function BrowserSidebar({
           100% { margin-left: 133%; }
         }
       `}</style>
+      </div>
     </div>
   )
 }

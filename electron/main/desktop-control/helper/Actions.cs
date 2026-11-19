@@ -263,6 +263,9 @@ namespace DesktopHelper
 
             string button = action == "right_click" ? "right" : "left";
             int count = action == "double_click" ? 2 : 1;
+            // 模型自己的点击也走系统鼠标事件，先抑制轮询上报，避免重复烟花
+            // （模型点击的烟花由 Electron 侧 pulseForAction 负责）。
+            SuppressClickEvents(900);
             ClickAt(point.X, point.Y, button, count);
 
             target["method"] = "SendInput";
@@ -515,6 +518,41 @@ namespace DesktopHelper
             target["element_id"] = elementId;
         }
 
+        /**
+         * 让 AI 的合成光标“走过去点开”：把真实指针平滑移动到窗口标题栏中点，
+         * 再点一下标题栏（只会聚焦窗口，不会触发窗口内的按钮）。
+         * 用户自己的系统光标在会话期间被 ShowCursor(false) 隐藏，
+         * 但 overlay 的合成猫爪会跟随 GetCursorPos 一路画过去，于是看得见这次移动。
+         */
+        private static void MoveCursorToWindowAndClick(IntPtr hWnd)
+        {
+            RECT rect;
+            GetWindowBounds(hWnd, out rect);
+            if (rect.Right <= rect.Left || rect.Bottom <= rect.Top)
+            {
+                return;
+            }
+
+            int x = rect.Left + (rect.Right - rect.Left) / 2;
+            // 标题栏安全区：顶部往下 14px，避开左上角图标与右上角窗口按钮。
+            int y = rect.Top + 14;
+
+            // 慢一点，确保合成光标在屏幕上走出一段可见轨迹。
+            MoveMouseSmooth(x, y, 26, 16);
+            Thread.Sleep(40);
+            SendInputs(new[] { MouseInput(MOUSEEVENTF_LEFTDOWN, 0, 0, 0) });
+            Thread.Sleep(20);
+            SendInputs(new[] { MouseInput(MOUSEEVENTF_LEFTUP, 0, 0, 0) });
+
+            POINT landed;
+            if (GetCursorPos(out landed))
+            {
+                Log("cursor walked to window titlebar: "
+                    + landed.X + "," + landed.Y
+                    + " (target " + x + "," + y + ")");
+            }
+        }
+
         private static void DoLaunch(
             Dictionary<string, object> parameters,
             Dictionary<string, object> target)
@@ -533,6 +571,8 @@ namespace DesktopHelper
             if (existing != IntPtr.Zero)
             {
                 ForceForegroundWindow(existing);
+                // 让合成光标平滑走到窗口标题栏并点一下，用户看得见“走过去”的过程。
+                MoveCursorToWindowAndClick(existing);
                 target["method"] = "FocusExisting";
                 target["requested"] = app;
                 target["app"] = app;
@@ -581,6 +621,8 @@ namespace DesktopHelper
             }
 
             ForceForegroundWindow(launched);
+            // 新窗口出现后同样让合成光标走过去点一下标题栏，形成可见的“点开”动作。
+            MoveCursorToWindowAndClick(launched);
             target["method"] = method;
             target["requested"] = app;
             target["app"] = app;
@@ -728,7 +770,11 @@ namespace DesktopHelper
                     "Programs"),
                 Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu),
-                    "Programs")
+                    "Programs"),
+                // 大量应用只把快捷方式放在桌面，开始菜单里没有。
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                Environment.GetFolderPath(
+                    Environment.SpecialFolder.CommonDesktopDirectory)
             };
             foreach (string root in shortcutRoots)
             {
@@ -873,7 +919,11 @@ namespace DesktopHelper
                     return false;
                 }
 
+                // 标题匹配只信非浏览器窗口：浏览器标签的标题可以包含任何
+                // 应用名（GitHub 仓库页、官网、文档），把「打开了关于该应用
+                // 的网页」当成「应用已运行」，launch 就永远不会真正启动它。
                 if (titleMatch == IntPtr.Zero &&
+                    !IsBrowserProcessName(processName) &&
                     title.ToString().IndexOf(
                         queryText,
                         StringComparison.OrdinalIgnoreCase) >= 0)
@@ -884,6 +934,34 @@ namespace DesktopHelper
             }, IntPtr.Zero);
 
             return titleMatch;
+        }
+
+        private static bool IsBrowserProcessName(string processName)
+        {
+            string normalized = NormalizeAppName(processName);
+            if (normalized.Length == 0) return false;
+            switch (normalized)
+            {
+                case "msedge":
+                case "chrome":
+                case "chromium":
+                case "firefox":
+                case "opera":
+                case "brave":
+                case "vivaldi":
+                case "iexplore":
+                case "quarkbrowser":
+                case "quark":
+                case "qqbrowser":
+                case "360chrome":
+                case "2345explorer":
+                case "maxthon":
+                case "yandex":
+                case "whale":
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         private static int ExactLaunchNameScore(

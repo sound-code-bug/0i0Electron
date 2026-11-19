@@ -17,8 +17,10 @@ export interface LocalScriptRunResult {
   exit_code?: number
   stdout?: string
   stderr?: string
-  /** 脚本产物，已复制到下载目录 */
+  /** 本轮脚本新建或修改的文件 */
   files?: LocalScriptFile[]
+  /** 脚本工作目录：安装目录 file/YYYYMMDD/ */
+  output_directory?: string
   error?: string
 }
 

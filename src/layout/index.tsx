@@ -35,6 +35,7 @@ import {
   MessageCircle,
   MessagesSquare,
   Minus,
+  MonitorCog,
   Moon,
   NotebookTabs,
   PanelLeft,
@@ -436,22 +437,34 @@ export function buildMenuTree(ctx: MenuContext): TopMenu[] {
         {
           id: "view.appearance",
           label: "外观",
-          icon: ctx.theme === "light" ? Sun : Moon,
+          icon:
+            ctx.themeMode === "system"
+              ? MonitorCog
+              : ctx.theme === "light"
+                ? Sun
+                : Moon,
           separatorBefore: true,
           children: [
             {
               id: "view.appearance.light",
-              label: "浅色",
+              label: "明亮",
               icon: Sun,
-              checked: ctx.theme === "light",
+              checked: ctx.themeMode === "light",
               onSelect: () => ctx.applyTheme("light"),
             },
             {
               id: "view.appearance.dark",
-              label: "深色",
+              label: "黑暗",
               icon: Moon,
-              checked: ctx.theme === "dark",
+              checked: ctx.themeMode === "dark",
               onSelect: () => ctx.applyTheme("dark"),
+            },
+            {
+              id: "view.appearance.system",
+              label: "跟随主题",
+              icon: MonitorCog,
+              checked: ctx.themeMode === "system",
+              onSelect: () => ctx.applyTheme("system"),
             },
           ],
         },
@@ -1413,6 +1426,27 @@ export function PageTransition({ children }: { children: ReactNode }) {
  * 13. 主布局
  * ================================================================== */
 
+/** 窄视口断点：与 CSS 里的 max-[900px] 保持一致，导航在此宽度以下转为抽屉 */
+const NARROW_BREAKPOINT = 900;
+
+function useNarrowViewport() {
+  const [narrow, setNarrow] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      window.innerWidth <= NARROW_BREAKPOINT,
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia(`(max-width: ${NARROW_BREAKPOINT}px)`);
+    const sync = () => setNarrow(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  return narrow;
+}
+
 interface MainLayoutProps {
   children: ReactNode;
   hideSidebar?: boolean;
@@ -1421,9 +1455,12 @@ interface MainLayoutProps {
 export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  // 窗口最大化 / 全屏时外壳要收掉圆角和描边，否则四角会透出桌面
+  const [windowMaximized, setWindowMaximized] = useState(false);
+  const isNarrow = useNarrowViewport();
   const navigate = useNavigate();
   const location = useLocation();
-  const { theme, toggleTheme } = useTheme();
+  const { mode: themeMode, theme, setMode: setThemeMode } = useTheme();
   const isLoggedIn = useAuthStore(selectIsLoggedIn);
   const skillUserUid = useAuthStore((state) =>
     normalizeSkillUserUid(state.userInfo?.uid),
@@ -1433,6 +1470,19 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
   const loadMenus = useMenuStore((state) => state.loadMenus);
   // 程序菜单（全局导航栏）可以完全隐藏，只留顶部菜单栏与内容区。
   const [navHidden, setNavHidden] = useState(false);
+
+  // 主进程在最大化 / 全屏状态变化时通知渲染层，用来决定外壳是否保留圆角
+  useEffect(() => {
+    const ipc = window.ipcRenderer;
+    if (!ipc) return;
+    const handler = (_event: unknown, maximized: unknown) => {
+      setWindowMaximized(Boolean(maximized));
+    };
+    ipc.on("window:maximized", handler);
+    return () => {
+      ipc.off("window:maximized", handler);
+    };
+  }, []);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsKey, setSettingsKey] = useState<SettingsKey>("system");
@@ -1475,14 +1525,32 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
     navigate("/login");
   }, [navigate]);
 
-  /** 顶栏按钮：程序菜单隐藏时先恢复，否则在展开 / 收起之间切换 */
+  /**
+   * 顶栏按钮：
+   * - 窄屏：侧栏是抽屉，按钮直接开 / 关抽屉（早期版本这里只切 collapsed，
+   *   窄屏下表现为「点了没反应、导航再也打不开」）
+   * - 宽屏：程序菜单被隐藏时先恢复，否则在展开 / 收起之间切换
+   */
   const handleToggleSidebar = useCallback(() => {
+    if (isNarrow) {
+      // 导航被完全隐藏时，先恢复再直接展开抽屉，避免「点了没反应」
+      if (navHidden) {
+        setNavHidden(false);
+        setCollapsed(false);
+        setMobileNavOpen(true);
+        return;
+      }
+      setMobileNavOpen((open) => !open);
+      // 抽屉里始终以完整标签展示，所以顺手退掉宽屏的图标竖条状态
+      setCollapsed(false);
+      return;
+    }
     if (navHidden) {
       setNavHidden(false);
       return;
     }
     setCollapsed((value) => !value);
-  }, [navHidden]);
+  }, [isNarrow, navHidden]);
 
   const navItems = useMemo(() => {
     const remote = toNavItems(menus);
@@ -1518,14 +1586,28 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
     if (navHidden) setMobileNavOpen(false);
   }, [navHidden]);
 
+  // 窗口拉宽后侧栏回到常驻模式，抽屉状态要清掉，避免再次变窄时残留
+  useEffect(() => {
+    if (!isNarrow) setMobileNavOpen(false);
+  }, [isNarrow]);
+
+  // 抽屉打开时按 Esc 关闭
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileNavOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileNavOpen]);
+
   const menuTree = useMemo(
     () =>
       buildMenuTree({
         navigate: (path) => navigate(path),
+        themeMode,
         theme,
-        applyTheme: (next) => {
-          if (next !== theme) toggleTheme();
-        },
+        applyTheme: setThemeMode,
         sidebarCollapsed: collapsed || navHidden,
         toggleSidebar: handleToggleSidebar,
         navHidden,
@@ -1537,8 +1619,9 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
       }),
     [
       navigate,
+      themeMode,
       theme,
-      toggleTheme,
+      setThemeMode,
       collapsed,
       navHidden,
       handleToggleSidebar,
@@ -1566,7 +1649,10 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
 
   return (
     <div
-      className="flex h-screen min-w-[320px] flex-col overflow-hidden bg-(--color-bg-primary) text-(--color-text-primary)"
+      className={cn(
+        "app-window flex h-screen min-w-0 flex-col overflow-hidden bg-(--color-bg-primary) text-(--color-text-primary)",
+        windowMaximized && "app-window-maximized",
+      )}
       data-with-menubar={showMenuBar ? "true" : "false"}
       data-nav-hidden={navHidden ? "true" : "false"}
     >
@@ -1577,7 +1663,13 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
           wechatSlot={<WechatBotPopover />}
           sidebarCollapsed={collapsed}
           navHidden={navHidden}
-          onToggleSidebar={handleToggleSidebar}
+          narrow={isNarrow}
+          narrowNavOpen={mobileNavOpen}
+          onToggleSidebar={
+            hideSidebar || (isNarrow && !hideMobileSection)
+              ? undefined
+              : handleToggleSidebar
+          }
         />
       )}
 
@@ -1587,7 +1679,12 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
             <div
               className={cn(
                 "relative z-40 flex-none transition-[width] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)]",
-                "max-[900px]:fixed max-[900px]:bottom-0 max-[900px]:left-0 max-[900px]:top-9 max-[900px]:z-45 max-[900px]:w-[236px] max-[900px]:transition-transform max-[900px]:duration-[220ms] max-[900px]:ease-[cubic-bezier(0.22,1,0.36,1)]",
+                // 窄屏：脱离文档流变成抽屉，宽度跟着视口走，最宽 268px
+                "max-[900px]:fixed max-[900px]:bottom-0 max-[900px]:left-0 max-[900px]:z-45",
+                "max-[900px]:w-[min(84vw,268px)] max-[900px]:max-w-[calc(100vw_-_56px)]",
+                "max-[900px]:shadow-[0_18px_60px_rgba(0,0,0,0.38)]",
+                "max-[900px]:transition-transform max-[900px]:duration-[220ms] max-[900px]:ease-[cubic-bezier(0.22,1,0.36,1)]",
+                showMenuBar ? "max-[900px]:top-9" : "max-[900px]:top-0",
                 collapsed ? "w-[72px]" : "w-[228px]",
                 mobileNavOpen
                   ? "max-[900px]:translate-x-0"
@@ -1595,24 +1692,38 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
               )}
               data-collapsed={collapsed ? "true" : "false"}
               data-mobile-open={mobileNavOpen ? "true" : "false"}
+              // 抽屉收起时不参与焦点/朗读，避免 Tab 跑到屏幕外的导航上
+              aria-hidden={isNarrow && !mobileNavOpen ? true : undefined}
+              inert={isNarrow && !mobileNavOpen ? true : undefined}
             >
               <Sidebar
                 items={navItems}
-                collapsed={collapsed}
+                // 抽屉里永远按完整样式渲染，不做图标竖条
+                collapsed={collapsed && !isNarrow}
                 onToggle={() => setCollapsed((value) => !value)}
+                onRequestClose={() => setMobileNavOpen(false)}
                 onOpenSettings={openSettings}
                 notificationsSlot={
-                  <NotificationsPopover collapsed={collapsed} placement="side" />
+                  <NotificationsPopover
+                    collapsed={collapsed && !isNarrow}
+                    placement="side"
+                  />
                 }
                 wechatSlot={
-                  <WechatBotPopover collapsed={collapsed} placement="side" />
+                  <WechatBotPopover
+                    collapsed={collapsed && !isNarrow}
+                    placement="side"
+                  />
                 }
               />
             </div>
             {mobileNavOpen && (
               <button
                 type="button"
-                className="fixed inset-x-0 bottom-0 top-9 z-35 border-0 bg-[rgba(8,12,10,0.5)] backdrop-blur-[3px]"
+                className={cn(
+                  "fixed inset-x-0 bottom-0 z-35 border-0 bg-[rgba(8,12,10,0.5)] backdrop-blur-[3px]",
+                  showMenuBar ? "top-9" : "top-0",
+                )}
                 aria-label="关闭导航"
                 onClick={() => setMobileNavOpen(false)}
               />

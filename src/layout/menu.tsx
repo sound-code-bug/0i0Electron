@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import { animate, stagger } from "animejs";
-import { ChevronsLeft, ChevronsRight } from "lucide-react";
+import { ChevronsLeft, ChevronsRight, X } from "lucide-react";
 import type { SettingsKey } from "@/components/settings/data";
 import { shouldReduceMotion } from "@/utils/motion";
 import { cn } from "@/lib/utils";
@@ -23,6 +23,8 @@ interface SidebarProps {
   items: NavItem[];
   collapsed?: boolean;
   onToggle?: () => void;
+  /** 窄屏抽屉模式下的关闭按钮；宽屏不渲染 */
+  onRequestClose?: () => void;
   onOpenSettings?: (key?: SettingsKey) => void;
   notificationsSlot?: ReactNode;
   wechatSlot?: ReactNode;
@@ -32,6 +34,7 @@ export function Sidebar({
   items,
   collapsed = false,
   onToggle,
+  onRequestClose,
   onOpenSettings,
   notificationsSlot,
   wechatSlot,
@@ -66,20 +69,21 @@ export function Sidebar({
   return (
     <aside
       ref={asideRef}
-      className="flex h-full min-h-0 w-full flex-col border-r border-(--color-sidebar-border) bg-(--color-bg-sidebar) text-(--color-sidebar-text)"
+      className="flex h-full min-h-0 w-full flex-col border-r border-(--color-sidebar-border) bg-(--color-bg-sidebar) text-(--color-sidebar-text) max-[900px]:pb-[env(safe-area-inset-bottom)]"
       data-collapsed={collapsed ? "true" : "false"}
     >
       <div
         className={cn(
-          "flex min-h-[72px] flex-none items-center border-b border-(--color-sidebar-border)",
+          "flex min-h-[72px] flex-none items-center border-b border-(--color-sidebar-border) max-[900px]:min-h-14",
           collapsed
             ? "flex-col justify-center gap-0.5 px-2.5 py-0.5 max-[900px]:flex-row max-[900px]:justify-between max-[900px]:gap-2.5 max-[900px]:px-3 max-[900px]:py-3.5"
-            : "justify-between px-3 py-3.5 pl-4",
+            : "justify-between px-3 py-3.5 pl-4 max-[900px]:py-3 max-[900px]:pl-3.5",
         )}
       >
         <NavLink
           to="/"
           onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onRequestClose?.()}
           className="flex min-w-0 items-center gap-2.5"
           title="0i0"
         >
@@ -104,6 +108,19 @@ export function Sidebar({
             </span>
           </span>
         </NavLink>
+
+        {/* 窄屏抽屉：右上角关闭（宽屏不渲染，宽屏收起靠顶栏按钮） */}
+        {onRequestClose && (
+          <button
+            type="button"
+            onClick={onRequestClose}
+            aria-label="关闭导航"
+            title="关闭导航"
+            className="hidden size-8 flex-none cursor-pointer place-items-center rounded-lg border-0 bg-transparent text-(--color-sidebar-muted) transition-colors hover:bg-white/[0.07] hover:text-(--color-sidebar-text) active:bg-white/[0.1] max-[900px]:grid"
+          >
+            <X className="size-4" />
+          </button>
+        )}
 
         {/* {
           collapsed === false ? <button
@@ -144,6 +161,7 @@ export function Sidebar({
                         to={item.path}
                         end={item.path === "/"}
                         onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => onRequestClose?.()}
                         title={collapsed ? item.label : undefined}
                         data-sidebar-item
                         className={({ isActive }) =>

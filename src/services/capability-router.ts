@@ -1,0 +1,336 @@
+/**
+ * 能力预路由（客户端侧）。
+ *
+ * 发聊天请求之前先问一次后端「这一轮需要哪几组能力」：
+ *   - 只上报本机可用工具的**名字**（几十个短字符串）
+ *   - 服务端用决策模型判断，返回需要下发的工具名
+ *   - 客户端据此裁剪自己的工具定义
+ *
+ * 这样聊天请求体里不再出现几十个完整 function schema，
+ * 而实际下发集合仍然由决策模型决定。
+ *
+ * 任何失败（未配置决策模型、超时、网络错误、返回格式异常）
+ * 都返回 degraded=true，调用方回退到全量工具，不影响聊天可用性。
+ */
+import { post } from "@/utils/request";
+import { getRuntimeTools } from "@/services/custom-tool-registry";
+
+export interface CapabilityRouteResult {
+  /** 决策模型选中的能力组 key */
+  capability_keys: string[];
+  /** 需要下发的工具名（只包含本机确实拥有的） */
+  tool_names: string[];
+  /** 需要加载的已启用技能 id */
+  skill_ids: number[];
+  /** true 表示路由不可用，调用方应回退全量工具 */
+  degraded: boolean;
+  reason: string;
+  ms: number;
+}
+
+export interface CapabilityRouteSkill {
+  id: number;
+  name: string;
+  description?: string;
+}
+
+/** 路由请求超时：必须在首包前完成，不能拖住聊天。 */
+const ROUTE_TIMEOUT_MS = 4000;
+
+/** 同一轮里避免重复请求（流式重试会重复调用同一消息）。 */
+const inflight = new Map<string, Promise<CapabilityRouteResult>>();
+
+const FALLBACK: CapabilityRouteResult = {
+  capability_keys: [],
+  tool_names: [],
+  skill_ids: [],
+  degraded: true,
+  reason: "client_fallback",
+  ms: 0,
+};
+
+function normalize(value: unknown, fallback: CapabilityRouteResult): CapabilityRouteResult {
+  if (!value || typeof value !== "object") return fallback;
+  const data = value as Record<string, unknown>;
+  const toStrings = (input: unknown): string[] =>
+    Array.isArray(input)
+      ? input.map((item) => String(item ?? "").trim()).filter(Boolean)
+      : [];
+  const toNumbers = (input: unknown): number[] =>
+    Array.isArray(input)
+      ? input
+          .map((item) => Number(item))
+          .filter((item) => Number.isFinite(item) && item > 0)
+      : [];
+
+  return {
+    capability_keys: toStrings(data.capability_keys),
+    tool_names: toStrings(data.tool_names),
+    skill_ids: toNumbers(data.skill_ids),
+    degraded: data.degraded === true,
+    reason: String(data.reason ?? ""),
+    ms: Number(data.ms) || 0,
+  };
+}
+
+/**
+ * 请求一次能力预路由。
+ *
+ * @param message 用户本轮输入原文
+ * @param toolNames 本机可用工具名（不要传 schema）
+ * @param skills 客户端可用的已启用技能
+ */
+export async function routeCapabilities(
+  message: string,
+  toolNames: string[],
+  skills: CapabilityRouteSkill[] = [],
+): Promise<CapabilityRouteResult> {
+  const text = String(message ?? "").trim();
+  if (!text || toolNames.length === 0) {
+    return { ...FALLBACK, degraded: false, reason: "skipped" };
+  }
+
+  // 用「消息 + 工具集指纹」做进程内去重：同一条消息的重试只算一次。
+  const key = `${text}\u0000${toolNames.length}\u0000${toolNames[0] ?? ""}`;
+  const existing = inflight.get(key);
+  if (existing) return existing;
+
+  const task = (async (): Promise<CapabilityRouteResult> => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const response = await Promise.race([
+        post<{ status: number; info: string; data: unknown }>(
+          "/client/capability/route",
+          {
+            message: text.slice(0, 4000),
+            tool_names: toolNames,
+            skills: skills.slice(0, 40),
+          },
+        ),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("route_timeout")), ROUTE_TIMEOUT_MS);
+        }),
+      ]);
+      return normalize(response?.data, FALLBACK);
+    } catch {
+      return FALLBACK;
+    } finally {
+      if (timer) clearTimeout(timer);
+      inflight.delete(key);
+    }
+  })();
+
+  inflight.set(key, task);
+  return task;
+}
+
+/**
+ * 按路由结果裁剪工具定义。
+ *
+ * 常驻工具始终保留：没有它们，模型既看不到能力目录，也无法向用户确认。
+ * 路由结果为空（纯聊天）时只留常驻工具，正是我们要的「秒回」形态。
+ */
+export function filterToolDefsByRoute<T>(
+  tools: T[],
+  toolNames: string[],
+  alwaysKeep: readonly string[],
+): T[] {
+  const allowed = new Set<string>(alwaysKeep);
+  for (const name of toolNames) allowed.add(name);
+
+  return tools.filter((tool) => {
+    const name = toolNameOf(tool);
+    return name !== "" && allowed.has(name);
+  });
+}
+
+/** 兼容各种 tool 结构取名。 */
+export function toolNameOf(tool: unknown): string {
+  if (!tool || typeof tool !== "object") return "";
+  const fn = (tool as { function?: { name?: unknown } }).function;
+  return fn ? String(fn.name ?? "").trim() : "";
+}
+
+/**
+ * 路由后也必须保留的工具：没有它们，模型既看不到能力目录，
+ * 也无法向用户请求确认。口径与服务端 ProgressiveToolExposure 一致。
+ */
+export const ROUTE_ALWAYS_KEEP = [
+  "select_capability",
+  "list_capabilities",
+  "ask_user_choice",
+  "request_user_approval",
+  "send_progress_message",
+  "web_search",
+  "web_fetch",
+  // 界面操作常驻：用户一句「打开浏览器/换个深色」就该能立刻执行，
+  // 不能因为路由模型没选中而被裁掉。
+  "client_open_browser",
+  "client_close_browser",
+  "client_switch_panel",
+  "client_navigate",
+  "client_set_theme",
+  "client_scroll_messages",
+  "client_highlight",
+  "client_copy_text",
+  // 缺工具时唯一的自救入口。被裁掉的话，模型只能拿不合适的工具硬凑，
+  // 或者干脆伪造调用。
+  "create_client_tool",
+] as const;
+
+/**
+ * 会话级路由结果：工具续轮没有新的用户输入，必须沿用首轮算出的集合，
+ * 否则第二轮工具会突然消失。新用户消息到达时覆盖。
+ */const routedToolNames = new Map<string, { names: Set<string>; at: number }>();
+const ROUTE_CACHE_TTL_MS = 5 * 60 * 1000;
+
+/**
+ * 本次运行期间刚创建的自建工具。
+ *
+ * 只补这一批，不补「所有自建工具」：后者会绕过预路由，工具一多就回到
+ * 全量下发的老路。历史自建工具交给 self_tools 能力组正常判定。
+ */
+const freshToolNames = new Set<string>();
+
+/** 记录刚创建的工具：它还没进入本会话的路由结果，下一轮请求要补上。 */
+export function markFreshTool(name: string): void {
+  const value = String(name ?? "").trim();
+  if (value) freshToolNames.add(value);
+}
+
+/**
+ * 把刚造出来的工具补进本轮工具集。
+ *
+ * 模型上一轮通过 create_client_tool 现场创建的工具，本会话的路由结果里
+ * 不可能有它；补不进去，模型就只能凭记忆手写参数去调。
+ */
+export function appendSelfBuiltTools(tools: unknown[]): unknown[] {
+  if (freshToolNames.size === 0) return tools;
+  const present = new Set(tools.map((tool) => toolNameOf(tool)));
+  const added = getRuntimeTools()
+    .filter((tool) => freshToolNames.has(tool.name) && !present.has(tool.name))
+    .map((tool) => ({
+      type: "function",
+      function: {
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      },
+    }));
+  return added.length === 0 ? tools : [...tools, ...added];
+}
+
+/**
+ * 按决策模型的路由结果裁剪工具定义。
+ *
+ * 请求体只带本机工具名去换一份「本轮下发哪些工具」的答案，
+ * 不再把全部 schema 传给后端。路由不可用时原样返回全量工具。
+ */
+export async function buildRoutedTools(
+  conversationId: string,
+  tools: unknown[],
+  message: string,
+  hasToolResults: boolean,
+): Promise<unknown[]> {
+  if (tools.length === 0) return tools;
+
+  const text = String(message ?? "").trim();
+  // 新用户消息会重算路由，上一轮 select_capability 的扩展标记随之作废。
+  if (text !== "") pendingCapabilityExpansions.delete(conversationId);
+  const cached = routedToolNames.get(conversationId);
+  const fresh = cached && Date.now() - cached.at < ROUTE_CACHE_TTL_MS ? cached : null;
+
+  if (text === "") {
+    // 工具续轮：沿用本会话首轮的路由结果；没有缓存（中断恢复等）就保持全量。
+    if (hasToolResults && fresh) {
+      return filterToolDefsByRoute(tools, [...fresh.names], ROUTE_ALWAYS_KEEP);
+    }
+    return tools;
+  }
+
+  const names = tools.map(toolNameOf).filter(Boolean);
+  const route = await routeCapabilities(text, names);
+  if (route.degraded) {
+    routedToolNames.delete(conversationId);
+    return tools;
+  }
+
+  routedToolNames.set(conversationId, {
+    names: new Set(route.tool_names),
+    at: Date.now(),
+  });
+
+  return filterToolDefsByRoute(tools, route.tool_names, ROUTE_ALWAYS_KEEP);
+}
+
+/** 会话结束或删除会话时清掉缓存，避免串会话。 */
+export function clearRoutedTools(conversationId: string): void {
+  routedToolNames.delete(conversationId);
+  pendingCapabilityExpansions.delete(conversationId);
+}
+
+/**
+ * 需要在下一次请求里重新裁剪工具的会话。
+ *
+ * 模型中途调用 select_capability 时，客户端把新能力组的工具名并进路由缓存，
+ * 但工具定义是在本轮开头一次性裁剪好的，必须打个标记让续轮重新裁剪。
+ */
+const pendingCapabilityExpansions = new Set<string>();
+
+/**
+ * 把 select_capability 选中能力组对应的工具名并入本会话路由结果。
+ *
+ * 之前只把选择结果回传给服务端，服务端再按能力组过滤客户端上报的 tools；
+ * 客户端没上报过的工具（预路由判定为闲聊时整组都不上报）就永远补不回来，
+ * 模型因此会反复看到「能力已选、但手里仍然没有工具」。
+ *
+ * 交给调用方解析工具名，是为了让「本机实际可执行 + 权限允许」这套判断
+ * 只保留在一个地方（getDialogueToolDefs）。
+ *
+ * @returns 本次实际补进来的工具数
+ */
+export function expandRoutedCapabilities(
+  conversationId: string,
+  toolNames: string[],
+): number {
+  const id = String(conversationId ?? "").trim();
+  if (!id || !Array.isArray(toolNames) || toolNames.length === 0) return 0;
+
+  // 没有有效路由缓存说明本轮本来就是全量下发（预路由降级/未启用），
+  // 不存在「工具被裁掉」的问题，此时再合并反而会把全量收窄。
+  const cached = routedToolNames.get(id);
+  if (!cached || Date.now() - cached.at >= ROUTE_CACHE_TTL_MS) return 0;
+
+  const set = cached.names;
+  let added = 0;
+  for (const name of toolNames) {
+    const value = String(name ?? "").trim();
+    if (!value || set.has(value)) continue;
+    set.add(value);
+    added += 1;
+  }
+  if (added === 0) return 0;
+
+  routedToolNames.set(id, { names: set, at: Date.now() });
+  pendingCapabilityExpansions.add(id);
+  return added;
+}
+
+/**
+ * 若本轮有 select_capability 扩展过能力组，按最新路由结果重新裁剪工具定义。
+ *
+ * 返回 null 表示无需改动，调用方沿用原工具集。
+ */
+export function applyPendingCapabilityExpansion(
+  conversationId: string,
+  fullTools: unknown[],
+): unknown[] | null {
+  const id = String(conversationId ?? "").trim();
+  if (!id || !pendingCapabilityExpansions.has(id)) return null;
+  pendingCapabilityExpansions.delete(id);
+
+  const cached = routedToolNames.get(id);
+  if (!cached) return null;
+
+  return filterToolDefsByRoute(fullTools, [...cached.names], ROUTE_ALWAYS_KEEP);
+}

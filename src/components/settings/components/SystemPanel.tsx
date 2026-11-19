@@ -1,6 +1,6 @@
-import { Bell, Languages, Moon, ShieldCheck, Sun, Type, Volume2, Wand2 } from 'lucide-react'
+import { Bell, Languages, MonitorCog, Moon, ShieldCheck, Sun, Type, Volume2, Wand2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useTheme } from '@/contexts/ThemeContext'
+import { THEME_MODE_OPTIONS, useTheme } from '@/contexts/ThemeContext'
 import { useConfirm } from '@/components/ui/use-confirm'
 import { Switch } from '@/components/ui/switch'
 import SettingsPanel from './SettingsPanel'
@@ -10,10 +10,7 @@ import SegmentedOptions from './SegmentedOptions'
 import { FONT_SIZE_OPTIONS, LANGUAGE_OPTIONS } from '../data'
 import type { SettingsPanelProps } from '../useSettings'
 
-const THEME_OPTIONS = [
-  { value: 'light', label: '浅色' },
-  { value: 'dark', label: '深色' },
-] as const
+const THEME_OPTIONS = THEME_MODE_OPTIONS.map(({ value, label }) => ({ value, label }))
 
 interface AdminStatus {
   loading: boolean
@@ -23,7 +20,7 @@ interface AdminStatus {
 
 /** 通用设置：外观与语言 / 通知 / 系统权限 */
 export default function SystemPanel({ settings, update, notify }: SettingsPanelProps) {
-  const { theme, toggleTheme } = useTheme()
+  const { mode, theme, setMode } = useTheme()
   const confirmDialog = useConfirm()
   const [adminStatus, setAdminStatus] = useState<AdminStatus>({
     loading: true,
@@ -104,16 +101,28 @@ export default function SystemPanel({ settings, update, notify }: SettingsPanelP
       <div className="flex flex-col gap-6">
         <SettingGroup title="外观与语言">
           <SettingRow
-            icon={theme === 'light' ? <Sun className="size-4" /> : <Moon className="size-4" />}
+            icon={
+              mode === 'system' ? (
+                <MonitorCog className="size-4" />
+              ) : theme === 'light' ? (
+                <Sun className="size-4" />
+              ) : (
+                <Moon className="size-4" />
+              )
+            }
             label="主题模式"
-            desc={theme === 'light' ? '当前为浅色模式' : '当前为深色模式'}
+            desc={
+              mode === 'system'
+                ? `跟随系统，当前为${theme === 'light' ? '明亮' : '黑暗'}`
+                : theme === 'light'
+                  ? '当前为明亮模式'
+                  : '当前为黑暗模式'
+            }
           >
             <SegmentedOptions
-              value={theme}
+              value={mode}
               options={THEME_OPTIONS}
-              onChange={(next) => {
-                if (next !== theme) toggleTheme()
-              }}
+              onChange={(next) => setMode(next)}
             />
           </SettingRow>
           <SettingRow icon={<Languages className="size-4" />} label="界面语言" desc="仅保存偏好，界面文案暂未全量切换">

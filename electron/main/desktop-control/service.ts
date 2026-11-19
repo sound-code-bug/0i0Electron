@@ -1,4 +1,4 @@
-import { globalShortcut } from 'electron'
+import { globalShortcut, screen } from 'electron'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { app } from 'electron'
@@ -9,6 +9,7 @@ import type {
 } from '../../../src/types/desktop-control'
 import { HelperClient } from './helper-client'
 import { DesktopControlOverlay } from './overlay'
+import type { DesktopOverlayStatus } from './overlay'
 
 interface DesktopSession {
   id: string
@@ -17,6 +18,10 @@ interface DesktopSession {
   paused: boolean
   app?: string
   title?: string
+  /** 本次操作的总目标，来自 computer_use 的 goal。 */
+  goal?: string
+  /** 已经展示过的步骤数，用于顶部状态条「第 N 步」。 */
+  step: number
   /** Explicitly focused window; act refuses to type into a different window. */
   targetHwnd?: string
 }
@@ -55,6 +60,72 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function truncateText(value: string, limit = 42): string {
+  const chars = Array.from(value)
+  return chars.length > limit ? `${chars.slice(0, limit).join('')}…` : value
+}
+
+/**
+ * 顶部状态条要显示的「这一步要做什么」。
+ *
+ * 优先用模型在工具参数里填的 intent；没填时按动作和参数生成一句中文，
+ * 保证即使模型忽略了这个字段，用户也能看懂当前在做什么。
+ */
+function describeStep(params: Record<string, unknown>): string {
+  const intent = typeof params.intent === 'string' ? params.intent.trim() : ''
+  if (intent) return truncateText(intent, 90)
+
+  const action = String(params.action ?? '')
+    .trim()
+    .toLowerCase()
+  const text = typeof params.text === 'string' ? params.text.trim() : ''
+  const element = String(params.element_id ?? '').trim()
+  const app = String(params.app ?? '').trim()
+  const keys = Array.isArray(params.keys)
+    ? params.keys.map((key) => String(key)).filter(Boolean)
+    : []
+  const direction = String(params.direction ?? '').trim()
+  const directionLabel: Record<string, string> = {
+    up: '向上',
+    down: '向下',
+    left: '向左',
+    right: '向右',
+  }
+
+  switch (action) {
+    case 'click':
+      return element ? `点击「${element}」` : '点击屏幕上的目标位置'
+    case 'double_click':
+      return element ? `双击「${element}」` : '双击屏幕上的目标位置'
+    case 'right_click':
+      return element ? `右键点击「${element}」` : '右键点击目标位置'
+    case 'type':
+      return text ? `输入「${truncateText(text)}」` : '输入文字'
+    case 'set_value':
+      return text ? `填写「${truncateText(text)}」` : '填写输入框'
+    case 'key':
+      return keys.length ? `按下 ${keys.join(' + ')}` : '按下按键'
+    case 'scroll':
+      return `${directionLabel[direction] ?? ''}滚动页面`.trim()
+    case 'drag':
+      return '拖拽元素到目标位置'
+    case 'focus':
+    case 'activate':
+    case 'bring_to_front':
+      return app ? `切换到「${app}」` : '切换到目标窗口'
+    case 'launch':
+      return app ? `打开应用「${app}」` : '打开应用'
+    case 'open_path': {
+      const filePath = String(params.path ?? '').trim()
+      return filePath
+        ? `打开文件「${truncateText(filePath.split(/[\\/]/).pop() ?? filePath)}」`
+        : '打开文件'
+    }
+    default:
+      return action ? `执行 ${action}` : '执行下一步操作'
+  }
+}
+
 /**
  * 桌面控制会话：
  * - 首次 start 弹原生确认（不会静默操作电脑）
@@ -76,9 +147,18 @@ export class DesktopControlService {
       // A repeated start must not silently reuse a session whose overlay was
       // closed or lost after a display/process change. Restore the visible
       // safety indicator whenever the model asks for desktop control.
+      const goal = options.note?.trim() || this.session.goal
+      if (goal) this.session.goal = goal
       this.overlay.show({
-        app: options.note?.trim() || this.session.app || '桌面',
+        app: this.session.app,
         title: this.session.title,
+        goal,
+        stepNo: this.stepNoLabel(),
+        step: this.session.paused
+          ? '桌面控制已暂停'
+          : goal
+            ? `继续：${truncateText(goal, 60)}`
+            : '继续操作电脑',
         text: this.session.paused ? '桌面控制已暂停' : '继续操作电脑',
         paused: this.session.paused,
       })
@@ -98,12 +178,26 @@ export class DesktopControlService {
       }
     }
 
-    const helper = new HelperClient(helperPath, (reason) => {
-      if (this.session && !this.stopping) {
-        this.overlay.update({ text: `helper 已退出：${reason}` })
-        void this.stop('helper-exited')
-      }
-    })
+    const helper = new HelperClient(
+      helperPath,
+      (reason) => {
+        if (this.session && !this.stopping) {
+          this.overlay.update({ text: `helper 已退出：${reason}` })
+          void this.stop('helper-exited')
+        }
+      },
+      (method, params) => {
+        // 用户自己点击屏幕时，helper 轮询上报，这里绽放烟花。
+        // 模型自己的点击在 helper 端被抑制，由 pulseForAction 负责，不会重复。
+        if (method !== 'click.event') return
+        const x = Number(params.x)
+        const y = Number(params.y)
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return
+        const kind = params.button === 'right' ? 'right' : 'left'
+        // helper 报的是物理像素，pulseClick 的 fromPhysical=true 会换算成 DIP。
+        this.overlay.pulseClick(x, y, kind, true)
+      },
+    )
 
     try {
       await helper.start()
@@ -117,16 +211,20 @@ export class DesktopControlService {
     }
 
     const now = Date.now()
+    const goal = options.note?.trim() || undefined
     this.helper = helper
     this.session = {
       id: Math.random().toString(36).slice(2),
       startedAt: now,
       expiresAt: now + durationMinutes * 60_000,
       paused: false,
+      goal,
+      step: 0,
     }
 
     this.overlay.show({
-      app: options.note?.trim() || '桌面',
+      goal,
+      step: goal ? `准备开始：${truncateText(goal, 60)}` : '等待第一步操作',
       text: '等待第一步操作',
       paused: false,
     })
@@ -135,6 +233,7 @@ export class DesktopControlService {
       void this.stop('expired')
     }, durationMinutes * 60_000)
 
+    // 用户要求保留系统原生光标，不再隐藏；合成猫爪光标也已停用。
     return { ok: true, data: this.statusData() }
   }
 
@@ -164,6 +263,7 @@ export class DesktopControlService {
 
   async observe(
     options: Record<string, unknown> = {},
+    quiet = false,
   ): Promise<{ ok: boolean; error?: string; data?: unknown }> {
     try {
       this.ensureSession()
@@ -172,7 +272,7 @@ export class DesktopControlService {
         options,
         15_000,
       )
-      this.applyObservation(result)
+      this.applyObservation(result, quiet)
       return { ok: true, data: (result as HelperResult).data }
     } catch (error) {
       return this.failure(error)
@@ -189,6 +289,10 @@ export class DesktopControlService {
       }
       const action = String(options.action ?? '')
       const request = { ...options }
+      // intent 只给顶部状态条用，helper 不需要也不认识这个字段。
+      delete request.intent
+      // 先把这一步要做什么显示出来，再真正动手。
+      this.announceStep(options)
       if (
         action !== 'launch' &&
         this.session?.targetHwnd &&
@@ -213,7 +317,7 @@ export class DesktopControlService {
         // 模型观察与真正点击之间可能被通知窗口或用户操作抢走前台。
         // 对同一个已授权目标重新聚焦并生成新观察，然后只重试一次。
         await helper.request(
-          'focus',
+          'windows.focus',
           {
             hwnd: this.session.targetHwnd,
             include_screenshot: false,
@@ -235,6 +339,12 @@ export class DesktopControlService {
       this.applyAct(options, result)
       return { ok: true, data: (result as HelperResult).data }
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.overlay.update({
+        stepNo: this.stepNoLabel(),
+        step: `这一步没成功：${truncateText(message, 70)}`,
+        paused: this.session?.paused,
+      })
       return this.failure(error)
     }
   }
@@ -330,17 +440,21 @@ export class DesktopControlService {
         // takes focus away, act fails instead of typing into the wrong app.
         this.session.targetHwnd = result.data.hwnd
       }
+      this.announceStep({ ...options, action: 'focus' })
       this.overlay.update({
         app: result?.data?.app,
         title: result?.data?.title,
         text: '已切换到目标窗口',
         paused: this.session?.paused,
       })
-      const observation = await this.observe({
-        include_screenshot: options.include_screenshot !== false,
-        max_elements: 120,
-        max_depth: 6,
-      })
+      const observation = await this.observe(
+        {
+          include_screenshot: options.include_screenshot !== false,
+          max_elements: 120,
+          max_depth: 6,
+        },
+        true,
+      )
       return {
         ok: true,
         data: {
@@ -427,7 +541,8 @@ export class DesktopControlService {
     }
   }
 
-  private applyObservation(result: unknown): void {
+  /** quiet=true 时只更新前台窗口信息，不覆盖「这一步要做什么」。 */
+  private applyObservation(result: unknown, quiet = false): void {
     const data = (result as { data?: Record<string, unknown> })?.data
     const foreground = data?.foreground as
       | { app?: string; title?: string }
@@ -435,10 +550,35 @@ export class DesktopControlService {
     if (!this.session) return
     if (foreground?.app) this.session.app = foreground.app
     if (foreground?.title) this.session.title = foreground.title
-    this.overlay.update({
+    const patch: DesktopOverlayStatus = {
       app: foreground?.app,
       title: foreground?.title,
-      text: '正在观察屏幕',
+      paused: this.session.paused,
+    }
+    if (!quiet) {
+      patch.step = '正在观察屏幕'
+      patch.text = '正在观察屏幕'
+      patch.goal = this.session.goal
+      patch.stepNo = this.stepNoLabel()
+    }
+    this.overlay.update(patch)
+  }
+
+  private stepNoLabel(): string | undefined {
+    return this.session && this.session.step > 0
+      ? `第 ${this.session.step} 步`
+      : undefined
+  }
+
+  private announceStep(params: Record<string, unknown>): void {
+    if (!this.session) return
+    this.session.step += 1
+    this.overlay.update({
+      app: this.session.app,
+      title: this.session.title,
+      goal: this.session.goal,
+      stepNo: this.stepNoLabel(),
+      step: describeStep(params),
       paused: this.session.paused,
     })
   }
@@ -486,13 +626,79 @@ export class DesktopControlService {
     ) {
       targetParts.push(`${Array.from(params.text).length} 字`)
     }
-    if (observation) this.applyObservation({ data: observation })
+    if (observation) this.applyObservation({ data: observation }, true)
+    this.pulseForAction(action, target)
     this.overlay.update({
-      text: [labels[action] ?? "正在操作", ...targetParts].join(" · "),
+      goal: this.session?.goal,
+      stepNo: this.stepNoLabel(),
+      step: `已完成：${describeStep(params)}`,
+      text: [labels[action] ?? '正在操作', ...targetParts].join(' · '),
       app: this.session?.app,
       title: this.session?.title,
       paused: this.session?.paused,
     })
+  }
+
+  /**
+   * 鼠标动作要有可见反馈。
+   *
+   * 真实指针由 helper 用 SendInput 平滑移动，这里只补点击落点的光环：
+   * - click / double_click / right_click：画在 helper 回报的落点
+   * - drag：起点和终点各画一次
+   * - type / set_value：键盘动作没有落点，画在系统当前光标位置
+   *   （helper 会先把光标移到元素中心，所以位置就是正在输入的地方）
+   *
+   * helper 回报的是物理像素，覆盖层用的是 DIP，必须先换算，
+   * 否则在 125%/150% 缩放下光环会画到屏幕外（表现为「点了没反应」）。
+   */
+  private pulseForAction(
+    action: string,
+    target?: Record<string, unknown>,
+  ): void {
+    const numberAt = (key: string): number | null =>
+      typeof target?.[key] === "number" && Number.isFinite(target[key])
+        ? (target[key] as number)
+        : null
+
+    if (action === "click" || action === "double_click" || action === "right_click") {
+      const x = numberAt("x")
+      const y = numberAt("y")
+      if (x !== null && y !== null) {
+        this.overlay.pulseClick(
+          x,
+          y,
+          action === "double_click"
+            ? "double"
+            : action === "right_click"
+              ? "right"
+              : "left",
+          true,
+        )
+        return
+      }
+      const point = screen.getCursorScreenPoint()
+      this.overlay.pulseClick(point.x, point.y, "left")
+      return
+    }
+
+    if (action === "drag") {
+      const fromX = numberAt("from_x")
+      const fromY = numberAt("from_y")
+      const toX = numberAt("to_x")
+      const toY = numberAt("to_y")
+      if (fromX !== null && fromY !== null) {
+        this.overlay.pulseClick(fromX, fromY, "left", true)
+      }
+      if (toX !== null && toY !== null) {
+        this.overlay.pulseClick(toX, toY, "left", true)
+      }
+      return
+    }
+
+    if (action === "type" || action === "set_value" || action === "scroll") {
+      const point = screen.getCursorScreenPoint()
+      this.overlay.pulseClick(point.x, point.y, "left")
+    }
   }
 
   private failure(error: unknown): {

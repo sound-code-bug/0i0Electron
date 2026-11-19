@@ -54,6 +54,8 @@ const ALLOWED_INVOKE = new Set<string>([
   'memory:list-agents',
   'memory:load-agent',
   'memory:save-agent-soul',
+  'conversation-list:load',
+  'conversation-list:save',
   'message-cache:clear',
   'message-cache:load',
   'message-cache:save',
@@ -119,6 +121,7 @@ const ALLOWED_EVENT_CHANNELS = new Set<string>([
   'update:error',
   'wechat:message',
   'wechat:status',
+  'window:maximized',
 ])
 
 function unauthorizedChannel(kind: string, channel: unknown): Error {
@@ -389,8 +392,15 @@ function useLoading() {
     // localStorage 不可用时保留默认产品名
   }
 
+  // 颜色与 src/theme.css 保持一致：loading 在 React / theme.css 加载前就显示，
+  // 拿不到主题 CSS 变量，因此这里内置亮/暗两套值，靠 .dark 切换。
+  // 改主题色时请同步 theme.css 的 --color-accent / --color-bg-primary / --color-text-primary。
   const styleContent = `
 .app-loading-wrap {
+  --la-bg: #f5f7fa;
+  --la-text: #14181f;
+  --la-accent: #16a34a;
+  --la-shadow: rgba(22, 163, 74, 0.38);
   position: fixed;
   top: 0;
   left: 0;
@@ -400,13 +410,16 @@ function useLoading() {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: #f4f7f9;
-  color: #15221b;
+  background: var(--la-bg);
+  color: var(--la-text);
+  border-radius: 10px;
   z-index: 99999;
 }
 .app-loading-wrap.dark {
-  background: #0d0d10;
-  color: #f8fafc;
+  --la-bg: #0f1115;
+  --la-text: #e8ecf2;
+  --la-accent: #22c55e;
+  --la-shadow: rgba(34, 197, 94, 0.38);
 }
 .${className} {
   position: relative;
@@ -420,7 +433,7 @@ function useLoading() {
   width: 48px;
   height: 5px;
   content: '';
-  background: rgba(34, 198, 125, 0.38);
+  background: var(--la-shadow);
   border-radius: 50%;
   animation: app-loading-shadow 0.5s linear infinite;
 }
@@ -431,7 +444,7 @@ function useLoading() {
   width: 100%;
   height: 100%;
   content: '';
-  background: #22c67d;
+  background: var(--la-accent);
   border-radius: 4px;
   animation: app-loading-jump 0.5s linear infinite;
 }
@@ -464,19 +477,28 @@ function useLoading() {
   oStyle.id = 'app-loading-style'
   oStyle.innerHTML = styleContent
   oDiv.className = 'app-loading-wrap'
-  // preload 可能在 documentElement 就绪前执行（例如首帧导航、dev server 冷启动），
-  // 这里必须容错：一旦抛异常，后面所有 contextBridge 暴露的 IPC 都不会挂上，
-  // 表现为浏览器工具 / 终端全部启动超时。
-  if (document.documentElement?.classList.contains('dark')) {
-    oDiv.classList.add('dark')
-  }
   oLoader.className = className
   oTitle.className = 'app-loading-title'
   oTitle.textContent = titleText
   oDiv.append(oLoader, oTitle)
 
+  // 只在渲染进程首次加载（= 应用启动）时显示：刷新 / dev server HMR 整页重载
+  // 会重新执行 preload，但同一个 tab 的 sessionStorage 仍在，据此跳过。
+  // 应用真正重启后默认 session（非 persist）清空，标记消失，loading 重新出现。
+  const SHOWN_KEY = 'app-loading-shown'
   return {
     appendLoading() {
+      try {
+        if (window.sessionStorage.getItem(SHOWN_KEY) === '1') return
+        window.sessionStorage.setItem(SHOWN_KEY, '1')
+      } catch {
+        // sessionStorage 不可用（隐私模式等）时退回每次都显示，不影响主流程。
+      }
+      // 主题判断必须放在 domReady 之后：preload 早于 index.html 的同步主题脚本，
+      // 在模块顶层读 documentElement 的 dark class 一定读不到，暗色主题会显示成亮色。
+      if (document.documentElement?.classList.contains('dark')) {
+        oDiv.classList.add('dark')
+      }
       safeDOM.append(document.head, oStyle)
       safeDOM.append(document.body, oDiv)
     },

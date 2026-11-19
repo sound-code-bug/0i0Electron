@@ -1,5 +1,6 @@
 /** 随聊天请求上报的最小客户端事实，不包含本地文件路径或凭据。 */
 import { isBrowserAvailable } from '@/services/browser-tools'
+import { hasClientUiBridge } from '@/services/client-ui-tools'
 import { getAgentSystemPermissions } from '@/services/system-permissions'
 
 export interface ClientRuntimeContext {
@@ -33,6 +34,8 @@ export interface ClientRuntimeContext {
     memory_write: boolean
     proactive: boolean
     proactive_enabled: boolean
+    /** 当前界面是否支持被模型直接操作（展开侧边浏览器、切面板、跳页面等） */
+    client_ui: boolean
   }
 }
 
@@ -53,9 +56,10 @@ function localIsoString(date: Date): string {
 export function getClientRuntimeContext(
   agentId?: number,
   proactiveEnabled = false,
+  conversationId?: string | null,
 ): ClientRuntimeContext {
   const now = new Date()
-  const permissions = getAgentSystemPermissions(agentId)
+  const permissions = getAgentSystemPermissions(agentId, conversationId)
   const configuredAttachBase = (
     import.meta.env.VITE_ATTACH_BASE_URL as string | undefined
   )?.trim()
@@ -134,6 +138,8 @@ export function getClientRuntimeContext(
       memory_write: permissions.memory_write,
       proactive: permissions.proactive,
       proactive_enabled: proactiveEnabled,
+      // 客户端界面能不能被模型直接操作：展开侧边浏览器、切面板、跳页面等
+      client_ui: hasClientUiBridge(),
     },
   }
 }

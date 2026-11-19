@@ -4,10 +4,13 @@ import {
   isBrowserAvailable,
 } from '@/services/browser-tools'
 import { getClientActionToolDefs } from '@/services/client-action-tools'
+import { getClientUiToolDefs } from '@/services/client-ui-tools'
+import { getToolBuilderToolDefs } from '@/services/tool-builder'
 import { getDesktopToolDefs } from '@/services/desktop-tools'
 import {
   getDesktopControlToolDefs,
 } from '@/services/desktop-control-tools'
+import { COMPUTER_USE_TOOL } from '@/services/computer-use-tool'
 import {
   INTERACTION_TOOL_NAMES,
   INTERACTION_TOOLS,
@@ -33,7 +36,9 @@ export const CAPABILITY_SELECTOR_TOOL = {
   function: {
     name: 'select_capability',
     description:
-      '当当前任务需要本机或平台能力时，先调用本工具选择所需插件/Skill。选择结果返回后，下一步会提供对应的实际工具；不要在没有实际工具时声称已经执行。',
+      '这是你的“手”：当任务需要操作插件、Skill 或 Tool 时，先用它选择所有必需的能力组和 Skill。' +
+      '选择结果返回后，下一步会提供对应的实际工具；多步骤任务要一次选齐，不要只选其中一步。' +
+      '不要在没有实际工具结果时声称已经执行。',
     parameters: {
       type: 'object',
       properties: {
@@ -69,6 +74,31 @@ export const CAPABILITY_SELECTOR_TOOL = {
 } as const
 
 /**
+ * 能力目录查询器：只返回本机工具的名称与一句话描述，不含任何参数 schema。
+ * 服务端默认只下发达份目录 + select_capability，模型看完目录自己决定选什么。
+ */
+export const CAPABILITY_DIRECTORY_TOOL = {
+  type: 'function',
+  function: {
+    name: 'list_capabilities',
+    description:
+      '列出这台电脑上现有的工具与能力（只有名称和一句话描述，不含参数）。' +
+      '不确定有哪些能力、或想确认某个能力是否存在时先调用它，再调用 select_capability 选择；' +
+      '拿到实际工具结果之前不要声称已经完成操作。',
+    parameters: {
+      type: 'object',
+      properties: {
+        filter: {
+          type: 'string',
+          description: '可选关键词过滤，例如「文件」「浏览器」「微信」',
+        },
+      },
+      required: [],
+    },
+  },
+} as const
+
+/**
  * 构建当前客户端可用的工具目录。
  *
  * 客户端负责上报“系统插件已启用且本机可执行”的工具，后端决策模型负责
@@ -94,12 +124,23 @@ function toolName(tool: unknown): string {
   return fn ? String(fn.name ?? '') : ''
 }
 
-export function getDialogueToolDefs(agentId?: number): unknown[] {
+export function getDialogueToolDefs(
+  agentId?: number,
+  conversationId?: string | null,
+): unknown[] {
   const tools = [
     // 桌面控制放在最前面。部分模型在长工具列表中只会读取前部 schema，
     // 放到文件工具之后会出现“请求里有 desktop_control，但模型声称没有”。
     ...(getDesktopControlToolDefs() as unknown as unknown[]),
+    // 高层“手”：模型给一个目标，客户端循环观察、规划、执行并验证。
+    // 之前执行器支持 computer_use，但 schema 没有注册，模型永远看不到它。
+    COMPUTER_USE_TOOL as unknown,
     CAPABILITY_SELECTOR_TOOL as unknown,
+    // 能力目录：只给名称 + 一句话描述，服务端默认真的是靠它让模型自己选。
+    CAPABILITY_DIRECTORY_TOOL as unknown,
+    // 客户端界面操作：真正把侧边浏览器 / 侧栏 / 页面摆到用户眼前。
+    // 只有对话页挂载、注册了渲染层回调时才下发。
+    ...(getClientUiToolDefs() as unknown[]),
     ...(isBrowserAvailable()
       ? (BROWSER_TOOLS as unknown as unknown[])
       : []),
@@ -108,6 +149,8 @@ export function getDialogueToolDefs(agentId?: number): unknown[] {
     ...(getTerminalToolDefs() as unknown as unknown[]),
     ...(getWechatGatewayToolDefs() as unknown as unknown[]),
     ...(getClientActionToolDefs() as unknown as unknown[]),
+    // 自建工具：缺什么就造一个，创建后本轮即可调用。
+    ...(getToolBuilderToolDefs() as unknown[]),
     ...(getVoiceToolDefs() as unknown as unknown[]),
     ...(INTERACTION_TOOLS as unknown as unknown[]),
     // 通用执行层：常驻。任何任务都可以写成脚本跑掉，
@@ -129,7 +172,7 @@ export function getDialogueToolDefs(agentId?: number): unknown[] {
 
   // 插件是否可用由服务端注册表和 Agent 权限决定。
   if (!agentId) return tools
-  const permissions = getAgentSystemPermissions(agentId)
+  const permissions = getAgentSystemPermissions(agentId, conversationId)
   return tools.filter((tool) => {
     const permission = permissionForTool(toolName(tool))
     return !permission || permissions[permission]

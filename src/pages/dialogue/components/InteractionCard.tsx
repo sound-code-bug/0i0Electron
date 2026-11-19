@@ -465,7 +465,8 @@ export default function InteractionCard({
               const primary = option.tone === 'primary'
               return (
                 <button
-                  key={option.id}
+                  // 模型可能给出重复或缺失的 option.id，加上下标兜底保证 key 唯一
+                  key={`${option.id}-${index}`}
                   type="button"
                   role="option"
                   aria-selected={selected}

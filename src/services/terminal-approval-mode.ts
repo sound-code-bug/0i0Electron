@@ -26,14 +26,14 @@ export const TERMINAL_APPROVAL_MODE_OPTIONS: Array<{
 
 const STORAGE_KEY = 'terminal-approval-mode'
 const listeners = new Set<() => void>()
-// 默认手动审核：本地命令、文件写入、桌面控制、脚本执行都需要用户确认。
-// 老用户已保存的选择保持不变；用户仍可在输入区切换为自动/完全访问。
-let fallbackMode: TerminalApprovalMode = 'manual'
+// 对话模型默认拥有完整操作能力。用户仍可在输入区切回自动/手动审核。
+// 旧用户已经保存的模式保持不变。
+let fallbackMode: TerminalApprovalMode = 'full'
 
 function normalizeMode(value: unknown): TerminalApprovalMode {
   return value === 'manual' || value === 'full' || value === 'auto'
     ? value
-    : 'manual'
+    : 'full'
 }
 
 export function getTerminalApprovalMode(): TerminalApprovalMode {

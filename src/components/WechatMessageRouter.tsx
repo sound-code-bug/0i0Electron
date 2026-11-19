@@ -27,6 +27,7 @@ import {
   MAX_IDENTICAL_TOOL_CALLS,
   MAX_TOOL_ROUNDS,
   repeatedToolCallResult,
+  resolveToolRoundBudget,
   toolCallSignature,
 } from '@/pages/dialogue/utils/tool-loop'
 import {
@@ -146,7 +147,7 @@ async function streamChatWithFallback(
         toolResults: toolResults && toolResults.length ? toolResults : undefined,
         stream: true,
         splitReply: true,
-        clientContext: getClientRuntimeContext(),
+        clientContext: getClientRuntimeContext(undefined, false, uuid),
       },
       signal,
     )
@@ -337,6 +338,8 @@ export default function WechatMessageRouter() {
         let pendingMessage = msg.text
         let toolResults: ToolResultPayload[] | undefined
         let toolRound = 0
+        // 与 App 内一致：出现桌面控制工具时放宽轮次预算。
+        let toolRoundBudget = MAX_TOOL_ROUNDS
         let firstRound = true
         /** 工具轮次耗尽 / 连续失败后强制收尾：关闭工具并让模型直接作答 */
         let forceFinal = false
@@ -508,7 +511,11 @@ export default function WechatMessageRouter() {
           // 本地工具：与 App 内 runTurn 一致地执行并回传 tool_results
           toolRound += 1
           const results: ToolResultPayload[] = []
-          if (toolRound > MAX_TOOL_ROUNDS) {
+          toolRoundBudget = resolveToolRoundBudget(
+            pendingToolCalls.map((call) => call.name),
+            toolRoundBudget,
+          )
+          if (toolRound > toolRoundBudget) {
             // 轮次耗尽：关闭工具并让模型立即基于已获得的信息直接作答，避免无限工具研究
             forceFinal = true
             for (const call of pendingToolCalls) {

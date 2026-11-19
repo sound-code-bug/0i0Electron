@@ -29,6 +29,9 @@ import {
   assertResolvedDesktopPathAllowed,
   availableDesktopDrives,
   desktopWorkspaceRoot,
+  isPathInside,
+  modelImageDirectory,
+  modelOutputDirectory,
   resolveDesktopPath,
 } from './desktop-path-policy'
 import {
@@ -81,6 +84,29 @@ import { openDesktopTarget } from './open-path'
 
 const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+
+/** 读回给模型的图片上限：再大就超过多模态请求的可用体积。 */
+const MAX_INLINE_IMAGE_BYTES = 12 * 1024 * 1024
+
+const DESKTOP_IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.bmp': 'image/bmp',
+  '.avif': 'image/avif',
+}
+
+/**
+ * 图片类文件返回 MIME，其余返回空串。
+ *
+ * desktop_read_file 以前只走文本/PDF 解析，读图片会直接抛「不支持的类型」；
+ * 模型自己生成的图就存在 images/YYYYMMDD/，必须先识别成图片再读二进制。
+ */
+function desktopImageMime(filePath: string): string {
+  return DESKTOP_IMAGE_MIME_BY_EXTENSION[path.extname(filePath).toLowerCase()] ?? ''
+}
 
 // 产品名改为 0i0 后仍沿用旧数据目录，避免升级后丢失登录、对话和本地设置。
 app.setPath(
@@ -300,6 +326,15 @@ async function createWindow() {
     // 去除 Windows 系统原生标题栏（默认显示「Electron - Vite - React」），
     // 改为由 React 渲染层 MenuBar 作为窗口顶栏（已含 logo、菜单与自绘窗口控制按钮）。
     frame: false,
+    // Windows 会给「无边框 + 不透明」的窗口补一圈 1px 系统描边（颜色随系统主题），
+    // 表现为窗口最外圈一条突兀的细线。改成透明窗口后这圈描边不再绘制，
+    // 同时保留 WS_THICKFRAME，边缘拖拽缩放与窗口吸附都还可用。
+    // 页面根容器本身有实心背景，所以视觉上仍是不透明界面。
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    // 先隐藏，等首帧渲染好再显示：透明窗口在加载完成前会透出桌面，容易闪一下
+    show: false,
     // 默认窗口大小（打开时居中显示）
     width: 1280,
     height: 800,
@@ -329,6 +364,20 @@ async function createWindow() {
     event.preventDefault()
     win?.hide()
   })
+
+  // 窗口外框由渲染层自绘（透明窗口 + CSS 圆角描边）：
+  // 最大化 / 全屏时要把圆角收掉，否则四角会透出桌面。
+  const pushWindowFrameState = () => {
+    if (!win || win.isDestroyed()) return
+    win.webContents.send(
+      'window:maximized',
+      win.isMaximized() || win.isFullScreen(),
+    )
+  }
+  win.on('maximize', pushWindowFrameState)
+  win.on('unmaximize', pushWindowFrameState)
+  win.on('enter-full-screen', pushWindowFrameState)
+  win.on('leave-full-screen', pushWindowFrameState)
   win.on('closed', () => {
     win = null
   })
@@ -354,9 +403,21 @@ async function createWindow() {
     win.loadFile(indexHtml)
   }
 
+  // 透明窗口先隐藏，首帧就绪再显示；再加一道兜底，避免加载异常时窗口一直不出现。
+  let revealed = false
+  const revealWindow = () => {
+    if (revealed || !win || win.isDestroyed()) return
+    revealed = true
+    win.show()
+  }
+  win.once('ready-to-show', revealWindow)
+  setTimeout(revealWindow, 4000)
+
   // Test actively push message to the Electron-Renderer
   win.webContents.on('did-finish-load', () => {
     win?.webContents.send('main-process-message', new Date().toLocaleString())
+    // 首次加载补发一次窗口状态，避免最大化启动时外壳仍按圆角渲染
+    pushWindowFrameState()
   })
 
   // 版本标记：用来确认跑的是不是带隐藏窗口抓取的新主进程
@@ -861,6 +922,86 @@ async function resolveOpenableDesktopPath(target: string): Promise<string> {
   return path.join(dir, chosen.name)
 }
 
+/**
+ * 安装目录：开发时为项目根目录，打包后为 exe 所在目录。
+ * 与 soul/、skill/ 取的是同一个根，file/ 会和它们并排，
+ * 不会被塞进打包后的 asar 里（asar 不可写）。
+ */
+function applicationInstallRoot(): string {
+  return VITE_DEV_SERVER_URL
+    ? process.env.APP_ROOT!
+    : path.dirname(app.getPath('exe'))
+}
+
+/**
+ * 模型创建文件的统一目录：<安装目录>/file/YYYYMMDD/（如 file/20260101/）。
+ * 按本机当天分文件夹，落盘前先确保目录存在。
+ */
+async function ensureModelOutputDirectory(): Promise<string> {
+  const directory = modelOutputDirectory(applicationInstallRoot())
+  await fs.mkdir(directory, { recursive: true })
+  return directory
+}
+
+/**
+ * 模型生成图片的统一目录：<安装目录>/images/YYYYMMDD/。
+ * 与 file/YYYYMMDD 同级，按本机当天分文件夹，落盘前先确保目录存在。
+ */
+async function ensureModelImageDirectory(): Promise<string> {
+  const directory = modelImageDirectory(applicationInstallRoot())
+  await fs.mkdir(directory, { recursive: true })
+  return directory
+}
+
+/**
+ * 模型新建文件使用日期目录；只有修改已存在的绝对路径文件，或 Skill 自身工作区，
+ * 才保留原位置。绝对目录、下载目录等都不能成为模型新建文件的目标。
+ */
+async function resolveModelCreatedFilePath(
+  requestedPath: string,
+  outputDir: string,
+  resolveWritablePath: (input: unknown, defaultRoot?: string) => Promise<string>,
+  allowedCDriveRoots: string[],
+): Promise<string> {
+  const raw = requestedPath.trim()
+  const absolutePath = path.isAbsolute(raw) ? path.normalize(raw) : ''
+  if (absolutePath) {
+    const [stat, workspaceRoot] = await Promise.all([
+      fs.stat(absolutePath).catch(() => null),
+      desktopWorkspaceRoot(process.env, allowedCDriveRoots),
+    ])
+    const skillRoot = path.join(workspaceRoot, '0i0-skills')
+    if (stat?.isFile() || isPathInside(absolutePath, skillRoot)) {
+      return resolveWritablePath(absolutePath)
+    }
+  }
+
+  let relative = raw.replace(/\\/g, '/')
+  if (/^(?:[a-zA-Z]:\/|\/\/|\/)/.test(relative)) {
+    relative = path.posix.basename(relative)
+  } else {
+    relative = relative.replace(
+      /^(?:(?:桌面|desktop|file\/\d{8})\/)+/i,
+      '',
+    )
+  }
+  relative = relative.replace(/^\/+/, '')
+  const segments = relative.split('/').filter(Boolean)
+  if (segments.includes('..')) {
+    relative = path.posix.basename(relative)
+  }
+
+  const target = path.resolve(outputDir, relative)
+  const fromOutput = path.relative(outputDir, target)
+  if (
+    fromOutput.startsWith('..') ||
+    path.isAbsolute(fromOutput)
+  ) {
+    return path.join(outputDir, path.basename(relative))
+  }
+  return target
+}
+
 ipcMain.handle('desktop:tool', async (event, name: string, args: Record<string, any> = {}) => {
   const denied = denyUntrustedSender(event, 'desktop:tool')
   if (denied) return denied
@@ -879,10 +1020,12 @@ ipcMain.handle('desktop:tool', async (event, name: string, args: Record<string, 
         defaultRoot: app.getPath('desktop'),
       })
     // 写操作（落盘 / 启动可执行程序 / 建目录）走敏感目录黑名单。
-    const resolveWritablePath = (input: unknown) =>
+    // 默认根目录仍是桌面（desktop_open_path 等依赖它）；只有写文件的
+    // 调用方会显式传入模型产出目录，把相对路径收进 file/YYYYMMDD/。
+    const resolveWritablePath = (input: unknown, defaultRoot?: string) =>
       resolveDesktopPath(input, process.env, {
         allowedCDriveRoots,
-        defaultRoot: app.getPath('desktop'),
+        defaultRoot: defaultRoot?.trim() || app.getPath('desktop'),
         forWrite: true,
       })
 
@@ -935,6 +1078,12 @@ ipcMain.handle('desktop:tool', async (event, name: string, args: Record<string, 
           totalMemoryBytes: os.totalmem(),
           freeMemoryBytes: os.freemem(),
           uptimeSeconds: os.uptime(),
+          // 模型产出目录：写文件在 file/YYYYMMDD/，生成的图片在 images/YYYYMMDD/。
+          // 模型需要回头找自己生成过的图片时，从这里拿到安装目录再按日期拼。
+          installation_root: applicationInstallRoot(),
+          images_root: path.join(applicationInstallRoot(), 'images'),
+          images_dir: modelImageDirectory(applicationInstallRoot()),
+          files_dir: modelOutputDirectory(applicationInstallRoot()),
         },
       }
     }
@@ -995,15 +1144,49 @@ ipcMain.handle('desktop:tool', async (event, name: string, args: Record<string, 
 
     if (name === 'desktop_read_file') {
       const target = await resolveAllowedPath(args.path)
-      const document = await readLocalDocument(target)
       await rememberActiveDesktopFile(target)
+      // 图片不能按文本读：直接读成 data URL 交给渲染层，由它作为多模态
+      // 图片随工具结果回传，模型才真正「看见」这张图。
+      const imageMime = desktopImageMime(target)
+      if (imageMime) {
+        const stat = await fs.stat(target)
+        if (!stat.isFile()) {
+          return { ok: false, error: '目标不是文件' }
+        }
+        if (stat.size > MAX_INLINE_IMAGE_BYTES) {
+          return {
+            ok: false,
+            error: `图片过大（${Math.round(stat.size / 1024 / 1024)}MB），超过 ${MAX_INLINE_IMAGE_BYTES / 1024 / 1024}MB 无法直接读取；请先用脚本压缩后再读。`,
+          }
+        }
+        const buffer = await fs.readFile(target)
+        return {
+          ok: true,
+          data: {
+            path: target,
+            format: 'image',
+            mime: imageMime,
+            bytes: buffer.length,
+            data_url: `data:${imageMime};base64,${buffer.toString('base64')}`,
+          },
+        }
+      }
+      const document = await readLocalDocument(target)
       return { ok: true, data: { path: target, ...document } }
     }
 
     if (name === 'desktop_write_file') {
       const content = String(args.content ?? '')
       const requestedPath = String(args.path ?? '').trim()
-      let target = await resolveWritablePath(args.path)
+      // 模型新建的文件统一落到 <安装目录>/file/YYYYMMDD/。
+      // 已存在的绝对路径仍可更新；Skill 工作区保留自身位置，确保内部执行程序可用。
+      const outputDir = await ensureModelOutputDirectory()
+      let target = await resolveModelCreatedFilePath(
+        requestedPath,
+        outputDir,
+        resolveWritablePath,
+        allowedCDriveRoots,
+      )
       const targetStat = await fs.stat(target).catch(() => null)
       const inferredExtension = /^\s*<!doctype html|^\s*<html[\s>]/i.test(content)
         ? '.html'
@@ -1121,26 +1304,46 @@ function sanitizeExportFileName(value: unknown): string {
 }
 
 /**
- * 数据库导出落盘：把后端生成的导出内容写到本机下载目录。
+ * 数据库导出落盘：把后端生成的导出内容写到模型产出目录。
  *
- * 目录固定为系统下载目录：渲染层传入的 directory 一律忽略，
- * 避免模型/页面把任意内容写进系统目录或凭据目录。
+ * 目录固定为 <安装目录>/file/YYYYMMDD/；渲染层传入的 directory 一律忽略，
+ * 避免模型/页面把任意内容写进系统目录或凭据目录。真正的下载件显式传
+ * destination=downloads，仍保存到系统下载目录；模型生成的图片传
+ * destination=images + url，由主进程直接抓取后落到 <安装目录>/images/YYYYMMDD/。
  */
 ipcMain.handle(
   'data-export:save',
   async (
     event,
-    payload: { fileName?: string; base64?: string; directory?: string } = {},
+    payload: {
+      fileName?: string
+      base64?: string
+      /** 图片直链：主进程自己抓取，避免渲染层受 CORS 限制拿不到字节 */
+      url?: string
+      directory?: string
+      destination?: 'created' | 'images' | 'downloads'
+    } = {},
   ) => {
     const denied = denyUntrustedSender(event, 'data-export:save')
     if (denied) return denied
     try {
       const base64 = String(payload.base64 ?? '')
-      if (!base64) return { ok: false, error: '导出内容为空' }
+      const url = String(payload.url ?? '').trim()
+      if (!base64 && !/^https?:\/\//i.test(url)) {
+        return { ok: false, error: '导出内容为空' }
+      }
 
       const fileName = sanitizeExportFileName(payload.fileName)
-      const directory = app.getPath('downloads')
-
+      const destination = payload.destination === 'downloads'
+        ? 'downloads'
+        : payload.destination === 'images'
+          ? 'images'
+          : 'created'
+      const directory = destination === 'downloads'
+        ? app.getPath('downloads')
+        : destination === 'images'
+          ? await ensureModelImageDirectory()
+          : await ensureModelOutputDirectory()
       await fs.mkdir(directory, { recursive: true })
 
       const extension = path.extname(fileName)
@@ -1155,9 +1358,20 @@ ipcMain.handle(
         }
       }
 
-      const buffer = Buffer.from(base64, 'base64')
+      let buffer: Buffer
+      if (base64) {
+        buffer = Buffer.from(base64, 'base64')
+      } else {
+        const response = await net.fetch(url)
+        if (!response.ok) {
+          return { ok: false, error: `图片下载失败（HTTP ${response.status}）` }
+        }
+        buffer = Buffer.from(await response.arrayBuffer())
+      }
+      if (buffer.length === 0) return { ok: false, error: '内容为空' }
+
       await fs.writeFile(target, buffer)
-      return { ok: true, path: target, bytes: buffer.length }
+      return { ok: true, path: target, dir: directory, bytes: buffer.length }
     } catch (error) {
       return {
         ok: false,
@@ -1167,6 +1381,7 @@ ipcMain.handle(
   },
 )
 
+// IPC 名沿用 downloads-directory 以兼容旧渲染层，返回系统下载目录。
 ipcMain.handle('data-export:downloads-directory', async () => ({
   ok: true,
   path: app.getPath('downloads'),
@@ -1184,7 +1399,7 @@ ipcMain.handle('browser:clear-session', async (event) => {
   }
 })
 
-/** 本地通用脚本执行：模型写什么就跑什么，产物自动落到下载目录 */
+/** 本地通用脚本执行：脚本在当天模型产出目录里运行，产物直接留在该目录。 */
 ipcMain.handle(
   'task:run-script',
   async (
@@ -1209,6 +1424,35 @@ ipcMain.handle(
 
     try {
       await fs.mkdir(workDir, { recursive: true })
+      const outputDir = await ensureModelOutputDirectory()
+      const snapshotOutput = async (): Promise<Map<string, number>> => {
+        const snapshot = new Map<string, number>()
+        let count = 0
+        const walk = async (directory: string, relative = ''): Promise<void> => {
+          if (count >= 500) return
+          const entries = await fs
+            .readdir(directory, { withFileTypes: true })
+            .catch(() => [])
+          for (const entry of entries) {
+            if (count >= 500) break
+            const childRelative = path.join(relative, entry.name)
+            if (entry.isDirectory()) {
+              await walk(path.join(directory, entry.name), childRelative)
+              continue
+            }
+            if (!entry.isFile()) continue
+            const stat = await fs
+              .stat(path.join(directory, entry.name))
+              .catch(() => null)
+            if (!stat) continue
+            snapshot.set(childRelative, stat.mtimeMs)
+            count += 1
+          }
+        }
+        await walk(outputDir)
+        return snapshot
+      }
+      const before = await snapshotOutput()
 
       const scripts: Record<string, { file: string; command: string; args: string[] }> = {
         node: { file: 'script.cjs', command: process.execPath, args: [] },
@@ -1226,13 +1470,14 @@ ipcMain.handle(
         runtime === 'powershell' ? [...spec.args, scriptPath] : [scriptPath]
       const env = {
         ...process.env,
-        TASK_DIR: workDir,
+        TASK_DIR: outputDir,
+        MODEL_OUTPUT_DIR: outputDir,
         ELECTRON_RUN_AS_NODE: runtime === 'node' ? '1' : process.env.ELECTRON_RUN_AS_NODE,
       }
 
       const outcome = await new Promise<{ code: number; stdout: string; stderr: string }>(
         (resolve) => {
-          const child = spawn(spec.command, args, { cwd: workDir, env, windowsHide: true })
+          const child = spawn(spec.command, args, { cwd: outputDir, env, windowsHide: true })
           let stdout = ''
           let stderr = ''
           let settled = false
@@ -1261,16 +1506,17 @@ ipcMain.handle(
         },
       )
 
-      const downloads = app.getPath('downloads')
-      await fs.mkdir(downloads, { recursive: true })
+      // 脚本的 cwd 与 TASK_DIR 都指向日期目录，只回报本轮新建或修改的文件。
+      const after = await snapshotOutput()
       const files: Array<{ name: string; path: string; size: number }> = []
-      for (const entry of await fs.readdir(workDir)) {
-        const source = path.join(workDir, entry)
-        const stat = await fs.stat(source).catch(() => null)
-        if (!stat?.isFile() || source === scriptPath) continue
-        const target = path.join(downloads, entry)
-        await fs.copyFile(source, target).catch(() => null)
-        files.push({ name: entry, path: target, size: stat.size })
+      for (const [relative, modifiedAt] of after) {
+        const previous = before.get(relative)
+        if (previous !== undefined && modifiedAt <= previous + 1) continue
+        const target = path.join(outputDir, relative)
+        const stat = await fs.stat(target).catch(() => null)
+        if (!stat?.isFile()) continue
+        files.push({ name: relative, path: target, size: stat.size })
+        if (files.length >= 100) break
       }
 
       return {
@@ -1278,6 +1524,7 @@ ipcMain.handle(
         exit_code: outcome.code,
         stdout: outcome.stdout,
         stderr: outcome.stderr,
+        output_directory: outputDir,
         files,
       }
     } catch (error) {
@@ -1765,6 +2012,7 @@ ipcMain.handle('terminal:tool', async (event, name: string, args: Record<string,
     }
   }
 
+  const modelOutputDir = await ensureModelOutputDirectory()
   return new Promise((resolve) => {
     const invocation = buildTerminalInvocation(command)
     const child = execFile(
@@ -1777,7 +2025,11 @@ ipcMain.handle('terminal:tool', async (event, name: string, args: Record<string,
         windowsHide: true,
         windowsVerbatimArguments:
           invocation.windowsVerbatimArguments,
-        env: buildTerminalEnvironment(process.env),
+        env: {
+          ...buildTerminalEnvironment(process.env),
+          TASK_DIR: modelOutputDir,
+          MODEL_OUTPUT_DIR: modelOutputDir,
+        },
       },
       (error: any, stdout, stderr) => {
         activeTerminalProcesses.delete(child)

@@ -26,6 +26,14 @@ namespace DesktopHelper
         private static StreamReader _stdin;
         private static StreamWriter _stdout;
 
+        // 仅在桌面控制会话期间隐藏用户自己的真实光标（Microsoft 鼠标箭头）。
+        // AI 的合成猫爪光标由 overlay 单独绘制，不受影响，仍能看清落点。
+        // ShowCursor 是引用计数：hide 一次就必须 show 一次，故用标志做幂等保护。
+        private static bool _systemCursorHidden = false;
+
+        [DllImport("user32.dll")]
+        private static extern int ShowCursor(bool bShow);
+
         [STAThread]
         private static void Main(string[] args)
         {
@@ -44,6 +52,9 @@ namespace DesktopHelper
             };
 
             Log("desktop-helper started pid=" + Process.GetCurrentProcess().Id);
+
+            // 会话期间轮询用户自己的鼠标点击，推给 Electron 画烟花。
+            StartClickPulse();
 
             string line;
             while ((line = _stdin.ReadLine()) != null)
@@ -100,6 +111,13 @@ namespace DesktopHelper
                 }
             }
 
+            // 退出前停掉点击轮询线程。
+            StopClickPulse();
+
+            // 兜底：进程正常退出时一定恢复系统光标，绝不能把用户光标留在隐藏状态。
+            // 即使是父进程发来的 shutdown 或 stdin 关闭，也会走到这里。
+            RestoreSystemCursor();
+
             try
             {
                 _stdout.Flush();
@@ -128,10 +146,72 @@ namespace DesktopHelper
                     return ListWindows();
                 case "windows.focus":
                     return FocusWindow(parameters);
+                case "set.cursor.hidden":
+                    return SetSystemCursorHidden(
+                        GetBool(parameters, "hidden", false));
                 case "shutdown":
                     return new Dictionary<string, object> { { "ok", true } };
                 default:
                     throw new RpcException(-32601, "Method not found: " + method);
+            }
+        }
+
+        /**
+         * 桌面控制会话期间隐藏/恢复用户自己的真实系统光标。
+         *
+         * helper 用 SendInput 移动的就是这个系统光标，原生箭头会露在 AI 合成
+         * 光标底下；会话期间把它藏掉，用户只看到 AI 的合成光标，不再有两个箭头。
+         * GetCursorPos 读取位置不受隐藏影响，合成光标照常跟随。
+         *
+         * ShowCursor 是引用计数且按线程累加，这里用 _systemCursorHidden 做幂等，
+         * 保证 hide/show 严格配对，绝不会因重复调用导致计数失衡。
+         */
+        private static Dictionary<string, object> SetSystemCursorHidden(bool hidden)
+        {
+            try
+            {
+                if (hidden && !_systemCursorHidden)
+                {
+                    ShowCursor(false);
+                    _systemCursorHidden = true;
+                }
+                else if (!hidden && _systemCursorHidden)
+                {
+                    ShowCursor(true);
+                    _systemCursorHidden = false;
+                }
+                Log("system cursor hidden=" + _systemCursorHidden);
+                return new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "hidden", _systemCursorHidden }
+                };
+            }
+            catch (Exception ex)
+            {
+                Log("set.cursor.hidden failed: " + ex.Message);
+                return new Dictionary<string, object>
+                {
+                    { "ok", false },
+                    { "hidden", _systemCursorHidden },
+                    { "error", ex.Message }
+                };
+            }
+        }
+
+        /** 退出兜底：只在确实隐藏过时恢复，避免误增引用计数。 */
+        private static void RestoreSystemCursor()
+        {
+            if (!_systemCursorHidden) return;
+            try
+            {
+                ShowCursor(true);
+                _systemCursorHidden = false;
+                Log("system cursor restored on exit");
+            }
+            catch (Exception ex)
+            {
+                Log("restore cursor on exit failed: " + ex.Message);
             }
         }
 
@@ -1287,7 +1367,10 @@ namespace DesktopHelper
                 { "result", result }
             };
 
-            _stdout.WriteLine(Json.Serialize(response));
+            lock (_stdoutLock)
+            {
+                _stdout.WriteLine(Json.Serialize(response));
+            }
         }
 
         private static void WriteError(object id, int code, string message)
@@ -1305,7 +1388,10 @@ namespace DesktopHelper
                 }
             };
 
-            _stdout.WriteLine(Json.Serialize(response));
+            lock (_stdoutLock)
+            {
+                _stdout.WriteLine(Json.Serialize(response));
+            }
         }
 
         private static void Log(string message)

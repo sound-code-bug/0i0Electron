@@ -9,10 +9,32 @@ interface LifeActivityItem {
   note: string;
 }
 
+/** 后端给的 at 是「11-18 14:20」一整串，拆成日期和时间两列显示。 */
+function splitAt(at: string): { date: string; time: string } {
+  const trimmed = at.trim();
+  if (!trimmed) return { date: "", time: "" };
+  const [first, second] = trimmed.split(/\s+/);
+  if (!second) return { date: "", time: first };
+  return { date: first, time: second };
+}
+
+/** 日期换成「今天 / 昨天」，跨年或更早的仍显示月-日。 */
+function dayLabel(date: string): string {
+  if (!/^\d{1,2}-\d{1,2}$/.test(date)) return date;
+  const [month, day] = date.split("-").map(Number);
+  const now = new Date();
+  const isSame = (value: Date) =>
+    value.getMonth() + 1 === month && value.getDate() === day;
+  if (isSame(now)) return "今天";
+  if (isSame(new Date(now.getTime() - 86_400_000))) return "昨天";
+  return date;
+}
+
 /**
  * 「她在做什么」页签。
  *
- * 每行是 时间 + 她在做什么，按时间倒序。
+ * 每行是 时间 + 她在做什么，按时间倒序，一行一条。
+ * 同一日期只在第一条显示日期，后面留空——否则 60 条记录里会有 60 次重复的「11-18」。
  * 会话关掉虚拟生命时，这里显示未开启，而不是空白——空白会让人以为是坏了。
  */
 export default function LifeActivityPanel({
@@ -52,7 +74,8 @@ export default function LifeActivityPanel({
         <div className="rounded-xl border border-(--dlg-border) bg-(--dlg-surface) p-4 text-center">
           <div className="text-[12px] text-(--dlg-text)">虚拟生命未开启</div>
           <div className="mt-1.5 text-[11px] leading-relaxed text-(--dlg-text-muted)">
-            开启后她会自己过日子：看书、写东西、整理、研究。
+            开启后她会自己过日子：逛街、吃饭、赖床、洗澡、看剧、做饭、
+            出门旅行、打理房间……
             <br />
             这里会按时间列出她手头在做什么。
           </div>
@@ -64,8 +87,15 @@ export default function LifeActivityPanel({
   return (
     <div className="p-4">
       <div className="mb-3 flex items-center justify-between">
-        <span className="text-[11px] uppercase tracking-[0.2em] text-(--dlg-text-muted)">
-          她在做什么
+        <span className="flex items-baseline gap-1.5">
+          <span className="text-[11.5px] font-medium text-(--dlg-text)">
+            她在做什么
+          </span>
+          {items.length > 0 ? (
+            <span className="text-[10px] tabular-nums text-(--dlg-text-muted)">
+              {items.length >= 60 ? "最近 60 条" : `${items.length} 条`}
+            </span>
+          ) : null}
         </span>
         <button
           type="button"
@@ -87,23 +117,35 @@ export default function LifeActivityPanel({
           还没有记录。她每 10 分钟会醒一次，做点自己的事。
         </div>
       ) : (
-        <ul className="space-y-1">
-          {items.map((item, index) => (
-            <li
-              key={`${item.at}-${index}`}
-              className="flex items-start gap-2.5 rounded-lg px-2 py-1.5 text-[11.5px] transition-colors hover:bg-(--dlg-hover)"
-            >
-              <span className="w-[52px] shrink-0 tabular-nums text-(--dlg-text-muted)">
-                {item.at}
-              </span>
-              <span className="shrink-0 text-(--dlg-text)">{item.label}</span>
-              {item.note && item.note !== item.label ? (
-                <span className="min-w-0 flex-1 truncate text-(--dlg-text-muted)">
-                  {item.note}
+        <ul className="-mx-1">
+          {items.map((item, index) => {
+            const { date, time } = splitAt(item.at);
+            const previousDate = index > 0 ? splitAt(items[index - 1].at).date : "";
+            const showDate = date !== "" && date !== previousDate;
+            return (
+              <li
+                key={`${item.at}-${index}`}
+                className="flex items-start gap-2 rounded-md px-1.5 py-[5px] text-[11.5px] leading-4 transition-colors hover:bg-(--dlg-hover)"
+              >
+                <span className="w-[32px] shrink-0 text-[10px] leading-4 tabular-nums text-(--dlg-text-muted)">
+                  {showDate ? dayLabel(date) : ""}
                 </span>
-              ) : null}
-            </li>
-          ))}
+                <span className="w-[30px] shrink-0 tabular-nums leading-4 text-(--dlg-text-muted)">
+                  {time}
+                </span>
+                <div className="min-w-0 flex-1 break-words">
+                  <span className="mr-1.5 font-medium text-(--dlg-text)">
+                    {item.label}
+                  </span>
+                  {item.note && item.note !== item.label ? (
+                    <span className="text-[11px] leading-4 text-(--dlg-text-muted)">
+                      {item.note}
+                    </span>
+                  ) : null}
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

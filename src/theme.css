@@ -37,6 +37,9 @@
     --color-sidebar-border: rgba(0, 0, 0, 0.06);
     --color-sidebar-active-bg: rgba(34, 197, 94, 0.18); /* 选中背景：再加一点 */
 
+    /* 客户端窗口外框：透明窗口下自绘的 1px 细线 */
+    --app-window-border: rgba(17, 17, 17, 0.14);
+
     /* 浮起面板 */
     --color-surface-raised: #ffffff;
     --color-surface-muted: #f4f4f5;
@@ -60,77 +63,66 @@
     --character-modal-image-overlay-strong: rgba(0, 0, 0, 0.9);
     --character-modal-image-overlay-soft: rgba(0, 0, 0, 0.35);
 
-    --dlg-bg: var(--color-bg-primary);
+    /* —— 对话页（Quiet Paper）：纸白底 + 纯白气泡，层次靠明度差而非描边 —— */
+    --dlg-bg: #fafaf8;
     --dlg-bg-layer: none;
-    --dlg-panel: color-mix(in srgb, var(--color-bg-secondary) 92%, transparent);
-    --dlg-surface: rgba(24, 24, 27, 0.035);
-    --dlg-surface-strong: rgba(24, 24, 27, 0.07);
-    --dlg-hover: rgba(24, 24, 27, 0.05);
-    --dlg-border: rgba(24, 24, 27, 0.08);
-    --dlg-border-soft: rgba(24, 24, 27, 0.05);
-    --dlg-border-strong: rgba(24, 24, 27, 0.2);
-    --dlg-text: var(--color-text-primary);
-    --dlg-text-mid: #3f3f46;
-    --dlg-text-muted: var(--color-text-secondary);
-    --dlg-text-faint: #a1a1aa;
-    --dlg-accent-text: var(--color-accent);
-    --dlg-rain: rgba(24, 24, 27, 0.1);
-    --dlg-particle: rgba(24, 24, 27, 0.15);
+    /* 顶栏 / 输入区：半透明白，滚动内容从底下透出来一点点 */
+    --dlg-panel: rgba(255, 255, 255, 0.86);
+    --dlg-surface: rgba(28, 27, 24, 0.04);
+    --dlg-surface-strong: rgba(28, 27, 24, 0.075);
+    --dlg-hover: rgba(28, 27, 24, 0.045);
+    --dlg-border: rgba(28, 27, 24, 0.085);
+    --dlg-border-soft: rgba(28, 27, 24, 0.05);
+    --dlg-border-strong: rgba(28, 27, 24, 0.18);
+    --dlg-text: #1b1b19;
+    --dlg-text-mid: #45443f;
+    --dlg-text-muted: #767570;
+    --dlg-text-faint: #a3a19a;
+    --dlg-accent-text: var(--color-accent-strong);
+
+    /* 明色下不做环境特效：绿雾叠在纸白上会显脏，安静一点更耐看 */
+    --dlg-rain: transparent;
+    --dlg-particle: transparent;
     --dlg-particle-shadow: none;
-    --dlg-glow-1: radial-gradient(
-      circle,
-      color-mix(in srgb, var(--color-accent) 6%, transparent) 0%,
-      transparent 70%
-    );
-    --dlg-glow-2: radial-gradient(
-      circle,
-      color-mix(in srgb, var(--color-accent) 4%, transparent) 0%,
-      transparent 70%
-    );
+    --dlg-glow-1: radial-gradient(circle, transparent 0%, transparent 70%);
+    --dlg-glow-2: radial-gradient(circle, transparent 0%, transparent 70%);
     --dlg-glow-3: radial-gradient(circle, transparent 0%, transparent 70%);
     --dlg-vignette: none;
     --dlg-fade-top: linear-gradient(
       to bottom,
-      color-mix(in srgb, var(--color-bg-primary) 90%, transparent) 0%,
+      rgba(250, 250, 248, 0.92) 0%,
       transparent 100%
     );
     --dlg-fade-bottom: linear-gradient(
       to top,
-      color-mix(in srgb, var(--color-bg-primary) 90%, transparent) 0%,
+      rgba(250, 250, 248, 0.92) 0%,
       transparent 100%
     );
-    --dlg-send-bg: var(--color-accent);
+
+    --dlg-send-bg: var(--color-accent-strong);
     --dlg-send-fg: #ffffff;
-    --dlg-send-shadow: 0 0 20px
-      color-mix(in srgb, var(--color-accent) 35%, transparent);
+    --dlg-send-shadow:
+      0 1px 2px rgba(21, 128, 61, 0.24), 0 8px 20px -10px rgba(21, 128, 61, 0.5);
 
     /* ============ 对话气泡 / 代码块 ============ */
-    /* 工作台容器：留一点透明度，DynamicBackground 还能从背后透上来 */
-    --dlg-card-bg: color-mix(in srgb, var(--color-bg-primary) 84%, transparent);
-    /* 助手气泡底：必须和页面底（--color-bg-primary）区分开，否则只靠 1px 边框立不住 */
-    --dlg-bubble-assistant-bg: var(--color-bg-secondary);
+    /* 工作台容器：和页面底拉开一点点，托住消息流 */
+    --dlg-card-bg: rgba(255, 255, 255, 0.55);
+    /* 助手气泡：纯白 + 柔和投影，不再用 1px 描边勾边 */
+    --dlg-bubble-assistant-bg: #ffffff;
+    --dlg-bubble-assistant-border: transparent;
     --dlg-bubble-assistant-shadow:
-      0 1px 2px rgba(24, 24, 27, 0.04), 0 10px 24px -14px rgba(24, 24, 27, 0.14);
-    /* 用户气泡：淡品牌色填充，让「谁在说」一眼可辨，而不是和助手气泡同一种灰 */
-    --dlg-bubble-user-bg: color-mix(
-      in srgb,
-      var(--color-accent) 9%,
-      var(--color-bg-secondary)
-    );
-    --dlg-bubble-user-border: color-mix(
-      in srgb,
-      var(--color-accent) 26%,
-      var(--color-border)
-    );
+      0 1px 2px rgba(28, 27, 24, 0.045), 0 6px 18px -12px rgba(28, 27, 24, 0.22);
+    /* 用户气泡：实心品牌绿，和自己的「已发送」语义一致 */
+    --dlg-bubble-user-bg: var(--color-accent-strong);
+    --dlg-bubble-user-border: transparent;
+    --dlg-bubble-user-fg: #ffffff;
     --dlg-bubble-user-shadow:
-      0 1px 2px rgba(24, 24, 27, 0.06),
-      0 10px 24px -14px
-        color-mix(in srgb, var(--color-accent-strong) 40%, transparent);
+      0 1px 2px rgba(21, 128, 61, 0.2), 0 8px 20px -12px rgba(21, 128, 61, 0.45);
 
-    --dlg-code-bg: #f4f4f5; /* 浅色下不能再叠黑色，否则像暗色块掉进亮界面 */
-    --dlg-code-border: #e4e4e7;
-    --dlg-code-text: #18181b;
-    --dlg-code-inline-bg: rgba(24, 24, 27, 0.06);
+    --dlg-code-bg: #f5f5f3; /* 浅色下不能再叠黑色，否则像暗色块掉进亮界面 */
+    --dlg-code-border: #e7e6e2;
+    --dlg-code-text: #1b1b19;
+    --dlg-code-inline-bg: rgba(28, 27, 24, 0.06);
   }
   .dark {
     --color-accent: #22c55e; /* 强调填充：图标、进度条、装饰线（非文本） */
@@ -162,6 +154,9 @@
     --color-sidebar-border: rgba(255, 255, 255, 0.07);
     --color-sidebar-active-bg: rgba(34, 197, 94, 0.13);
 
+    /* 客户端窗口外框：暗色下用一点白，压在深色桌面边缘才看得见 */
+    --app-window-border: rgba(255, 255, 255, 0.12);
+
     --color-surface-raised: #20242d; /* 弹窗、下拉 */
     --color-surface-muted: #171a21; /* 次级背景 */
 
@@ -183,97 +178,79 @@
     --character-modal-image-overlay-strong: rgba(0, 0, 0, 0.92);
     --character-modal-image-overlay-soft: rgba(0, 0, 0, 0.4);
 
-    /* ============ 对话页专用（对齐全局配色 · 暗色） ============ */
-    --dlg-bg: var(--color-bg-primary);
+    /* ============ 对话页专用（Quiet Graphite · 暗色） ============ */
+    /* 中性石墨底：不用纯黑，也不压成蓝灰，长时间阅读不刺眼 */
+    --dlg-bg: #16171a;
     --dlg-bg-layer: none;
 
-    --dlg-panel: color-mix(in srgb, var(--color-bg-secondary) 78%, transparent);
+    --dlg-panel: rgba(24, 25, 29, 0.82);
 
-    --dlg-surface: var(--color-surface-muted);
-    --dlg-surface-strong: var(--color-border);
-    --dlg-hover: var(--color-sidebar-hover);
+    --dlg-surface: rgba(255, 255, 255, 0.045);
+    --dlg-surface-strong: rgba(255, 255, 255, 0.08);
+    --dlg-hover: rgba(255, 255, 255, 0.055);
 
-    --dlg-border: var(--color-border);
-    --dlg-border-soft: var(--color-border);
-    --dlg-border-strong: var(--color-text-secondary);
+    --dlg-border: rgba(255, 255, 255, 0.075);
+    --dlg-border-soft: rgba(255, 255, 255, 0.05);
+    --dlg-border-strong: rgba(255, 255, 255, 0.16);
 
-    --dlg-text: var(--color-text-primary);
-    --dlg-text-mid: var(--color-text-primary);
-    --dlg-text-muted: var(--color-text-secondary);
-    --dlg-text-faint: var(--color-text-secondary);
+    --dlg-text: #eceae7;
+    --dlg-text-mid: #c7c5c0;
+    --dlg-text-muted: #97958f;
+    --dlg-text-faint: #78766f;
 
     --dlg-accent-text: var(--color-accent);
 
-    --dlg-rain: color-mix(in srgb, var(--color-accent) 35%, transparent);
-    --dlg-particle: color-mix(in srgb, var(--color-accent) 55%, transparent);
-    --dlg-particle-shadow: 0 0 8px
-      color-mix(in srgb, var(--color-accent) 40%, transparent);
+    /* 环境特效只留一点点呼吸感，不铺绿色光雾 */
+    --dlg-rain: transparent;
+    --dlg-particle: rgba(255, 255, 255, 0.1);
+    --dlg-particle-shadow: none;
 
     --dlg-glow-1: radial-gradient(
       circle,
-      color-mix(in srgb, var(--color-accent) 16%, transparent) 0%,
+      rgba(34, 197, 94, 0.055) 0%,
       transparent 70%
     );
     --dlg-glow-2: radial-gradient(
       circle,
-      color-mix(in srgb, var(--color-accent) 10%, transparent) 0%,
+      rgba(255, 255, 255, 0.03) 0%,
       transparent 70%
     );
-    --dlg-glow-3: radial-gradient(
-      circle,
-      color-mix(in srgb, var(--color-accent) 6%, transparent) 0%,
-      transparent 70%
-    );
+    --dlg-glow-3: radial-gradient(circle, transparent 0%, transparent 70%);
 
-    --dlg-vignette: radial-gradient(
-      ellipse 70% 60% at 50% 45%,
-      transparent 0%,
-      rgba(0, 0, 0, 0.35) 60%,
-      rgba(0, 0, 0, 0.75) 100%
-    );
+    --dlg-vignette: none;
 
     --dlg-fade-top: linear-gradient(
       to bottom,
-      var(--color-bg-primary) 0%,
-      color-mix(in srgb, var(--color-bg-primary) 40%, transparent) 50%,
+      rgba(22, 23, 26, 0.96) 0%,
       transparent 100%
     );
     --dlg-fade-bottom: linear-gradient(
       to top,
-      var(--color-bg-primary) 0%,
-      color-mix(in srgb, var(--color-bg-primary) 60%, transparent) 50%,
+      rgba(22, 23, 26, 0.96) 0%,
       transparent 100%
     );
 
     --dlg-send-bg: var(--color-accent);
-    --dlg-send-fg: #0a0a0a;
-    --dlg-send-shadow: 0 0 20px
-      color-mix(in srgb, var(--color-accent) 45%, transparent);
+    --dlg-send-fg: #06170d;
+    --dlg-send-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 20px -10px rgba(34, 197, 94, 0.35);
 
     /* ============ 对话气泡 / 代码块 ============ */
-    /* 比 bg-secondary(#29292b) 暗一档：气泡要浮起来，但不能亮到像卡片 */
-    --dlg-bubble-assistant-bg: #1e222a;
+    /* 助手气泡比页面底亮一档，靠明度浮起来，配一圈极淡描边压住边缘 */
+    --dlg-bubble-assistant-bg: #1f2024;
+    --dlg-bubble-assistant-border: rgba(255, 255, 255, 0.055);
     --dlg-bubble-assistant-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.35), 0 12px 28px -16px rgba(0, 0, 0, 0.55);
-    /* 深色下用户气泡用低饱和品牌色叠底，和助手气泡的冷灰拉开关系 */
-    --dlg-bubble-user-bg: color-mix(
-      in srgb,
-      var(--color-accent) 13%,
-      var(--color-bg-secondary)
-    );
-    --dlg-bubble-user-border: color-mix(
-      in srgb,
-      var(--color-accent) 28%,
-      var(--color-border)
-    );
+      0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 20px -16px rgba(0, 0, 0, 0.5);
+    /* 用户气泡：中绿实心，避免大面积亮绿刺眼，同时和助手气泡一眼分开 */
+    --dlg-bubble-user-bg: #1a7a49;
+    --dlg-bubble-user-border: transparent;
+    --dlg-bubble-user-fg: #ffffff;
     --dlg-bubble-user-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.3),
-      0 12px 28px -16px
-        color-mix(in srgb, var(--color-accent) 35%, transparent);
+      0 1px 2px rgba(0, 0, 0, 0.32), 0 8px 20px -14px rgba(21, 128, 61, 0.4);
 
-    --dlg-code-bg: rgba(0, 0, 0, 0.32);
-    --dlg-code-border: #303744;
-    --dlg-code-text: #ececef;
+    --dlg-code-bg: rgba(0, 0, 0, 0.28);
+    --dlg-code-border: rgba(255, 255, 255, 0.08);
+    --dlg-code-text: #e8e6e3;
     --dlg-code-inline-bg: rgba(255, 255, 255, 0.09);
   }
 }

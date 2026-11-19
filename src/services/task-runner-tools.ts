@@ -6,7 +6,7 @@ import { getToken, resolveApiBaseURL } from '@/utils/request'
  *
  * 不针对具体功能做工具：模型自己写脚本，决定用哪台机器跑。
  * - run_script：在用户电脑上跑 node / php / python / powershell
- * - run_server_script：在应用服务器上跑 php / node（工作目录 = 项目根），产物自动下载到下载目录
+ * - run_server_script：在应用服务器上跑 php / node，产物传回客户端日期目录
  *
  * 「导出订单表」只是其中一个脚本；迁移、批量改文件、查库统计、生成报表都走同一层。
  */
@@ -22,7 +22,8 @@ export const TASK_RUNNER_TOOLS = [
       name: 'run_script',
       description:
         '在用户电脑上执行一段脚本，用来完成任意本地任务（批处理文件、生成报表、调用本机命令、转换格式等）。' +
-        '脚本工作目录是一个临时目录，可用环境变量 TASK_DIR 读写文件；执行后该目录里的产物会自动复制到系统下载目录并返回路径。' +
+        '脚本工作目录就是应用安装目录下的 file/YYYYMMDD/（如 file/20260101/），环境变量 TASK_DIR 和 MODEL_OUTPUT_DIR 也指向这里；' +
+        '新建文件直接写到该目录或它的子目录，结果会返回本轮生成的完整路径，不会再复制到系统下载目录。' +
         '不要在脚本里等待人工输入。',
       parameters: {
         type: 'object',
@@ -55,7 +56,7 @@ export const TASK_RUNNER_TOOLS = [
         '在应用服务器上执行一段脚本（工作目录 = 项目根目录，php 运行时已自动 boot Laravel，可直接用 ' +
         '\\Illuminate\\Support\\Facades\\DB、config()、base_path() 等）。' +
         '任何需要数据库、服务器文件、迁移、批量处理的任务都用它，不要打开浏览器或让用户去点后台。' +
-        '脚本产物（写到 TASK_DIR 里的文件）会自动下载到用户下载目录并返回路径。',
+        '脚本产物（写到 TASK_DIR 里的文件）会传回客户端，保存到应用安装目录的 file/YYYYMMDD/ 并返回路径。',
       parameters: {
         type: 'object',
         properties: {
@@ -68,7 +69,7 @@ export const TASK_RUNNER_TOOLS = [
             type: 'string',
             description:
               '完整脚本内容。php 运行时无需自己 require/bootstrap（写了 <?php 开头也会被自动接管），' +
-              '可直接用 DB::、config()、storage_path()；输出文件写到 getenv("TASK_DIR") 目录',
+              '可直接用 DB::、config()、storage_path()；输出文件写到 getenv("TASK_DIR")，客户端会存到安装目录 file/YYYYMMDD/',
           },
           timeout: {
             type: 'integer',
@@ -196,7 +197,7 @@ async function runServerScript(call: {
       files: savedFiles,
       message: ok
         ? savedFiles.length
-          ? `执行完成，${savedFiles.length} 个文件已保存到下载目录`
+          ? `执行完成，${savedFiles.length} 个文件已保存到安装目录 file/YYYYMMDD/`
           : '执行完成'
         : '脚本以非 0 退出，请查看 stderr',
     })
@@ -232,6 +233,7 @@ export async function executeTaskRunnerTool(call: {
     stdout: result.stdout?.slice(0, 20000) ?? '',
     stderr: result.stderr?.slice(0, 4000) ?? '',
     files: result.files ?? [],
+    ...(result.output_directory ? { output_directory: result.output_directory } : {}),
     ...(result.error ? { error: result.error } : {}),
   })
 }

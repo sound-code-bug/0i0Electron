@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Coins, Copy, Image as ImageIcon } from "lucide-react";
 
+import { useTheme } from "@/contexts/ThemeContext";
+
 import BrowserSidebar, {
   type BrowserControlApi,
 } from "@/components/browser-sidebar";
@@ -20,7 +22,7 @@ import {
   updateConversationVirtualLife,
   type Conversation,
 } from "@/services/api/client-chat";
-import { registerBrowserCallbacks } from "@/services/agent-tools";
+import { registerClientUiBridge, registerBrowserCallbacks } from "@/services/agent-tools";
 import { setBrowserSidebarActive } from "@/services/browser-tools";
 import { takeHomeEntry } from "@/services/home-entry";
 import {
@@ -60,6 +62,7 @@ import {
   setTerminalApprovalMode,
   useTerminalApprovalMode,
 } from "@/services/terminal-approval-mode";
+import { setConversationMaxPermission } from "@/services/conversation-max-permission";
 import { grantAllAgentSystemPermissions } from "@/services/system-permissions";
 import { useDialogueHistory } from "./hooks/useDialogueHistory";
 import { useWechatConversationUuids } from "./hooks/useWechatConversations";
@@ -68,6 +71,11 @@ import {
   clearCachedMessages,
   saveCachedMessages,
 } from "@/services/message-cache";
+import {
+  loadCachedConversationList,
+  removeCachedConversation,
+  saveCachedConversationList,
+} from "@/services/conversation-list-cache";
 import {
   sortConversationsByPin,
   usePinnedConversations,
@@ -105,6 +113,8 @@ export default function Dialogue() {
   const streamMode = true;
   const thinkingMode = true;
   const terminalApprovalMode = useTerminalApprovalMode();
+  // 模型可以通过 client_set_theme 改主题，和设置面板共用同一套模式
+  const { mode: themeMode, setMode: setThemeMode } = useTheme();
   const confirmDialog = useConfirm();
   const [contentMenu, setContentMenu] = useState<ContentMenuState | null>(null);
   const cameraSession = useCameraSession();
@@ -340,19 +350,105 @@ export default function Dialogue() {
     };
   }, [waitForBrowserControl]);
 
+  // 客户端界面操作回调：模型要真正把侧边浏览器 / 侧栏 / 页面摆到用户眼前，
+  // 而不是只在本地说一句「已经帮你打开了」。没有这段回调，工具不会下发。
+  useEffect(() => {
+    registerClientUiBridge({
+      async openBrowser({ url }) {
+        // 关掉「只后台挂载」模式，侧栏才会真的展开
+        setBrowserBackground(false);
+        setBrowserOpen(true);
+        // 空间不够时先收掉右侧角色面板，否则消息区会被压成窄条
+        if (window.innerWidth < 1600) setRightOpen(false);
+        const control = await waitForBrowserControl();
+        if (url) await control.open(url);
+        return { url: url || "" };
+      },
+      closeBrowser() {
+        setBrowserOpen(false);
+      },
+      switchPanel(panel, open) {
+        if (panel === "conversations") setLeftOpen(open);
+        else setRightOpen(open);
+      },
+      navigate(path, options) {
+        if (options?.conversationId) {
+          navigate(`${path}?uuid=${encodeURIComponent(options.conversationId)}`);
+          return;
+        }
+        navigate(path);
+      },
+      setTheme(mode) {
+        setThemeMode(mode);
+      },
+      scrollMessages(target) {
+        const container = document.querySelector(".dialogue-timeline");
+        if (!container) return;
+        container.scrollTo({
+          top: target === "top" ? 0 : container.scrollHeight,
+          behavior: "smooth",
+        });
+      },
+      highlight(input) {
+        return highlightClientElement(input);
+      },
+      async copyText(text) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch {
+          // 非安全上下文或被系统拒绝时，退回 textarea + execCommand
+          const area = document.createElement("textarea");
+          area.value = text;
+          area.style.position = "fixed";
+          area.style.opacity = "0";
+          document.body.appendChild(area);
+          area.select();
+          const ok = document.execCommand("copy");
+          area.remove();
+          return ok;
+        }
+      },
+    });
+
+    return () => registerClientUiBridge(null);
+  }, [waitForBrowserControl, navigate, setThemeMode]);
+
   // 侧边栏开着才走侧边面板；关着时浏览器工具默认用桌面浏览器（browser use）。
   useEffect(() => {
     setBrowserSidebarActive(browserOpen);
   }, [browserOpen]);
 
   useEffect(() => {
-    if (!getClientToken()) return;
+    const token = getClientToken();
+    if (!token) return;
     let active = true;
+    let activatedFromCache = false;
+
+    // 首屏先用本地加密缓存填充列表，避免等接口时左侧一片空白。
+    // 带 uuid / 待创建会话参数时交给接口结果决定选中项，防止缓存与路由打架。
+    void loadCachedConversationList(token)
+      .then((cached) => {
+        if (!active || !cached || cached.items.length === 0) return;
+        if (conversationUuidParam || pendingAgentId || pendingAgentsId) return;
+        mergeServerConversations(cached.items);
+        const first = cached.items[0]?.uuid;
+        if (first) {
+          activatedFromCache = true;
+          activateConversation(first);
+        }
+      })
+      .catch(() => {
+        // 缓存损坏 / 不支持加密时静默跳过，走接口
+      });
+
     void getConversations(1, 200)
       .then((response) => {
         if (!active) return;
         const items = response.data?.data ?? [];
         mergeServerConversations(items);
+        // 接口结果同步回本地加密缓存（换账号 / 卸载由 clearCachedMessages 清理）
+        void saveCachedConversationList(items, token);
         const requested = conversationUuidParam;
         const selected =
           (requested
@@ -360,11 +456,14 @@ export default function Dialogue() {
             : "") ?? "";
         const targetConversationId = requested ? selected : items[0]?.uuid;
         if (!pendingAgentId && !pendingAgentsId && targetConversationId) {
-          activateConversation(targetConversationId);
+          // 缓存已激活同一会话就不再重复 navigate + 拉历史
+          if (!(activatedFromCache && targetConversationId === items[0]?.uuid)) {
+            activateConversation(targetConversationId);
+          }
         }
       })
       .catch(() => {
-        // 未登录或接口失败时保留空列表。
+        // 未登录或接口失败时保留缓存里的列表。
       });
     return () => {
       active = false;
@@ -379,10 +478,13 @@ export default function Dialogue() {
 
   useEffect(() => {
     const handleWechatMessage = () => {
-      if (!getClientToken()) return;
+      const token = getClientToken();
+      if (!token) return;
       void getConversations(1, 200)
         .then((response) => {
-          mergeServerConversations(response.data?.data ?? []);
+          const items = response.data?.data ?? [];
+          mergeServerConversations(items);
+          void saveCachedConversationList(items, token);
         })
         .catch(() => {});
     };
@@ -539,6 +641,8 @@ export default function Dialogue() {
       try {
         await deleteConversation(id);
         void clearCachedMessages(id);
+        // DialogueConversation.id 即后端 uuid，缓存里按 uuid 存
+        void removeCachedConversation(id, getClientToken());
         removePin(id);
         const remaining = conversations.filter((item) => item.id !== id);
         setConversations(remaining);
@@ -1236,6 +1340,8 @@ export default function Dialogue() {
               activeId={activeId}
               tagline={activeTagline}
               lifeEnabled={lifeEnabled}
+              themeMode={themeMode}
+              onThemeModeChange={setThemeMode}
               onSelectConversation={handleSelectConversation}
               onCreateConversation={createConversation}
               onToggleLeft={() => setLeftOpen((value) => !value)}
@@ -1254,10 +1360,13 @@ export default function Dialogue() {
                   navigate("/dialogue", { replace: true });
                 }}
                 onConversationsChanged={() => {
+                  const token = getClientToken();
                   void getConversations(1, 200)
-                    .then((response) =>
-                      mergeServerConversations(response.data?.data ?? []),
-                    )
+                    .then((response) => {
+                      const items = response.data?.data ?? [];
+                      mergeServerConversations(items);
+                      if (token) void saveCachedConversationList(items, token);
+                    })
                     .catch(() => {});
                 }}
               />
@@ -1409,6 +1518,22 @@ export default function Dialogue() {
                   }}
                   cameraSessionActive={cameraSession.status === "active"}
                   terminalApprovalMode={terminalApprovalMode}
+                  conversationId={activeId}
+                  onMaxPermissionChange={async (enabled) => {
+                    if (!activeId) return;
+                    if (enabled) {
+                      const ok = await confirmDialog.confirm({
+                        title: "给这个对话最大权限？",
+                        description:
+                          "授予后，本对话内 AI 会直接执行终端命令、读写文件、点击 / 关闭界面元素与操作浏览器，不再逐项询问。换到其他对话或关闭授权后立即失效。",
+                        status: "warning",
+                        confirmText: "授予最大权限",
+                        cancelText: "取消",
+                      });
+                      if (!ok) return;
+                    }
+                    setConversationMaxPermission(activeId, enabled);
+                  }}
                   onToggleCameraSession={() => void toggleCameraSession()}
                   onTerminalApprovalModeChange={async (mode) => {
                     if (mode === "full" && terminalApprovalMode !== "full") {
@@ -1466,3 +1591,60 @@ export default function Dialogue() {
 
 
 
+
+/**
+ * 在界面上高亮一个元素并浮出一条提示，供 client_highlight 使用。
+ *
+ * 纯 DOM 实现：不引入额外组件、不改动原有渲染树，几秒后自动清理。
+ * 按可见文字优先匹配（用户说的通常是「那个按钮」），选择器只作兜底。
+ */
+function highlightClientElement(input: {
+  text?: string;
+  selector?: string;
+  message?: string;
+  durationMs?: number;
+}): boolean {
+  if (typeof document === "undefined") return false;
+  const duration = input.durationMs ?? 4000;
+
+  let target: HTMLElement | null = null;
+  if (input.selector) {
+    try {
+      target = document.querySelector<HTMLElement>(input.selector);
+    } catch {
+      // 非法选择器（模型偶尔会给出带空格的描述），回落到文字匹配
+      target = null;
+    }
+  }
+  if (!target && input.text) {
+    const wanted = input.text.trim();
+    const nodes = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        'button, a, [role="button"], input, textarea, label, h1, h2, h3',
+      ),
+    );
+    target =
+      nodes.find((el) => (el.textContent ?? "").trim() === wanted) ??
+      nodes.find((el) => (el.textContent ?? "").includes(wanted)) ??
+      null;
+  }
+  if (!target) return false;
+
+  const element = target;
+  element.scrollIntoView({ block: "center", behavior: "smooth" });
+  element.classList.add("client-highlight");
+
+  const rect = element.getBoundingClientRect();
+  const bubble = document.createElement("div");
+  bubble.className = "client-highlight-bubble";
+  bubble.textContent = input.message || "看这里";
+  bubble.style.left = `${rect.left + rect.width / 2}px`;
+  bubble.style.top = `${Math.max(8, rect.top - 38)}px`;
+  document.body.appendChild(bubble);
+
+  window.setTimeout(() => {
+    element.classList.remove("client-highlight");
+  }, duration);
+  window.setTimeout(() => bubble.remove(), duration);
+  return true;
+}

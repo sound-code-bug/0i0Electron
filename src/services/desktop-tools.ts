@@ -1,4 +1,5 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
+import { clampImageForModel } from '@/utils/image-reference'
 
 /**
  * 桌面工具：随聊天请求下发给模型（Function Calling）。
@@ -91,7 +92,9 @@ export const DESKTOP_TOOLS = [
     function: {
       name: 'desktop_system_info',
       description:
-        '读取本机基础系统信息：操作系统、版本、架构、CPU 型号、内存和运行时长。不会读取 C 盘文件。',
+        '读取本机基础系统信息：操作系统、版本、架构、CPU 型号、内存和运行时长；同时返回模型产出目录——' +
+        'installation_root（安装目录）、files_dir（file/YYYYMMDD，模型写的文件）、images_dir（images/YYYYMMDD，模型生成的图片）。' +
+        '需要找自己以前生成过的图片或文件时，先调用本工具拿到目录，再用 desktop_list_dir 查看。',
       parameters: {
         type: 'object',
         properties: {},
@@ -166,13 +169,13 @@ export const DESKTOP_TOOLS = [
     function: {
       name: 'desktop_write_file',
       description:
-        '在用户电脑上写入或新建一个文本文件（可覆盖），仅用于用户明确要求保存/生成文件（HTML 页面、文档、md、txt 等）。不要用本工具创建临时脚本或代码文件来执行——运行代码请用 terminal_exec 内联（python -c "代码" / node -e "代码"）。支持绝对路径（如 H:\\项目\\file.txt）和相对路径（相对桌面目录）。content 必须传完整、合法、可直接打开的文件内容；生成 HTML 时必须包含 <!DOCTYPE html>、<html lang=\"zh-CN\">、<head><meta charset=\"UTF-8\"></head>、<body>，所有标签成对闭合、属性冒号齐全（如 <h1 style=\"color: red;\">标题</h1>），不要遗漏尖括号 < >。path 带扩展名，例如 index.html 或 note.md；若传成目录名或留空会自动生成文件名。',
+        '在用户电脑上新建或更新一个文本文件（可覆盖），仅用于用户明确要求保存/生成文件（HTML 页面、文档、md、txt 等）。不要用本工具创建临时脚本或代码文件来执行——运行代码请用 terminal_exec 内联（python -c "代码" / node -e "代码"）。模型新建的文件一律写入应用安装目录下的 file/YYYYMMDD/ 日期文件夹（如 file/20260101/），不能通过绝对目录改到别处；path 只传文件名或日期目录下的相对子路径，只有更新已经存在的绝对路径文件时才按原位置写入。写入成功后返回完整绝对路径，后续要读取请直接用这个绝对路径。content 必须传完整、合法、可直接打开的文件内容；生成 HTML 时必须包含 <!DOCTYPE html>、<html lang=\"zh-CN\">、<head><meta charset=\"UTF-8\"></head>、<body>，所有标签成对闭合、属性冒号齐全（如 <h1 style=\"color: red;\">标题</h1>），不要遗漏尖括号 < >。path 带扩展名，例如 index.html 或 note.md；若传成目录名或留空会自动生成文件名。',
       parameters: {
         type: 'object',
         properties: {
           path: {
             type: 'string',
-            description: '文件路径（带扩展名）。可以是任意本地盘、映射盘或 UNC 路径；写入系统目录需要管理员权限（run_as_admin）。相对路径以桌面为基准。',
+            description: '文件名或相对子路径（带扩展名）。模型新建文件会写入应用安装目录 file/YYYYMMDD/；传入的其他目录不会成为新建文件位置。已存在的绝对路径文件可按原位置更新。',
           },
           content: {
             type: 'string',
@@ -188,7 +191,11 @@ export const DESKTOP_TOOLS = [
     function: {
       name: 'desktop_read_file',
       description:
-        '读取用户电脑上的文档内容，支持常用文本、代码、Markdown、CSV、JSON、PDF 和 DOCX。支持绝对路径和相对路径（相对桌面）。用户询问某个文件内容、需要基于文件回答时使用。',
+        '读取用户电脑上的文件内容，支持常用文本、代码、Markdown、CSV、JSON、PDF、DOCX，也支持图片（png/jpg/jpeg/webp/gif/bmp/avif）。' +
+        '读图片时会返回图片本身，模型能直接看到画面内容。' +
+        '模型自己生成的图片保存在客户端安装目录的 images/YYYYMMDD/ 下（工具结果里的 local_path 就是完整路径），' +
+        '需要重新查看某张已生成的图时，直接用本工具读那个 local_path。' +
+        '支持绝对路径和相对路径（相对桌面）。用户询问某个文件内容、需要基于文件回答时使用。',
       parameters: {
         type: 'object',
         properties: {
@@ -297,10 +304,47 @@ export async function executeDesktopTool(call: {
     result = { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
 
+  // 图片文件走 data_url 回传：base64 不能进 content（会撑爆下一轮上下文），
+  // 只保留元信息，把图片本体放进 clientImages 作为多模态输入。
+  const inlineImage = extractInlineImage(result)
+  if (inlineImage) {
+    return {
+      tool_call_id: call.tool_call_id,
+      name: call.name,
+      arguments: call.arguments || '{}',
+      content: inlineImage.content,
+      clientImages: [await clampImageForModel(inlineImage.dataUrl)],
+    }
+  }
+
   return {
     tool_call_id: call.tool_call_id,
     name: call.name,
     arguments: call.arguments || '{}',
     content: typeof result === 'string' ? result : JSON.stringify(result),
+  }
+}
+
+/**
+ * 从 desktop_read_file 的结果里取出图片，并把 data_url 从回传给模型的内容中摘掉。
+ */
+function extractInlineImage(
+  result: unknown,
+): { content: string; dataUrl: string } | null {
+  if (!result || typeof result !== 'object') return null
+  const row = result as Record<string, unknown>
+  const data = row.data
+  if (!data || typeof data !== 'object') return null
+  const dataUrl = (data as Record<string, unknown>).data_url
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
+    return null
+  }
+  const { data_url: _omit, ...rest } = data as Record<string, unknown>
+  return {
+    content: JSON.stringify({
+      ...row,
+      data: { ...rest, image_included: true },
+    }),
+    dataUrl,
   }
 }

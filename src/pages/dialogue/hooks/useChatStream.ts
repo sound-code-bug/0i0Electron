@@ -13,6 +13,10 @@ import {
   hasAgentTools,
 } from '@/services/agent-tools'
 import { getDialogueToolDefs } from '@/services/dialogue-toolset'
+import {
+  appendSelfBuiltTools,
+  buildRoutedTools,
+} from '@/services/capability-router'
 import { sendMessageNotification } from '@/services/notification'
 import { attachUrl } from '@/utils/attach'
 import { urlToDataUrl } from '@/utils/image-reference'
@@ -23,6 +27,7 @@ import {
   MAX_IDENTICAL_TOOL_CALLS,
   MAX_TOOL_ROUNDS,
   repeatedToolCallResult,
+  resolveToolRoundBudget,
   toolCallSignature,
 } from '../utils/tool-loop'
 import { getClientRuntimeContext } from '@/services/client-context'
@@ -268,6 +273,8 @@ export function useChatStream({
       const agentToolDefsEnabled = hasAgentTools()
       /** 自主工具轮次上限：允许「搜索 → 读页 → 再搜」这类多步研究，同时防止死循环 */
       let toolRound = 0
+      // 桌面控制任务按「一步一轮」推进，预算单独放宽，普通任务仍是 8 轮。
+      let toolRoundBudget = MAX_TOOL_ROUNDS
       let forceFinal = false
       let pendingToolImages: string[] = []
       const toolAttempts = new Map<string, number>()
@@ -280,6 +287,17 @@ export function useChatStream({
         // 工具循环：模型自主调用本地工具（联网研究 / 桌面文件）→ 前端执行 → 回传后端继续
         for (;;) {
           const shouldSendTools = agentToolDefsEnabled && !forceFinal
+          // 先按决策模型的路由结果裁剪：请求体只带名字，不带全部 schema。
+          const routedToolDefs = shouldSendTools
+            ? appendSelfBuiltTools(
+                await buildRoutedTools(
+                  conversationIdRef.current || opts.uuid || 'unknown',
+                  getDialogueToolDefs(agentId, conversationIdRef.current),
+                  pendingMessage,
+                  toolRound > 0,
+                ),
+              )
+            : []
           const clientMemoryContext =
             toolRound === 0 && obviousFastChat
               ? ''
@@ -296,9 +314,7 @@ export function useChatStream({
               // 技能实时查询值：把用户消息原文传给后端，由后端技能解析器提取卡号/单号等参数
               queryValue: pendingMessage,
               agentId: agentId && agentId > 0 ? agentId : undefined,
-              tools: forceFinal
-                ? undefined
-                : getDialogueToolDefs(agentId),
+              tools: forceFinal ? undefined : routedToolDefs,
               useAgentTools: shouldSendTools ? true : undefined,
               toolResults: pendingToolResults,
               images:
@@ -306,7 +322,11 @@ export function useChatStream({
                   ? pendingToolImages.splice(0, 4)
                   : undefined,
               assistantReasoningContent: assistantReasoningContent || undefined,
-              clientContext: getClientRuntimeContext(),
+              clientContext: getClientRuntimeContext(
+                undefined,
+                false,
+                conversationIdRef.current,
+              ),
               clientSoul:
                 clientSoulRef?.current?.content
                   ?.replace(/<!--[\s\S]*?-->/g, '')
@@ -465,7 +485,11 @@ export function useChatStream({
           if (awaitingTools && pendingToolCalls.length > 0) {
             assistantReasoningContent = roundReasoning
             toolRound += 1
-            if (toolRound >= MAX_TOOL_ROUNDS) {
+            toolRoundBudget = resolveToolRoundBudget(
+              pendingToolCalls.map((call) => call.name),
+              toolRoundBudget,
+            )
+            if (toolRound >= toolRoundBudget) {
               // 轮次耗尽：关闭工具并强制模型基于已有结果收尾。
               forceFinal = true
               pendingToolResults = pendingToolCalls.map((call) => ({
@@ -505,7 +529,9 @@ export function useChatStream({
               }
 
               const result = await executeAgentTool(call, {
-                conversationId: conversationIdRef.current,
+                // 与 buildRoutedTools 用同一个会话标识：首轮会话 id 还没回填时
+                // 用的是 opts.uuid，这里也要跟着回退，否则能力扩展缓存键对不上。
+                conversationId: conversationIdRef.current || opts.uuid,
                 agentId,
                 agentName,
                 agentAvatar: typeof agentAvatar === 'string' ? agentAvatar : undefined,

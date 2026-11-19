@@ -3,7 +3,7 @@ import { attachUrl } from '@/utils/attach'
 /**
  * 图片保存。
  *
- * 桌面端走 IPC 直接写进系统下载目录（和导出、脚本产物同一个落盘通道），
+ * 桌面端走 IPC 直接写进系统下载目录；模型创建或导出的文件另有日期目录通道，
  * 浏览器端退化成 <a download> 触发下载。
  */
 
@@ -41,7 +41,11 @@ export async function downloadImage(url: string, fileName?: string): Promise<boo
 
     const bridge = typeof window !== 'undefined' ? window.dataExport : undefined
     if (bridge) {
-      const saved = await bridge.save({ fileName: name, base64: toBase64(buffer) })
+      const saved = await bridge.save({
+        fileName: name,
+        base64: toBase64(buffer),
+        destination: 'downloads',
+      })
       if (saved.ok) return true
     }
 

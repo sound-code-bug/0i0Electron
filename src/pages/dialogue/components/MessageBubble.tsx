@@ -149,6 +149,12 @@ const ElapsedTime = memo(function ElapsedTime({
  */
 function getToolCategory(tool: ToolRecord): string {
   const label = tool.label || tool.name
+  // 客户端界面操作单独成组：这些不是在「查资料」，而是在动界面
+  if (tool.name.startsWith('client_')) {
+    if (tool.name === 'client_open_browser' || tool.name === 'client_close_browser') return '浏览器'
+    if (tool.name === 'client_highlight') return '指路'
+    return '界面'
+  }
   if (label.startsWith('搜索') || tool.name === 'browser_search' || tool.name === 'web_search') return '搜索'
   if (label.startsWith('阅读') || tool.name === 'browser_read' || tool.name === 'web_fetch') return '阅读'
   if (label.startsWith('打开') || tool.name === 'open_webpage') return '打开'
@@ -669,9 +675,9 @@ export default memo(function MessageBubble({
               {contentSegments.map((segment, index) => (
                 <div
                   key={`${m.id}-content-${index}`}
-                  className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${isUser
-                    ? 'rounded-tr-md bg-(--color-accent-strong) text-(--color-accent-fg) whitespace-pre-wrap'
-                    : `rounded-tl-md border border-(--color-border) bg-(--dlg-bubble-assistant-bg) text-(--color-text-primary) markdown-body ${
+                  className={`rounded-[18px] px-4 py-2.5 text-sm leading-relaxed ${isUser
+                    ? 'rounded-tr-[6px] bg-(--dlg-bubble-user-bg) text-(--dlg-bubble-user-fg) shadow-[var(--dlg-bubble-user-shadow)] whitespace-pre-wrap'
+                    : `rounded-tl-[6px] border border-(--dlg-bubble-assistant-border) bg-(--dlg-bubble-assistant-bg) text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)] markdown-body ${
                       m.streaming || isRevealing ? 'is-streaming' : ''
                     }`
                     }`}

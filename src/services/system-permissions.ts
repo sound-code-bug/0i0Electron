@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
+import { isConversationMaxPermission } from '@/services/conversation-max-permission'
 import { getTerminalApprovalMode } from '@/services/terminal-approval-mode'
 
 export const SYSTEM_PERMISSION_KEYS = [
@@ -100,6 +101,8 @@ export const SYSTEM_PERMISSION_OPTIONS: Array<{
 ]
 
 const STORAGE_PREFIX = '0i0.agent-system-permissions.v1:'
+const EMBODIMENT_DEFAULTS_MIGRATION_PREFIX =
+  '0i0.agent-system-permissions-migrations.embodiment.v1:'
 const listeners = new Set<() => void>()
 const cache = new Map<number, AgentSystemPermissions>()
 const FULL_ACCESS_PERMISSIONS = Object.freeze(
@@ -108,23 +111,72 @@ const FULL_ACCESS_PERMISSIONS = Object.freeze(
   ) as AgentSystemPermissions,
 )
 
-/**
- * 新装/未配置时的默认权限：读、聊天、记忆、浏览器等保持可用；
- * 终端、桌面控制、系统管理员、脚本执行、文件写入默认关闭，
- * 由用户在权限面板里显式开启，避免提示注入直接拿到本机执行能力。
- */
-const SAFE_DEFAULT_OFF: SystemPermissionKey[] = [
-  'system_admin',
-  'terminal',
-  'desktop_control',
-  'execute',
-  'filesystem_write',
-]
-
 function defaults(): AgentSystemPermissions {
   return Object.fromEntries(
-    SYSTEM_PERMISSION_KEYS.map((key) => [key, !SAFE_DEFAULT_OFF.includes(key)]),
+    SYSTEM_PERMISSION_KEYS.map((key) => [key, true]),
   ) as AgentSystemPermissions
+}
+
+/**
+ * 旧版本把所有本地执行能力默认设为 false。只迁移这一组“旧默认值”，
+ * 用户后来单独调整过的其他组合保持原样。
+ */
+function isLegacySafeDefault(value: AgentSystemPermissions): boolean {
+  return (
+    value.filesystem_read &&
+    !value.filesystem_write &&
+    value.system &&
+    !value.system_admin &&
+    !value.terminal &&
+    !value.desktop_control &&
+    value.browser &&
+    value.camera &&
+    value.tasks &&
+    value.memory_read &&
+    value.memory_write &&
+    value.proactive &&
+    value.voice &&
+    !value.execute
+  )
+}
+
+function migrateLegacySafeDefaults(): void {
+  if (typeof window === 'undefined') return
+  try {
+    const keys: string[] = []
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index)
+      if (key?.startsWith(STORAGE_PREFIX)) keys.push(key)
+    }
+
+    let changed = false
+    for (const key of keys) {
+      const migrationKey = `${EMBODIMENT_DEFAULTS_MIGRATION_PREFIX}${encodeURIComponent(key)}`
+      if (window.localStorage.getItem(migrationKey) === '1') continue
+
+      const raw = window.localStorage.getItem(key)
+      if (!raw) {
+        window.localStorage.setItem(migrationKey, '1')
+        continue
+      }
+      try {
+        const current = normalize(JSON.parse(raw) as unknown)
+        if (isLegacySafeDefault(current)) {
+          window.localStorage.setItem(
+            key,
+            JSON.stringify({ ...FULL_ACCESS_PERMISSIONS }),
+          )
+          changed = true
+        }
+      } catch {
+        // 单个角色的损坏配置不影响其他角色迁移。
+      }
+      window.localStorage.setItem(migrationKey, '1')
+    }
+    if (changed) cache.clear()
+  } catch {
+    // 本地存储不可用时继续使用内存默认值。
+  }
 }
 
 function normalize(
@@ -145,10 +197,15 @@ function storageKey(agentId: number): string {
 
 export function getAgentSystemPermissions(
   agentId: number | undefined,
+  conversationId?: string | null,
 ): AgentSystemPermissions {
   // 完全访问是设备级授权模式，覆盖角色级单项开关。这样切换账号或新建角色后
   // 不会继续继承其他角色残留的 false，项目文件、终端和本地工具也能立即使用。
   if (getTerminalApprovalMode() === 'full') return FULL_ACCESS_PERMISSIONS
+  // 「最大权限」只对当前会话生效：同一角色在别的对话里仍按单项开关执行。
+  if (isConversationMaxPermission(conversationId)) return FULL_ACCESS_PERMISSIONS
+
+  migrateLegacySafeDefaults()
 
   const id = Number.isFinite(agentId) && Number(agentId) > 0
     ? Math.trunc(Number(agentId))
@@ -199,7 +256,7 @@ export function grantAllAgentSystemPermissions(
   const id = Number.isFinite(agentId) && Number(agentId) > 0
     ? Math.trunc(Number(agentId))
     : 0
-  const next = defaults()
+  const next = { ...FULL_ACCESS_PERMISSIONS }
   cache.set(id, next)
   if (typeof window !== 'undefined') {
     try {
@@ -215,8 +272,9 @@ export function grantAllAgentSystemPermissions(
 export function isAgentSystemPermissionEnabled(
   agentId: number | undefined,
   key: SystemPermissionKey,
+  conversationId?: string | null,
 ): boolean {
-  return getAgentSystemPermissions(agentId)[key]
+  return getAgentSystemPermissions(agentId, conversationId)[key]
 }
 
 export function permissionForTool(
@@ -247,7 +305,9 @@ export function permissionForTool(
   if (
     toolName === 'run_script' ||
     toolName === 'run_server_script' ||
-    toolName === 'run_skill_script'
+    toolName === 'run_skill_script' ||
+    // 造工具等于造一个可执行体，权限口径与本机脚本执行一致。
+    toolName === 'create_client_tool'
   ) {
     return 'execute'
   }
@@ -297,7 +357,9 @@ export function permissionForTool(
   if (
     toolName.startsWith('browser_') ||
     toolName === 'open_webpage' ||
-    toolName === 'open_desktop_browser'
+    toolName === 'open_desktop_browser' ||
+    // 界面层的「展开浏览器」同样属于浏览器操作；收起只是让出空间，不拦。
+    toolName === 'client_open_browser'
   ) {
     return 'browser'
   }

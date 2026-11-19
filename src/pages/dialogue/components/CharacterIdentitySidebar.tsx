@@ -294,7 +294,7 @@ export default function CharacterIdentitySidebar({
                   </span>
                 </div>
                 {personaState.scene && (
-                  <p className="mt-2 truncate text-[9.5px] text-(--dlg-text-faint)">
+                  <p className="mt-2 break-words text-[9.5px] leading-relaxed text-(--dlg-text-faint)">
                     场景 · {personaState.scene}
                   </p>
                 )}
@@ -320,7 +320,9 @@ export default function CharacterIdentitySidebar({
                 {personaState.recent_reflection && (
                   <div className="mt-3 flex gap-1.5 text-[10px] leading-relaxed text-(--dlg-text-muted)">
                     <Heart className="mt-0.5 size-3 shrink-0 text-(--color-accent)/70" />
-                    <span>{personaState.recent_reflection}</span>
+                    <span className="min-w-0 flex-1 break-words">
+                      {personaState.recent_reflection}
+                    </span>
                   </div>
                 )}
                 {personaState.traits.length > 0 && (

@@ -44,7 +44,11 @@ const STYLES: Record<MessageType, string> = {
 }
 
 const POSITION_CLASS: Record<MessagePosition, string> = {
-  top: 'top-6',
+  // 顶部提示要落在对话内容上，不能压住页头。垂直位置要算两层：
+  //   自定义标题栏 h-9（36px）+ 对话页页头 h-14（56px）= 92px，
+  //   所以 6.5rem（104px）正好在页头下沿再留 12px。
+  // 只写 72px 时仍会压在页头（头像、名字那一行）上。
+  top: 'top-[6.5rem]',
   center: 'top-1/2 -translate-y-1/2',
   bottom: 'bottom-6',
 }
@@ -71,15 +75,18 @@ function render() {
   if (!root || !container) return
   root.render(
     <div
-      className={`pointer-events-none fixed left-1/2 z-[9999] flex -translate-x-1/2 flex-col items-center gap-2 ${POSITION_CLASS[position]}`}
+      // w-max 不能省：fixed + left-1/2 + 无 width 时，宽度是 shrink-to-fit，
+      // 可用的只有「视口右半边」，短提示也会被压成两行（“她睡着了，醒来后 /
+      // 会回复你”就是这么来的）。给一个 max-w 兜住超长文案即可。
+      className={`pointer-events-none fixed left-1/2 z-[9999] flex w-max max-w-[calc(100vw_-_2rem)] -translate-x-1/2 flex-col items-center gap-2 ${POSITION_CLASS[position]}`}
     >
       {instances.map((item) => (
         <div
           key={item.id}
-          className={`pointer-events-auto flex animate-toast-in items-center gap-2 rounded-xl border px-4 py-2.5 text-sm shadow-lg backdrop-blur transition-all ${STYLES[item.options.type]}`}
+          className={`pointer-events-auto flex animate-toast-in items-center gap-2 rounded-xl border px-3.5 py-2 text-sm shadow-lg backdrop-blur transition-all ${STYLES[item.options.type]}`}
         >
           {ICONS[item.options.type]}
-          <span className="max-w-[360px] break-words text-(--color-text-primary)">
+          <span className="max-w-[min(480px,calc(100vw_-_7rem))] break-words text-(--color-text-primary)">
             {item.text}
           </span>
           {item.options.closable && (

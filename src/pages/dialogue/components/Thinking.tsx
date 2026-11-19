@@ -119,19 +119,32 @@ export default function Thinking({
     if (stages.length === 0) {
       return [{ key: "status", label: fallbackLabel, status: "active" }];
     }
-    if (!waitingForUser || !pendingTool) return stages;
-    // 等待用户确认时，工具行改说「等待你的确认」，具体动作放到 detail。
-    const key = `tool:${pendingTool.id}`;
-    return stages.map((stage) =>
-      stage.key === key
-        ? {
-          ...stage,
-          label: waitingLabel,
-          detail: stage.detail ?? stage.label,
-        }
-        : stage,
+    // 工具阶段不进思考时间线。工具执行统一由气泡上方的「工具执行记录」承载，
+    // 这里再渲染一遍会让同一次调用出现两次；失败的调用（例如 run_script）
+    // 还会变成角色名下面一行独立的红字，看起来像一条聊天消息。
+    const engineStages = stages.filter(
+      (stage) => !stage.key.startsWith("tool:"),
     );
-  }, [stages, waitingForUser, pendingTool, waitingLabel, fallbackLabel]);
+    if (waitingForUser && pendingTool) {
+      // 等用户确认时必须保留这一行：它解释了这一轮为什么停下来。
+      return [
+        ...engineStages,
+        {
+          key: `tool:${pendingTool.id}`,
+          label: waitingLabel,
+          detail: pendingTool.label || pendingTool.name,
+          status: "active",
+        },
+      ];
+    }
+    return engineStages;
+  }, [
+    stages,
+    waitingForUser,
+    pendingTool,
+    waitingLabel,
+    fallbackLabel,
+  ]);
 
   const activeRow = rows.find((row) => row.status === "active");
   // 只有最近一次「思考」行能展开正文：旧轮次的推理文本已经被下一轮清空。
@@ -174,6 +187,14 @@ export default function Thinking({
     const list = listRef.current;
     if (list) list.scrollTop = list.scrollHeight;
   }, [rowSignature]);
+
+  // 没有可显示的过程行、也没有待用户处理的交互卡时，整块不渲染。
+  // 否则一轮只跑了工具的消息会留下「角色名 + 耗时」这样一个空壳，
+  // 看起来像角色刚说了一句空白的话。
+  const hasInteractionCard = uniqueTools.some((tool) =>
+    isInteractionTool(tool.name),
+  );
+  if (compactRows.length === 0 && !hasInteractionCard) return null;
 
   const avatarNode = hideAvatar ? null : character.avatarUrl && !avatarFailed ? (
       <img

@@ -65,7 +65,8 @@ export default function HomeWorkspace() {
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [focused, setFocused] = useState(false);
   const [clearSignal, setClearSignal] = useState(0);
-  const [focusSignal, setFocusSignal] = useState(0);
+  // 初始 1：进首页就把光标放进输入框，打开即可直接打字（Editor 的 FocusPlugin 只在非 0 时生效）
+  const [focusSignal, setFocusSignal] = useState(1);
   const [insertSignal, setInsertSignal] = useState({ n: 0, text: "" });
   const [homeAssistantId, setHomeAssistantId] = useState<number | null>(null);
   const [sending, setSending] = useState(false);

@@ -158,7 +158,8 @@ export default function DynamicBackground({ mood }: DynamicBackgroundProps) {
         />
       </div>
 
-      <div ref={rainRef} className="absolute inset-0 pointer-events-none">
+      {/* 环境特效只在暗色下出现；明色界面里绿雾和雨丝会显脏，直接不渲染 */}
+      <div ref={rainRef} className="dialogue-bg-fx absolute inset-0 pointer-events-none">
         {rainDrops.map((drop, index) => (
           <span
             key={index}
@@ -174,7 +175,7 @@ export default function DynamicBackground({ mood }: DynamicBackgroundProps) {
 
       <div
         ref={particlesRef}
-        className="absolute inset-0 pointer-events-none"
+        className="dialogue-bg-fx absolute inset-0 pointer-events-none"
       >
         {particles.map((particle, index) => (
           <span

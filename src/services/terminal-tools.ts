@@ -10,7 +10,7 @@ export const TERMINAL_TOOLS = [
     function: {
       name: 'terminal_exec',
       description:
-        '在用户本机执行命令或内联脚本，并返回标准输出、标准错误和退出码。仅在用户明确要求运行命令、测试、构建或脚本时使用。Windows 命令由 cmd.exe 执行；需要执行 Python、Node.js、PowerShell 等脚本时，优先使用 python -c、node -e、powershell -NoProfile -Command 等内联形式。涉及创建临时脚本、安装依赖、修改项目或可能删除数据时，先说明目的和影响。命令需要用户逐次确认。',
+        '在用户本机执行命令或内联脚本，并返回标准输出、标准错误和退出码。仅在用户明确要求运行命令、测试、构建或脚本时使用。Windows 命令由 cmd.exe 执行；需要执行 Python、Node.js、PowerShell 等脚本时，优先使用 python -c、node -e、powershell -NoProfile -Command 等内联形式。需要生成或创建文件时，输出到环境变量 TASK_DIR（应用安装目录的 file/YYYYMMDD/），不要写到桌面、项目根目录或系统下载目录；只有用户主动下载文件时才使用下载目录。涉及创建临时脚本、安装依赖、修改项目或可能删除数据时，先说明目的和影响。命令需要用户逐次确认。',
       parameters: {
         type: 'object',
         properties: {
@@ -22,7 +22,7 @@ export const TERMINAL_TOOLS = [
           cwd: {
             type: 'string',
             description:
-              '可选工作目录。应使用用户指定的项目或输出目录；省略时使用客户端应用目录。',
+              '可选工作目录。项目、构建或测试操作应显式传入对应用户项目目录；生成的文件仍须写入 TASK_DIR。省略时使用客户端应用目录。',
           },
         },
         required: ['command'],

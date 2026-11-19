@@ -494,17 +494,17 @@ export default function Message({
                 }}
                 rows={Math.min(6, Math.max(2, draft.split("\n").length))}
                 placeholder="编辑消息…"
-                className="block w-full resize-none bg-transparent text-[14px] font-light leading-[1.7] text-(--dlg-text) outline-none placeholder:text-(--dlg-text-faint)"
+                className="block w-full resize-none bg-transparent text-[14px] font-light leading-[1.7] text-(--dlg-bubble-user-fg) outline-none placeholder:text-white/50"
               />
               <div className="mt-1 flex items-center justify-between gap-3">
-                <span className="text-[10.5px] leading-tight text-(--dlg-text-faint)">
+                <span className="text-[10.5px] leading-tight text-white/65">
                   保存后会删除其后的回复并重新生成
                 </span>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <button
                     type="button"
                     onClick={cancelEditing}
-                    className="cursor-pointer rounded-md px-2 py-1 text-[11px] text-(--dlg-text-muted) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
+                    className="cursor-pointer rounded-md px-2 py-1 text-[11px] text-white/80 transition-colors hover:bg-white/15 hover:text-white"
                   >
                     取消
                   </button>
@@ -512,7 +512,7 @@ export default function Message({
                     type="button"
                     onClick={saveEditing}
                     disabled={!draft.trim() || draft.trim() === item.text.trim()}
-                    className="cursor-pointer rounded-md bg-(--color-accent) px-2.5 py-1 text-[11px] font-medium text-(--dlg-send-fg) transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
+                    className="cursor-pointer rounded-md bg-white px-2.5 py-1 text-[11px] font-medium text-(--color-accent-strong) transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     保存并重新生成
                   </button>
@@ -521,7 +521,7 @@ export default function Message({
             </div>
           ) : (
             item.text && (
-              <div className="rounded-2xl border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-user-shadow)]">
+              <div className="rounded-2xl border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-bubble-user-fg) shadow-[var(--dlg-bubble-user-shadow)]">
                 <p className="whitespace-pre-wrap">
                   {splitActionSegments(item.text).map((segment, index) =>
                     segment.type === "action" ? (
@@ -729,7 +729,7 @@ export default function Message({
                   <ToolChips tools={chipTools} live={item.streaming} />
                 )}
                 {showBubble && (
-                  <div className="markdown-body w-fit max-w-[85%] rounded-2xl border border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
+                  <div className="markdown-body w-fit max-w-[85%] rounded-2xl border border-(--dlg-bubble-assistant-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
                     {reply && (
                       <StreamingMarkdown
                         text={markActionSpans(reply)}
@@ -753,7 +753,7 @@ export default function Message({
             ))}
             {/* 等待用户操作时给一条明确的对话气泡，避免只剩一个转圈的工具卡片 */}
             {waitingForUser && (
-              <div className="w-fit max-w-[85%] rounded-2xl border border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
+              <div className="w-fit max-w-[85%] rounded-2xl border border-(--dlg-bubble-assistant-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
                 <p>需要你在浏览器里登录一下，我就在这儿等着。</p>
                 <p className="mt-1 text-[12px] font-normal text-(--dlg-text-muted)">
                   登录好了我会自己继续，你不用特意叫我。

@@ -33,8 +33,11 @@ export interface TopMenu {
 
 export interface MenuContext {
   navigate: (path: string) => void;
+  /** 用户选择的主题模式：明亮 / 黑暗 / 跟随系统 */
+  themeMode: "light" | "dark" | "system";
+  /** 实际生效的外观，用于打勾当前项 */
   theme: "light" | "dark";
-  applyTheme: (theme: "light" | "dark") => void;
+  applyTheme: (theme: "light" | "dark" | "system") => void;
   sidebarCollapsed: boolean;
   toggleSidebar: () => void;
   /** 程序菜单（全局导航栏）是否被完全隐藏 */

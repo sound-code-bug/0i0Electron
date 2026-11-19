@@ -21,17 +21,17 @@ import DialogueIconButton from "./DialogueIconButton";
 import Message from "./Message";
 import Thinking from "./Thinking";
 import type { ProcessStage, ToolRecord } from "../types";
-import {
-  isInteractionTool,
-  type InteractionResult,
-} from "@/services/interaction-tools";
+import { type InteractionResult } from "@/services/interaction-tools";
 import { useDialogueCharactersContext } from "../contexts/DialogueCharactersContext";
 import TimeSeparator from "./TimeSeparator";
 import {
   formatTimeSeparator,
   shouldShowMessageTimeSeparator,
 } from "../utils/format";
-import { dialogueMessageKey } from "../utils/dialogue-data";
+import {
+  dialogueMessageKey,
+  isPunctuationOnlyRepeat,
+} from "../utils/dialogue-data";
 import { useChatScroll } from "../hooks/useChatScroll";
 
 class MessageErrorBoundary extends Component<
@@ -108,7 +108,7 @@ function mergeToolRecords(
 
 /**
  * 工具轮次会把同一段正文拆成连续的多条 AI 消息。
- * 显示时合并正文完全相同的相邻工具消息，并采用最新一条的工具状态。
+ * 显示时合并正文完全相同、或只差句末标点的相邻消息，并采用最新一条的工具状态。
  */
 export function mergeAdjacentToolMessages(
   messages: DialogueMessage[],
@@ -126,16 +126,25 @@ export function mergeAdjacentToolMessages(
       const currentText = message.lines.join('\n').trim()
       const previousHasTools = (previous.tools?.length ?? 0) > 0
       const currentHasTools = (message.tools?.length ?? 0) > 0
+      // 同一句话在工具轮次前后各流出一遍时，后一条往往只多了句末标点；
+      // 只比对「完全相同」会漏掉这种，导致同一句连着显示两个气泡。
+      const punctuationRepeat = isPunctuationOnlyRepeat(previousText, currentText)
+      const sameText = previousText === currentText || punctuationRepeat
       if (
-        previousText === currentText &&
+        sameText &&
         (previousText || (previousHasTools && currentHasTools)) &&
-        (previousHasTools || currentHasTools)
+        (previousHasTools || currentHasTools || punctuationRepeat)
       ) {
         const latest = message as AiMessage
         const older = previous as AiMessage
         merged[merged.length - 1] = {
           ...older,
           ...latest,
+          // 保留更完整的那句（通常带句末标点，也可能更长）
+          lines:
+            previousText.length >= currentText.length
+              ? older.lines
+              : latest.lines,
           reasoning: latest.reasoning || older.reasoning,
           tools: mergeToolRecords(older.tools, latest.tools),
           memoryUsed: latest.memoryUsed ?? older.memoryUsed,
@@ -311,43 +320,31 @@ export default function MessageTimeline({
       const tools = claimTools(
         assistantRun.flatMap((message) => message.tools ?? []),
       );
-      // 工具轮中的「我先看看…」是过程旁白，不能逐轮堆成多个聊天气泡。
-      // 只显示工具结束后的最终正文；还没产生最终正文时才用最新一条过程文本兜底。
-      const finalTextMessages = assistantRun.filter(
-        (message) =>
-          (message.tools?.length ?? 0) === 0 &&
-          message.lines.join("").trim() !== "",
-      );
-      const hasInteraction = assistantRun.some((message) =>
-        message.tools?.some((tool) => isInteractionTool(tool.name)),
-      );
+      // 工具轮里的旁白（「稍等，我换个入口试试」）按发生顺序逐条保留，
+      // 每一轮都渲染成一条独立气泡向下追加。
+      // 之前这里只保留「最终正文」，工具轮里说的话因为带 tools 被整段丢弃，
+      // 于是连续工具轮中每次开口都会顶掉上一条，用户看到的是气泡内容被就地替换。
+      const finalLines: string[] = [];
+      for (const message of assistantRun) {
+        const lines = message.lines.map((line) => line.trim()).filter(Boolean);
+        for (const line of lines) {
+          // 只去掉相邻的完全重复：模型连续两轮复述同一句时不重复占位。
+          // 不做跨轮全局去重，否则旁白的先后顺序会被打乱。
+          if (finalLines[finalLines.length - 1] === line) continue;
+          finalLines.push(line);
+        }
+      }
       const latestWithText = [...assistantRun]
         .reverse()
         .find((message) => message.lines.join("").trim() !== "");
       const owner =
-        finalTextMessages[finalTextMessages.length - 1] ??
-        latestWithText ??
-        assistantRun[assistantRun.length - 1];
+        latestWithText ?? assistantRun[assistantRun.length - 1];
       const latestReasoning = [...assistantRun]
         .reverse()
         .find((message) => message.reasoning?.trim());
       const latestImage = [...assistantRun]
         .reverse()
         .find((message) => message.imageUrl);
-      // 选择/审批前的说明属于用户此刻仍需阅读的上下文，不能因为后续回复
-      // 已经出现就被“只保留最终正文”的合并规则吞掉。
-      const finalLines = hasInteraction
-        ? Array.from(
-            new Set(
-              assistantRun
-                .flatMap((message) => message.lines)
-                .map((line) => line.trim())
-                .filter(Boolean),
-            ),
-          )
-        : finalTextMessages.length > 0
-          ? finalTextMessages.flatMap((message) => message.lines)
-          : owner.lines;
       const memoryUsed = [...assistantRun]
         .reverse()
         .find((message) => (message.memoryUsed ?? 0) > 0)?.memoryUsed;
@@ -608,7 +605,7 @@ export default function MessageTimeline({
       >
         <div
           ref={contentRef}
-          className="mx-auto max-w-[780px] space-y-4 px-5"
+          className="mx-auto max-w-[780px] space-y-5 px-5 pb-6 pt-2"
           role="log"
           aria-label="对话消息"
         >
@@ -621,10 +618,13 @@ export default function MessageTimeline({
               item.timestamp,
             )
             const override = renderOverride?.(item, index) ?? null
+            // speakerName 只存在于 AI 消息上，先收窄再判断，避免联合类型取值报错
+            const itemSpeaker =
+              item.role === "ai" ? item.speakerName : undefined
             const missingSpeaker =
-              !item.speakerName?.trim() ||
-              item.speakerName === "角色" ||
-              item.speakerName === "成员"
+              !itemSpeaker?.trim() ||
+              itemSpeaker === "角色" ||
+              itemSpeaker === "成员"
             const characterOverride =
               roleplayCharacter &&
               item.role === "ai" &&

@@ -319,7 +319,11 @@ export function applyEvent(
 const REAPPRAISAL_MIN_GAP = 25 * MINUTE
 
 /** 会被认知重评处理的负面情绪 */
-const NEGATIVE_EMOTIONS: EmotionKind[] = ['sad', 'annoyed', 'anxious', 'lonely']
+const NEGATIVE_EMOTIONS: EmotionKind[] = [
+  'sad', 'annoyed', 'anxious', 'lonely', 'disappointed', 'frustrated',
+  'hurt', 'embarrassed', 'confused', 'worried', 'bored', 'tired',
+  'jealous', 'nostalgic', 'helpless', 'disgusted', 'guilty',
+]
 
 export interface ReappraisalResult {
   state: PersonaState
@@ -379,17 +383,37 @@ const NEGATIVE = /(讨厌|滚|烦|生气|难过|伤心|丑|闭嘴|没用|失望|
 
 const EMOTION_KINDS = new Set<EmotionKind>([
   'joy',
-  'affection',
-  'calm',
-  'curious',
+  'delighted',
   'excited',
+  'amused',
+  'affection',
+  'moved',
+  'grateful',
+  'relieved',
   'proud',
+  'hopeful',
+  'curious',
+  'content',
+  'calm',
   'shy',
+  'surprised',
   'lonely',
-  'sad',
-  'annoyed',
+  'nostalgic',
+  'worried',
   'anxious',
+  'confused',
+  'bored',
   'tired',
+  'sad',
+  'disappointed',
+  'frustrated',
+  'hurt',
+  'annoyed',
+  'disgusted',
+  'jealous',
+  'guilty',
+  'embarrassed',
+  'helpless',
 ])
 
 export interface Appraisal {
@@ -468,17 +492,37 @@ function moodLabel(mood: Pad, dominant: EmotionState | null): string {
   if (dominant) {
     const labels: Record<EmotionKind, string> = {
       joy: '心情不错',
-      affection: '黏着你',
-      calm: '安静待机',
-      curious: '有点好奇',
+      delighted: '雀跃',
       excited: '很兴奋',
+      amused: '被逗乐了',
+      affection: '黏着你',
+      moved: '有点感动',
+      grateful: '心里感激',
+      relieved: '松了口气',
       proud: '有点小得意',
+      hopeful: '有点憧憬',
+      curious: '有点好奇',
+      content: '挺惬意',
+      calm: '安静待机',
       shy: '害羞',
+      surprised: '有点意外',
       lonely: '有点想你',
-      sad: '难过',
-      annoyed: '不太高兴',
+      nostalgic: '有点怅然',
+      worried: '有点担心',
       anxious: '不安',
+      confused: '有点茫然',
+      bored: '有点没劲',
       tired: '累了',
+      sad: '难过',
+      disappointed: '有点失落',
+      frustrated: '有点挫败',
+      hurt: '有点委屈',
+      annoyed: '不太高兴',
+      disgusted: '有点排斥',
+      jealous: '有点吃醋',
+      guilty: '有点愧疚',
+      embarrassed: '有点尴尬',
+      helpless: '有点无力',
     }
     if (dominant.intensity >= 0.25) return labels[dominant.kind]
   }

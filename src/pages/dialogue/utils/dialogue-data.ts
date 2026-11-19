@@ -95,6 +95,24 @@ function readQuotedParagraph(paragraph: string): string[] | null {
 }
 
 /**
+ * 两段正文是否只是「同一句话被重复推送」，差别仅限句末标点/空白。
+ *
+ * 工具轮次续写时后端常把上一轮已流出的那句话再发一遍（有时补上了句号），
+ * 于是同一句话在时间线上连着出现两次。这里只认「去掉句末标点后完全一致」，
+ * 且要求正文足够长，避免把角色刻意重复的「嗯。」「好。」误合并。
+ */
+export function isPunctuationOnlyRepeat(left: string, right: string): boolean {
+  const a = String(left ?? "").trim();
+  const b = String(right ?? "").trim();
+  if (!a || !b || a === b) return false;
+  const stripTail = (value: string) =>
+    value.replace(/[\s。．.，,、；;：:！!？?…~～"'”’）)】\]]+$/u, "");
+  const keyA = stripTail(a);
+  const keyB = stripTail(b);
+  return keyA.length >= 4 && keyA === keyB;
+}
+
+/**
  * 把一条角色回复拆成聊天气泡段落。
  *
  * 角色回复优先使用引号表达每一段话：每个完整引号内文字对应一个气泡；
@@ -112,6 +130,24 @@ export function splitDialogueReplySegments(text: string): string[] {
     .flatMap((part) => readQuotedParagraph(part) ?? [part]);
 
   return segments.length > 0 ? segments : [source];
+}
+
+/**
+ * 同一句话被重复拆成两段（只差句末标点）时只留一条，保留更完整的那句。
+ * 后端续写重复推送、或模型自己复述上一句时，都会落到这里。
+ */
+function dedupeRepeatedSegments(segments: string[]): string[] {
+  const result: string[] = [];
+  for (const segment of segments) {
+    const previous = result[result.length - 1];
+    if (previous !== undefined && isPunctuationOnlyRepeat(previous, segment)) {
+      result[result.length - 1] =
+        previous.length >= segment.length ? previous : segment;
+      continue;
+    }
+    result.push(segment);
+  }
+  return result;
 }
 
 /**
@@ -136,7 +172,7 @@ export function toDialogueReplyLines(
 
   return isScheduledTask || hasDocumentStructure
     ? [source]
-    : capRoleplayBubbles(splitDialogueReplySegments(source));
+    : capRoleplayBubbles(dedupeRepeatedSegments(splitDialogueReplySegments(source)));
 }
 
 /**

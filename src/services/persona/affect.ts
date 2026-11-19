@@ -61,9 +61,19 @@ export function compileAffect(state: PersonaState): AffectFrame {
 
   let posture: Posture = 'composed'
   if (energy <= 0.25) posture = 'withdrawn'
-  else if (dominant === 'annoyed' || dominant === 'sad') posture = 'guarded'
-  else if (dominant === 'lonely' || (social >= 0.75 && stage >= 1)) posture = 'clingy'
-  else if (dominant === 'affection' || dominant === 'joy') posture = warmStage(stage)
+  else if (
+    dominant === 'annoyed' || dominant === 'sad' || dominant === 'disgusted' ||
+    dominant === 'frustrated' || dominant === 'hurt' || dominant === 'jealous'
+  ) posture = 'guarded'
+  else if (
+    dominant === 'lonely' || dominant === 'nostalgic' || dominant === 'worried' ||
+    (social >= 0.75 && stage >= 1)
+  ) posture = 'clingy'
+  else if (
+    dominant === 'affection' || dominant === 'joy' || dominant === 'delighted' ||
+    dominant === 'moved' || dominant === 'grateful' || dominant === 'relieved' ||
+    dominant === 'amused' || dominant === 'excited' || dominant === 'content'
+  ) posture = warmStage(stage)
   else if (curiosity >= 0.7 && energy >= 0.4) posture = 'playful'
 
   // 约束不是情绪的线性刻度：低能量会压掉主动性和直接度，高防御会压低温暖

@@ -248,7 +248,7 @@ export const BROWSER_TOOLS = [
     function: {
       name: 'open_webpage',
       description:
-        '在侧边栏浏览器中打开一个明确的网页地址或本地文件（所有浏览器操作的前置步骤）。当用户指定具体站点或平台并要求在站内寻找内容时，必须先用本工具打开对应站点首页，再调用 browser_snapshot、browser_type、browser_click、browser_read 完成站内搜索，禁止把站内任务降级为 browser_search。用户给出明确 URL 或本地文件路径时也使用本工具。参数 url 支持 http://、https:// 和本机文件路径；打开后可用 browser_snapshot → browser_click/browser_type → browser_read 等工具链操作页面。打开后会返回页面标题与正文（截断），通常可直接据此回答，不需要再单独调用 browser_read。必须实际调用工具，不能只用文字声称已打开。',
+        '在侧边栏浏览器中打开一个明确的网页地址或本地文件（所有浏览器操作的前置步骤）。当用户指定具体站点或平台并要求在站内寻找内容时，必须先用本工具打开对应站点首页，再调用 browser_snapshot、browser_type、browser_click、browser_read 完成站内搜索，禁止把站内任务降级为 browser_search。用户给出明确 URL 或本地文件路径时也使用本工具。参数 url 支持 http://、https:// 和本机文件路径；打开后可用 browser_snapshot → browser_click/browser_type → browser_read 等工具链操作页面。打开后会返回页面标题与正文（截断），通常可直接据此回答，不需要再单独调用 browser_read。必须实际调用工具，不能只用文字声称已打开。本工具在后台挂载页面，不会把侧边栏弹出来；如果用户想在界面上看着你操作（「打开给我看」「让我看看」），先调用 client_open_browser 展开侧边栏。',
       parameters: {
         type: 'object',
         properties: {

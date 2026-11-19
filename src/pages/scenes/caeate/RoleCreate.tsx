@@ -80,6 +80,24 @@ export function RoleCreate({ form, patch, example }: CreateFieldsProps) {
             />
             <Hint>描述说话方式、情绪特点、口头禅</Hint>
           </div>
+
+          <div>
+            <Label>立场</Label>
+            <Input
+              value={form.stance}
+              onChange={(v) => patch({ stance: v })}
+              placeholder={
+                "我看重：说话算数，答应了就得做到\n我看不惯：拿别人当缓冲垫、话说一半让人猜\n我不让：被当成工具使唤"
+              }
+              max={LIMITS.stance}
+              textarea
+              rows={4}
+            />
+            <Hint>
+              决定角色「怎么想」，不是「怎么说」。写了它，角色才会在冲突时按自己的想法回应，
+              而不是每轮刚好顺着你。留空则只按性格推断
+            </Hint>
+          </div>
         </div>
       </section>
 

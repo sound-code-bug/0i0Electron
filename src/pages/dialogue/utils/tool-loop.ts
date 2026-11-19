@@ -8,11 +8,53 @@ import type { ToolResultPayload } from '@/services/api/client-chat'
  * - MAX_IDENTICAL_TOOL_CALLS：完全相同的调用只允许 2 次；
  * - 连续 3 轮工具全部失败时自动收尾；
  * - 工具结果压缩。
- * 兜底硬上限：16 轮。
+ * 普通任务 8 轮；桌面控制任务 24 轮（见 MAX_DESKTOP_TOOL_ROUNDS）。
  */
 /** 单次用户请求最多继续 8 个工具轮，避免搜索/读取循环无限拉长总耗时。 */
 export const MAX_TOOL_ROUNDS = 8
+/**
+ * 桌面控制是「一步一个动作」：focus / observe / click / type 每次都是一轮，
+ * 8 轮连「打开微信→找到会话→输入→发送」都走不完，模型会在第 8 轮被强制
+ * 收尾并说「我下一轮接着做」。桌面类任务单独放宽到 24 轮，仍受同一套
+ * 重复调用、连续失败阀门约束。
+ */
+export const MAX_DESKTOP_TOOL_ROUNDS = 24
 export const MAX_IDENTICAL_TOOL_CALLS = 2
+
+/** 会消耗多轮预算的桌面控制工具（含 computer_use 这个会话入口）。 */
+const DESKTOP_CONTROL_TOOL_NAMES = new Set([
+  'computer_use',
+  'desktop_control_start',
+  'desktop_control_stop',
+  'desktop_observe',
+  'desktop_screenshot',
+  'desktop_act',
+  'desktop_wait',
+  'desktop_windows',
+  'desktop_focus',
+])
+
+export function isDesktopControlToolName(name: string): boolean {
+  return DESKTOP_CONTROL_TOOL_NAMES.has(name)
+}
+
+/**
+ * 按本轮实际出现的工具决定轮次预算。
+ *
+ * 一旦看到桌面工具就升到 24 轮，且只升不降——同一轮任务里已经升上去的
+ * 预算不会被后续的普通工具调用打回 8 轮，否则桌面任务仍会在中途被截断。
+ */
+export function resolveToolRoundBudget(
+  toolNames: Iterable<string>,
+  current: number = MAX_TOOL_ROUNDS,
+): number {
+  for (const name of toolNames) {
+    if (isDesktopControlToolName(name)) {
+      return Math.max(current, MAX_DESKTOP_TOOL_ROUNDS)
+    }
+  }
+  return current
+}
 
 /** 单条工具结果回传模型时的字符上限（UI 仍保留完整内容） */
 const MAX_TOOL_CONTENT_CHARS = 4000

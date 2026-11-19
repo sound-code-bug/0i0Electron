@@ -187,6 +187,8 @@ export interface MyAgent {
   category?: number
   identity?: string
   personality?: string
+  /** 角色立场：我看重什么 / 我看不惯什么 / 我不会让步的 */
+  stance_profile?: string
   /** 剧情设定（剧情类 Agent 的世界观/背景） */
   story_setting?: string
   /** 用户设定（剧情类 Agent 中用户扮演的角色） */
@@ -336,6 +338,9 @@ export interface RuntimeToolDefinition {
     headers?: Record<string, unknown>
     request_parameters?: Record<string, unknown>
     auth_type?: string
+    /** local_script：在用户本机执行的脚本工具 */
+    runtime?: string
+    code?: string
   }
   execution_control?: {
     timeout_seconds?: number
@@ -393,25 +398,35 @@ export interface ClientToolCreatePayload {
   }>
   output_config: Record<string, unknown>
   execution_config: {
-    method: 'http_api'
-    api_url: string
-    http_method: string
-    headers: Record<string, unknown>
-    request_parameters: Record<string, unknown>
-    auth_type: string
+    /** http_api：调用外部接口；local_script：在用户本机执行脚本 */
+    method: 'http_api' | 'local_script'
+    api_url?: string
+    http_method?: string
+    headers?: Record<string, unknown>
+    request_parameters?: Record<string, unknown>
+    auth_type?: string
+    runtime?: string
+    code?: string
   }
-  permissions: Record<string, boolean>
+  permissions?: Record<string, boolean>
   execution_control: {
     timeout_seconds: number
     max_retries: number
   }
-  error_handling: Record<string, unknown>
+  error_handling?: Record<string, unknown>
+  /** 模型自建：创建即启用，只对创建者可见，不进全局能力目录 */
+  self_built?: boolean
 }
 
 export function createClientTool(
   data: ClientToolCreatePayload,
 ): Promise<ApiResp<Record<string, unknown>>> {
   return post('/client/extensions/tools', data)
+}
+
+/** 删除自己创建的扩展工具（同名覆盖修复用） */
+export function deleteClientTool(id: number): Promise<ApiResp<unknown>> {
+  return del(`/client/extensions/tools/${id}`)
 }
 
 /** 技能分类列表（去重，data 为字符串数组） */
@@ -743,6 +758,7 @@ export function createAgent(data: {
   category?: number
   identity?: string
   personality?: string
+  stance_profile?: string
   story_setting?: string
   user_setting?: string
   narration?: string
@@ -782,6 +798,7 @@ export function updateMyAgent(
     category?: number
     identity?: string
     personality?: string
+    stance_profile?: string
     story_setting?: string
     user_setting?: string
     narration?: string

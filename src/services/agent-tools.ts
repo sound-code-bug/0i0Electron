@@ -3,7 +3,19 @@ import {
   webFetchPage,
   webSearchPage,
 } from '@/services/api/client-chat'
+import { withoutErrorToast } from '@/utils/request'
 import type { ImageStrategy } from '@/services/image-strategy'
+
+/**
+ * 每个会话最近一次 select_capability 的签名与次数。
+ *
+ * 模型一旦误以为「工具没到手」，就会反复申请同一组能力，
+ * 每次都成功返回却一个动作都不做。用次数戳破它，把循环掐断。
+ */
+const recentCapabilitySelections = new Map<
+  string,
+  { key: string; count: number; at: number }
+>()
 
 import { executeDesktopTool } from '@/services/desktop-tools'
 import { executeSkillScript } from '@/services/skill-runtime'
@@ -32,6 +44,14 @@ import {
   CLIENT_ACTION_TOOL_NAMES,
   executeClientActionTool,
 } from '@/services/client-action-tools'
+import {
+  CLIENT_UI_TOOL_NAMES,
+  executeClientUiTool,
+} from '@/services/client-ui-tools'
+import {
+  TOOL_BUILDER_TOOL_NAMES,
+  executeToolBuilder,
+} from '@/services/tool-builder'
 import {
   VOICE_TOOL_NAMES,
   executeVoiceTool,
@@ -243,12 +263,29 @@ async function executeWebTool(
 /**
  * 按工具名分派到对应本地执行器。
  * 未知工具也返回结构化错误，让模型能自行改用别的方式，而不是整轮失败。
+ *
+ * 工具执行期间全局错误提示一律静默：失败的原文会作为工具结果回传，
+ * 并展示在「工具执行记录」里，不再弹全局 toast。
  */
-export async function executeAgentTool(rawCall: {
-  tool_call_id: string
-  name: string
-  arguments: string
-}, context?: AgentToolContext): Promise<ToolResultPayload> {
+export async function executeAgentTool(
+  rawCall: {
+    tool_call_id: string
+    name: string
+    arguments: string
+  },
+  context?: AgentToolContext,
+): Promise<ToolResultPayload> {
+  return withoutErrorToast(() => dispatchAgentTool(rawCall, context))
+}
+
+async function dispatchAgentTool(
+  rawCall: {
+    tool_call_id: string
+    name: string
+    arguments: string
+  },
+  context?: AgentToolContext,
+): Promise<ToolResultPayload> {
   const alias = TOOL_NAME_ALIASES[rawCall.name]
   const call = alias ? { ...rawCall, name: alias } : rawCall
   const supportsInteraction = context?.supportsInteraction === true
@@ -262,7 +299,11 @@ export async function executeAgentTool(rawCall: {
   const permission = permissionForTool(call.name)
   if (
     permission &&
-    !isAgentSystemPermissionEnabled(context?.agentId, permission)
+    !isAgentSystemPermissionEnabled(
+      context?.agentId,
+      permission,
+      context?.conversationId,
+    )
   ) {
     return {
       tool_call_id: call.tool_call_id,
@@ -283,6 +324,54 @@ export async function executeAgentTool(rawCall: {
   })
   if (denied) return denied
 
+  if (call.name === 'list_capabilities') {
+    // 只读：把本机现有工具的名称与一句话描述交给模型，不含任何参数 schema。
+    // 服务端会在 select_capability 的描述里注入同一份目录，这里作为模型主动查询的兜底通道。
+    const args = parseArgs(call.arguments)
+    const filter = String(args.filter ?? '').trim().toLowerCase()
+    let items: Array<{ name: string; description: string }> = []
+    try {
+      const { getDialogueToolDefs } = await import('@/services/dialogue-toolset')
+      items = (getDialogueToolDefs(
+        context?.agentId,
+        context?.conversationId,
+      ) as unknown[])
+        .map((tool) => {
+          const fn = (tool as { function?: { name?: string; description?: string } })
+            .function
+          const name = String(fn?.name ?? '').trim()
+          const description = String(fn?.description ?? '')
+            .replace(/\s+/g, ' ')
+            .split(/[。；;！!？?\n]/)[0]
+            ?.trim() ?? ''
+          return { name, description: description.slice(0, 56) }
+        })
+        .filter((item) => item.name && item.name !== 'list_capabilities')
+        .filter(
+          (item) =>
+            !filter ||
+            item.name.toLowerCase().includes(filter) ||
+            item.description.toLowerCase().includes(filter),
+        )
+    } catch {
+      items = []
+    }
+    return {
+      tool_call_id: call.tool_call_id,
+      name: call.name,
+      arguments: JSON.stringify({ ...args }),
+      content: JSON.stringify({
+        ok: true,
+        type: 'capability_directory',
+        count: items.length,
+        tools: items,
+        note:
+          '以上是本机可执行工具的名称与一句话描述。能力组 key 与技能清单由服务端目录给出；' +
+          '确定要做什么之后调用 select_capability 选择能力，拿到实际工具结果后再行动。',
+      }),
+    }
+  }
+
   if (call.name === 'select_capability') {
     const args = parseArgs(call.arguments)
     const rawCapabilityKeys =
@@ -299,6 +388,66 @@ export async function executeAgentTool(rawCall: {
           .map((value) => Number(value))
           .filter((value) => Number.isFinite(value) && value > 0)
       : []
+    // 选择必须立刻生效：把能力组展开成本机工具名并入路由缓存，
+    // 续轮重新裁剪工具时才真的能把这批工具交给模型。
+    // 之前只回传选择结果，服务端只能过滤客户端已上报的工具，
+    // 预路由判定为闲聊的轮次里 desktop/terminal 整组都没上报，
+    // 于是模型反复看到「批了，但手里还是没有」。
+    let expandedCount = 0
+    let readyTools: string[] = []
+    try {
+      const [{ capabilityToolNames }, { getDialogueToolDefs }, { expandRoutedCapabilities }] =
+        await Promise.all([
+          import('@/services/capability-groups'),
+          import('@/services/dialogue-toolset'),
+          import('@/services/capability-router'),
+        ])
+      // 只补「本机确实有 + 权限允许」的工具：能力组是服务端口径，
+      // 客户端的实际可用集合还要过一遍 getDialogueToolDefs 的过滤。
+      const available = new Set(
+        (getDialogueToolDefs(context?.agentId, context?.conversationId) as unknown[])
+          .map((tool) => {
+            const fn = (tool as { function?: { name?: unknown } }).function
+            return String(fn?.name ?? '').trim()
+          })
+          .filter(Boolean),
+      )
+      readyTools = capabilityToolNames(capabilityKeys).filter((name) =>
+        available.has(name),
+      )
+      expandedCount = expandRoutedCapabilities(
+        String(context?.conversationId ?? ''),
+        readyTools,
+      )
+    } catch {
+      expandedCount = 0
+      readyTools = []
+    }
+    // 重复申请检测：模型一旦以为「没拿到工具」就会把 select_capability
+    // 当救命稻草反复调，每次都成功返回却什么也不做。这里明确告诉它
+    // 工具早就在手里，并给出具体工具名，把循环掐断。
+    const convId = String(context?.conversationId ?? '')
+    const selectionKey = [...capabilityKeys].sort().join('|')
+    const now = Date.now()
+    const recent = recentCapabilitySelections.get(convId)
+    const repeatCount =
+      recent && recent.key === selectionKey && now - recent.at < 3 * 60 * 1000
+        ? recent.count + 1
+        : 1
+    recentCapabilitySelections.set(convId, {
+      key: selectionKey,
+      count: repeatCount,
+      at: now,
+    })
+    const sample = readyTools.slice(0, 6).join('、')
+    const readyNote =
+      readyTools.length > 0
+        ? `这组能力对应的 ${readyTools.length} 个工具${expandedCount > 0 ? '已补进' : '已经在'}你手里（${sample} 等），直接调用它们执行，不要再调用 select_capability 申请，也不要复述申请过程。`
+        : '本机没有这些能力组的可用工具（可能未安装或系统权限未开启），换一组能力或改用已有工具完成。'
+    const repeatNote =
+      repeatCount > 1
+        ? `这是本次会话第 ${repeatCount} 次选择同一组能力，工具一直可用，禁止再申请：${sample}。立即用这些工具继续任务。`
+        : ''
     return {
       tool_call_id: call.tool_call_id,
       name: call.name,
@@ -312,6 +461,11 @@ export async function executeAgentTool(rawCall: {
         type: 'capability_selection',
         capability_keys: capabilityKeys,
         skill_ids: skillIds,
+        ready: readyTools.length > 0,
+        ready_tools: readyTools.slice(0, 12),
+        expanded_tool_count: expandedCount,
+        repeat_count: repeatCount,
+        note: [readyNote, repeatNote].filter(Boolean).join(' '),
         reason: String(args.reason ?? ''),
       }),
     }
@@ -369,6 +523,15 @@ export async function executeAgentTool(rawCall: {
   if (CLIENT_ACTION_TOOL_NAMES.has(call.name)) {
     return executeClientActionTool(call, context)
   }
+  // 客户端界面操作（展开侧边浏览器、切面板、跳页面、换主题、滚动、高亮）
+  if (CLIENT_UI_TOOL_NAMES.has(call.name)) {
+    return executeClientUiTool(call)
+  }
+  // 自建工具必须先于 executeCustomTool 之前的兜底分派，否则 create_client_tool
+  // 会一路落到 desktop 分支被当成未知工具。
+  if (TOOL_BUILDER_TOOL_NAMES.has(call.name)) {
+    return executeToolBuilder(call, context)
+  }
   if (TERMINAL_TOOL_NAMES.has(call.name)) return executeTerminalTool(call)
   if (WECHAT_GATEWAY_TOOL_NAMES.has(call.name)) {
     return executeWechatGatewayTool(call)
@@ -400,10 +563,38 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return describeBrowserTool(name, rawArgs)
     case 'web_search':
       return '联网搜索：' + String(args.query ?? '')
+    case 'client_open_browser': {
+      const target = String(args.url ?? '').trim()
+      return target ? '展开侧边浏览器：' + target : '展开侧边浏览器'
+    }
+    case 'client_close_browser':
+      return '收起侧边浏览器'
+    case 'client_switch_panel': {
+      const panel = String(args.panel ?? '') === 'identity' ? '角色面板' : '会话列表'
+      return (args.open === false ? '收起' : '展开') + panel
+    }
+    case 'client_navigate':
+      return '切换页面：' + String(args.page ?? '')
+    case 'client_set_theme': {
+      const mode = String(args.mode ?? '')
+      const label = mode === 'dark' ? '黑暗' : mode === 'system' ? '跟随系统' : '明亮'
+      return '切换主题：' + label
+    }
+    case 'client_scroll_messages':
+      return String(args.target ?? '') === 'top' ? '滚动到最早消息' : '滚动到最新消息'
+    case 'client_highlight':
+      return '高亮界面：' + String(args.text ?? args.selector ?? '')
+    case 'client_copy_text': {
+      const text = String(args.text ?? '')
+      const preview = text.length > 40 ? text.slice(0, 40) + '…' : text
+      return '复制到剪贴板：' + preview
+    }
     case 'web_fetch':
       return '阅读网页：' + String(args.url ?? '')
     case 'desktop_control_start':
       return '请求桌面控制授权'
+    case 'computer_use':
+      return '操作电脑：' + String(args.goal ?? '').slice(0, 40)
     case 'desktop_control_stop':
       return '停止桌面控制'
     case 'desktop_observe':
@@ -440,6 +631,8 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '同步进度：' + String(args.content ?? '').slice(0, 80)
     case 'create_client_skill':
       return '创建 Skill：' + String(args.name ?? '')
+    case 'create_client_tool':
+      return '新增工具：' + String(args.name ?? '')
     case 'create_scheduled_task':
       return '创建定时任务：' + String(args.title ?? '')
     case 'list_scheduled_tasks':
@@ -499,20 +692,19 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '等待选择：' + String(args.title ?? args.question ?? '')
     case 'request_user_approval':
       return '等待确认：' + String(args.title ?? '')
-    case 'select_capability':
-      return '选择能力：' + (
-        Array.isArray(args.capability_keys ?? args.capability_groups)
-          ? (args.capability_keys ?? args.capability_groups as unknown[])
-              .map(String)
-              .join('、')
-          : '自动'
-      )
+    case 'list_capabilities':
+      return '查看可用能力：' + String(args.filter ?? '全部')
+    case 'select_capability': {
+      const keys = args.capability_keys ?? args.capability_groups
+      return '选择能力：' + (Array.isArray(keys) ? keys.map(String).join('、') : '自动')
+    }
     default:
       return name
   }
 }
 
 export { registerBrowserCallbacks } from '@/services/browser-tools'
+export { registerClientUiBridge } from '@/services/client-ui-tools'
 export { getTerminalToolDefs } from '@/services/terminal-tools'
 
 

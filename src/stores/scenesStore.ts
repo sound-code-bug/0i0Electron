@@ -25,6 +25,8 @@ export interface SceneItem {
   /* 编辑表单字段 */
   identity?: string;
   personality?: string;
+  /** 角色立场：我看重什么 / 我看不惯什么 / 我不会让步的 */
+  stance?: string;
   storySetting?: string;
   userSetting?: string;
   narration?: string;

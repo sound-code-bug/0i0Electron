@@ -35,6 +35,8 @@ export interface DesktopControlObserveOptions {
 }
 
 export interface DesktopControlActOptions {
+  /** 这一步要做什么，显示在桌面顶部状态条。 */
+  intent?: string
   observation_id: string
   action:
     | 'click'
@@ -71,6 +73,8 @@ export interface DesktopControlWaitOptions {
 }
 
 export interface DesktopControlFocusOptions {
+  /** 这一步要做什么，显示在桌面顶部状态条。 */
+  intent?: string
   app?: string
   title_contains?: string
   hwnd?: string

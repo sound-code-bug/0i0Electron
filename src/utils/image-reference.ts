@@ -23,6 +23,34 @@ async function loadImage(url: string): Promise<HTMLImageElement> {
 }
 
 /**
+ * 把本地图片压到最长边不超过 maxSide。
+ *
+ * desktop_read_file 读回来的图片可能是 4K 截图或原图，直接塞进多模态请求
+ * 会让下一轮 input token 暴涨；这里只在超限时缩放并转成 JPEG。
+ */
+export async function clampImageForModel(
+  dataUrl: string,
+  maxSide = 1280,
+): Promise<string> {
+  try {
+    const img = await loadImage(dataUrl)
+    const longest = Math.max(img.naturalWidth, img.naturalHeight)
+    if (!longest || longest <= maxSide) return dataUrl
+    const scale = maxSide / longest
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale))
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale))
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return dataUrl
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL('image/jpeg', 0.88)
+  } catch {
+    // 缩放失败就退回原图，至少模型还能看到内容。
+    return dataUrl
+  }
+}
+
+/**
  * 身材参考：保留头像里的完整人物（头、肩、胸、腰），裁成 3:4 但不切掉身体。
  * 全身照只靠 face 参考时，模型没有头身比可依，容易生成九头身/长腿。
  */

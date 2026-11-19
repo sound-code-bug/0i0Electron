@@ -13,6 +13,8 @@ import path from 'node:path'
  */
 
 const CACHE_DIR_NAME = 'message-cache'
+/** 最近会话列表缓存的保留 key（不与会话 uuid 冲突） */
+const CONVERSATION_LIST_KEY = '__conversation_list__'
 
 function cacheDir(): string {
   return path.join(app.getPath('userData'), CACHE_DIR_NAME)
@@ -77,6 +79,62 @@ export function registerMessageCacheHandlers(): void {
           }),
         )
         await fs.writeFile(cacheFile(id), encrypted)
+        return { ok: true }
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        }
+      }
+    },
+  )
+
+  /**
+   * 最近会话列表缓存（与消息缓存同一套加密、同一目录）。
+   *
+   * 列表是「整个用户一份」，而不是按会话 uuid，因此用固定保留 key。
+   * 存的是后端 Conversation[] 原始结构，首屏先渲染、接口回来再校正。
+   * 登出时 `message-cache:clear`（不传 uuid）会删掉整个目录，连带清掉它。
+   */
+  ipcMain.handle('conversation-list:load', async () => {
+    if (!safeStorage.isEncryptionAvailable()) {
+      return { ok: false, error: '当前系统不支持本地加密存储' }
+    }
+    try {
+      const encrypted = await fs.readFile(cacheFile(CONVERSATION_LIST_KEY))
+      const json = safeStorage.decryptString(encrypted)
+      return { ok: true, data: JSON.parse(json) }
+    } catch (error: any) {
+      if (error?.code === 'ENOENT') return { ok: true, data: null }
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  })
+
+  ipcMain.handle(
+    'conversation-list:save',
+    async (
+      _event,
+      payload: { items?: unknown[]; fetchedAt?: number; userId?: unknown } = {},
+    ) => {
+      if (!Array.isArray(payload.items)) {
+        return { ok: false, error: '会话列表格式无效' }
+      }
+      if (!safeStorage.isEncryptionAvailable()) {
+        return { ok: false, error: '当前系统不支持本地加密存储' }
+      }
+      try {
+        await fs.mkdir(cacheDir(), { recursive: true })
+        const encrypted = safeStorage.encryptString(
+          JSON.stringify({
+            items: payload.items,
+            fetchedAt: Number(payload.fetchedAt) || Date.now(),
+            userId: payload.userId,
+          }),
+        )
+        await fs.writeFile(cacheFile(CONVERSATION_LIST_KEY), encrypted)
         return { ok: true }
       } catch (error) {
         return {

@@ -1,0 +1,204 @@
+{
+  "hash": "8abff470",
+  "configHash": "f837c1d8",
+  "lockfileHash": "73b3fd20",
+  "browserHash": "59c48841",
+  "optimized": {
+    "@base-ui/react/dialog": {
+      "src": "../../node_modules/.pnpm/@base-ui+react@1.6.0_@date-_bc6e2a645084330290a51d286eb5598d/node_modules/@base-ui/react/dialog/index.mjs",
+      "file": "@base-ui_react_dialog.js",
+      "fileHash": "8e00fc02",
+      "needsInterop": false
+    },
+    "@base-ui/react/scroll-area": {
+      "src": "../../node_modules/.pnpm/@base-ui+react@1.6.0_@date-_bc6e2a645084330290a51d286eb5598d/node_modules/@base-ui/react/scroll-area/index.mjs",
+      "file": "@base-ui_react_scroll-area.js",
+      "fileHash": "6f1a071d",
+      "needsInterop": false
+    },
+    "@base-ui/react/switch": {
+      "src": "../../node_modules/.pnpm/@base-ui+react@1.6.0_@date-_bc6e2a645084330290a51d286eb5598d/node_modules/@base-ui/react/switch/index.mjs",
+      "file": "@base-ui_react_switch.js",
+      "fileHash": "99aca21c",
+      "needsInterop": false
+    },
+    "@lexical/link": {
+      "src": "../../node_modules/.pnpm/@lexical+link@0.49.0_typescript@6.0.3/node_modules/@lexical/link/dist/LexicalLink.dev.mjs",
+      "file": "@lexical_link.js",
+      "fileHash": "1bf85886",
+      "needsInterop": false
+    },
+    "@lexical/list": {
+      "src": "../../node_modules/.pnpm/@lexical+list@0.49.0_typescript@6.0.3/node_modules/@lexical/list/dist/LexicalList.dev.mjs",
+      "file": "@lexical_list.js",
+      "fileHash": "d21b0491",
+      "needsInterop": false
+    },
+    "@lexical/react/LexicalComposer": {
+      "src": "../../node_modules/.pnpm/@lexical+react@0.49.0_react_6c76314a202be2b0a7861b96164301fd/node_modules/@lexical/react/dist/LexicalComposer.dev.mjs",
+      "file": "@lexical_react_LexicalComposer.js",
+      "fileHash": "1ed1ea7e",
+      "needsInterop": false
+    },
+    "@lexical/react/LexicalComposerContext": {
+      "src": "../../node_modules/.pnpm/@lexical+react@0.49.0_react_6c76314a202be2b0a7861b96164301fd/node_modules/@lexical/react/dist/LexicalComposerContext.dev.mjs",
+      "file": "@lexical_react_LexicalComposerContext.js",
+      "fileHash": "a60e900b",
+      "needsInterop": false
+    },
+    "@lexical/react/LexicalContentEditable": {
+      "src": "../../node_modules/.pnpm/@lexical+react@0.49.0_react_6c76314a202be2b0a7861b96164301fd/node_modules/@lexical/react/dist/LexicalContentEditable.dev.mjs",
+      "file": "@lexical_react_LexicalContentEditable.js",
+      "fileHash": "80275682",
+      "needsInterop": false
+    },
+    "@lexical/react/LexicalErrorBoundary": {
+      "src": "../../node_modules/.pnpm/@lexical+react@0.49.0_react_6c76314a202be2b0a7861b96164301fd/node_modules/@lexical/react/dist/LexicalErrorBoundary.dev.mjs",
+      "file": "@lexical_react_LexicalErrorBoundary.js",
+      "fileHash": "5574c2a0",
+      "needsInterop": false
+    },
+    "@lexical/react/LexicalHistoryPlugin": {
+      "src": "../../node_modules/.pnpm/@lexical+react@0.49.0_react_6c76314a202be2b0a7861b96164301fd/node_modules/@lexical/react/dist/LexicalHistoryPlugin.dev.mjs",
+      "file": "@lexical_react_LexicalHistoryPlugin.js",
+      "fileHash": "be064a9a",
+      "needsInterop": false
+    },
+    "@lexical/react/LexicalListPlugin": {
+      "src": "../../node_modules/.pnpm/@lexical+react@0.49.0_react_6c76314a202be2b0a7861b96164301fd/node_modules/@lexical/react/dist/LexicalListPlugin.dev.mjs",
+      "file": "@lexical_react_LexicalListPlugin.js",
+      "fileHash": "b18972eb",
+      "needsInterop": false
+    },
+    "@lexical/react/LexicalOnChangePlugin": {
+      "src": "../../node_modules/.pnpm/@lexical+react@0.49.0_react_6c76314a202be2b0a7861b96164301fd/node_modules/@lexical/react/dist/LexicalOnChangePlugin.dev.mjs",
+      "file": "@lexical_react_LexicalOnChangePlugin.js",
+      "fileHash": "24a86d69",
+      "needsInterop": false
+    },
+    "@lexical/react/LexicalRichTextPlugin": {
+      "src": "../../node_modules/.pnpm/@lexical+react@0.49.0_react_6c76314a202be2b0a7861b96164301fd/node_modules/@lexical/react/dist/LexicalRichTextPlugin.dev.mjs",
+      "file": "@lexical_react_LexicalRichTextPlugin.js",
+      "fileHash": "41882580",
+      "needsInterop": false
+    },
+    "@lexical/rich-text": {
+      "src": "../../node_modules/.pnpm/@lexical+rich-text@0.49.0_typescript@6.0.3/node_modules/@lexical/rich-text/dist/LexicalRichText.dev.mjs",
+      "file": "@lexical_rich-text.js",
+      "fileHash": "fa27137c",
+      "needsInterop": false
+    },
+    "animejs": {
+      "src": "../../node_modules/.pnpm/animejs@4.5.0_@types+three@0.187.0_three@0.187.0/node_modules/animejs/dist/modules/index.js",
+      "file": "animejs.js",
+      "fileHash": "fe1d68b5",
+      "needsInterop": false
+    },
+    "axios": {
+      "src": "../../node_modules/.pnpm/axios@1.19.0_debug@4.4.3_su_4d3cef984caa7c38eb90e581295a1a6c/node_modules/axios/index.js",
+      "file": "axios.js",
+      "fileHash": "158db2f2",
+      "needsInterop": false
+    },
+    "lexical": {
+      "src": "../../node_modules/.pnpm/lexical@0.49.0_typescript@6.0.3/node_modules/lexical/dist/Lexical.dev.mjs",
+      "file": "lexical.js",
+      "fileHash": "376c42cd",
+      "needsInterop": false
+    },
+    "lucide-react": {
+      "src": "../../node_modules/.pnpm/lucide-react@1.28.0_react@19.2.8/node_modules/lucide-react/dist/esm/lucide-react.mjs",
+      "file": "lucide-react.js",
+      "fileHash": "b8404391",
+      "needsInterop": false
+    },
+    "qrcode.react": {
+      "src": "../../node_modules/.pnpm/qrcode.react@4.2.0_react@19.2.8/node_modules/qrcode.react/lib/esm/index.js",
+      "file": "qrcode__react.js",
+      "fileHash": "b9bc31fc",
+      "needsInterop": false
+    },
+    "react-dom": {
+      "src": "../../node_modules/.pnpm/react-dom@19.2.8_react@19.2.8/node_modules/react-dom/index.js",
+      "file": "react-dom.js",
+      "fileHash": "adacc57f",
+      "needsInterop": true
+    },
+    "react-dom/client": {
+      "src": "../../node_modules/.pnpm/react-dom@19.2.8_react@19.2.8/node_modules/react-dom/client.js",
+      "file": "react-dom_client.js",
+      "fileHash": "eddb0cef",
+      "needsInterop": true
+    },
+    "react-router-dom": {
+      "src": "../../node_modules/.pnpm/react-router-dom@7.18.2_rea_248cf0ef508d2f2552e6645095bf60b5/node_modules/react-router-dom/dist/index.mjs",
+      "file": "react-router-dom.js",
+      "fileHash": "34c4322f",
+      "needsInterop": false
+    },
+    "react": {
+      "src": "../../node_modules/.pnpm/react@19.2.8/node_modules/react/index.js",
+      "file": "react.js",
+      "fileHash": "378600d2",
+      "needsInterop": true
+    },
+    "react/jsx-dev-runtime": {
+      "src": "../../node_modules/.pnpm/react@19.2.8/node_modules/react/jsx-dev-runtime.js",
+      "file": "react_jsx-dev-runtime.js",
+      "fileHash": "c0860716",
+      "needsInterop": true
+    },
+    "react/jsx-runtime": {
+      "src": "../../node_modules/.pnpm/react@19.2.8/node_modules/react/jsx-runtime.js",
+      "file": "react_jsx-runtime.js",
+      "fileHash": "e9606b4c",
+      "needsInterop": true
+    },
+    "zustand": {
+      "src": "../../node_modules/.pnpm/zustand@5.0.14_@types+react_62d9197dc9906f844d3875f4df21387a/node_modules/zustand/esm/index.mjs",
+      "file": "zustand.js",
+      "fileHash": "eced700b",
+      "needsInterop": false
+    },
+    "zustand/middleware": {
+      "src": "../../node_modules/.pnpm/zustand@5.0.14_@types+react_62d9197dc9906f844d3875f4df21387a/node_modules/zustand/esm/middleware.mjs",
+      "file": "zustand_middleware.js",
+      "fileHash": "9c7a5893",
+      "needsInterop": false
+    }
+  },
+  "chunks": {
+    "LexicalExtension.dev-CUZLn9vj": {
+      "file": "LexicalExtension.dev-CUZLn9vj.js",
+      "isDynamicEntry": false
+    },
+    "LexicalHtml.dev-5JfP1meg": {
+      "file": "LexicalHtml.dev-5JfP1meg.js",
+      "isDynamicEntry": false
+    },
+    "LexicalRichText.dev-BD8nz76V": {
+      "file": "LexicalRichText.dev-BD8nz76V.js",
+      "isDynamicEntry": false
+    },
+    "LexicalText.dev-BznuC30y": {
+      "file": "LexicalText.dev-BznuC30y.js",
+      "isDynamicEntry": false
+    },
+    "addEventListener-Qd6PumoU": {
+      "file": "addEventListener-Qd6PumoU.js",
+      "isDynamicEntry": false
+    },
+    "rolldown-runtime-B-1-B7_t": {
+      "file": "rolldown-runtime-B-1-B7_t.js",
+      "isDynamicEntry": false
+    },
+    "useBaseUiId-5pTlpeR1": {
+      "file": "useBaseUiId-5pTlpeR1.js",
+      "isDynamicEntry": false
+    },
+    "visuallyHidden-CbdweTY0": {
+      "file": "visuallyHidden-CbdweTY0.js",
+      "isDynamicEntry": false
+    }
+  }
+}
