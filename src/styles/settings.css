@@ -1,0 +1,168 @@
+/*
+ * 设置窗口直接复用主程序的主题变量。
+ * 左侧导航和右侧内容共享同一张画布，只在交互态使用主题强调色，
+ * 避免独立窗口里出现两块高对比面板。
+ */
+.settings-window,
+.settings-shell {
+  --settings-canvas: var(--color-bg-primary);
+  --settings-surface: var(--color-bg-secondary);
+  --settings-muted-surface: color-mix(
+    in srgb,
+    var(--color-bg-secondary) 54%,
+    transparent
+  );
+  --settings-selected: color-mix(in srgb, var(--color-accent) 11%, transparent);
+  --settings-selected-strong: color-mix(
+    in srgb,
+    var(--color-accent) 16%,
+    transparent
+  );
+  --settings-hover: color-mix(
+    in srgb,
+    var(--color-text-primary) 4.5%,
+    transparent
+  );
+  --settings-hairline: color-mix(
+    in srgb,
+    var(--color-text-primary) 7.5%,
+    transparent
+  );
+}
+
+.app-window.settings-window {
+  border-radius: 10px;
+  border-color: color-mix(in srgb, var(--color-text-primary) 11%, transparent);
+  background:
+    radial-gradient(
+      860px 420px at 58% -20%,
+      color-mix(in srgb, var(--color-accent) 5%, transparent),
+      transparent 72%
+    ),
+    var(--settings-canvas);
+}
+
+.settings-shell {
+  background:
+    radial-gradient(
+      820px 400px at 58% -18%,
+      color-mix(in srgb, var(--color-accent) 4.5%, transparent),
+      transparent 72%
+    ),
+    var(--settings-canvas);
+}
+
+.settings-titlebar {
+  background: color-mix(in srgb, var(--settings-canvas) 88%, transparent);
+}
+
+.settings-title-mark {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--color-accent-strong);
+  background: color-mix(in srgb, var(--color-accent) 11%, transparent);
+}
+
+.settings-search-input {
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--settings-surface) 58%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dlg-text) 3%, transparent);
+  transition:
+    background-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.settings-search-input:hover {
+  background: color-mix(in srgb, var(--settings-surface) 78%, transparent);
+}
+
+.settings-search-input:focus {
+  border-color: transparent;
+  background: var(--settings-surface);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 34%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--color-accent) 7%, transparent);
+}
+
+.settings-nav-item {
+  color: var(--color-text-secondary);
+  transition:
+    color 150ms ease,
+    background-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.settings-nav-item:hover {
+  color: var(--color-text-primary);
+  background: var(--settings-hover);
+}
+
+.settings-nav-item.is-active {
+  color: var(--color-accent-text);
+  background: var(--settings-selected);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--color-accent) 7%, transparent);
+}
+
+.settings-nav-item.is-active:hover {
+  background: var(--settings-selected-strong);
+}
+
+.settings-section-label {
+  color: var(--color-text-muted);
+  letter-spacing: 0.04em;
+}
+
+.settings-group {
+  border-radius: 18px;
+  background: color-mix(
+    in srgb,
+    var(--color-bg-secondary) 64%,
+    transparent
+  );
+  box-shadow:
+    0 1px 0 color-mix(in srgb, #ffffff 46%, transparent) inset,
+    0 12px 32px -28px
+      color-mix(in srgb, var(--color-text-primary) 24%, transparent);
+  backdrop-filter: blur(16px);
+}
+
+.settings-row {
+  transition: background-color 140ms ease;
+}
+
+.settings-row:hover {
+  background: color-mix(in srgb, var(--color-text-primary) 2.8%, transparent);
+}
+
+.settings-feature-card {
+  border-radius: 18px;
+  background: color-mix(
+    in srgb,
+    var(--color-bg-secondary) 64%,
+    transparent
+  );
+  box-shadow:
+    0 1px 0 color-mix(in srgb, #ffffff 46%, transparent) inset,
+    0 12px 32px -28px
+      color-mix(in srgb, var(--color-text-primary) 24%, transparent);
+  backdrop-filter: blur(16px);
+}
+
+.dark .settings-group,
+.dark .settings-feature-card {
+  box-shadow:
+    0 1px 0 color-mix(in srgb, #ffffff 4%, transparent) inset,
+    0 16px 38px -30px rgba(0, 0, 0, 0.75);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-search-input,
+  .settings-nav-item,
+  .settings-row {
+    transition: none;
+  }
+}

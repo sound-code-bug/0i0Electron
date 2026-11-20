@@ -19,7 +19,7 @@ export default function SegmentedOptions<T extends string | number>({
             onClick={() => onChange(opt.value)}
             className={`cursor-pointer rounded-[7px] px-2.5 py-1 text-[12px] transition-colors ${
               active
-                ? 'bg-(--color-bg-secondary) text-(--color-text-primary) shadow-sm'
+                ? 'bg-(--color-sidebar-active-bg) font-medium text-(--color-accent-text) shadow-sm'
                 : 'text-(--color-text-secondary) hover:text-(--color-text-primary)'
             }`}
           >

@@ -236,7 +236,7 @@ export const DESKTOP_TOOLS = [
         properties: {
           path: {
             type: 'string',
-            description: '目录路径，例如 C:\\Users\\用户名\\Desktop、C:\\Users\\用户名\\Pictures 或 H:\\AI剧情对话；留空表示桌面',
+            description: '目录路径，例如 C:\\Users\\用户名\\Desktop、C:\\Users\\用户名\\Pictures 或 H:\\0i0；留空表示桌面',
           },
         },
         required: [],

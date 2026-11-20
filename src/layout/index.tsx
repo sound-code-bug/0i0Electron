@@ -63,6 +63,8 @@ import { QRCodeSVG } from "qrcode.react";
 import SettingsDialog from "@/components/settings";
 import CameraSessionPanel from "@/components/CameraSessionPanel";
 import NotificationFallback from "@/components/NotificationFallback";
+import NotificationPump from "@/components/NotificationPump";
+import ScheduledTaskPump from "@/components/ScheduledTaskPump";
 import { ProactivePollPump } from "@/components/ProactivePollPump";
 import WechatMessageRouter from "@/components/WechatMessageRouter";
 import type { SettingsKey } from "@/components/settings/data";
@@ -324,7 +326,7 @@ export function buildMenuTree(ctx: MenuContext): TopMenu[] {
           label: "设置",
           icon: Settings,
           shortcut: "Ctrl+,",
-          onSelect: () => ctx.openSettings("system"),
+          onSelect: () => ctx.openSettings(),
         },
         ...(ctx.isLoggedIn
           ? [
@@ -540,7 +542,7 @@ export function buildMenuTree(ctx: MenuContext): TopMenu[] {
           icon: Settings,
           shortcut: "Ctrl+,",
           separatorBefore: true,
-          onSelect: () => ctx.openSettings("system"),
+          onSelect: () => ctx.openSettings(),
         },
         {
           id: "tools.account",
@@ -786,7 +788,7 @@ function NotificationsPopover({
                       if (item.route) {
                         navigate(
                           item.conversationId
-                            ? `${item.route}?conv=${encodeURIComponent(item.conversationId)}`
+                            ? `${item.route}?uuid=${encodeURIComponent(item.conversationId)}`
                             : item.route,
                         );
                         setOpen(false);
@@ -1462,6 +1464,7 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
   const location = useLocation();
   const { mode: themeMode, theme, setMode: setThemeMode } = useTheme();
   const isLoggedIn = useAuthStore(selectIsLoggedIn);
+  const notificationUnread = useNotificationStore(selectUnreadCount);
   const skillUserUid = useAuthStore((state) =>
     normalizeSkillUserUid(state.userInfo?.uid),
   );
@@ -1476,7 +1479,10 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
     const ipc = window.ipcRenderer;
     if (!ipc) return;
     const handler = (_event: unknown, maximized: unknown) => {
-      setWindowMaximized(Boolean(maximized));
+      const next = Boolean(maximized);
+      setWindowMaximized(next);
+      // 同步到 html：弹窗遮罩（Portal 到 body）据此收平圆角，避免最大化时四角留缝
+      document.documentElement.classList.toggle("window-maximized", next);
     };
     ipc.on("window:maximized", handler);
     return () => {
@@ -1485,7 +1491,7 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
   }, []);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsKey, setSettingsKey] = useState<SettingsKey>("system");
+  const [settingsKey, setSettingsKey] = useState<SettingsKey>("account");
 
   useEffect(() => {
     void loadConfig();
@@ -1512,10 +1518,16 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
       });
   }, [isLoggedIn, skillUserUid]);
 
-  const openSettings = useCallback((key: SettingsKey = "system") => {
+  const openSettings = useCallback((key: SettingsKey = "account") => {
+    // 桌面端：打开独立系统设置窗口（可拖出主窗口、放副屏，主窗口继续聊天）。
+    // 浏览器预览 / 无 Electron API 时回退到原来的模态弹窗。
+    if (window.settingsWindow) {
+      void window.settingsWindow.open(key, themeMode);
+      return;
+    }
     setSettingsKey(key);
     setSettingsOpen(true);
-  }, []);
+  }, [themeMode]);
 
   const handleLogout = useCallback(() => {
     setActiveSkillUserUid("");
@@ -1703,6 +1715,7 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
                 onToggle={() => setCollapsed((value) => !value)}
                 onRequestClose={() => setMobileNavOpen(false)}
                 onOpenSettings={openSettings}
+                notificationUnread={notificationUnread}
                 notificationsSlot={
                   <NotificationsPopover
                     collapsed={collapsed && !isNarrow}
@@ -1772,6 +1785,8 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
       <WechatMessageRouter />
       <ProactivePollPump />
       <NotificationFallback />
+      <NotificationPump />
+      <ScheduledTaskPump />
       <CameraSessionPanel />
     </div>
   );

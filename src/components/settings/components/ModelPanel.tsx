@@ -7,7 +7,7 @@ import type { SettingsPanelProps } from '../useSettings'
 /** 模型面板：模型选择 + 生成参数 */
 export default function ModelPanel({ settings, update, notify }: SettingsPanelProps) {
   return (
-    <SettingsPanel icon={<Cpu className="size-5" />} title="模型" desc="选择模型与调整生成参数">
+    <SettingsPanel title="模型" desc="选择模型与调整生成参数">
       {/* <SettingGroup title="模型选择">
         {MODEL_OPTIONS.map(({ value, label, desc }) => {
           const active = settings.modelId === value

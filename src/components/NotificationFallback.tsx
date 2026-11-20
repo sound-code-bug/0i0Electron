@@ -85,10 +85,12 @@ export default function NotificationFallback() {
     const offFallback = onFallback((payload) => {
       const item: FallbackItem = { ...payload, id: ++idRef.current }
       setItems((prev) => [...prev, item].slice(-MAX_VISIBLE))
-      // 停留 5 秒后自动消失
-      setTimeout(() => {
-        setItems((prev) => prev.filter((i) => i.id !== item.id))
-      }, 5000)
+      // 一般通知停留 5 秒；等待用户决定的请求保留到点击或手动关闭。
+      if (item.timeoutType !== 'never') {
+        setTimeout(() => {
+          setItems((prev) => prev.filter((i) => i.id !== item.id))
+        }, 5000)
+      }
     })
 
     // 桌面端：点击系统通知 → 聚焦窗口并跳转路由（携带会话 id 则自动打开对应聊天）
@@ -99,16 +101,28 @@ export default function NotificationFallback() {
         })
       : () => {}
 
+    const onResolved = (event: Event) => {
+      const toolCallId = (
+        event as CustomEvent<{ toolCallId?: string }>
+      ).detail?.toolCallId
+      if (!toolCallId) return
+      setItems((prev) =>
+        prev.filter((item) => item.interactionId !== toolCallId),
+      )
+    }
+    window.addEventListener('interaction-notice-resolved', onResolved)
+
     return () => {
       offFallback()
       offClicked()
+      window.removeEventListener('interaction-notice-resolved', onResolved)
     }
   }, [navigate])
 
   if (items.length === 0) return null
 
   return (
-    <div className="pointer-events-none fixed right-4 top-4 z-[60] flex max-h-[70vh] w-72 flex-col gap-2.5 overflow-y-auto pr-1">
+    <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex max-h-[70vh] w-72 flex-col-reverse gap-2.5 overflow-y-auto pr-1">
       {items.map((item) => (
         <div
           key={item.id}

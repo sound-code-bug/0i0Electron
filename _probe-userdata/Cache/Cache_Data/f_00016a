@@ -1,0 +1,250 @@
+import { createHotContext as __vite__createHotContext } from "/@vite/client";import.meta.hot = __vite__createHotContext("/src/components/settings/components/ChangePasswordModal.tsx");const useState = __vite__cjsImport0_react["useState"];const _jsxDEV = __vite__cjsImport3_react_jsxDevRuntime["jsxDEV"];import __vite__cjsImport0_react from "/node_modules/.vite/deps/react.js?v=593869b0";
+import { KeyRound, Loader2, X } from "/node_modules/.vite/deps/lucide-react.js?v=593869b0";
+import { changePassword } from "/src/services/api/client-user.ts";
+var _jsxFileName = "H:/0i0/0i0Electron/src/components/settings/components/ChangePasswordModal.tsx";
+import __vite__cjsImport3_react_jsxDevRuntime from "/node_modules/.vite/deps/react_jsx-dev-runtime.js?v=593869b0";
+var _s = $RefreshSig$();
+export default function ChangePasswordModal({ onClose, notify }) {
+	_s();
+	const [oldPassword, setOldPassword] = useState("");
+	const [newPassword, setNewPassword] = useState("");
+	const [confirmPassword, setConfirmPassword] = useState("");
+	const [submitting, setSubmitting] = useState(false);
+	const handleSubmit = async () => {
+		if (!oldPassword) {
+			notify("请输入原密码", "error");
+			return;
+		}
+		if (newPassword.length < 8) {
+			notify("新密码至少需要 8 位", "error");
+			return;
+		}
+		if (newPassword !== confirmPassword) {
+			notify("两次输入的新密码不一致", "error");
+			return;
+		}
+		setSubmitting(true);
+		try {
+			const result = await changePassword({
+				oldPassword,
+				newPassword
+			});
+			if (result.status === 200) {
+				notify("密码修改成功");
+				onClose();
+			} else {
+				notify(result.info || "密码修改失败", "error");
+			}
+		} catch (error) {
+			notify(error instanceof Error ? error.message : "密码修改失败，请稍后重试", "error");
+		} finally {
+			setSubmitting(false);
+		}
+	};
+	return /* @__PURE__ */ _jsxDEV("div", {
+		className: "app-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50",
+		onClick: onClose,
+		children: /* @__PURE__ */ _jsxDEV("div", {
+			className: "mx-4 w-full max-w-sm rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-6 shadow-xl",
+			onClick: (event) => event.stopPropagation(),
+			children: [
+				/* @__PURE__ */ _jsxDEV("div", {
+					className: "mb-4 flex items-center justify-between",
+					children: [/* @__PURE__ */ _jsxDEV("div", {
+						className: "flex items-center gap-2",
+						children: [/* @__PURE__ */ _jsxDEV(KeyRound, { className: "size-4 text-(--color-accent)" }, void 0, false, {
+							fileName: _jsxFileName,
+							lineNumber: 56,
+							columnNumber: 13
+						}, this), /* @__PURE__ */ _jsxDEV("h3", {
+							className: "text-base font-semibold text-(--color-text-primary)",
+							children: "修改密码"
+						}, void 0, false, {
+							fileName: _jsxFileName,
+							lineNumber: 57,
+							columnNumber: 13
+						}, this)]
+					}, void 0, true, {
+						fileName: _jsxFileName,
+						lineNumber: 55,
+						columnNumber: 11
+					}, this), /* @__PURE__ */ _jsxDEV("button", {
+						type: "button",
+						onClick: onClose,
+						className: "flex size-7 cursor-pointer items-center justify-center rounded-md text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover)",
+						children: /* @__PURE__ */ _jsxDEV(X, { className: "size-4" }, void 0, false, {
+							fileName: _jsxFileName,
+							lineNumber: 64,
+							columnNumber: 13
+						}, this)
+					}, void 0, false, {
+						fileName: _jsxFileName,
+						lineNumber: 59,
+						columnNumber: 11
+					}, this)]
+				}, void 0, true, {
+					fileName: _jsxFileName,
+					lineNumber: 54,
+					columnNumber: 9
+				}, this),
+				/* @__PURE__ */ _jsxDEV("div", {
+					className: "flex flex-col gap-3",
+					children: [
+						/* @__PURE__ */ _jsxDEV("label", {
+							className: "block",
+							children: [/* @__PURE__ */ _jsxDEV("span", {
+								className: "mb-1 block text-xs text-(--color-text-secondary)",
+								children: "原密码"
+							}, void 0, false, {
+								fileName: _jsxFileName,
+								lineNumber: 70,
+								columnNumber: 13
+							}, this), /* @__PURE__ */ _jsxDEV("input", {
+								type: "password",
+								value: oldPassword,
+								onChange: (event) => setOldPassword(event.target.value),
+								maxLength: 72,
+								autoComplete: "current-password",
+								className: "w-full rounded-xl border border-(--color-border) bg-(--color-bg-primary) px-3 py-2 text-sm text-(--color-text-primary) focus:border-(--color-accent)/50 focus:outline-none"
+							}, void 0, false, {
+								fileName: _jsxFileName,
+								lineNumber: 71,
+								columnNumber: 13
+							}, this)]
+						}, void 0, true, {
+							fileName: _jsxFileName,
+							lineNumber: 69,
+							columnNumber: 11
+						}, this),
+						/* @__PURE__ */ _jsxDEV("label", {
+							className: "block",
+							children: [/* @__PURE__ */ _jsxDEV("span", {
+								className: "mb-1 block text-xs text-(--color-text-secondary)",
+								children: "新密码（至少 8 位）"
+							}, void 0, false, {
+								fileName: _jsxFileName,
+								lineNumber: 81,
+								columnNumber: 13
+							}, this), /* @__PURE__ */ _jsxDEV("input", {
+								type: "password",
+								value: newPassword,
+								onChange: (event) => setNewPassword(event.target.value),
+								maxLength: 72,
+								autoComplete: "new-password",
+								className: "w-full rounded-xl border border-(--color-border) bg-(--color-bg-primary) px-3 py-2 text-sm text-(--color-text-primary) focus:border-(--color-accent)/50 focus:outline-none"
+							}, void 0, false, {
+								fileName: _jsxFileName,
+								lineNumber: 82,
+								columnNumber: 13
+							}, this)]
+						}, void 0, true, {
+							fileName: _jsxFileName,
+							lineNumber: 80,
+							columnNumber: 11
+						}, this),
+						/* @__PURE__ */ _jsxDEV("label", {
+							className: "block",
+							children: [/* @__PURE__ */ _jsxDEV("span", {
+								className: "mb-1 block text-xs text-(--color-text-secondary)",
+								children: "再次输入新密码"
+							}, void 0, false, {
+								fileName: _jsxFileName,
+								lineNumber: 92,
+								columnNumber: 13
+							}, this), /* @__PURE__ */ _jsxDEV("input", {
+								type: "password",
+								value: confirmPassword,
+								onChange: (event) => setConfirmPassword(event.target.value),
+								maxLength: 72,
+								autoComplete: "new-password",
+								onKeyDown: (event) => {
+									if (event.key === "Enter") void handleSubmit();
+								},
+								className: "w-full rounded-xl border border-(--color-border) bg-(--color-bg-primary) px-3 py-2 text-sm text-(--color-text-primary) focus:border-(--color-accent)/50 focus:outline-none"
+							}, void 0, false, {
+								fileName: _jsxFileName,
+								lineNumber: 93,
+								columnNumber: 13
+							}, this)]
+						}, void 0, true, {
+							fileName: _jsxFileName,
+							lineNumber: 91,
+							columnNumber: 11
+						}, this)
+					]
+				}, void 0, true, {
+					fileName: _jsxFileName,
+					lineNumber: 68,
+					columnNumber: 9
+				}, this),
+				/* @__PURE__ */ _jsxDEV("div", {
+					className: "mt-4 flex justify-end gap-2",
+					children: [/* @__PURE__ */ _jsxDEV("button", {
+						type: "button",
+						onClick: onClose,
+						className: "cursor-pointer rounded-lg border border-(--color-border) px-4 py-2 text-xs text-(--color-text-secondary) transition-colors hover:border-(--color-accent)/40",
+						children: "取消"
+					}, void 0, false, {
+						fileName: _jsxFileName,
+						lineNumber: 108,
+						columnNumber: 11
+					}, this), /* @__PURE__ */ _jsxDEV("button", {
+						type: "button",
+						onClick: () => void handleSubmit(),
+						disabled: submitting || !oldPassword || !newPassword || !confirmPassword,
+						className: "flex cursor-pointer items-center gap-1.5 rounded-lg bg-(--color-accent) px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-(--color-accent-hover) disabled:opacity-50",
+						children: [submitting && /* @__PURE__ */ _jsxDEV(Loader2, { className: "size-3 animate-spin" }, void 0, false, {
+							fileName: _jsxFileName,
+							lineNumber: 121,
+							columnNumber: 28
+						}, this), "确认修改"]
+					}, void 0, true, {
+						fileName: _jsxFileName,
+						lineNumber: 115,
+						columnNumber: 11
+					}, this)]
+				}, void 0, true, {
+					fileName: _jsxFileName,
+					lineNumber: 107,
+					columnNumber: 9
+				}, this)
+			]
+		}, void 0, true, {
+			fileName: _jsxFileName,
+			lineNumber: 50,
+			columnNumber: 7
+		}, this)
+	}, void 0, false, {
+		fileName: _jsxFileName,
+		lineNumber: 49,
+		columnNumber: 5
+	}, this);
+}
+_s(ChangePasswordModal, "9oktmpx+FXcd1a4izQWTZnG2jqI=");
+_c = ChangePasswordModal;
+var _c;
+$RefreshReg$(_c, "ChangePasswordModal");
+import * as RefreshRuntime from "/@react-refresh";
+const inWebWorker = typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope;
+import * as __vite_react_currentExports from "/src/components/settings/components/ChangePasswordModal.tsx";
+if (import.meta.hot && !inWebWorker) {
+  if (!window.$RefreshReg$) {
+    throw new Error(
+      "@vitejs/plugin-react can't detect preamble. Something is wrong."
+    );
+  }
+
+  const currentExports = __vite_react_currentExports;
+  queueMicrotask(() => {
+    RefreshRuntime.registerExportsForReactRefresh("H:/0i0/0i0Electron/src/components/settings/components/ChangePasswordModal.tsx", currentExports);
+    import.meta.hot.accept((nextExports) => {
+      if (!nextExports) return;
+      const invalidateMessage = RefreshRuntime.validateRefreshBoundaryAndEnqueueUpdate("H:/0i0/0i0Electron/src/components/settings/components/ChangePasswordModal.tsx", currentExports, nextExports);
+      if (invalidateMessage) import.meta.hot.invalidate(invalidateMessage);
+    });
+  });
+}
+function $RefreshReg$(type, id) { return RefreshRuntime.register(type, "H:/0i0/0i0Electron/src/components/settings/components/ChangePasswordModal.tsx" + ' ' + id); }
+function $RefreshSig$() { return RefreshRuntime.createSignatureFunctionForTransform(); }
+
+//# sourceMappingURL=data:application/json;base64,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RSx3QkFBQyxVQUFEO01BQ0UsTUFBSztNQUNMLFNBQVM7TUFDVCxXQUFVO2dCQUNYO0tBRU87Ozs7ZUFDUix3QkFBQyxVQUFEO01BQ0UsTUFBSztNQUNMLGVBQWUsS0FBSyxhQUFhO01BQ2pDLFVBQVUsY0FBYyxDQUFDLGVBQWUsQ0FBQyxlQUFlLENBQUM7TUFDekQsV0FBVTtnQkFKWixDQU1HLGNBQWMsd0JBQUMsU0FBRCxFQUFTLFdBQVUsc0JBQXVCOzs7O2dCQUFFLE1BRXJEOzs7OzthQUNMOzs7Ozs7R0FDRjs7Ozs7O0NBQ0Y7Ozs7O0FBRVQiLCJuYW1lcyI6W10sInNvdXJjZXMiOlsiQ2hhbmdlUGFzc3dvcmRNb2RhbC50c3giXSwidmVyc2lvbiI6Mywic291cmNlc0NvbnRlbnQiOlsiaW1wb3J0IHsgdXNlU3RhdGUgfSBmcm9tICdyZWFjdCdcclxuaW1wb3J0IHsgS2V5Um91bmQsIExvYWRlcjIsIFggfSBmcm9tICdsdWNpZGUtcmVhY3QnXHJcblxyXG5pbXBvcnQgeyBjaGFuZ2VQYXNzd29yZCB9IGZyb20gJ0Avc2VydmljZXMvYXBpL2NsaWVudC11c2VyJ1xyXG5cclxuZXhwb3J0IGRlZmF1bHQgZnVuY3Rpb24gQ2hhbmdlUGFzc3dvcmRNb2RhbCh7XHJcbiAgb25DbG9zZSxcclxuICBub3RpZnksXHJcbn06IHtcclxuICBvbkNsb3NlOiAoKSA9PiB2b2lkXHJcbiAgbm90aWZ5OiAobXNnOiBzdHJpbmcsIHR5cGU/OiAnc3VjY2VzcycgfCAnZXJyb3InKSA9PiB2b2lkXHJcbn0pIHtcclxuICBjb25zdCBbb2xkUGFzc3dvcmQsIHNldE9sZFBhc3N3b3JkXSA9IHVzZVN0YXRlKCcnKVxyXG4gIGNvbnN0IFtuZXdQYXNzd29yZCwgc2V0TmV3UGFzc3dvcmRdID0gdXNlU3RhdGUoJycpXHJcbiAgY29uc3QgW2NvbmZpcm1QYXNzd29yZCwgc2V0Q29uZmlybVBhc3N3b3JkXSA9IHVzZVN0YXRlKCcnKVxyXG4gIGNvbnN0IFtzdWJtaXR0aW5nLCBzZXRTdWJtaXR0aW5nXSA9IHVzZVN0YXRlKGZhbHNlKVxyXG5cclxuICBjb25zdCBoYW5kbGVTdWJtaXQgPSBhc3luYyAoKSA9PiB7XHJcbiAgICBpZiAoIW9sZFBhc3N3b3JkKSB7XHJcbiAgICAgIG5vdGlmeSgn6K+36L6T5YWl5Y6f5a+G56CBJywgJ2Vycm9yJylcclxuICAgICAgcmV0dXJuXHJcbiAgICB9XHJcbiAgICBpZiAobmV3UGFzc3dvcmQubGVuZ3RoIDwgOCkge1xyXG4gICAgICBub3RpZnkoJ+aWsOWvhueggeiHs+WwkemcgOimgSA4IOS9jScsICdlcnJvcicpXHJcbiAgICAgIHJldHVyblxyXG4gICAgfVxyXG4gICAgaWYgKG5ld1Bhc3N3b3JkICE9PSBjb25maXJtUGFzc3dvcmQpIHtcclxuICAgICAgbm90aWZ5KCfkuKTmrKHovpPlhaXnmoTmlrDlr4bnoIHkuI3kuIDoh7QnLCAnZXJyb3InKVxyXG4gICAgICByZXR1cm5cclxuICAgIH1cclxuXHJcbiAgICBzZXRTdWJtaXR0aW5nKHRydWUpXHJcbiAgICB0cnkge1xyXG4gICAgICBjb25zdCByZXN1bHQgPSBhd2FpdCBjaGFuZ2VQYXNzd29yZCh7IG9sZFBhc3N3b3JkLCBuZXdQYXNzd29yZCB9KVxyXG4gICAgICBpZiAocmVzdWx0LnN0YXR1cyA9PT0gMjAwKSB7XHJcbiAgICAgICAgbm90aWZ5KCflr4bnoIHkv67mlLnmiJDlip8nKVxyXG4gICAgICAgIG9uQ2xvc2UoKVxyXG4gICAgICB9IGVsc2Uge1xyXG4gICAgICAgIG5vdGlmeShyZXN1bHQuaW5mbyB8fCAn5a+G56CB5L+u5pS55aSx6LSlJywgJ2Vycm9yJylcclxuICAgICAgfVxyXG4gICAgfSBjYXRjaCAoZXJyb3IpIHtcclxuICAgICAgbm90aWZ5KGVycm9yIGluc3RhbmNlb2YgRXJyb3IgPyBlcnJvci5tZXNzYWdlIDogJ+WvhueggeS/ruaUueWksei0pe+8jOivt+eojeWQjumHjeivlScsICdlcnJvcicpXHJcbiAgICB9IGZpbmFsbHkge1xyXG4gICAgICBzZXRTdWJtaXR0aW5nKGZhbHNlKVxyXG4gICAgfVxyXG4gIH1cclxuXHJcbiAgcmV0dXJuIChcclxuICAgIDxkaXYgY2xhc3NOYW1lPVwiYXBwLWRpYWxvZy1iYWNrZHJvcCBmaXhlZCBpbnNldC0wIHotNTAgZmxleCBpdGVtcy1jZW50ZXIganVzdGlmeS1jZW50ZXIgYmctYmxhY2svNTBcIiBvbkNsaWNrPXtvbkNsb3NlfT5cclxuICAgICAgPGRpdlxyXG4gICAgICAgIGNsYXNzTmFtZT1cIm14LTQgdy1mdWxsIG1heC13LXNtIHJvdW5kZWQtMnhsIGJvcmRlciBib3JkZXItKC0tY29sb3ItYm9yZGVyKSBiZy0oLS1jb2xvci1iZy1zZWNvbmRhcnkpIHAtNiBzaGFkb3cteGxcIlxyXG4gICAgICAgIG9uQ2xpY2s9eyhldmVudCkgPT4gZXZlbnQuc3RvcFByb3BhZ2F0aW9uKCl9XHJcbiAgICAgID5cclxuICAgICAgICA8ZGl2IGNsYXNzTmFtZT1cIm1iLTQgZmxleCBpdGVtcy1jZW50ZXIganVzdGlmeS1iZXR3ZWVuXCI+XHJcbiAgICAgICAgICA8ZGl2IGNsYXNzTmFtZT1cImZsZXggaXRlbXMtY2VudGVyIGdhcC0yXCI+XHJcbiAgICAgICAgICAgIDxLZXlSb3VuZCBjbGFzc05hbWU9XCJzaXplLTQgdGV4dC0oLS1jb2xvci1hY2NlbnQpXCIgLz5cclxuICAgICAgICAgICAgPGgzIGNsYXNzTmFtZT1cInRleHQtYmFzZSBmb250LXNlbWlib2xkIHRleHQtKC0tY29sb3ItdGV4dC1wcmltYXJ5KVwiPuS/ruaUueWvhueggTwvaDM+XHJcbiAgICAgICAgICA8L2Rpdj5cclxuICAgICAgICAgIDxidXR0b25cclxuICAgICAgICAgICAgdHlwZT1cImJ1dHRvblwiXHJcbiAgICAgICAgICAgIG9uQ2xpY2s9e29uQ2xvc2V9XHJcbiAgICAgICAgICAgIGNsYXNzTmFtZT1cImZsZXggc2l6ZS03IGN1cnNvci1wb2ludGVyIGl0ZW1zLWNlbnRlciBqdXN0aWZ5LWNlbnRlciByb3VuZGVkLW1kIHRleHQtKC0tY29sb3ItdGV4dC1zZWNvbmRhcnkpIHRyYW5zaXRpb24tY29sb3JzIGhvdmVyOmJnLSgtLWNvbG9yLXNpZGViYXItaG92ZXIpXCJcclxuICAgICAgICAgID5cclxuICAgICAgICAgICAgPFggY2xhc3NOYW1lPVwic2l6ZS00XCIgLz5cclxuICAgICAgICAgIDwvYnV0dG9uPlxyXG4gICAgICAgIDwvZGl2PlxyXG5cclxuICAgICAgICA8ZGl2IGNsYXNzTmFtZT1cImZsZXggZmxleC1jb2wgZ2FwLTNcIj5cclxuICAgICAgICAgIDxsYWJlbCBjbGFzc05hbWU9XCJibG9ja1wiPlxyXG4gICAgICAgICAgICA8c3BhbiBjbGFzc05hbWU9XCJtYi0xIGJsb2NrIHRleHQteHMgdGV4dC0oLS1jb2xvci10ZXh0LXNlY29uZGFyeSlcIj7ljp/lr4bnoIE8L3NwYW4+XHJcbiAgICAgICAgICAgIDxpbnB1dFxyXG4gICAgICAgICAgICAgIHR5cGU9XCJwYXNzd29yZFwiXHJcbiAgICAgICAgICAgICAgdmFsdWU9e29sZFBhc3N3b3JkfVxyXG4gICAgICAgICAgICAgIG9uQ2hhbmdlPXsoZXZlbnQpID0+IHNldE9sZFBhc3N3b3JkKGV2ZW50LnRhcmdldC52YWx1ZSl9XHJcbiAgICAgICAgICAgICAgbWF4TGVuZ3RoPXs3Mn1cclxuICAgICAgICAgICAgICBhdXRvQ29tcGxldGU9XCJjdXJyZW50LXBhc3N3b3JkXCJcclxuICAgICAgICAgICAgICBjbGFzc05hbWU9XCJ3LWZ1bGwgcm91bmRlZC14bCBib3JkZXIgYm9yZGVyLSgtLWNvbG9yLWJvcmRlcikgYmctKC0tY29sb3ItYmctcHJpbWFyeSkgcHgtMyBweS0yIHRleHQtc20gdGV4dC0oLS1jb2xvci10ZXh0LXByaW1hcnkpIGZvY3VzOmJvcmRlci0oLS1jb2xvci1hY2NlbnQpLzUwIGZvY3VzOm91dGxpbmUtbm9uZVwiXHJcbiAgICAgICAgICAgIC8+XHJcbiAgICAgICAgICA8L2xhYmVsPlxyXG4gICAgICAgICAgPGxhYmVsIGNsYXNzTmFtZT1cImJsb2NrXCI+XHJcbiAgICAgICAgICAgIDxzcGFuIGNsYXNzTmFtZT1cIm1iLTEgYmxvY2sgdGV4dC14cyB0ZXh0LSgtLWNvbG9yLXRleHQtc2Vjb25kYXJ5KVwiPuaWsOWvhuegge+8iOiHs+WwkSA4IOS9je+8iTwvc3Bhbj5cclxuICAgICAgICAgICAgPGlucHV0XHJcbiAgICAgICAgICAgICAgdHlwZT1cInBhc3N3b3JkXCJcclxuICAgICAgICAgICAgICB2YWx1ZT17bmV3UGFzc3dvcmR9XHJcbiAgICAgICAgICAgICAgb25DaGFuZ2U9eyhldmVudCkgPT4gc2V0TmV3UGFzc3dvcmQoZXZlbnQudGFyZ2V0LnZhbHVlKX1cclxuICAgICAgICAgICAgICBtYXhMZW5ndGg9ezcyfVxyXG4gICAgICAgICAgICAgIGF1dG9Db21wbGV0ZT1cIm5ldy1wYXNzd29yZFwiXHJcbiAgICAgICAgICAgICAgY2xhc3NOYW1lPVwidy1mdWxsIHJvdW5kZWQteGwgYm9yZGVyIGJvcmRlci0oLS1jb2xvci1ib3JkZXIpIGJnLSgtLWNvbG9yLWJnLXByaW1hcnkpIHB4LTMgcHktMiB0ZXh0LXNtIHRleHQtKC0tY29sb3ItdGV4dC1wcmltYXJ5KSBmb2N1czpib3JkZXItKC0tY29sb3ItYWNjZW50KS81MCBmb2N1czpvdXRsaW5lLW5vbmVcIlxyXG4gICAgICAgICAgICAvPlxyXG4gICAgICAgICAgPC9sYWJlbD5cclxuICAgICAgICAgIDxsYWJlbCBjbGFzc05hbWU9XCJibG9ja1wiPlxyXG4gICAgICAgICAgICA8c3BhbiBjbGFzc05hbWU9XCJtYi0xIGJsb2NrIHRleHQteHMgdGV4dC0oLS1jb2xvci10ZXh0LXNlY29uZGFyeSlcIj7lho3mrKHovpPlhaXmlrDlr4bnoIE8L3NwYW4+XHJcbiAgICAgICAgICAgIDxpbnB1dFxyXG4gICAgICAgICAgICAgIHR5cGU9XCJwYXNzd29yZFwiXHJcbiAgICAgICAgICAgICAgdmFsdWU9e2NvbmZpcm1QYXNzd29yZH1cclxuICAgICAgICAgICAgICBvbkNoYW5nZT17KGV2ZW50KSA9PiBzZXRDb25maXJtUGFzc3dvcmQoZXZlbnQudGFyZ2V0LnZhbHVlKX1cclxuICAgICAgICAgICAgICBtYXhMZW5ndGg9ezcyfVxyXG4gICAgICAgICAgICAgIGF1dG9Db21wbGV0ZT1cIm5ldy1wYXNzd29yZFwiXHJcbiAgICAgICAgICAgICAgb25LZXlEb3duPXsoZXZlbnQpID0+IHtcclxuICAgICAgICAgICAgICAgIGlmIChldmVudC5rZXkgPT09ICdFbnRlcicpIHZvaWQgaGFuZGxlU3VibWl0KClcclxuICAgICAgICAgICAgICB9fVxyXG4gICAgICAgICAgICAgIGNsYXNzTmFtZT1cInctZnVsbCByb3VuZGVkLXhsIGJvcmRlciBib3JkZXItKC0tY29sb3ItYm9yZGVyKSBiZy0oLS1jb2xvci1iZy1wcmltYXJ5KSBweC0zIHB5LTIgdGV4dC1zbSB0ZXh0LSgtLWNvbG9yLXRleHQtcHJpbWFyeSkgZm9jdXM6Ym9yZGVyLSgtLWNvbG9yLWFjY2VudCkvNTAgZm9jdXM6b3V0bGluZS1ub25lXCJcclxuICAgICAgICAgICAgLz5cclxuICAgICAgICAgIDwvbGFiZWw+XHJcbiAgICAgICAgPC9kaXY+XHJcblxyXG4gICAgICAgIDxkaXYgY2xhc3NOYW1lPVwibXQtNCBmbGV4IGp1c3RpZnktZW5kIGdhcC0yXCI+XHJcbiAgICAgICAgICA8YnV0dG9uXHJcbiAgICAgICAgICAgIHR5cGU9XCJidXR0b25cIlxyXG4gICAgICAgICAgICBvbkNsaWNrPXtvbkNsb3NlfVxyXG4gICAgICAgICAgICBjbGFzc05hbWU9XCJjdXJzb3ItcG9pbnRlciByb3VuZGVkLWxnIGJvcmRlciBib3JkZXItKC0tY29sb3ItYm9yZGVyKSBweC00IHB5LTIgdGV4dC14cyB0ZXh0LSgtLWNvbG9yLXRleHQtc2Vjb25kYXJ5KSB0cmFuc2l0aW9uLWNvbG9ycyBob3Zlcjpib3JkZXItKC0tY29sb3ItYWNjZW50KS80MFwiXHJcbiAgICAgICAgICA+XHJcbiAgICAgICAgICAgIOWPlua2iFxyXG4gICAgICAgICAgPC9idXR0b24+XHJcbiAgICAgICAgICA8YnV0dG9uXHJcbiAgICAgICAgICAgIHR5cGU9XCJidXR0b25cIlxyXG4gICAgICAgICAgICBvbkNsaWNrPXsoKSA9PiB2b2lkIGhhbmRsZVN1Ym1pdCgpfVxyXG4gICAgICAgICAgICBkaXNhYmxlZD17c3VibWl0dGluZyB8fCAhb2xkUGFzc3dvcmQgfHwgIW5ld1Bhc3N3b3JkIHx8ICFjb25maXJtUGFzc3dvcmR9XHJcbiAgICAgICAgICAgIGNsYXNzTmFtZT1cImZsZXggY3Vyc29yLXBvaW50ZXIgaXRlbXMtY2VudGVyIGdhcC0xLjUgcm91bmRlZC1sZyBiZy0oLS1jb2xvci1hY2NlbnQpIHB4LTQgcHktMiB0ZXh0LXhzIGZvbnQtbWVkaXVtIHRleHQtd2hpdGUgdHJhbnNpdGlvbi1jb2xvcnMgaG92ZXI6YmctKC0tY29sb3ItYWNjZW50LWhvdmVyKSBkaXNhYmxlZDpvcGFjaXR5LTUwXCJcclxuICAgICAgICAgID5cclxuICAgICAgICAgICAge3N1Ym1pdHRpbmcgJiYgPExvYWRlcjIgY2xhc3NOYW1lPVwic2l6ZS0zIGFuaW1hdGUtc3BpblwiIC8+fVxyXG4gICAgICAgICAgICDnoa7orqTkv67mlLlcclxuICAgICAgICAgIDwvYnV0dG9uPlxyXG4gICAgICAgIDwvZGl2PlxyXG4gICAgICA8L2Rpdj5cclxuICAgIDwvZGl2PlxyXG4gIClcclxufVxyXG4iXX0=

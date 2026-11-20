@@ -326,7 +326,8 @@ export default function Dialogue() {
   }, [navigate, pendingAgentId, pendingAgentsId]);
 
   useEffect(() => {
-    registerBrowserCallbacks({      async sidebar(url: string) {
+    registerBrowserCallbacks({
+      async sidebar(url: string) {
         // 不自动展开：后台挂载 webview 完成搜索/读取，用户需要时再手动打开侧边栏。
         setBrowserBackground(true);
         const control = await waitForBrowserControl();
@@ -486,7 +487,7 @@ export default function Dialogue() {
           mergeServerConversations(items);
           void saveCachedConversationList(items, token);
         })
-        .catch(() => {});
+        .catch(() => { });
     };
     window.addEventListener("wechat-message", handleWechatMessage);
     return () =>
@@ -550,15 +551,15 @@ export default function Dialogue() {
         if (cancelled || response.status !== 200) return;
         const participants = Array.isArray(response.data?.participants)
           ? response.data.participants
-              .map((participant) => ({
-                id: Number(participant.id) || 0,
-                name: String(participant.name ?? "").trim(),
-                avatar: String(participant.avatar ?? "").trim(),
-                description: String(participant.description ?? "").trim(),
-              }))
-              .filter(
-                (participant) => participant.id > 0 && participant.name,
-              )
+            .map((participant) => ({
+              id: Number(participant.id) || 0,
+              name: String(participant.name ?? "").trim(),
+              avatar: String(participant.avatar ?? "").trim(),
+              description: String(participant.description ?? "").trim(),
+            }))
+            .filter(
+              (participant) => participant.id > 0 && participant.name,
+            )
           : [];
         setStoryParticipants(participants);
       })
@@ -579,7 +580,7 @@ export default function Dialogue() {
         const value = Number(response.data?.points ?? NaN);
         setAccountPoints(Number.isFinite(value) ? value : null);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [activeId]);
   // 最近一条回复后的剩余积分，用于低余额提示
   const latestRemainingPoints = (() => {
@@ -876,10 +877,10 @@ export default function Dialogue() {
         current.map((conversation) =>
           conversation.id === active.id
             ? {
-                ...conversation,
-                virtualLifeEnabled: next,
-                proactiveEnabled: next,
-              }
+              ...conversation,
+              virtualLifeEnabled: next,
+              proactiveEnabled: next,
+            }
             : conversation,
         ),
       );
@@ -914,7 +915,7 @@ export default function Dialogue() {
           ),
         )
         useNotificationStore.getState().markConversationRead(activeId)
-        void ackBatchProactive(activeId).catch(() => {})
+        void ackBatchProactive(activeId).catch(() => { })
       }
     }
 
@@ -969,7 +970,7 @@ export default function Dialogue() {
     const storyAvatar = active.type === "story" ? active.avatar : "";
     const storyAvatarUrl =
       /^(https?:|data:|file:|\/)/i.test(storyAvatar) ||
-      /\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(storyAvatar)
+        /\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(storyAvatar)
         ? storyAvatar
         : "";
     return {
@@ -1203,34 +1204,34 @@ export default function Dialogue() {
     () =>
       lifeEnabled && personaSnapshot
         ? {
-            ...persona.persona,
-            stage: personaSnapshot.stage || persona.persona.stage,
-            mood: personaSnapshot.mood || persona.persona.mood,
-            scene: personaSnapshot.scene || persona.persona.scene,
-          }
+          ...persona.persona,
+          stage: personaSnapshot.stage || persona.persona.stage,
+          mood: personaSnapshot.mood || persona.persona.mood,
+          scene: personaSnapshot.scene || persona.persona.scene,
+        }
         : persona.persona,
     [lifeEnabled, persona.persona, personaSnapshot],
   );
   const headerPersona = active
     ? {
-        stage: displayPersona.stage,
-        mood: displayPersona.mood,
-        availability: personaSnapshot?.availability,
-        scene: personaSnapshot?.scene,
-        sceneNote: personaSnapshot?.sceneNote,
-        sceneText: personaSnapshot?.sceneText,
-        conversationScene:
-          lifeEnabled ? undefined : agentPersona?.scene?.trim() || undefined,
-      }
+      stage: displayPersona.stage,
+      mood: displayPersona.mood,
+      availability: personaSnapshot?.availability,
+      scene: personaSnapshot?.scene,
+      sceneNote: personaSnapshot?.sceneNote,
+      sceneText: personaSnapshot?.sceneText,
+      conversationScene:
+        lifeEnabled ? undefined : agentPersona?.scene?.trim() || undefined,
+    }
     : undefined;
 
   return (
     <DialogueIdentityProvider activeId={activeId}>
       <DialogueCharactersProvider
         members={active?.type === "roleplay" ? [] : sessionMembers}
-          initialCharacters={
-            active?.type === "story" ? storyParticipantCharacters : undefined
-          }
+        initialCharacters={
+          active?.type === "story" ? storyParticipantCharacters : undefined
+        }
       >
         <div className="dialogue-root relative flex h-full w-full overflow-hidden bg-(--dlg-bg) font-sans text-(--dlg-text)">
           <DynamicBackground
@@ -1290,7 +1291,7 @@ export default function Dialogue() {
           />
 
           <CharacterIdentitySidebar
-            visible={rightOpen && !isGroup}
+            visible={rightOpen && Boolean(active) && !isGroup}
             members={sessionMembers}
             speaking={speaking}
             isStory={isStory}
@@ -1319,241 +1320,231 @@ export default function Dialogue() {
             从右到左 = 角色面板 → 侧浏览器 → 消息区。
           */}
           <div
-            className={`relative z-10 flex min-h-0 min-w-0 flex-1 overflow-hidden transition-[margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              leftOpen ? "min-[1024px]:ml-[var(--dlg-left-w)]" : ""
-            } ${rightOpen ? "min-[1280px]:mr-[var(--dlg-right-w)]" : ""}`}
+            className={`relative z-10 flex min-h-0 min-w-0 flex-1 overflow-hidden transition-[margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${leftOpen ? "min-[1024px]:ml-(--dlg-left-w)" : ""
+              } ${rightOpen && active ? "min-[1280px]:mr-(--dlg-right-w)" : ""}`}
           >
             <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            <DialogueHeader
-              leftOpen={leftOpen}
-              rightOpen={rightOpen}
-              title={active?.type === "group"
-                ? active.title
-                : responderName || active?.title || "对话"}
-              persona={headerPersona}
-              roleplayCharacter={roleplayCharacter}
-              fallbackAvatar={characters[speaking]?.avatar}
-              accentColor={activeDisplay?.color}
-              browserOpen={browserOpen}
-              conversation={active}
-              conversations={orderedConversations}
-              activeId={activeId}
-              tagline={activeTagline}
-              lifeEnabled={lifeEnabled}
-              themeMode={themeMode}
-              onThemeModeChange={setThemeMode}
-              onSelectConversation={handleSelectConversation}
-              onCreateConversation={createConversation}
-              onToggleLeft={() => setLeftOpen((value) => !value)}
-              onToggleRight={() => setRightOpen((value) => !value)}
-              onToggleBrowser={toggleBrowser}
-            />
-            {isGroup && active ? (
-              <GroupChatPanel
-                uuid={activeId}
-                showHeader={false}
-                onDeleted={() => {
-                  setActiveId("");
-                  setConversations((current) =>
-                    current.filter((item) => item.id !== activeId),
-                  );
-                  navigate("/dialogue", { replace: true });
-                }}
-                onConversationsChanged={() => {
-                  const token = getClientToken();
-                  void getConversations(1, 200)
-                    .then((response) => {
-                      const items = response.data?.data ?? [];
-                      mergeServerConversations(items);
-                      if (token) void saveCachedConversationList(items, token);
-                    })
-                    .catch(() => {});
-                }}
-              />
-            ) : (
-              <>
-            <div className="relative min-h-0 flex-1" data-dialogue-viewport>
-              <MessageTimeline
-                // 未开启思考模式时不展示任何推理内容（包括历史里遗留的 reasoning）
-                messages={visibleMessages}
-                conversationId={activeId}
-                agentId={active?.agentId}
-                thinking={thinking}
-                // 思考模式关闭时实时推理同样不下发，与历史消息的剥离口径一致
-                thinkingReasoning={thinkingMode ? thinkingReasoning : ""}
-                thinkingTools={thinkingTools}
-                thinkingStages={thinkingStages}
-                thinkingStartedAt={thinkingStartedAt}
-                streamMode={streamMode}
-                followSignal={followSignal}
-                roleplayCharacter={roleplayCharacter}
-                fallbackCharacter={isStory ? roleplayCharacter : undefined}
-                storyMode={isStory}
-                characterOverrideScope={isStory ? "message" : "conversation"}
-                historyLoading={historyStates[activeId]?.loading ?? false}
-                historyHasMore={historyStates[activeId]?.hasMore ?? false}
-                historyLoadingOlder={
-                  historyStates[activeId]?.loadingOlder ?? false
-                }
-                onLoadOlder={loadOlderMessages}
-                onOpenLink={openLinkInSidebar}
-                onSelectChoice={(text) => void send(text)}
-                onResolveInteraction={resolvePersistedInteraction}
-                onEditMessage={editMessage}
-                editDisabled={isSending || waitingForInteraction}
-              />
-              {!active && (
-                <DialogueWelcome
-                  hasConversations={conversations.length > 0}
-                  listOpen={leftOpen}
-                  onCreate={createConversation}
-                  onOpenList={() => setLeftOpen(true)}
-                />
-              )}
-            </div>
-
-            <div className="relative z-30 shrink-0">
-              <div className="mx-auto w-full max-w-[780px] px-6 pb-5 pt-3">
-                <QueuedMessages
-                  items={queuedMessages}
-                  onEdit={updateQueuedMessage}
-                  onRemove={removeQueuedMessage}
-                  onSendNow={sendQueuedMessageNow}
-                />
-                {/* 工具执行过程：只要还在跑就一直显示在输入框上方 */}
-                <LiveToolTrace tools={thinkingTools} />
-                {latestRemainingPoints !== null &&
-                  latestRemainingPoints > 0 &&
-                  latestRemainingPoints <= 30 && (
-                    <button
-                      type="button"
-                      onClick={() => navigate("/recharge")}
-                      className="mb-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
-                    >
-                      <Coins className="size-3.5" />
-                      积分即将耗尽（剩余 {latestRemainingPoints}）· 去充值
-                    </button>
-                  )}
-                {!outOfPoints &&
-                  active?.type === "story" &&
-                  !isWechatConversation &&
-                  showHints &&
-                  (active.scene.choices.length > 0 ? (
-                    <StoryChoices
-                      choices={active.scene.choices}
-                      onChoose={(choice) => send(choice.text)}
+              {active ? (
+                <>
+                  <DialogueHeader
+                    leftOpen={leftOpen}
+                    rightOpen={rightOpen}
+                    title={active?.type === "group"
+                      ? active.title
+                      : responderName || active?.title || ""}
+                    persona={headerPersona}
+                    accentColor={activeDisplay?.color}
+                    browserOpen={browserOpen}
+                    conversations={orderedConversations}
+                    activeId={activeId}
+                    onSelectConversation={handleSelectConversation}
+                    onCreateConversation={createConversation}
+                    onToggleLeft={() => setLeftOpen((value) => !value)}
+                    onToggleRight={() => setRightOpen((value) => !value)}
+                    onToggleBrowser={toggleBrowser}
+                  />
+                  {isGroup ? (
+                    <GroupChatPanel
+                      uuid={activeId}
+                      showHeader={false}
+                      onDeleted={() => {
+                        setActiveId("");
+                        setConversations((current) =>
+                          current.filter((item) => item.id !== activeId),
+                        );
+                        navigate("/dialogue", { replace: true });
+                      }}
+                      onConversationsChanged={() => {
+                        const token = getClientToken();
+                        void getConversations(1, 200)
+                          .then((response) => {
+                            const items = response.data?.data ?? [];
+                            mergeServerConversations(items);
+                            if (token) void saveCachedConversationList(items, token);
+                          })
+                          .catch(() => { });
+                      }}
                     />
                   ) : (
-                    <div className="mb-4 rounded-xl border border-(--dlg-border) bg-(--dlg-surface)/80 px-4 py-3 text-center text-xs text-(--dlg-text-muted) backdrop-blur-xl">
-                      暂无可选剧情提示，可以直接输入你的行动。
-                    </div>
-                  ))}
-                {outOfPoints && (
-                  <div className="overflow-hidden rounded-2xl border border-(--dlg-border) bg-(--dlg-surface)/90 shadow-[0_18px_48px_-32px_rgba(0,0,0,0.45)] backdrop-blur-xl mb-4">
-                    <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex min-w-0 items-start gap-3">
-                        {/* <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-(--color-accent)/12 text-(--color-accent)">
+                    <>
+                      <div className="relative min-h-0 flex-1" data-dialogue-viewport>
+                        <MessageTimeline
+                          // 未开启思考模式时不展示任何推理内容（包括历史里遗留的 reasoning）
+                          messages={visibleMessages}
+                          conversationId={activeId}
+                          agentId={active?.agentId}
+                          thinking={thinking}
+                          // 思考模式关闭时实时推理同样不下发，与历史消息的剥离口径一致
+                          thinkingReasoning={thinkingMode ? thinkingReasoning : ""}
+                          thinkingTools={thinkingTools}
+                          thinkingStages={thinkingStages}
+                          thinkingStartedAt={thinkingStartedAt}
+                          streamMode={streamMode}
+                          followSignal={followSignal}
+                          roleplayCharacter={roleplayCharacter}
+                          fallbackCharacter={isStory ? roleplayCharacter : undefined}
+                          storyMode={isStory}
+                          characterOverrideScope={isStory ? "message" : "conversation"}
+                          historyLoading={historyStates[activeId]?.loading ?? false}
+                          historyHasMore={historyStates[activeId]?.hasMore ?? false}
+                          historyLoadingOlder={
+                            historyStates[activeId]?.loadingOlder ?? false
+                          }
+                          onLoadOlder={loadOlderMessages}
+                          onOpenLink={openLinkInSidebar}
+                          onSelectChoice={(text) => void send(text)}
+                          onResolveInteraction={resolvePersistedInteraction}
+                          onEditMessage={editMessage}
+                          editDisabled={isSending || waitingForInteraction}
+                        />
+                      </div>
+
+                      <div className="relative z-30 shrink-0">
+                        <div className="mx-auto w-full max-w-[780px] px-6 pb-5 pt-3">
+                          <QueuedMessages
+                            items={queuedMessages}
+                            onEdit={updateQueuedMessage}
+                            onRemove={removeQueuedMessage}
+                            onSendNow={sendQueuedMessageNow}
+                          />
+                          {/* 工具执行过程：只要还在跑就一直显示在输入框上方 */}
+                          <LiveToolTrace tools={thinkingTools} />
+                          {latestRemainingPoints !== null &&
+                            latestRemainingPoints > 0 &&
+                            latestRemainingPoints <= 30 && (
+                              <button
+                                type="button"
+                                onClick={() => navigate("/recharge")}
+                                className="mb-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
+                              >
+                                <Coins className="size-3.5" />
+                                积分即将耗尽（剩余 {latestRemainingPoints}）· 去充值
+                              </button>
+                            )}
+                          {!outOfPoints &&
+                            active?.type === "story" &&
+                            !isWechatConversation &&
+                            showHints &&
+                            (active.scene.choices.length > 0 ? (
+                              <StoryChoices
+                                choices={active.scene.choices}
+                                onChoose={(choice) => send(choice.text)}
+                              />
+                            ) : (
+                              <div className="mb-4 rounded-xl border border-(--dlg-border) bg-(--dlg-surface)/80 px-4 py-3 text-center text-xs text-(--dlg-text-muted) backdrop-blur-xl">
+                                暂无可选剧情提示，可以直接输入你的行动。
+                              </div>
+                            ))}
+                          {outOfPoints && (
+                            <div className="overflow-hidden rounded-2xl border border-(--dlg-border) bg-(--dlg-surface)/90 shadow-[0_18px_48px_-32px_rgba(0,0,0,0.45)] backdrop-blur-xl mb-4">
+                              <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
+                                <div className="flex min-w-0 items-start gap-3">
+                                  {/* <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-(--color-accent)/12 text-(--color-accent)">
                           <Coins className="size-5" />
                         </span> */}
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-[13px] font-semibold text-(--dlg-text)">
-                              积分已用完
-                            </p>
-                            <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400">
-                              对话已暂停
-                            </span>
-                          </div>
-                          <p className="mt-1 text-[11.5px] leading-4 text-(--dlg-text-muted)">
-                            充值后即可继续发送消息，TA 还在等你回来。
-                          </p>
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <p className="text-[13px] font-semibold text-(--dlg-text)">
+                                        积分已用完
+                                      </p>
+                                      <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400">
+                                        对话已暂停
+                                      </span>
+                                    </div>
+                                    <p className="mt-1 text-[11.5px] leading-4 text-(--dlg-text-muted)">
+                                      充值后即可继续发送消息，TA 还在等你回来。
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-2 max-sm:w-full">
+                                  <button
+                                    type="button"
+                                    onClick={() => navigate("/recharge")}
+                                    className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-(--color-accent-strong) px-3.5 text-[12px] font-semibold text-(--color-accent-fg) transition-all hover:brightness-110 active:scale-[0.98] sm:flex-none"
+                                  >
+                                    <Coins className="size-3.5" />
+                                    去充值
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => navigate("/personal")}
+                                    className="inline-flex h-8 cursor-pointer items-center justify-center rounded-lg border border-(--dlg-border) px-3 text-[12px] text-(--dlg-text-muted) transition-colors hover:border-(--dlg-text-muted)/40 hover:text-(--dlg-text) max-sm:flex-1"
+                                  >
+                                    查看余额
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                          <DialogueComposer
+                            disabled={outOfPoints}
+                            disabledHint="积分已用完，充值后即可继续发送"
+                            isGroup={isGroup}
+                            isStory={isStory}
+                            responderName={responderName}
+                            showHints={showHints}
+                            sending={isSending}
+                            waitingForInteraction={waitingForInteraction}
+                            onShowHintsChange={setShowHints}
+                            onSend={send}
+                            onStop={stop}
+                            proactiveEnabled={proactiveSchedule.enabled}
+                            proactiveLoading={proactiveSchedule.loading}
+                            onToggleProactive={(enabled) => {
+                              if (proactiveSchedule.loading) return;
+                              void proactiveSchedule.toggle(enabled).then((saved) => {
+                                if (!saved) return;
+                                setConversations((current) =>
+                                  current.map((conversation) =>
+                                    conversation.id === activeId
+                                      ? { ...conversation, proactiveEnabled: enabled }
+                                      : conversation,
+                                  ),
+                                );
+                              });
+                            }}
+                            cameraSessionActive={cameraSession.status === "active"}
+                            terminalApprovalMode={terminalApprovalMode}
+                            conversationId={activeId}
+                            onMaxPermissionChange={async (enabled) => {
+                              if (!activeId) return;
+                              if (enabled) {
+                                const ok = await confirmDialog.confirm({
+                                  title: "给这个对话最大权限？",
+                                  description:
+                                    "授予后，本对话内 AI 会直接执行终端命令、读写文件、点击 / 关闭界面元素与操作浏览器，不再逐项询问。换到其他对话或关闭授权后立即失效。",
+                                  status: "warning",
+                                  confirmText: "授予最大权限",
+                                  cancelText: "取消",
+                                });
+                                if (!ok) return;
+                              }
+                              setConversationMaxPermission(activeId, enabled);
+                            }}
+                            onToggleCameraSession={() => void toggleCameraSession()}
+                            onTerminalApprovalModeChange={async (mode) => {
+                              if (mode === "full" && terminalApprovalMode !== "full") {
+                                const ok = await confirmDialog.confirm({
+                                  title: "开启完全访问？",
+                                  description:
+                                    "开启后 AI 会在本机直接执行终端命令，不再逐条询问。只在你信任当前对话时开启。",
+                                  status: "warning",
+                                  confirmText: "开启完全访问",
+                                  cancelText: "取消",
+                                });
+                                if (!ok) return;
+                              }
+                              setTerminalApprovalMode(mode);
+                            }}
+                          />
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-2 max-sm:w-full">
-                        <button
-                          type="button"
-                          onClick={() => navigate("/recharge")}
-                          className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-(--color-accent-strong) px-3.5 text-[12px] font-semibold text-(--color-accent-fg) transition-all hover:brightness-110 active:scale-[0.98] sm:flex-none"
-                        >
-                          <Coins className="size-3.5" />
-                          去充值
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => navigate("/personal")}
-                          className="inline-flex h-8 cursor-pointer items-center justify-center rounded-lg border border-(--dlg-border) px-3 text-[12px] text-(--dlg-text-muted) transition-colors hover:border-(--dlg-text-muted)/40 hover:text-(--dlg-text) max-sm:flex-1"
-                        >
-                          查看余额
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-                <DialogueComposer
-                  disabled={outOfPoints}
-                  disabledHint="积分已用完，充值后即可继续发送"
-                  isGroup={isGroup}
-                  isStory={isStory}
-                  responderName={responderName}
-                  showHints={showHints}
-                  sending={isSending}
-                  waitingForInteraction={waitingForInteraction}
-                  onShowHintsChange={setShowHints}
-                  onSend={send}
-                  onStop={stop}
-                  proactiveEnabled={proactiveSchedule.enabled}
-                  proactiveLoading={proactiveSchedule.loading}
-                  onToggleProactive={(enabled) => {
-                    if (proactiveSchedule.loading) return;
-                    void proactiveSchedule.toggle(enabled).then((saved) => {
-                      if (!saved) return;
-                      setConversations((current) =>
-                        current.map((conversation) =>
-                          conversation.id === activeId
-                            ? { ...conversation, proactiveEnabled: enabled }
-                            : conversation,
-                        ),
-                      );
-                    });
-                  }}
-                  cameraSessionActive={cameraSession.status === "active"}
-                  terminalApprovalMode={terminalApprovalMode}
-                  conversationId={activeId}
-                  onMaxPermissionChange={async (enabled) => {
-                    if (!activeId) return;
-                    if (enabled) {
-                      const ok = await confirmDialog.confirm({
-                        title: "给这个对话最大权限？",
-                        description:
-                          "授予后，本对话内 AI 会直接执行终端命令、读写文件、点击 / 关闭界面元素与操作浏览器，不再逐项询问。换到其他对话或关闭授权后立即失效。",
-                        status: "warning",
-                        confirmText: "授予最大权限",
-                        cancelText: "取消",
-                      });
-                      if (!ok) return;
-                    }
-                    setConversationMaxPermission(activeId, enabled);
-                  }}
-                  onToggleCameraSession={() => void toggleCameraSession()}
-                  onTerminalApprovalModeChange={async (mode) => {
-                    if (mode === "full" && terminalApprovalMode !== "full") {
-                      const ok = await confirmDialog.confirm({
-                        title: "开启完全访问？",
-                        description:
-                          "开启后 AI 会在本机直接执行终端命令，不再逐条询问。只在你信任当前对话时开启。",
-                        status: "warning",
-                        confirmText: "开启完全访问",
-                        cancelText: "取消",
-                      });
-                      if (!ok) return;
-                    }
-                    setTerminalApprovalMode(mode);
-                  }}
-                />
-              </div>
-            </div>
-              </>
-            )}
+                    </>
+                  )}
+                </>
+              ) : (
+                <DialogueWelcome />
+              )}
             </main>
 
             <BrowserSidebar

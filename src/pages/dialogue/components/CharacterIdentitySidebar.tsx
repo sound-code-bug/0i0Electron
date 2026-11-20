@@ -135,7 +135,7 @@ export default function CharacterIdentitySidebar({
           </button>
         </div>
 
-        <div className="dialogue-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="scrollbar-none min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <div className="border-b border-(--dlg-border-soft) p-4">
             <div className="space-y-2">
             {isStory && (

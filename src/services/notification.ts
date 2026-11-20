@@ -45,15 +45,28 @@ export function readNotificationSettings(): NotificationSettings {
 /** 解析原始消息，提取标题 / 内容 / 来源（解析失败返回 null） */
 export function parseIncomingMessage(raw: unknown): IncomingMessage | null {
   if (typeof raw !== 'object' || raw === null) return null
-  const { title, body, source, route, conversationId, agentId, icon } = raw as Record<string, unknown>
+  const {
+    title,
+    body,
+    source,
+    route,
+    conversationId,
+    agentId,
+    interactionId,
+    icon,
+  } = raw as Record<string, unknown>
   if (typeof title !== 'string' || !title.trim()) return null
   return {
     title: title.trim().slice(0, 50),
-    body: typeof body === 'string' ? body.trim().slice(0, 120) : '',
+    body: typeof body === 'string' ? body.trim().slice(0, 4000) : '',
     source: typeof source === 'string' && source ? source : '系统通知',
     route: typeof route === 'string' ? route : undefined,
     conversationId: typeof conversationId === 'string' && conversationId ? conversationId : undefined,
     agentId: typeof agentId === 'number' && agentId > 0 ? agentId : undefined,
+    interactionId:
+      typeof interactionId === 'string' && interactionId
+        ? interactionId
+        : undefined,
     icon: typeof icon === 'string' && icon ? icon : undefined,
   }
 }
@@ -62,32 +75,33 @@ export function parseIncomingMessage(raw: unknown): IncomingMessage | null {
  * 新消息处理主流程：解析 → 权限/开关校验 → 系统弹窗或应用内兜底。
  * 浏览器环境（window.notify 不存在）自动降级为应用内弹窗。
  */
-export async function sendMessageNotification(raw: unknown): Promise<NotifyResult> {
+export async function sendMessageNotification(
+  raw: unknown,
+  options: {
+    force?: boolean
+    inAppOnly?: boolean
+    alsoInApp?: boolean
+    persistent?: boolean
+  } = {},
+): Promise<NotifyResult> {
   const message = parseIncomingMessage(raw)
   if (!message) {
     return { ok: false, code: 'error', message: '消息格式不合法，缺少标题，已忽略' }
   }
 
-  // 用户关闭消息通知总开关 → 拦截
   const settings = readNotificationSettings()
-  if (!settings.notifications) {
-    return { ok: false, code: 'skipped', message: '消息通知已关闭，可在「系统设置 → 通知」中开启' }
-  }
   const isStoryMessage =
     message.route?.startsWith('/scenes') ||
     message.source.includes('剧情') ||
     message.source.includes('角色')
-  if (isStoryMessage && !settings.storyPush) {
-    return { ok: false, code: 'skipped', message: '剧情更新推送已关闭' }
-  }
+  const notificationDesc = message.body || message.source
 
-  // 同时写入服务端通知中心，避免只在当前窗口的 localStorage 里存在。
+  // 消息中心是站内消息列表，始终记录完整内容；
+  // 系统通知开关只控制桌面弹窗 / 提示音，不应让站内消息丢失。
   void createClientNotification({
     type: resolveNotificationType(message),
     title: message.title,
-    desc: settings.messagePreview
-      ? message.body || message.source
-      : '你有一条新消息',
+    desc: notificationDesc,
     ...(message.route ? { route: message.route } : {}),
     ...(message.agentId ? { agent_id: message.agentId } : {}),
     ...(message.conversationId
@@ -95,16 +109,24 @@ export async function sendMessageNotification(raw: unknown): Promise<NotifyResul
       : {}),
   }).catch(() => {})
 
-  // 同步写入通知中心（仅总开关开启时记录，随系统弹窗/应用内弹窗一起出现）
   useNotificationStore.getState().addNotification({
     type: resolveNotificationType(message),
     title: message.title,
-    desc: settings.messagePreview ? message.body || message.source : '你有一条新消息',
+    desc: notificationDesc,
     route: message.route,
     conversationId: message.conversationId,
     agentId: message.agentId,
+    interactionId: message.interactionId,
     icon: message.icon,
   })
+
+  // 系统通知总开关 / 剧情推送开关在这一步之后才决定是否弹窗。
+  if (!options.force && !settings.notifications) {
+    return { ok: false, code: 'skipped', message: '消息通知已关闭，站内消息仍保留' }
+  }
+  if (!options.force && isStoryMessage && !settings.storyPush) {
+    return { ok: false, code: 'skipped', message: '剧情更新推送已关闭，站内消息仍保留' }
+  }
 
   const payload: NotifyPayload = {
     title: message.title,
@@ -115,8 +137,17 @@ export async function sendMessageNotification(raw: unknown): Promise<NotifyResul
     // 携带会话/角色标识，点击弹窗时才能定位到对应聊天（此前在此丢失，导致只跳列表不打开会话）
     conversationId: message.conversationId,
     agentId: message.agentId,
+    interactionId: message.interactionId,
     // 与"消息提示音"设置联动：关闭提示音时系统通知静音
     silent: !settings.sound,
+    timeoutType: options.persistent ? 'never' : 'default',
+  }
+
+  if (options.inAppOnly || options.alsoInApp) {
+    notifyFallback(payload)
+  }
+  if (options.inAppOnly) {
+    return { ok: true, code: 'fallback', message: '已显示应用内提示' }
   }
 
   return deliverNotification(payload)
@@ -128,16 +159,22 @@ export async function sendMessageNotification(raw: unknown): Promise<NotifyResul
  */
 export async function showLocalMessageNotification(
   raw: unknown,
+  options: {
+    force?: boolean
+    inAppOnly?: boolean
+    alsoInApp?: boolean
+    persistent?: boolean
+  } = {},
 ): Promise<NotifyResult> {
   const message = parseIncomingMessage(raw)
   if (!message) {
     return { ok: false, code: 'error', message: '消息格式不合法' }
   }
   const settings = readNotificationSettings()
-  if (!settings.notifications) {
+  if (!options.force && !settings.notifications) {
     return { ok: false, code: 'skipped', message: '消息通知已关闭' }
   }
-  return deliverNotification({
+  const payload: NotifyPayload = {
     title: message.title,
     body: settings.messagePreview ? message.body : '你有一条新消息',
     source: message.source,
@@ -146,7 +183,15 @@ export async function showLocalMessageNotification(
     conversationId: message.conversationId,
     agentId: message.agentId,
     silent: !settings.sound,
-  })
+    timeoutType: options.persistent ? 'never' : 'default',
+  }
+  if (options.inAppOnly || options.alsoInApp) {
+    notifyFallback(payload)
+  }
+  if (options.inAppOnly) {
+    return { ok: true, code: 'fallback', message: '已显示应用内提示' }
+  }
+  return deliverNotification(payload)
 }
 
 async function deliverNotification(

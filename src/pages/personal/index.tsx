@@ -64,6 +64,7 @@ import {
   type UserProfile,
   type UserOverview,
 } from "@/services/api/client-points";
+import { AppPageShell } from "@/layout";
 import { useAuthStore } from "@/stores/authStore";
 import { useNotificationStore } from "@/stores/notificationStore";
 import { message } from "@/components/ui/message";
@@ -238,6 +239,15 @@ const MAIN_TABS = [
   { key: "settings", label: "设置", icon: Settings },
 ] as const;
 
+const TAB_DESCRIPTIONS: Record<MainTab, string> = {
+  overview: "你的创作数据、使用趋势与最近动态",
+  account: "账户资产、个人资料与安全状态",
+  invite: "邀请好友，双方一起获得积分奖励",
+  works: "管理你创建的角色、剧情与技能",
+  interests: "按兴趣标签浏览你的创作偏好",
+  settings: "常用设置与账户操作",
+};
+
 function toWorkItem(
   agent: MyAgent,
   usage: Map<number, { use_count: number }>,
@@ -263,10 +273,87 @@ function toSkillWorkItem(skill: CreatedSkill): WorkItem {
   };
 }
 
+/* __PREVIEW_MOCK_START__ */
+const PREVIEW_USER: any = { id: 1, account: "qingzhuke" };
+const PREVIEW_USER_INFO: any = {
+  id: 1,
+  uid: 10086,
+  account: "qingzhuke",
+  user_nickname: "青竹客",
+  member_level: 3,
+  points: 24800,
+  created_at: "2024-01-01T00:00:00Z",
+  avatar: null,
+  mobile: "138****8888",
+  email: "hi@0i0.studio",
+  wechat_bound: true,
+  wechat_nickname: "青竹客",
+  last_login_at: "2026-11-20T09:30:00Z",
+};
+const PREVIEW_OVERVIEW: any = {
+  total_agents: 12,
+  total_messages: 3820,
+  conversation_count: 246,
+  total_recharged: 32000,
+  total_consumed: 7200,
+};
+const PREVIEW_PROFILE: any = {
+  expire_at: "2027-12-31",
+  points_expire_at: "长期有效",
+  last_login_at: "2026-11-20T09:30:00Z",
+};
+const PREVIEW_STATS: any = {
+  use_series: [
+    { date: "2026-11-14", label: "六", value: 18 },
+    { date: "2026-11-15", label: "日", value: 32 },
+    { date: "2026-11-16", label: "一", value: 24 },
+    { date: "2026-11-17", label: "二", value: 46 },
+    { date: "2026-11-18", label: "三", value: 38 },
+    { date: "2026-11-19", label: "四", value: 58 },
+    { date: "2026-11-20", label: "五", value: 41 },
+  ],
+  agent_use_rank: [
+    { name: "墨羽的复仇之路", value: 1280 },
+    { name: "星瑶的命运占卜", value: 860 },
+    { name: "霜月", value: 642 },
+    { name: "雾姬的情报交易", value: 380 },
+  ],
+};
+const PREVIEW_AGENTS: any[] = [
+  { id: 1, name: "墨羽的复仇之路", category: 2, category_name: "古风剧情" },
+  { id: 2, name: "星瑶的命运占卜", category: 1, category_name: "奇幻" },
+  { id: 3, name: "霜月", category: 1, category_name: "治愈" },
+  { id: 4, name: "夜影", category: 1, category_name: "悬疑" },
+];
+const PREVIEW_SKILLS: any[] = [
+  { skill_id: 1, name: "剧情分支生成器", installed_count: 128, tags: ["剧情"] },
+  { skill_id: 2, name: "古风对白润色", installed_count: 86, tags: ["古风"] },
+];
+const PREVIEW_FAVORITES: any[] = [
+  { id: 1, name: "霜月", category: 1, category_name: "治愈", image: "" },
+  { id: 2, name: "凌霄", category: 1, category_name: "机关", image: "" },
+  { id: 3, name: "星瑶", category: 1, category_name: "占卜", image: "" },
+];
+const PREVIEW_INVITE: any = {
+  invited_count: 12,
+  recharged_count: 5,
+  pending_count: 7,
+  earned_points: 1500,
+  reward_points_per_recharge: 300,
+  code: "QZK2026",
+  share_url: "https://0i0.studio/invite/QZK2026",
+  bound_invite_code: null,
+  records: [
+    { id: 1, invitee_name: "墨白", registered_at: "2026-11-18T10:00:00Z", recharge_status: "recharged", reward_points: 300 },
+    { id: 2, invitee_name: "听雪", registered_at: "2026-11-19T15:20:00Z", recharge_status: "pending", reward_points: 0 },
+  ],
+};
+/* __PREVIEW_MOCK_END__ */
+
 export default function Personal() {
   const navigate = useNavigate();
-  const user = useAuthStore((s) => s.user);
-  const userInfo = useAuthStore((s) => s.userInfo);
+  const user = PREVIEW_USER;
+  const userInfo = PREVIEW_USER_INFO;
   const fetchUserInfo = useAuthStore((s) => s.fetchUserInfo);
   const clearSession = useAuthStore((s) => s.clearSession);
 
@@ -297,17 +384,17 @@ export default function Personal() {
     let active = true;
     setPersonalLoading(true);
 
-    Promise.all([
-      getUserOverview().catch(() => null),
-      getUserPoints().catch(() => null),
-      getUserProfile().catch(() => null),
-      getUsageStats("week").catch(() => null),
-      getUsageHistory().catch(() => null),
-      getMyAgents({ page: 1, pageSize: 200 }).catch(() => null),
-      getMyCreatedSkills().catch(() => null),
-      getMySkills().catch(() => null),
-      getFavoriteAgents().catch(() => null),
-    ])
+    Promise.resolve([
+      { data: PREVIEW_OVERVIEW },
+      { data: { total_recharged: 32000, total_consumed: 7200 } },
+      { data: PREVIEW_PROFILE },
+      { data: PREVIEW_STATS },
+      { data: { records: [] } },
+      { data: { data: PREVIEW_AGENTS } },
+      { data: { data: PREVIEW_SKILLS } },
+      { data: { data: [1, 2, 3] } },
+      { data: { data: PREVIEW_FAVORITES } },
+    ] as any)
       .then(
         ([
           overviewResponse,
@@ -458,181 +545,136 @@ export default function Personal() {
     if (next) setMainTab("works");
   };
 
-  const sideStats = [
-    { label: "作品", value: overviewData?.total_agents ?? allWorks.length },
-    { label: "被使用", value: overviewData?.total_messages ?? 0 },
-    { label: "收藏", value: 0 },
-    { label: "对话", value: overviewData?.conversation_count ?? 0 },
-    { label: "积分", value: points },
-    { label: "技能", value: mySkills.length },
+  const heroStats = [
+    { label: "创作作品", value: overviewData?.total_agents ?? allWorks.length },
+    { label: "累计对话", value: overviewData?.conversation_count ?? 0 },
+    { label: "累计被使用", value: overviewData?.total_messages ?? 0 },
+    { label: "我的收藏", value: favorites.length },
   ];
 
+  const activeTab = MAIN_TABS.find((item) => item.key === mainTab)!;
+
   return (
-    <div className="min-h-full w-full bg-(--color-bg-primary) text-(--color-text-primary)">
-      <div className="flex w-full flex-col gap-4 px-4 py-5 sm:px-6 lg:flex-row lg:items-start lg:gap-6 lg:px-8 lg:py-6">
-        {/* ═════════ 左：资料卡（跟随滚动，不强行撑满） ═════════ */}
-        <aside className="flex flex-col self-start rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-5 lg:sticky lg:top-0 lg:w-[300px] lg:shrink-0">
-          <div className="flex items-center gap-3.5">
-            <div className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-(--color-surface-muted)">
-              {userInfo.avatar && !avatarFailed ? (
-                <img
-                  className="size-full object-cover"
-                  src={userInfo.avatar}
-                  alt=""
-                  onError={() => setAvatarFailed(true)}
-                />
-              ) : (
-                <UserRound className="size-6 text-(--color-text-secondary)" />
-              )}
-            </div>
+    <AppPageShell
+      title="个人中心"
+      description="查看账户资料、创作数据与邀请奖励"
+      icon={UserRound}
+      contentClassName="scrollbar-none"
+    >
+      <div className="workspace-canvas flex w-full flex-col gap-5 pb-10">
+        {/* ① 个人资料横幅：把原左侧资料卡的信息收编为页面锚点 */}
+        <ProfileHero
+          name={name}
+          account={userInfo.account}
+          uid={uid}
+          joined={joined}
+          level={level}
+          avatar={userInfo.avatar}
+          avatarFailed={avatarFailed}
+          points={points}
+          stats={heroStats}
+          onRecharge={() => navigate("/recharge")}
+          onRecords={() => navigate("/recharge/records")}
+          onLogout={clearSession}
+        />
 
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <h1 className="truncate text-[16px] font-semibold tracking-tight">
-                  {name}
-                </h1>
-                <span className="shrink-0 rounded-md bg-(--color-accent)/12 px-1.5 py-0.5 text-[10.5px] font-medium text-(--color-accent-text)">
-                  {MEMBER_LEVEL_LABELS[level] ?? `VIP ${level}`}
-                </span>
-              </div>
-              <p className="mt-1 truncate text-[12px] text-(--color-text-secondary)">
-                {userInfo.account}
-              </p>
-            </div>
+        {/* ② 左侧导航 rail + 右侧内容区 */}
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:gap-6">
+        {/* ═════════ 左：导航 rail ═════════ */}
+        <aside className="lg:sticky lg:top-0 lg:w-[204px] lg:shrink-0">
+          <div className="rounded-2xl bg-(--color-bg-secondary) p-3">
+            <p className="hidden px-3 pb-2 pt-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-(--color-text-secondary) lg:block">
+              个人中心
+            </p>
+            <nav
+              role="tablist"
+              aria-label="个人中心"
+              className="scrollbar-none flex gap-1 overflow-x-auto lg:flex-col lg:overflow-visible"
+            >
+              {MAIN_TABS.map(({ key, label, icon: Icon }) => {
+                const active = mainTab === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setMainTab(key)}
+                    className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13px] transition-colors lg:w-full ${
+                      active
+                        ? "bg-(--color-sidebar-active) font-medium text-(--color-sidebar-active-text)"
+                        : "text-(--color-text-secondary) hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
+                    }`}
+                  >
+                    <Icon
+                      className={`size-4 shrink-0 ${active ? "text-(--color-accent)" : ""}`}
+                    />
+                    <span className="whitespace-nowrap">{label}</span>
+                    {key === "works" && (
+                      <span className="ml-auto text-[11px] tabular-nums opacity-70">
+                        {allWorks.length}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
 
-          <div className="mt-4 flex items-center gap-2 rounded-xl bg-(--color-surface-muted) px-3 py-2 text-[11.5px] text-(--color-text-secondary)">
-            <span className="shrink-0">加入 {joined} 天</span>
-            <span className="opacity-30">·</span>
-            <span className="truncate">UID {uid}</span>
-          </div>
-
-          {/* 数据统计 */}
-          <div className="mt-4 grid grid-cols-3 gap-px overflow-hidden rounded-xl border border-(--color-border) bg-(--color-border)">
-            {sideStats.map((s) => (
-              <div
-                key={s.label}
-                className="bg-(--color-bg-secondary) px-2.5 py-2.5"
-              >
-                <p className="text-[14.5px] font-semibold tabular-nums leading-none">
-                  {formatNumber(s.value)}
-                </p>
-                <p className="mt-1 text-[10.5px] text-(--color-text-secondary)">
-                  {s.label}
-                </p>
-              </div>
-            ))}
-          </div>
-
-          {/* 会员有效期 */}
-          <div className="mt-4 rounded-xl border border-(--color-border) p-3">
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-[11.5px] text-(--color-text-secondary)">
-                <Sparkles className="size-3.5 text-(--color-accent-text)" />
-                会员权益
-              </span>
-              <span className="text-[11.5px] font-medium text-(--color-accent-text)">
-                {MEMBER_LEVEL_LABELS[level] ?? "普通会员"}
-              </span>
+          {/* 会员权益：从原资料卡收编，作为 rail 的补充信息 */}
+          <div className="mt-4 hidden rounded-2xl bg-(--color-bg-secondary) p-4 lg:block">
+            <div className="flex items-center gap-2 text-[13px] font-semibold text-(--color-text-primary)">
+              <Sparkles className="size-3.5 text-(--color-accent)" />
+              会员权益
             </div>
-            <dl className="mt-2.5 space-y-1.5 text-[11px]">
-              <div className="flex items-center justify-between gap-3">
+            <dl className="mt-3 space-y-2 text-[11.5px]">
+              <div className="flex items-center justify-between gap-2">
                 <dt className="text-(--color-text-secondary)">会员到期</dt>
                 <dd className="truncate font-medium text-(--color-text-primary)">
                   {personalProfile?.expire_at || "长期有效"}
                 </dd>
               </div>
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center justify-between gap-2">
                 <dt className="text-(--color-text-secondary)">积分到期</dt>
                 <dd className="truncate font-medium text-(--color-text-primary)">
                   {personalProfile?.points_expire_at || "长期有效"}
                 </dd>
               </div>
+              <div className="flex items-center justify-between gap-2 border-t border-(--color-border) pt-2">
+                <dt className="text-(--color-text-secondary)">已安装技能</dt>
+                <dd className="font-medium tabular-nums text-(--color-text-primary)">
+                  {mySkills.length} 个
+                </dd>
+              </div>
             </dl>
-          </div>
-
-          {/* 兴趣标签 */}
-          <div className="mt-4">
-            <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-(--color-text-secondary)">
-              我的兴趣
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {interests.slice(0, 6).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => {
-                    setTag(t);
-                    setMainTab("works");
-                  }}
-                  className="rounded-full bg-(--color-surface-muted) px-2 py-0.5 text-[11px] text-(--color-text-secondary) transition-colors hover:text-(--color-accent-text)"
-                >
-                  #{t}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* 底部操作（贴底） */}
-          <div className="mt-auto space-y-2 pt-5">
             <button
               type="button"
               onClick={() => navigate("/recharge")}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-(--color-accent)/12 py-2 text-[12.5px] font-medium text-(--color-accent-text) transition-colors hover:bg-(--color-accent)/20"
+              className="mt-3 flex items-center gap-1 text-[11.5px] font-medium text-(--color-accent-text) transition-opacity hover:opacity-80"
             >
-              <Wallet className="size-3.5" />
-              积分充值
-            </button>
-            <button
-              type="button"
-              onClick={clearSession}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-(--color-border) py-2 text-[12.5px] text-(--color-text-secondary) transition-colors hover:border-red-500/40 hover:text-red-500 dark:hover:text-red-400"
-            >
-              <LogOut className="size-3.5" />
-              退出登录
+              查看会员套餐
+              <ChevronRight className="size-3.5" />
             </button>
           </div>
         </aside>
 
         {/* ═════════ 右：标签内容 ═════════ */}
         <section className="flex min-w-0 flex-1 flex-col">
-          {/* 标签栏 */}
-          <div
-            role="tablist"
-            aria-label="个人中心"
-            className="scrollbar-none sticky top-0 z-10 flex items-center gap-1 overflow-x-auto rounded-xl border border-(--color-border) bg-(--color-bg-secondary)/95 p-1 backdrop-blur-md"
-          >
-            {MAIN_TABS.map(({ key, label, icon: Icon }) => {
-              const active = mainTab === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setMainTab(key)}
-                  className={`
-                    flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-[12.5px] transition-all sm:flex-1 sm:px-3
-                    ${
-                      active
-                        ? "bg-(--color-accent)/12 font-medium text-(--color-accent-text) shadow-sm ring-1 ring-(--color-accent)/25"
-                        : "text-(--color-text-secondary) hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
-                    }`}
-                >
-                  <Icon className="size-3.5 shrink-0" />
-                  {label}
-                  {key === "works" && (
-                    <span className="text-[10.5px] tabular-nums opacity-70">
-                      {allWorks.length}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+          {/* 内容区标题：标题层级上移，去掉悬浮 Tab 条 */}
+          <div className="mb-4">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-(--color-accent)">
+              My Profile
+            </p>
+            <h2 className="mt-1 text-[19px] font-semibold tracking-[-0.02em] text-(--color-text-primary)">
+              {activeTab.label}
+            </h2>
+            <p className="mt-1 text-[12px] leading-5 text-(--color-text-secondary)">
+              {TAB_DESCRIPTIONS[mainTab]}
+            </p>
           </div>
 
           {/* 标签内容 */}
-          <div role="tabpanel" className="mt-5 flex-1">
+          <div role="tabpanel" className="flex-1">
             {mainTab === "overview" && (
               <OverviewPanel
                 name={name}
@@ -719,8 +761,154 @@ export default function Personal() {
             )}
           </div>
         </section>
+        </div>
       </div>
-    </div>
+    </AppPageShell>
+  );
+}
+
+/* ─────────────────────────────────────────────
+   个人资料横幅（页面锚点）
+   ───────────────────────────────────────────── */
+
+interface HeroStat {
+  label: string;
+  value: number;
+}
+
+function ProfileHero({
+  name,
+  account,
+  uid,
+  joined,
+  level,
+  avatar,
+  avatarFailed,
+  points,
+  stats,
+  onRecharge,
+  onRecords,
+  onLogout,
+}: {
+  name: string;
+  account?: string;
+  uid: string;
+  joined: number;
+  level: number;
+  avatar?: string | null;
+  avatarFailed: boolean;
+  points: number;
+  stats: HeroStat[];
+  onRecharge: () => void;
+  onRecords: () => void;
+  onLogout: () => void;
+}) {
+  return (
+    <section className="relative overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) px-5 py-5 sm:px-6 sm:py-6">
+      {/* 品牌绿柔光：只做质感，不改主色 */}
+      <div
+        className="pointer-events-none absolute -right-20 -top-28 size-72 rounded-full bg-[radial-gradient(circle,color-mix(in_srgb,var(--color-accent)_16%,transparent),transparent_70%)]"
+        aria-hidden
+      />
+      <div
+        className="pointer-events-none absolute -bottom-32 left-1/3 size-72 rounded-full bg-[radial-gradient(circle,color-mix(in_srgb,var(--color-accent)_7%,transparent),transparent_70%)]"
+        aria-hidden
+      />
+
+      <div className="relative flex flex-wrap items-start justify-between gap-6">
+        {/* 身份信息 */}
+        <div className="flex min-w-0 items-center gap-4">
+          <div className="grid size-[72px] shrink-0 place-items-center overflow-hidden rounded-2xl border border-[color-mix(in_srgb,var(--color-accent)_20%,var(--color-border))] bg-(--color-surface-muted)">
+            {avatar && !avatarFailed ? (
+              <img className="size-full object-cover" src={avatar} alt="" />
+            ) : (
+              <UserRound className="size-8 text-(--color-text-secondary)" />
+            )}
+          </div>
+          <div className="min-w-0">
+            <p className="m-0 text-[10px] font-semibold uppercase tracking-[0.16em] text-(--color-accent)">
+              My Profile
+            </p>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <h1 className="m-0 truncate text-[22px] font-semibold tracking-[-0.02em] text-(--color-text-primary)">
+                {name}
+              </h1>
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--color-accent)_28%,var(--color-border))] bg-(--color-accent)/10 px-2 py-0.5 text-[11px] font-medium text-(--color-accent-text)">
+                <Sparkles className="size-3" />
+                {MEMBER_LEVEL_LABELS[level] ?? `VIP ${level}`}
+              </span>
+            </div>
+            <p className="m-0 mt-1 truncate text-[12px] text-(--color-text-secondary)">
+              @{account || "—"}
+            </p>
+            <p className="m-0 mt-1.5 flex items-center gap-2 text-[11px] text-(--color-text-secondary)">
+              <span>加入 {joined} 天</span>
+              <span className="opacity-40">·</span>
+              <span>UID {uid}</span>
+            </p>
+          </div>
+        </div>
+
+        {/* 积分余额 + 主要操作 */}
+        <div className="flex w-[248px] shrink-0 flex-col gap-2.5 rounded-xl border border-[color-mix(in_srgb,var(--color-accent)_28%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_7%,var(--color-bg-primary))] px-4 py-3.5">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[11px] text-(--color-text-secondary)">
+              当前积分余额
+            </span>
+            <Coins className="size-4 text-(--color-accent)" />
+          </div>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-[30px] font-semibold leading-none tabular-nums tracking-tight text-(--color-accent)">
+              {formatNumber(points)}
+            </span>
+            <span className="text-[11px] text-(--color-text-secondary)">积分</span>
+          </div>
+          <button
+            type="button"
+            onClick={onRecharge}
+            className="flex h-9 items-center justify-center gap-1.5 rounded-lg bg-(--color-accent-strong) text-[12px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
+          >
+            <Wallet className="size-3.5" />
+            积分充值
+          </button>
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onRecords}
+              className="inline-flex items-center gap-1 text-[11px] text-(--color-text-secondary) transition-colors hover:text-(--color-text-primary)"
+            >
+              <ReceiptText className="size-3" />
+              充值记录
+            </button>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex items-center gap-1 text-[11px] text-(--color-text-secondary) transition-colors hover:text-red-500 dark:hover:text-red-400"
+            >
+              <LogOut className="size-3" />
+              退出登录
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 核心数据：原资料卡统计上移，去掉写死的「收藏 0」 */}
+      <div className="relative mt-6 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {stats.map((item) => (
+          <div
+            key={item.label}
+            className="rounded-xl bg-(--color-surface-muted) px-4 py-3"
+          >
+            <p className="m-0 text-[22px] font-semibold leading-none tabular-nums text-(--color-text-primary)">
+              {formatNumber(item.value)}
+            </p>
+            <p className="m-0 mt-1.5 text-[11px] text-(--color-text-secondary)">
+              {item.label}
+            </p>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -741,12 +929,12 @@ function PanelCard({
 }) {
   return (
     <div
-      className={`rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-4 ${className}`}
+      className={`rounded-[18px] bg-(--color-bg-secondary) p-5 ${className}`}
     >
       {(title || extra) && (
-        <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="mb-4 flex items-center justify-between gap-2">
           {title && (
-            <h3 className="text-[11px] font-medium uppercase tracking-wider text-(--color-text-secondary)">
+            <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-(--color-text-primary)">
               {title}
             </h3>
           )}
@@ -827,7 +1015,7 @@ function OverviewPanel({
         {kpis.map((k) => (
           <div
             key={k.label}
-            className="rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-4"
+            className="rounded-[18px] bg-(--color-bg-secondary) p-5"
           >
             <div className="flex items-start justify-between gap-2">
               <span className="text-[11.5px] text-(--color-text-secondary)">
@@ -838,7 +1026,7 @@ function OverviewPanel({
               </span>
             </div>
             <div className="mt-2 flex items-baseline gap-1.5">
-              <span className="text-[24px] font-semibold leading-none tabular-nums text-(--color-text-primary)">
+              <span className="text-[28px] font-semibold leading-none tabular-nums text-(--color-text-primary)">
                 {formatNumber(k.value)}
               </span>
               <span className="text-[11px] text-(--color-text-secondary)">
@@ -928,7 +1116,7 @@ function OverviewPanel({
               </button>
             }
           >
-            <p className="text-[26px] font-semibold leading-none tabular-nums">
+            <p className="text-[30px] font-semibold leading-none tabular-nums">
               {formatNumber(points)}
             </p>
             <div className="mt-3 grid grid-cols-2 gap-2 text-[11.5px]">
@@ -1060,7 +1248,7 @@ function OverviewPanel({
                 key={q.label}
                 type="button"
                 onClick={() => onNavigate(q.route)}
-                className="group flex flex-col gap-1.5 rounded-xl border border-(--color-border) p-3 text-left transition-colors hover:border-(--color-accent)/40"
+                className="group flex flex-col gap-1.5 rounded-xl bg-(--color-surface-muted) p-3.5 text-left transition-colors hover:bg-[color-mix(in_srgb,var(--color-accent)_9%,var(--color-surface-muted))]"
               >
                 <q.icon className="size-4 text-(--color-accent-text)" />
                 <span className="text-[12px] font-medium">{q.label}</span>
@@ -1088,7 +1276,7 @@ function OverviewPanel({
                 key={item.id}
                 type="button"
                 onClick={() => onOpenFavorite(item.id)}
-                className="group flex min-w-0 items-center gap-3 rounded-xl border border-(--color-border) bg-(--color-bg-primary) p-2.5 text-left transition-colors hover:border-rose-400/40"
+                className="group flex min-w-0 items-center gap-3 rounded-xl bg-(--color-surface-muted) p-3 text-left transition-colors hover:bg-[color-mix(in_srgb,var(--color-accent)_9%,var(--color-surface-muted))]"
               >
                 <span className="relative size-12 shrink-0 overflow-hidden rounded-lg bg-(--color-surface-muted)">
                   {item.image ? (
@@ -1166,7 +1354,7 @@ function InvitePanel({
 
   useEffect(() => {
     let active = true;
-    void getInviteOverview(identity).then((data) => {
+    void Promise.resolve(PREVIEW_INVITE as any).then((data) => {
       if (active) setOverview(data);
     });
     return () => {
@@ -1244,7 +1432,7 @@ function InvitePanel({
 
   return (
     <div className="space-y-4">
-      <section className="overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary)">
+      <section className="overflow-hidden rounded-[18px] bg-(--color-bg-secondary)">
         <div className="flex flex-col gap-4 border-b border-(--color-border) p-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
             <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-(--color-accent-text)">
@@ -1291,7 +1479,7 @@ function InvitePanel({
             </div>
           </div>
 
-          <div className="min-w-0 rounded-xl border border-(--color-border) p-4">
+          <div className="min-w-0 rounded-xl bg-(--color-surface-muted) p-4">
             <p className="text-[11px] text-(--color-text-secondary)">
               邀请链接
             </p>
@@ -1321,7 +1509,7 @@ function InvitePanel({
         {stats.map((item) => (
           <div
             key={item.label}
-            className="rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-4"
+            className="rounded-[18px] bg-(--color-bg-secondary) p-5"
           >
             <div className="flex items-center justify-between">
               <span className="text-[11.5px] text-(--color-text-secondary)">
@@ -1330,7 +1518,7 @@ function InvitePanel({
               <item.icon className="size-3.5 text-(--color-accent-text)" />
             </div>
             <p className="mt-2 flex items-baseline gap-1">
-              <span className="text-[22px] font-semibold leading-none tabular-nums">
+              <span className="text-[26px] font-semibold leading-none tabular-nums">
                 {formatNumber(item.value)}
               </span>
               <span className="text-[10.5px] text-(--color-text-secondary)">
@@ -1552,7 +1740,7 @@ function AccountPanel({
         {assets.map((a) => (
           <div
             key={a.label}
-            className="rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-4"
+            className="rounded-[18px] bg-(--color-bg-secondary) p-5"
           >
             <div className="flex items-center justify-between">
               <span className="text-[12px] text-(--color-text-secondary)">
@@ -1568,7 +1756,7 @@ function AccountPanel({
                 </button>
               )}
             </div>
-            <p className="mt-2.5 text-[20px] font-semibold leading-none tabular-nums">
+            <p className="mt-2.5 text-[24px] font-semibold leading-none tabular-nums">
               {a.value}
             </p>
             <p className="mt-1.5 text-[11px] text-(--color-text-secondary)">
@@ -1695,7 +1883,7 @@ function WorksPanel({
       <div className="grid gap-4 sm:grid-cols-3">
         <PanelCard>
           <p className="text-[12px] text-(--color-text-secondary)">作品总数</p>
-          <p className="mt-2 text-[20px] font-semibold leading-none tabular-nums">
+          <p className="mt-2 text-[24px] font-semibold leading-none tabular-nums">
             {allWorks.length}
           </p>
           <p className="mt-1.5 text-[11px] text-(--color-text-secondary)">
@@ -1707,7 +1895,7 @@ function WorksPanel({
           <p className="text-[12px] text-(--color-text-secondary)">
             累计被使用
           </p>
-          <p className="mt-2 text-[20px] font-semibold leading-none tabular-nums">
+          <p className="mt-2 text-[24px] font-semibold leading-none tabular-nums">
             {formatNumber(totalUse)}
           </p>
           <p className="mt-1.5 text-[11px] text-(--color-text-secondary)">
@@ -1962,7 +2150,7 @@ function SettingsPanel({ onLogout }: { onLogout: () => void }) {
       <button
         type="button"
         onClick={onLogout}
-        className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) py-3 text-[12.5px] text-(--color-text-secondary) transition-colors hover:border-red-500/40 hover:text-red-500 dark:hover:text-red-400"
+        className="flex w-full items-center justify-center gap-1.5 rounded-[18px] bg-(--color-bg-secondary) py-3 text-[12.5px] text-(--color-text-secondary) transition-colors hover:text-red-500 dark:hover:text-red-400"
       >
         <LogOut className="size-3.5" />
         退出登录
@@ -1983,7 +2171,7 @@ function WorkRow({
   onTagClick: (t: string) => void;
 }) {
   return (
-    <li className="group rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-3.5 transition-colors hover:border-(--color-accent)/40">
+    <li className="group rounded-2xl bg-(--color-surface-muted) p-4 transition-colors hover:bg-[color-mix(in_srgb,var(--color-accent)_9%,var(--color-surface-muted))]">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">

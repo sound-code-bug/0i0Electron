@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { KeyRound, Laptop, ShieldCheck, ShieldEllipsis } from 'lucide-react'
+import { KeyRound, Laptop, ShieldEllipsis } from 'lucide-react'
 import { Switch } from '@/components/ui/switch'
 import SettingsPanel from './SettingsPanel'
 import SettingGroup from './SettingGroup'
@@ -13,7 +13,7 @@ export default function SecurityPanel({ settings, notify }: SettingsPanelProps) 
   const [passwordOpen, setPasswordOpen] = useState(false)
 
   return (
-    <SettingsPanel icon={<ShieldCheck className="size-5" />} title="安全" desc="守护账号安全，管理登录凭据与设备">
+    <SettingsPanel title="安全" desc="守护账号安全，管理登录凭据与设备">
       <SettingGroup title="登录安全">
         <ClickableRow
           icon={<KeyRound className="size-4" />}

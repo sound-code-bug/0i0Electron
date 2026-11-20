@@ -13,6 +13,8 @@ export interface NotifyPayload {
   conversationId?: string
   /** 来源 Agent id（点击跳转对应角色会话） */
   agentId?: number
+  /** 等待用户处理的交互请求 ID，处理完成后用于关闭提示 */
+  interactionId?: string
   /** 是否静音（false 时播放系统提示音，与设置联动） */
   silent?: boolean
   /** Windows 弹窗停留时长：default 由系统决定 / never 持续显示 */
@@ -37,6 +39,7 @@ export interface IncomingMessage {
   route?: string
   conversationId?: string
   agentId?: number
+  interactionId?: string
   /** 通知图标（角色照片，原生通知需 dataURL） */
   icon?: string
 }

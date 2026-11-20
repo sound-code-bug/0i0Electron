@@ -144,31 +144,6 @@ const ElapsedTime = memo(function ElapsedTime({
 })
 
 /**
- * 工具调用状态条：展示本轮 AI 正在执行/已完成的工具（联网搜索、读网页、写文件等）。
- * running 显示脉冲圆点，done 显示对勾；标签来自 agent-tools.describeToolCall 的中文说明。
- */
-function getToolCategory(tool: ToolRecord): string {
-  const label = tool.label || tool.name
-  // 客户端界面操作单独成组：这些不是在「查资料」，而是在动界面
-  if (tool.name.startsWith('client_')) {
-    if (tool.name === 'client_open_browser' || tool.name === 'client_close_browser') return '浏览器'
-    if (tool.name === 'client_highlight') return '指路'
-    return '界面'
-  }
-  if (label.startsWith('搜索') || tool.name === 'browser_search' || tool.name === 'web_search') return '搜索'
-  if (label.startsWith('阅读') || tool.name === 'browser_read' || tool.name === 'web_fetch') return '阅读'
-  if (label.startsWith('打开') || tool.name === 'open_webpage') return '打开'
-  if (label.startsWith('执行') || tool.name === 'browser_eval' || tool.name === 'terminal_exec') return '脚本'
-  if (label.startsWith('分析页面')) return '分析'
-  if (label.startsWith('点击')) return '点击'
-  if (label.startsWith('输入')) return '输入'
-  if (label.startsWith('调用摄像头') || tool.name === 'camera_look') return '摄像头'
-  if (label.startsWith('写入')) return '写入'
-  if (label.startsWith('读取')) return '读取'
-  return '其他'
-}
-
-/**
  * 工具的真实状态：以结果为准，status 只是兜底。
  *
  * 实时流里 status 可能被上一轮的"中断"标记污染（表现为 ✗），
@@ -200,15 +175,6 @@ function effectiveToolStatus(tool: ToolRecord): 'running' | 'error' | 'done' {
       : 'done'
 }
 
-function summarizeTools(tools: ToolRecord[]): string {
-  const counts = new Map<string, number>()
-  tools.forEach((tool) => {
-    const category = getToolCategory(tool)
-    counts.set(category, (counts.get(category) ?? 0) + 1)
-  })
-  return Array.from(counts, ([category, count]) => `${category} ${count}`).join(' · ')
-}
-
 /**
  * 发送新消息会主动结束上一轮还在执行的工具。这不是工具故障，
  * 不应把整轮 superseded 记录当作错误展示给用户。
@@ -232,6 +198,32 @@ function isSupersededTool(tool: ToolRecord): boolean {
   }
 }
 
+/** 只展示用户能理解的动作，过滤内部编排步骤并压缩参数。 */
+function isInternalTool(tool: ToolRecord): boolean {
+  return (
+    tool.name === 'select_capability' ||
+    tool.name === 'list_capabilities'
+  )
+}
+
+function shortToolLabel(tool: ToolRecord): string {
+  const label = tool.label || tool.name
+  const separator = label.indexOf('：')
+  if (separator < 0) return label
+  const action = label.slice(0, separator)
+  return [
+    '执行命令',
+    '运行脚本',
+    '执行本机脚本',
+    '执行服务器脚本',
+    '调用接口',
+    '操作客户端界面',
+    '读取关联',
+  ].includes(action)
+    ? action
+    : label
+}
+
 export const ToolChips = memo(function ToolChips({
   tools,
   live = false,
@@ -244,31 +236,43 @@ export const ToolChips = memo(function ToolChips({
   const [expanded, setExpanded] = useState(false)
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({})
   const items = (tools ?? []).filter(
-    (tool) => !isInteractionTool(tool.name) && !isSupersededTool(tool),
+    (tool) =>
+      !isInteractionTool(tool.name) &&
+      !isInternalTool(tool) &&
+      !isSupersededTool(tool),
   )
+
   if (!items.length) return null
 
-  const hasRunning = items.some((tool) => effectiveToolStatus(tool) === 'running')
-  const summaryIcon =
-    hasRunning || live ? (
-      <Loader2 className="size-3 shrink-0 animate-spin text-(--color-accent)" />
-    ) : (
-      <Check className="size-3 shrink-0 text-(--color-accent)" />
-    )
+  const groups: Array<{
+    key: string
+    label: string
+    tools: ToolRecord[]
+  }> = []
+  for (const tool of items) {
+    const label = shortToolLabel(tool)
+    const existing = groups.find((group) => group.label === label)
+    if (existing) {
+      existing.tools.push(tool)
+    } else {
+      groups.push({ key: label, label, tools: [tool] })
+    }
+  }
 
   return (
     <div className="mb-1.5 flex w-full flex-col items-start gap-1">
       <button
         type="button"
         aria-expanded={expanded}
+        aria-busy={live}
         onClick={() => setExpanded((value) => !value)}
         className="inline-flex max-w-full select-none items-center gap-1.5 rounded-full border border-(--dlg-border) bg-(--dlg-surface)/70 px-2.5 py-1 text-[11px] text-(--dlg-text-muted) transition-colors hover:bg-(--dlg-hover)"
       >
-        {summaryIcon}
-        <span className="shrink-0 font-medium text-(--dlg-text)">
-          工具执行记录 {items.length} 项
+        <span className="size-1.5 shrink-0 rounded-full bg-(--dlg-text-muted)/55" />
+        <span className="font-medium text-(--dlg-text)">执行记录</span>
+        <span className="text-[10px] tabular-nums opacity-65">
+          {items.length} 项
         </span>
-        <span className="truncate opacity-80">{summarizeTools(items)}</span>
         <ChevronDown
           className={`size-3 shrink-0 opacity-60 transition-transform ${
             expanded ? 'rotate-180' : ''
@@ -277,52 +281,46 @@ export const ToolChips = memo(function ToolChips({
       </button>
 
       {expanded && (
-        <ul className="w-full max-w-[560px] space-y-1 rounded-lg border border-(--dlg-border) bg-(--dlg-surface)/50 p-2">
-          {items.map((tool, index) => {
-            const status = effectiveToolStatus(tool)
-            const label = tool.label || tool.name
-            const key = tool.id || `${tool.name}:${index}`
-            const detailOpen = expandedTools[key] === true
+        <ul className="w-full max-w-[560px] space-y-0.5 rounded-xl border border-(--dlg-border) bg-(--dlg-surface)/45 p-1.5">
+          {groups.map((group) => {
+            const detailOpen = expandedTools[group.key] === true
             return (
-              <li key={key}>
+              <li key={group.key}>
                 <button
                   type="button"
                   aria-expanded={detailOpen}
+                  title={detailOpen ? '收起详情' : '查看详情'}
                   onClick={() =>
                     setExpandedTools((current) => ({
                       ...current,
-                      [key]: !detailOpen,
+                      [group.key]: !detailOpen,
                     }))
                   }
-                  className="flex w-full items-start gap-1.5 rounded px-1 py-0.5 text-left text-[11px] leading-[1.6] transition-colors hover:bg-(--dlg-hover)"
+                  className="group flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] leading-[1.6] transition-colors hover:bg-(--dlg-hover)"
                 >
-                  {status === 'running' ? (
-                    <Loader2 className="mt-0.5 size-3 shrink-0 animate-spin text-(--color-accent)" />
-                  ) : status === 'error' ? (
-                    <X className="mt-0.5 size-3 shrink-0 text-red-500" />
-                  ) : (
-                    <Check className="mt-0.5 size-3 shrink-0 text-(--color-accent)" />
-                  )}
-                  <span
-                    className={`min-w-0 flex-1 truncate ${
-                      status === 'error'
-                        ? 'text-red-500'
-                        : 'text-(--dlg-text-muted)'
-                    }`}
-                    title={label}
-                  >
-                    {label}
+                  <span className="mt-[7px] size-1 shrink-0 rounded-full bg-(--dlg-text-muted)/55" />
+                  <span className="min-w-0 flex-1 truncate text-(--dlg-text-muted)">
+                    {group.label}
+                    {group.tools.length > 1 && (
+                      <span className="ml-1.5 text-[10px] tabular-nums opacity-55">
+                        ×{group.tools.length}
+                      </span>
+                    )}
                   </span>
-                  <span className="shrink-0 text-[10px] opacity-50">
-                    {getToolCategory(tool)}
+                  <span className="mt-0.5 shrink-0 text-[10px] text-(--dlg-text-faint) opacity-0 transition-opacity group-hover:opacity-100">
+                    {detailOpen ? '收起' : '详情'}
                   </span>
-                  <ChevronDown
-                    className={`mt-0.5 size-3 shrink-0 opacity-40 transition-transform ${
-                      detailOpen ? 'rotate-180' : ''
-                    }`}
-                  />
                 </button>
-                {detailOpen && <ToolDetail tool={tool} />}
+                {detailOpen && (
+                  <div className="space-y-1.5">
+                    {group.tools.map((tool, index) => (
+                      <ToolDetail
+                        key={tool.id || `${tool.name}:${index}`}
+                        tool={tool}
+                      />
+                    ))}
+                  </div>
+                )}
               </li>
             )
           })}
@@ -708,7 +706,6 @@ export default memo(function MessageBubble({
               ))}
             </div>
           )}
-          {/* 同一轮先显示回复，再显示该回复触发的工具调用。 */}
           {!isUser && chipTools.length > 0 && (
             <ToolChips
               tools={chipTools}

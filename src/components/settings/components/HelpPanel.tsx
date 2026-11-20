@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, CircleHelp, Headphones, Loader2, MessageSquarePlus, Send } from 'lucide-react'
+import { ChevronDown, Headphones, Loader2, MessageSquarePlus, Send } from 'lucide-react'
 import SettingsPanel from './SettingsPanel'
 import SettingGroup from './SettingGroup'
 import ClickableRow from './ClickableRow'
@@ -52,7 +52,7 @@ export default function HelpPanel({ notify }: SettingsPanelProps) {
   }
 
   return (
-    <SettingsPanel icon={<CircleHelp className="size-5" />} title="帮助与反馈" desc="使用指南、常见问题与意见反馈">
+    <SettingsPanel title="帮助与反馈" desc="使用指南、常见问题与意见反馈">
       <SettingGroup title="常见问题">
         {FAQS.map((item, index) => {
           const open = openIndex === index

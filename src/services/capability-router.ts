@@ -173,6 +173,9 @@ export const ROUTE_ALWAYS_KEEP = [
   "client_scroll_messages",
   "client_highlight",
   "client_copy_text",
+  "client_dom_snapshot",
+  "client_dom_act",
+  "call_api",
   // 缺工具时唯一的自救入口。被裁掉的话，模型只能拿不合适的工具硬凑，
   // 或者干脆伪造调用。
   "create_client_tool",

@@ -25,7 +25,9 @@ import { createStreamReducer } from '../utils/sse-reducer'
 import { formatTime, nowTime, parseTime } from '../utils/format'
 import {
   MAX_IDENTICAL_TOOL_CALLS,
+  MAX_TOOL_CALLS_PER_ROUND,
   MAX_TOOL_ROUNDS,
+  excessToolCallResult,
   repeatedToolCallResult,
   resolveToolRoundBudget,
   toolCallSignature,
@@ -278,7 +280,6 @@ export function useChatStream({
       let forceFinal = false
       let pendingToolImages: string[] = []
       const toolAttempts = new Map<string, number>()
-      let lastToolSignature = ''
       const obviousFastChat = isObviousFastChat(String(opts.message ?? ''))
 
       try {
@@ -506,14 +507,22 @@ export function useChatStream({
             }
 
             const results: ToolResultPayload[] = []
+            let executedCallsThisRound = 0
             for (const call of pendingToolCalls) {
               if (controller.signal.aborted) break
+              if (executedCallsThisRound >= MAX_TOOL_CALLS_PER_ROUND) {
+                const skipped = excessToolCallResult(call)
+                results.push(skipped)
+                queueStreamEvent('tool_result', {
+                  tool_call_id: skipped.tool_call_id,
+                  name: skipped.name,
+                  arguments: skipped.arguments,
+                  content: skipped.content,
+                })
+                continue
+              }
 
               const signature = toolCallSignature(call)
-              if (signature !== lastToolSignature) {
-                toolAttempts.clear()
-                lastToolSignature = signature
-              }
               const attempts = (toolAttempts.get(signature) ?? 0) + 1
               toolAttempts.set(signature, attempts)
               if (attempts > MAX_IDENTICAL_TOOL_CALLS) {
@@ -527,6 +536,7 @@ export function useChatStream({
                 })
                 continue
               }
+              executedCallsThisRound += 1
 
               const result = await executeAgentTool(call, {
                 // 与 buildRoutedTools 用同一个会话标识：首轮会话 id 还没回填时

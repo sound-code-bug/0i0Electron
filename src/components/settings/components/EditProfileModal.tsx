@@ -114,7 +114,7 @@ export default function EditProfileModal({
   const avatarDisplayUrl = avatarPreview ? attachUrl(avatarPreview) : ''
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>
+    <div className="app-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>
       <div
         className="mx-4 w-full max-w-sm rounded-xl border border-(--color-border) bg-(--color-bg-secondary) p-5 shadow-xl"
         onClick={(e) => e.stopPropagation()}

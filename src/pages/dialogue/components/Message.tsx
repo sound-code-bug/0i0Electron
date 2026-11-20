@@ -20,12 +20,12 @@ import type { ToolRecord } from "../types";
 import DialogueIconButton from "./DialogueIconButton";
 import ImageMessage from "./ImageMessage";
 import ImagePreviewDialog from "@/components/composer/ImagePreviewDialog";
-import { ToolChips } from "./MessageBubble";
 import InteractionCard from "./InteractionCard";
 import FallbackChoiceCard from "./FallbackChoiceCard";
 import WebSearchSources from "./WebSearchSources";
 import ReasoningBlock from "./ReasoningBlock";
 import ToolProcessBlock from "./ToolProcessBlock";
+import { ToolChips } from "./MessageBubble";
 import type { InteractionResult } from "@/services/interaction-tools";
 import { splitToolProcess } from "../utils/split-tool-process";
 import { markActionSpans, splitActionSegments } from "../utils/action-syntax";
@@ -473,7 +473,16 @@ export default function Message({
             </div>
           )}
           {editing ? (
-            <div className="rounded-2xl border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-3 py-2 shadow-[var(--dlg-bubble-user-shadow)]">
+            <div className="w-full max-w-[620px] rounded-2xl border border-(--dlg-border) bg-(--dlg-bubble-assistant-bg) p-3.5 shadow-[0_14px_38px_-28px_rgba(0,0,0,0.5)]">
+              <div className="flex items-center justify-between gap-3">
+                <span className="flex items-center gap-1.5 text-[11px] font-medium text-(--dlg-text)">
+                  <Pencil className="size-3.5 text-(--color-accent-text)" />
+                  编辑消息
+                </span>
+                <span className="text-[10px] text-(--dlg-text-faint)">
+                  Enter 保存 · Shift+Enter 换行
+                </span>
+              </div>
               <textarea
                 autoFocus
                 value={draft}
@@ -494,17 +503,17 @@ export default function Message({
                 }}
                 rows={Math.min(6, Math.max(2, draft.split("\n").length))}
                 placeholder="编辑消息…"
-                className="block w-full resize-none bg-transparent text-[14px] font-light leading-[1.7] text-(--dlg-bubble-user-fg) outline-none placeholder:text-white/50"
+                className="mt-2.5 block min-h-[76px] w-full resize-y rounded-xl border border-(--dlg-border) bg-(--dlg-surface) px-3 py-2.5 text-[13.5px] leading-[1.75] text-(--dlg-text) outline-none transition-colors placeholder:text-(--dlg-text-faint) focus:border-(--color-accent)/45 focus:bg-(--dlg-panel)"
               />
-              <div className="mt-1 flex items-center justify-between gap-3">
-                <span className="text-[10.5px] leading-tight text-white/65">
-                  保存后会删除其后的回复并重新生成
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <span className="min-w-0 flex-1 text-[10.5px] leading-4 text-(--dlg-text-muted)">
+                  保存后会删除后续回复并重新生成
                 </span>
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="ml-auto flex shrink-0 items-center gap-2">
                   <button
                     type="button"
                     onClick={cancelEditing}
-                    className="cursor-pointer rounded-md px-2 py-1 text-[11px] text-white/80 transition-colors hover:bg-white/15 hover:text-white"
+                    className="h-8 cursor-pointer rounded-lg border border-(--dlg-border) px-3 text-[11px] text-(--dlg-text-muted) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
                   >
                     取消
                   </button>
@@ -512,7 +521,7 @@ export default function Message({
                     type="button"
                     onClick={saveEditing}
                     disabled={!draft.trim() || draft.trim() === item.text.trim()}
-                    className="cursor-pointer rounded-md bg-white px-2.5 py-1 text-[11px] font-medium text-(--color-accent-strong) transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
+                    className="h-8 cursor-pointer rounded-lg bg-(--color-accent-strong) px-3.5 text-[11px] font-medium text-(--color-accent-fg) transition-all hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-35"
                   >
                     保存并重新生成
                   </button>
@@ -724,7 +733,6 @@ export default function Message({
                 {processLines.length > 0 && (
                   <ToolProcessBlock lines={processLines} />
                 )}
-                {/* 工具执行记录放在气泡上方：先看做了什么，再看说了什么 */}
                 {index === 0 && chipTools.length > 0 && (
                   <ToolChips tools={chipTools} live={item.streaming} />
                 )}
@@ -760,9 +768,6 @@ export default function Message({
                 </p>
               </div>
             )}
-
-            {/* 纯工具轮（没有正文）也要显示工具执行记录，否则实时流里看不到，
-                刷新后历史消息合并了正文才出现。 */}
             {visibleLines.length === 0 && chipTools.length > 0 && (
               <ToolChips tools={chipTools} live={item.streaming} />
             )}

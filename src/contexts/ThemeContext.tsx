@@ -17,6 +17,29 @@ const STORAGE_KEY = 'theme-mode'
 /** 兼容旧版本只存了 light / dark 的键 */
 const LEGACY_KEY = 'theme'
 
+// 独立设置窗口与主窗口各有一份 ThemeProvider；设置窗口切主题时通过
+// settings-window:changed 广播 { __themeMode }，其它窗口实时跟进。
+// 模块级绑定一次，避免 StrictMode / 多实例重复订阅。
+type ThemeSubscriber = (mode: ThemeMode) => void
+const themeSubscribers = new Set<ThemeSubscriber>()
+let themeIpcBound = false
+
+function bindThemeWindowIpc(): void {
+  if (themeIpcBound || typeof window === 'undefined' || !window.ipcRenderer) return
+  themeIpcBound = true
+  window.ipcRenderer.on('settings-window:changed', (_event: unknown, payload: unknown) => {
+    if (!payload || typeof payload !== 'object' || !('__themeMode' in payload)) return
+    const next = (payload as { __themeMode?: unknown }).__themeMode
+    if (next === 'light' || next === 'dark' || next === 'system') {
+      for (const subscriber of themeSubscribers) subscriber(next)
+    }
+  })
+}
+
+function broadcastThemeMode(mode: ThemeMode): void {
+  void window.settingsWindow?.broadcastChange({ __themeMode: mode }).catch(() => {})
+}
+
 interface ThemeContextValue {
   /** 用户选择的模式（含跟随系统） */
   mode: ThemeMode
@@ -35,6 +58,13 @@ function systemPrefersDark(): boolean {
 function readInitialMode(): ThemeMode {
   if (typeof window === 'undefined') return 'system'
   try {
+    // 独立设置窗口由主窗口打开时会在 hash 中带上当前模式。
+    // 优先使用它，避免新窗口因自身 localStorage 尚未初始化而先显示成浅色。
+    const hashQuery = window.location.hash.split('?')[1] ?? ''
+    const requested = new URLSearchParams(hashQuery).get('themeMode')
+    if (requested === 'light' || requested === 'dark' || requested === 'system') {
+      return requested
+    }
     const stored = localStorage.getItem(STORAGE_KEY)
     if (stored === 'light' || stored === 'dark' || stored === 'system') return stored
     const legacy = localStorage.getItem(LEGACY_KEY)
@@ -55,6 +85,34 @@ const ThemeContext = createContext<ThemeContextValue>({
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [mode, setModeState] = useState<ThemeMode>(readInitialMode)
   const [systemDark, setSystemDark] = useState<boolean>(systemPrefersDark)
+
+  // 接收其它窗口（独立设置窗口）的主题切换
+  useEffect(() => {
+    bindThemeWindowIpc()
+    const subscriber: ThemeSubscriber = (next) => setModeState(next)
+    themeSubscribers.add(subscriber)
+    return () => {
+      themeSubscribers.delete(subscriber)
+    }
+  }, [])
+
+  // 独立 BrowserWindow 共用同源 localStorage。storage 事件不依赖 preload，
+  // 能保证设置窗口切换主题时主窗口同步更新，IPC 广播则作为第二通道。
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY) return
+      if (
+        event.newValue === 'light' ||
+        event.newValue === 'dark' ||
+        event.newValue === 'system'
+      ) {
+        setModeState(event.newValue)
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
 
   // 跟随系统时，系统外观变化要实时同步，而不是下次启动才生效
   useEffect(() => {
@@ -89,13 +147,16 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const setMode = useCallback((next: ThemeMode) => {
     setModeState(next)
+    broadcastThemeMode(next)
   }, [])
 
   const toggleTheme = useCallback(() => {
     setModeState((prev) => {
       const current: ResolvedTheme =
         prev === 'system' ? (systemPrefersDark() ? 'dark' : 'light') : prev
-      return current === 'light' ? 'dark' : 'light'
+      const next: ThemeMode = current === 'light' ? 'dark' : 'light'
+      broadcastThemeMode(next)
+      return next
     })
   }, [])
 

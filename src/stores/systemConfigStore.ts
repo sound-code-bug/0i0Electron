@@ -25,7 +25,7 @@ export const useSystemConfigStore = create<SystemConfigState>((set) => ({
       .then((config) => {
         set({ config, loaded: true })
         document.title =
-          config?.site_name || config?.logo_title || 'AI剧情对话'
+          config?.site_name || config?.logo_title || '0i0'
 
         if (config?.favicon) {
           let icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')

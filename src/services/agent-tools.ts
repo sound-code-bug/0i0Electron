@@ -589,6 +589,14 @@ export function describeToolCall(name: string, rawArgs: string): string {
       const preview = text.length > 40 ? text.slice(0, 40) + '…' : text
       return '复制到剪贴板：' + preview
     }
+    case 'client_dom_snapshot':
+      return '读取当前客户端界面'
+    case 'client_dom_act': {
+      const target = String(
+        args.selector ?? args.text ?? `${args.x ?? ''},${args.y ?? ''}`,
+      )
+      return `操作客户端界面（${String(args.action ?? '')}）：${target}`
+    }
     case 'web_fetch':
       return '阅读网页：' + String(args.url ?? '')
     case 'desktop_control_start':
@@ -673,7 +681,7 @@ export function describeToolCall(name: string, rawArgs: string): string {
     case 'generate_image':
       return '生成图片：' + String(args.prompt ?? '').slice(0, 40)
     case 'call_api':
-      return '查询接口：' + String(args.path ?? '')
+      return `调用接口：${String(args.method ?? 'GET').toUpperCase()} ${String(args.path ?? '')}`
     case 'load_local_skill':
       return '加载本地技能：' + String(args.skill_id ?? '')
     case 'record_self_growth':

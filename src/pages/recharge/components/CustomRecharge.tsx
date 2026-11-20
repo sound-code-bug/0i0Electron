@@ -21,7 +21,7 @@ export default function CustomRecharge({
   return (
     <section>
       <div className="mb-3 flex items-baseline justify-between gap-3">
-        <h2 className="m-0 text-[13px] font-medium text-(--color-text-primary)">
+        <h2 className="m-0 text-[14px] font-semibold text-(--color-text-primary)">
           自定义充值金额
         </h2>
         <span className="text-[11px] text-(--color-text-secondary)">
@@ -29,7 +29,7 @@ export default function CustomRecharge({
         </span>
       </div>
 
-      <div className="rounded-xl border border-(--color-border) bg-(--color-bg-secondary) p-4">
+      <div className="rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-5">
         <div className="flex items-center gap-2 rounded-lg border border-(--color-border) bg-(--color-bg-primary) px-3 py-2.5 transition-colors focus-within:border-(--color-accent)">
           <span className="text-[15px] font-medium text-(--color-text-secondary)">¥</span>
           <input

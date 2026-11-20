@@ -1,142 +1,268 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Bell,
-  BellOff,
-  Laptop,
+  Bot,
+  CheckCheck,
+  Coins,
+  Inbox,
+  MessageCircle,
+  RefreshCw,
+  Sparkles,
 } from 'lucide-react'
-import { readNotificationSettings } from '@/services/notification'
 import { AppPageShell } from '@/layout'
 import {
   selectUnreadCount,
   useNotificationStore,
+  type NotificationItem,
 } from '@/stores/notificationStore'
+import { cn } from '@/lib/utils'
 
-/** 消息通知中心：只展示服务端和实时通道下发的通知。 */
+type NotificationFilter = 'all' | 'model' | 'system'
+
+const FILTERS: { value: NotificationFilter; label: string }[] = [
+  { value: 'all', label: '全部' },
+  { value: 'model', label: '模型消息' },
+  { value: 'system', label: '系统通知' },
+]
+
+function isModelNotification(item: NotificationItem): boolean {
+  return item.type === 'dialogue' || item.type === 'agent'
+}
+
+function formatNotificationTime(time: number): string {
+  const date = new Date(time)
+  if (Number.isNaN(date.getTime())) return ''
+  const now = new Date()
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  if (sameDay) {
+    return date.toLocaleTimeString('zh-CN', {
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  }
+  return date.toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function NotificationIcon({ item }: { item: NotificationItem }) {
+  if (item.icon) {
+    return (
+      <img
+        src={item.icon}
+        alt=""
+        className="size-10 shrink-0 rounded-xl object-cover"
+      />
+    )
+  }
+  const Icon =
+    item.type === 'recharge'
+      ? Coins
+      : isModelNotification(item)
+        ? Bot
+        : Bell
+  return (
+    <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-(--color-accent)/10 text-(--color-accent-text)">
+      <Icon className="size-[18px]" strokeWidth={1.8} />
+    </span>
+  )
+}
+
+/** 模型主动消息与系统通知共用同一个消息列表。 */
 export default function NotificationsPage() {
   const navigate = useNavigate()
   const notifications = useNotificationStore((state) => state.notifications)
-  const notificationLoading = useNotificationStore((state) => state.loading)
+  const loading = useNotificationStore((state) => state.loading)
   const unreadCount = useNotificationStore(selectUnreadCount)
   const fetchNotifications = useNotificationStore(
     (state) => state.fetchNotifications,
   )
-  const [supported, setSupported] = useState<boolean | null>(null)
-  const [settings, setSettings] = useState(readNotificationSettings)
-  const isDesktop = typeof window !== 'undefined' && !!window.notify
-
-  /** 刷新支持状态与设置 */
-  const refresh = useCallback(() => {
-    setSettings(readNotificationSettings())
-    if (window.notify) {
-      window.notify.isSupported().then((ok) => setSupported(ok)).catch(() => setSupported(false))
-    } else {
-      setSupported(false)
-    }
-  }, [])
+  const markRead = useNotificationStore((state) => state.markRead)
+  const markAllRead = useNotificationStore((state) => state.markAllRead)
+  const [filter, setFilter] = useState<NotificationFilter>('all')
 
   useEffect(() => {
-    refresh()
     void fetchNotifications()
-  }, [fetchNotifications, refresh])
+  }, [fetchNotifications])
+
+  // 消息列表本身就是已阅入口：打开页面或页面停留期间收到新消息，
+  // 都同步清除左下角角标；列表和历史消息仍然保留。
+  useEffect(() => {
+    if (unreadCount > 0) markAllRead()
+  }, [markAllRead, unreadCount])
+
+  const counts = useMemo(
+    () => ({
+      all: notifications.length,
+      model: notifications.filter(isModelNotification).length,
+      system: notifications.filter((item) => !isModelNotification(item))
+        .length,
+    }),
+    [notifications],
+  )
+
+  const visibleNotifications = useMemo(
+    () =>
+      notifications.filter((item) => {
+        if (filter === 'model') return isModelNotification(item)
+        if (filter === 'system') return !isModelNotification(item)
+        return true
+      }),
+    [filter, notifications],
+  )
+
+  const openNotification = (item: NotificationItem) => {
+    markRead(item.id)
+    if (!item.route) return
+    if (item.conversationId) {
+      const target = new URL(item.route, window.location.origin)
+      target.searchParams.set('uuid', item.conversationId)
+      navigate(`${target.pathname}${target.search}${target.hash}`)
+      return
+    }
+    navigate(item.route)
+  }
 
   return (
     <AppPageShell
       title="消息通知"
-      description={isDesktop ? '桌面端原生系统通知，兼容 Windows / macOS' : '浏览器环境，已降级为应用内弹窗'}
+      description="模型主动联系、剧情更新与系统消息都会汇总到这里"
       icon={Bell}
     >
       <div className="workspace-canvas">
-        <section className="mb-4 overflow-hidden rounded-[10px] border border-(--color-border) bg-(--color-bg-secondary)">
-          <div className="flex items-center justify-between border-b border-(--color-border) px-4 py-3">
-            <div>
-              <h2 className="text-sm font-medium text-(--color-text-primary)">
-                消息中心
-              </h2>
-              <p className="mt-0.5 text-[11px] text-(--color-text-secondary)">
-                {unreadCount} 条未读，通知会通过 WebSocket 实时更新
+        <section className="overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) shadow-[0_18px_48px_-36px_color-mix(in_srgb,var(--color-text-primary)_35%,transparent)]">
+          <header className="border-b border-(--color-border) px-5 py-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-[15px] font-semibold text-(--color-text-primary)">
+                    消息中心
+                  </h2>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-(--color-accent)/10 px-2 py-0.5 text-[10px] font-medium text-(--color-accent-text)">
+                    <CheckCheck className="size-3" />
+                    已阅后清除角标
+                  </span>
+                </div>
+                <p className="mt-1 text-[11.5px] text-(--color-text-secondary)">
+                  {counts.model} 条模型消息 · {counts.system} 条系统通知
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void fetchNotifications()}
+                disabled={loading}
+                className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary) disabled:cursor-wait disabled:opacity-50"
+              >
+                <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+                刷新
+              </button>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center gap-1.5">
+              {FILTERS.map((item) => {
+                const active = filter === item.value
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    onClick={() => setFilter(item.value)}
+                    className={cn(
+                      'flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] transition-colors',
+                      active
+                        ? 'bg-(--color-sidebar-active-bg) font-medium text-(--color-accent-text)'
+                        : 'text-(--color-text-secondary) hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)',
+                    )}
+                  >
+                    {item.label}
+                    <span className="tabular-nums opacity-65">
+                      {counts[item.value]}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </header>
+
+          {loading && notifications.length === 0 ? (
+            <div className="flex min-h-64 items-center justify-center gap-2 text-[12px] text-(--color-text-secondary)">
+              <RefreshCw className="size-4 animate-spin" />
+              正在加载消息…
+            </div>
+          ) : visibleNotifications.length === 0 ? (
+            <div className="flex min-h-64 flex-col items-center justify-center px-6 text-center">
+              <span className="flex size-12 items-center justify-center rounded-2xl bg-(--color-surface-muted) text-(--color-text-muted)">
+                <Inbox className="size-5" />
+              </span>
+              <p className="mt-3 text-[13px] font-medium text-(--color-text-primary)">
+                {filter === 'all' ? '暂无消息通知' : '这个分类里还没有消息'}
+              </p>
+              <p className="mt-1 text-[11.5px] text-(--color-text-secondary)">
+                模型主动发送消息后，会在这里实时出现
               </p>
             </div>
-            <button
-              type="button"
-              className="cursor-pointer text-[11px] text-(--color-accent)"
-              onClick={() => void fetchNotifications()}
-            >
-              刷新
-            </button>
-          </div>
-          {notificationLoading && notifications.length === 0 ? (
-            <p className="px-4 py-8 text-center text-xs text-(--color-text-secondary)">
-              加载中…
-            </p>
-          ) : notifications.length === 0 ? (
-            <p className="px-4 py-8 text-center text-xs text-(--color-text-secondary)">
-              暂无通知
-            </p>
           ) : (
-            <div className="max-h-80 overflow-y-auto">
-              {notifications.map((item) => (
+            <div className="divide-y divide-(--color-border)">
+              {visibleNotifications.map((item) => (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => {
-                    useNotificationStore.getState().markRead(item.id)
-                    if (item.route) {
-                      navigate(
-                        item.conversationId
-                          ? `${item.route}?conv=${encodeURIComponent(item.conversationId)}`
-                          : item.route,
-                      )
-                    }
-                  }}
-                  className="flex w-full items-start gap-3 border-b border-(--color-border) px-4 py-3 text-left transition-colors last:border-b-0 hover:bg-(--color-surface-muted)"
+                  onClick={() => openNotification(item)}
+                  className={cn(
+                    'group flex w-full items-start gap-3.5 px-5 py-4 text-left transition-colors hover:bg-(--color-sidebar-hover)/55',
+                    !item.read && 'bg-(--color-accent)/[0.035]',
+                  )}
                 >
-                  <span
-                    className={`mt-1.5 size-2 shrink-0 rounded-full ${
-                      item.read ? 'bg-(--color-border)' : 'bg-(--color-accent)'
-                    }`}
-                  />
+                  <NotificationIcon item={item} />
                   <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-2">
-                      <strong className="truncate text-xs font-medium text-(--color-text-primary)">
-                        {item.title}
-                      </strong>
-                      <span className="ml-auto shrink-0 text-[10px] text-(--color-text-secondary)">
-                        {new Date(item.time).toLocaleString('zh-CN')}
+                    <span className="flex items-start gap-3">
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2">
+                          <strong className="truncate text-[13px] font-medium text-(--color-text-primary)">
+                            {item.title}
+                          </strong>
+                          {isModelNotification(item) && (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-(--color-accent)/10 px-1.5 py-0.5 text-[9.5px] text-(--color-accent-text)">
+                              <Sparkles className="size-2.5" />
+                              模型消息
+                            </span>
+                          )}
+                        </span>
+                        <span className="mt-1.5 block whitespace-pre-wrap break-words text-[12px] leading-5 text-(--color-text-secondary)">
+                          {item.desc}
+                        </span>
                       </span>
+                      <time
+                        dateTime={new Date(item.time).toISOString()}
+                        className="shrink-0 pt-0.5 text-[10.5px] tabular-nums text-(--color-text-muted)"
+                      >
+                        {formatNotificationTime(item.time)}
+                      </time>
                     </span>
-                    <span className="mt-1 block line-clamp-2 text-[11px] leading-relaxed text-(--color-text-secondary)">
-                      {item.desc}
-                    </span>
+                    {item.route && (
+                      <span className="mt-2 inline-flex items-center gap-1 text-[10.5px] text-(--color-accent-text) opacity-0 transition-opacity group-hover:opacity-100">
+                        <MessageCircle className="size-3" />
+                        查看对应会话
+                      </span>
+                    )}
                   </span>
+                  {!item.read && (
+                    <span
+                      className="mt-2 size-1.5 shrink-0 rounded-full bg-(--color-accent)"
+                      aria-label="未读"
+                    />
+                  )}
                 </button>
               ))}
             </div>
           )}
         </section>
-
-        {/* 状态概览 */}
-        <div className="mb-4 grid grid-cols-2 gap-3">
-        <div className="rounded-[10px] border border-(--color-border) bg-(--color-bg-secondary) p-4">
-          <div className="flex items-center gap-2 text-[11px] text-(--color-text-secondary)">
-            <Laptop className="size-3.5" />
-            平台 / 系统通知
-          </div>
-          <div className="mt-1.5 text-sm font-medium text-(--color-text-primary)">
-            {supported === null ? '检测中…' : supported ? '支持原生通知' : '不支持（应用内弹窗）'}
-          </div>
-        </div>
-        <div className="rounded-[10px] border border-(--color-border) bg-(--color-bg-secondary) p-4">
-          <div className="flex items-center gap-2 text-[11px] text-(--color-text-secondary)">
-            {settings.notifications ? <Bell className="size-3.5" /> : <BellOff className="size-3.5" />}
-            通知总开关 / 提示音
-          </div>
-          <div className="mt-1.5 text-sm font-medium text-(--color-text-primary)">
-            {settings.notifications ? '已开启' : '已关闭'} · 提示音{settings.sound ? '开' : '关'}
-          </div>
-        </div>
-        </div>
-
       </div>
     </AppPageShell>
   )

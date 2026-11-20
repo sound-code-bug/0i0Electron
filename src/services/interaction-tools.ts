@@ -4,6 +4,8 @@ import type { ToolResultPayload } from '@/services/api/client-chat'
 import { isConversationMaxPermission } from '@/services/conversation-max-permission'
 import { reviewTerminalCommand } from '@/services/terminal-command-review'
 import { getTerminalApprovalMode } from '@/services/terminal-approval-mode'
+import { sendMessageNotification } from '@/services/notification'
+import { getActiveConversationUuid } from '@/utils/active-conversation'
 
 /**
  * 本地人机交互工具：审批（approval）与选择（choice）。
@@ -587,6 +589,37 @@ export function createInteraction(
       },
     })
 
+    if (request.kind === 'choice') {
+      const focused = typeof document !== 'undefined' && document.hasFocus()
+      const viewingSameConversation =
+        focused &&
+        Boolean(request.conversationId) &&
+        getActiveConversationUuid() === request.conversationId
+      if (!viewingSameConversation) {
+        const optionSummary = request.options
+          .map((option) => option.label)
+          .join(' / ')
+        void sendMessageNotification(
+          {
+            title: '模型需要你选择',
+            body: [request.question || request.title, optionSummary]
+              .filter(Boolean)
+              .join('\n'),
+            source: '等待你的决定',
+            route: '/dialogue',
+            conversationId: request.conversationId,
+            interactionId: request.toolCallId,
+          },
+          {
+            force: true,
+            inAppOnly: focused,
+            alsoInApp: !focused,
+            persistent: true,
+          },
+        )
+      }
+    }
+
     if (!signal) return
     const onAbort = () => {
       answerInteraction(request.toolCallId, {
@@ -629,6 +662,13 @@ export function answerInteraction(
       [toolCallId]: { request, result },
     },
   })
+  if (typeof window !== 'undefined' && request.kind === 'choice') {
+    window.dispatchEvent(
+      new CustomEvent('interaction-notice-resolved', {
+        detail: { toolCallId },
+      }),
+    )
+  }
   resolve?.(result)
   return true
 }

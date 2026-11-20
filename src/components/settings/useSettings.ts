@@ -104,6 +104,44 @@ export interface SettingsPanelProps {
 /** localStorage 兜底键（无 Electron 环境时，例如浏览器预览调试） */
 const FALLBACK_STORAGE_KEY = 'app-settings'
 
+// ---------------------------------------------------------------------------
+// 跨窗口同步
+// 设置现在运行在独立系统窗口里，主窗口不再挂载 SettingsDialog，因此：
+// - 字体大小 / 减弱动效这类「应用到 documentElement」的副作用必须下沉到这里，
+//   由每个窗口各自执行；
+// - 设置窗口的改动要广播给主窗口，主窗口实时更新内存态与 DOM。
+// ---------------------------------------------------------------------------
+
+type SettingsSubscriber = (next: AppSettings) => void
+const settingsSubscribers = new Set<SettingsSubscriber>()
+let settingsIpcBound = false
+
+function applySettingsToDocument(next: AppSettings): void {
+  if (typeof document === 'undefined') return
+  const root = document.documentElement
+  root.dataset.fontSize = next.fontSize
+  root.classList.toggle('reduce-motion', next.reduceMotion)
+}
+
+function notifySettingsSubscribers(next: AppSettings): void {
+  for (const subscriber of settingsSubscribers) subscriber(next)
+}
+
+/** 只绑定一次：接收其它窗口（主进程转发）的设置变更。 */
+function bindSettingsWindowIpc(): void {
+  if (settingsIpcBound || typeof window === 'undefined' || !window.ipcRenderer) return
+  settingsIpcBound = true
+  window.ipcRenderer.on('settings-window:changed', (_event: unknown, payload: unknown) => {
+    if (!payload || typeof payload !== 'object') return
+    // 主题模式消息由 ThemeContext 处理，不要当成设置项合并。
+    if ('__themeMode' in payload) return
+    const next = { ...DEFAULT_SETTINGS, ...(payload as Partial<AppSettings>) }
+    // 只更新内存态与 DOM：不再回写、不再广播，避免两个窗口互相触发死循环。
+    applySettingsToDocument(next)
+    notifySettingsSubscribers(next)
+  })
+}
+
 /** 是否处于 Electron 渲染进程环境（可用 window.settingsStorage 系统文件存储） */
 function hasElectronStorage(): boolean {
   return typeof window !== 'undefined' && !!window.settingsStorage
@@ -143,6 +181,26 @@ export function useSettings() {
   const [loaded, setLoaded] = useState(false)
   const [syncError, setSyncError] = useState('')
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS)
+
+  // 接收其它窗口的设置变更（只订阅一次/实例）。
+  useEffect(() => {
+    bindSettingsWindowIpc()
+    const subscriber: SettingsSubscriber = (next) => {
+      settingsRef.current = next
+      setSettings(next)
+    }
+    settingsSubscribers.add(subscriber)
+    return () => {
+      settingsSubscribers.delete(subscriber)
+    }
+  }, [])
+
+  // 字体大小 / 减弱动效应用到文档根节点。
+  // 之前这段写在 SettingsDialog 里；改成独立窗口后主窗口不再挂载弹窗，
+  // 若不在这里执行，主窗口的字体设置会失效。
+  useEffect(() => {
+    applySettingsToDocument(settings)
+  }, [settings.fontSize, settings.reduceMotion])
 
   /** 本机持久化：系统文件优先；同时镜像到 localStorage 供通知服务等同步读取。 */
   const persistLocal = useCallback((next: AppSettings) => {
@@ -204,6 +262,8 @@ export function useSettings() {
     settingsRef.current = next
     setSettings(next)
     persistLocal(next)
+    // 独立设置窗口里的改动广播给主窗口等其它窗口，让它们实时生效。
+    void window.settingsWindow?.broadcastChange(next).catch(() => {})
     if (getClientToken()) {
       void updateSettings(patch)
         .then((result) => {
@@ -224,6 +284,7 @@ export function useSettings() {
     settingsRef.current = next
     setSettings(next)
     persistLocal(next)
+    void window.settingsWindow?.broadcastChange(next).catch(() => {})
     if (getClientToken()) {
       void updateSettings(next)
         .then((result) => {

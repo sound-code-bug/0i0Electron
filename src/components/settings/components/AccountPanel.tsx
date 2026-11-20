@@ -8,7 +8,6 @@ import {
   QrCode,
   Smartphone,
   Unplug,
-  UserRound,
   Coins,
   Calendar,
   Link2,
@@ -188,12 +187,11 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
 
   return (
     <SettingsPanel
-      icon={<UserRound className="size-5" />}
       title="账户"
       desc="管理账号信息与登录凭据"
     >
       {/* 个人信息卡 */}
-      <div className="mb-5 flex items-center gap-4 rounded-xs border border-(--color-border) bg-(--color-bg-primary) p-5">
+      <div className="settings-feature-card mb-6 flex items-center gap-4 p-5">
         {user?.avatar ? (
           <img
             src={attachUrl(user.avatar)}
@@ -291,14 +289,14 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
           </SettingRow>
         )}
 
-        <ClickableRow
+        {/* <ClickableRow
           icon={<Crown className="size-4" />}
           label="会员中心"
           desc="查看权益、续费与管理自动续费"
           value={loading ? "—" : memberLabel}
           onClick={() => notify("会员中心即将开放，可前往「积分充值」页开通")}
-        />
-        {user && (
+        /> */}
+        {/* {user && (
           <ClickableRow
             icon={<Coins className="size-4" />}
             label="我的积分"
@@ -310,7 +308,7 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
               )
             }
           />
-        )}
+        )} */}
       </SettingGroup>
 
       {/* 微信 ClawBot 绑定信息 */}
@@ -327,7 +325,7 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
           >
             {wechatBound ? (
               <div className="flex items-center gap-3">
-                {wechatAvatar ? (
+                {/* {wechatAvatar ? (
                   <img
                     src={wechatAvatar}
                     alt={wechatNickname}
@@ -337,14 +335,14 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
                   <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-(--color-accent)/10 text-xs font-bold text-(--color-accent)">
                     {wechatNickname.slice(0, 1)}
                   </span>
-                )}
-                <span className="max-w-28 truncate text-xs text-(--color-text-primary)">
+                )} */}
+                {/* <span className="max-w-28 truncate text-xs text-(--color-text-primary)">
                   {wechatNickname}
-                </span>
-                <span className="flex shrink-0 items-center gap-1 rounded-full border border-green-500/30 bg-green-500/10 px-2 py-0.5 text-[10px] text-green-500">
+                </span> */}
+                {/* <span className="flex shrink-0 items-center gap-1 rounded-full border border-green-500/30 bg-green-500/10 px-2 py-0.5 text-[10px] text-green-500">
                   <Check className="size-2.5" />
                   已绑定
-                </span>
+                </span> */}
                 <button
                   type="button"
                   onClick={handleUnbindWechat}
@@ -358,7 +356,7 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
                   )}
                   解绑
                 </button>
-                <button
+                {/* <button
                   type="button"
                   onClick={handleWechatMpAuth}
                   disabled={mpProfileLoading}
@@ -370,7 +368,7 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
                     <Link2 className="size-3" />
                   )}
                   公众号获取资料
-                </button>
+                </button> */}
               </div>
             ) : (
               <span className="text-xs text-(--color-text-secondary)">未绑定</span>

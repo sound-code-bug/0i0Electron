@@ -9,7 +9,7 @@ import type { SettingsPanelProps } from '../useSettings'
 /** 隐私设置面板：个人展示 / 消息隐私 / 授权与政策 */
 export default function PrivacyPanel({ settings, update, notify }: SettingsPanelProps) {
   return (
-    <SettingsPanel icon={<Lock className="size-5" />} title="隐私" desc="管理个人信息的展示范围与使用授权">
+    <SettingsPanel title="隐私" desc="管理个人信息的展示范围与使用授权">
       <SettingGroup title="个人展示">
         <SettingRow
           icon={settings.profileVisible ? <Eye className="size-4" /> : <EyeOff className="size-4" />}

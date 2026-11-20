@@ -7,9 +7,11 @@ export default function SettingGroup({
   children: React.ReactNode
 }) {
   return (
-    <div>
-      <div className="mb-2 px-0.5 text-[12px] font-medium text-(--color-text-primary)">{title}</div>
-      <div className="overflow-hidden rounded-xl border border-(--color-border) bg-(--color-bg-primary)/40">
+    <div className="mb-8 last:mb-0">
+      <div className="settings-section-label mb-2.5 px-1 text-[11px] font-semibold">
+        {title}
+      </div>
+      <div className="settings-group overflow-hidden">
         <div className="flex flex-col divide-y divide-(--color-border)">{children}</div>
       </div>
     </div>

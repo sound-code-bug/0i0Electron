@@ -13,7 +13,7 @@ export default function PlaceholderPanel({
   note: string
 }) {
   return (
-    <SettingsPanel icon={icon} title={title} desc={desc}>
+    <SettingsPanel title={title} desc={desc}>
       <div className="flex min-h-52 flex-col items-center justify-center gap-2 rounded-[10px] border border-dashed border-(--color-border) bg-(--color-bg-primary) p-6 text-center">
         <span className="flex size-10 items-center justify-center rounded-full bg-(--color-sidebar-hover) text-(--color-text-secondary)">
           {icon}

@@ -1,5 +1,11 @@
 import { CheckCircle2, XCircle } from "lucide-react";
-import type { NotificationLogEntry } from "../hooks/useNotificationTest";
+
+export interface NotificationLogEntry {
+  id: string;
+  time: string;
+  ok: boolean;
+  message: string;
+}
 
 export function NotificationLogs({
   logs,

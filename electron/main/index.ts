@@ -66,6 +66,10 @@ import {
   openInAppPayment,
   registerPaymentWindowHandlers,
 } from './payment-window'
+import {
+  disposeSettingsWindow,
+  registerSettingsWindowHandlers,
+} from './settings-window'
 import { registerNotificationHandlers } from './notifications'
 import { searchDesktopFiles } from './file-search'
 import { readLocalDocument } from './document-reader'
@@ -114,6 +118,10 @@ app.setPath(
   path.join(app.getPath('appData'), 'electron-vite-react'),
 )
 
+const APP_DISPLAY_NAME = '0i0 Studio'
+const APP_USER_MODEL_ID = 'com.0i0.studio'
+app.setName(APP_DISPLAY_NAME)
+
 // The built directory structure
 //
 // ├─┬ dist-electron
@@ -137,12 +145,16 @@ process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL
 // Disable GPU Acceleration for Windows 7
 if (process.platform === 'win32' && os.release().startsWith('6.1')) app.disableHardwareAcceleration()
 
-// Set application name for Windows 10+ notifications
-if (process.platform === 'win32') app.setAppUserModelId(app.getName())
-
 // 开发实例使用独立源码和 Vite 服务，不应被正在运行的安装版抢占单实例锁。
 // 正式包仍保持只能启动一个实例，避免托盘、通知和更新任务重复运行。
 const isDevelopmentInstance = Boolean(process.env.VITE_DEV_SERVER_URL)
+// 开发态使用 electron.exe 的路径作为通知身份，否则 Windows 可能静默丢弃通知。
+// 正式安装包使用与安装快捷方式一致的稳定 AppUserModelID。
+if (process.platform === 'win32') {
+  app.setAppUserModelId(
+    isDevelopmentInstance ? process.execPath : APP_USER_MODEL_ID,
+  )
+}
 if (!isDevelopmentInstance && !app.requestSingleInstanceLock()) {
   app.quit()
   process.exit(0)
@@ -243,9 +255,10 @@ function denyUntrustedSender(
 }
 
 function applicationIconPath() {
+  const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png'
   return VITE_DEV_SERVER_URL
-    ? path.join(process.env.APP_ROOT, 'build', 'icon.png')
-    : path.join(process.resourcesPath, 'icon.png')
+    ? path.join(process.env.APP_ROOT, 'build', iconFile)
+    : path.join(process.resourcesPath, iconFile)
 }
 
 function rebuildTrayMenu() {
@@ -321,7 +334,7 @@ async function showMainWindow() {
 
 async function createWindow() {
   win = new BrowserWindow({
-    title: '0i0',
+    title: APP_DISPLAY_NAME,
     icon: applicationIconPath(),
     // 去除 Windows 系统原生标题栏（默认显示「Electron - Vite - React」），
     // 改为由 React 渲染层 MenuBar 作为窗口顶栏（已含 logo、菜单与自绘窗口控制按钮）。
@@ -357,6 +370,24 @@ async function createWindow() {
       // Read more on https://www.electronjs.org/docs/latest/tutorial/context-isolation
       // contextIsolation: false,
     },
+  })
+
+  if (process.platform === 'win32') {
+    const taskbarIcon = nativeImage.createFromPath(applicationIconPath())
+    if (!taskbarIcon.isEmpty()) win.setIcon(taskbarIcon)
+    win.setAppDetails({
+      appId: isDevelopmentInstance ? process.execPath : APP_USER_MODEL_ID,
+      appIconPath: applicationIconPath(),
+      appIconIndex: 0,
+      relaunchCommand: process.execPath,
+      relaunchDisplayName: APP_DISPLAY_NAME,
+    })
+  }
+
+  // 页面自己的 document.title 不覆盖任务栏悬停名称。
+  win.on('page-title-updated', (event) => {
+    event.preventDefault()
+    win?.setTitle(APP_DISPLAY_NAME)
   })
 
   win.on('close', (event) => {
@@ -502,6 +533,7 @@ app.whenReady().then(async () => {
   registerMemoryNoteHandlers()
   registerSettingsStorageHandlers()
   registerPaymentWindowHandlers()
+  registerSettingsWindowHandlers()
   registerMessageCacheHandlers()
   registerNotificationHandlers({
     getWindow: () => win,
@@ -569,6 +601,8 @@ app.on('before-quit', (event) => {
   skillRegistryStarting.clear()
   isQuitting = true
   disposeDesktopControl()
+  // 真正退出时关掉独立设置窗口，避免主窗口隐藏到托盘后留下孤儿窗口。
+  disposeSettingsWindow()
   if (quitUpdateHandled) return
 
   // 给已下载的安装包一次可见启动的机会；安装器启动后再继续正常退出。

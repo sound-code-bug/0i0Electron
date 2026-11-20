@@ -6,7 +6,6 @@ import {
   MessageSquare,
   QrCode,
   Search,
-  Sparkles,
   Zap,
 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
@@ -161,7 +160,6 @@ export default function AgentPanel({
 
   return (
     <SettingsPanel
-      icon={<Sparkles className="size-5" />}
       title="智能体设置"
       desc="配置默认智能体与对话偏好"
     >

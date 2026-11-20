@@ -288,7 +288,7 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm transition-opacity duration-300 data-starting-style:opacity-0 data-ending-style:opacity-0" />
+        <Dialog.Backdrop className="app-dialog-backdrop fixed inset-0 z-50 bg-black/60 backdrop-blur-sm transition-opacity duration-300 data-starting-style:opacity-0 data-ending-style:opacity-0" />
 
         <Dialog.Popup
           className="fixed left-1/2 top-1/2 z-50 w-[78vw] min-w-[min(90vw,760px)] max-w-300 -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl outline-none transition-all duration-300 data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0"

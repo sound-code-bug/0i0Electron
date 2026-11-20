@@ -22,6 +22,8 @@ export const CLIENT_UI_TOOL_NAMES = new Set([
   'client_scroll_messages',
   'client_highlight',
   'client_copy_text',
+  'client_dom_snapshot',
+  'client_dom_act',
 ])
 
 /** 页面标识 → 路由路径。只暴露用户真正会提到的页面。 */
@@ -235,6 +237,93 @@ export const CLIENT_UI_TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'client_dom_snapshot',
+      description:
+        '读取当前客户端页面结构：标题、地址、可见文本、按钮、链接、输入框、下拉框和可操作元素，并返回可直接用于后续操作的选择器。复杂客户端操作前先用它观察真实界面。',
+      parameters: {
+        type: 'object',
+        properties: {
+          scope_selector: {
+            type: 'string',
+            description: '可选。只读取某个 CSS 选择器范围内的元素',
+          },
+          max_elements: {
+            type: 'number',
+            description: '最多返回多少个交互元素，默认 180，范围 20-500',
+          },
+          include_text: {
+            type: 'boolean',
+            description: '是否附带页面可见文本，默认 true',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'client_dom_act',
+      description:
+        '操作当前客户端的任意可见元素：点击、聚焦、填写、下拉选择、勾选、悬停、按键、滚动或按坐标点击。优先传 selector；不知道选择器时先用 client_dom_snapshot，或传 text 按可见文字定位。',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: [
+              'click',
+              'focus',
+              'fill',
+              'select',
+              'check',
+              'uncheck',
+              'hover',
+              'press_key',
+              'scroll',
+              'click_at',
+            ],
+            description: '要执行的操作',
+          },
+          selector: {
+            type: 'string',
+            description: '目标元素 CSS 选择器',
+          },
+          text: {
+            type: 'string',
+            description: '按元素可见文字定位，找不到 selector 时使用',
+          },
+          value: {
+            type: 'string',
+            description: 'fill 或 select 操作的值',
+          },
+          key: {
+            type: 'string',
+            description: 'press_key 使用的键，例如 Enter、Escape、ArrowDown',
+          },
+          x: {
+            type: 'number',
+            description: 'click_at 的页面横坐标',
+          },
+          y: {
+            type: 'number',
+            description: 'click_at 的页面纵坐标',
+          },
+          scroll_x: {
+            type: 'number',
+            description: 'scroll 的横向偏移，正数向右',
+          },
+          scroll_y: {
+            type: 'number',
+            description: 'scroll 的纵向偏移，正数向下',
+          },
+        },
+        required: ['action'],
+      },
+    },
+  },
 ]
 
 /** 没有渲染层回调时不下发，避免出现调用必然失败的工具 */
@@ -265,13 +354,158 @@ function result(
   }
 }
 
+const DOM_INTERACTIVE_SELECTOR = [
+  'a[href]',
+  'button',
+  'input',
+  'textarea',
+  'select',
+  'summary',
+  '[role="button"]',
+  '[role="option"]',
+  '[role="menuitem"]',
+  '[role="tab"]',
+  '[role="checkbox"]',
+  '[contenteditable="true"]',
+].join(',')
+
+function isVisibleElement(element: Element): boolean {
+  const rect = element.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return false
+  const style = window.getComputedStyle(element)
+  return (
+    style.display !== 'none' &&
+    style.visibility !== 'hidden' &&
+    Number(style.opacity || '1') > 0
+  )
+}
+
+function escapeSelector(value: string): string {
+  return typeof CSS !== 'undefined' && CSS.escape
+    ? CSS.escape(value)
+    : value.replace(/["\\]/g, '\\$&')
+}
+
+function clientElementSelector(element: Element): string {
+  if (element.id) return `#${escapeSelector(element.id)}`
+  const dataTestId = element.getAttribute('data-testid')
+  if (dataTestId) {
+    return `[data-testid="${dataTestId.replace(/["\\]/g, '\\$&')}"]`
+  }
+  const parts: string[] = []
+  let current: Element | null = element
+  while (current && current !== document.body) {
+    let part = current.tagName.toLowerCase()
+    const parent = current.parentElement
+    if (parent) {
+      const siblings = Array.from(parent.children).filter(
+        (sibling) => sibling.tagName === current?.tagName,
+      )
+      if (siblings.length > 1) {
+        part += `:nth-of-type(${siblings.indexOf(current) + 1})`
+      }
+    }
+    parts.unshift(part)
+    current = current.parentElement
+  }
+  return parts.join(' > ')
+}
+
+function describeClientElement(element: Element) {
+  const html = element as HTMLElement
+  const input = element as HTMLInputElement
+  return {
+    selector: clientElementSelector(element),
+    tag: element.tagName.toLowerCase(),
+    role: element.getAttribute('role') || undefined,
+    text: (html.innerText || element.textContent || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 300),
+    label:
+      element.getAttribute('aria-label') ||
+      element.getAttribute('title') ||
+      element.getAttribute('placeholder') ||
+      undefined,
+    type: element.getAttribute('type') || undefined,
+    placeholder: element.getAttribute('placeholder') || undefined,
+    value:
+      'value' in input && typeof input.value === 'string'
+        ? input.value.slice(0, 500)
+        : undefined,
+    checked: 'checked' in input ? Boolean(input.checked) : undefined,
+    disabled:
+      element.hasAttribute('disabled') ||
+      element.getAttribute('aria-disabled') === 'true',
+  }
+}
+
+function findClientElement(input: {
+  selector?: string
+  text?: string
+}): HTMLElement | null {
+  if (input.selector) {
+    try {
+      return document.querySelector<HTMLElement>(input.selector)
+    } catch {
+      // Invalid selectors fall back to visible text matching.
+    }
+  }
+  if (!input.text) return null
+  const wanted = input.text.trim()
+  const nodes = Array.from(
+    document.querySelectorAll<HTMLElement>(DOM_INTERACTIVE_SELECTOR),
+  ).filter(isVisibleElement)
+  const label = (element: HTMLElement) =>
+    (
+      element.getAttribute('aria-label') ||
+      element.innerText ||
+      element.textContent ||
+      ''
+    )
+      .replace(/\s+/g, ' ')
+      .trim()
+  return (
+    nodes.find((element) => label(element) === wanted) ??
+    nodes.find((element) => label(element).includes(wanted)) ??
+    null
+  )
+}
+
+function setClientElementValue(element: HTMLElement, value: string): boolean {
+  if (
+    element instanceof HTMLInputElement ||
+    element instanceof HTMLTextAreaElement
+  ) {
+    const prototype =
+      element instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype
+    const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set
+    setter?.call(element, value)
+    element.dispatchEvent(new Event('input', { bubbles: true }))
+    element.dispatchEvent(new Event('change', { bubbles: true }))
+    return true
+  }
+  if (element.isContentEditable) {
+    element.textContent = value
+    element.dispatchEvent(
+      new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }),
+    )
+    return true
+  }
+  return false
+}
+
 export async function executeClientUiTool(call: {
   tool_call_id: string
   name: string
   arguments: string
 }): Promise<ToolResultPayload> {
   const active = bridge
-  if (!active) {
+  const directDomTool =
+    call.name === 'client_dom_snapshot' || call.name === 'client_dom_act'
+  if (!active && !directDomTool) {
     return result(call, {
       ok: false,
       error: '当前界面不支持界面操作（请先打开对话页）',
@@ -281,6 +515,146 @@ export async function executeClientUiTool(call: {
   const args = parseArgs(call.arguments)
 
   try {
+    if (call.name === 'client_dom_snapshot') {
+      const scopeSelector = String(args.scope_selector ?? '').trim()
+      let scope: Element | null = document.body
+      if (scopeSelector) {
+        try {
+          scope = document.querySelector(scopeSelector)
+        } catch {
+          scope = null
+        }
+      }
+      if (!scope) {
+        return result(call, { ok: false, error: '找不到指定的页面范围' })
+      }
+      const maxElements = Math.min(
+        500,
+        Math.max(20, Number(args.max_elements) || 180),
+      )
+      const elements = Array.from(
+        scope.querySelectorAll(DOM_INTERACTIVE_SELECTOR),
+      )
+        .filter(isVisibleElement)
+        .slice(0, maxElements)
+        .map(describeClientElement)
+      const includeText = args.include_text !== false
+      const visibleText =
+        includeText && scope instanceof HTMLElement
+          ? scope.innerText.replace(/\s+/g, ' ').trim().slice(0, 16000)
+          : undefined
+      return result(call, {
+        ok: true,
+        title: document.title,
+        url: window.location.href,
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+        activeElement:
+          document.activeElement instanceof Element
+            ? describeClientElement(document.activeElement)
+            : null,
+        elements,
+        text: visibleText,
+      })
+    }
+
+    if (call.name === 'client_dom_act') {
+      const action = String(args.action ?? '').trim()
+      const selector = String(args.selector ?? '').trim()
+      const text = String(args.text ?? '').trim()
+      let target: HTMLElement | null = null
+      if (action === 'click_at') {
+        const x = Number(args.x)
+        const y = Number(args.y)
+        const hit = Number.isFinite(x) && Number.isFinite(y)
+          ? document.elementFromPoint(x, y)
+          : null
+        target = hit instanceof HTMLElement ? hit : null
+      } else if (action === 'scroll' && !selector && !text) {
+        const scrollX = Number(args.scroll_x) || 0
+        const scrollY = Number(args.scroll_y) || 0
+        window.scrollBy({ left: scrollX, top: scrollY, behavior: 'smooth' })
+      } else {
+        target = findClientElement({ selector, text })
+      }
+
+      if (
+        !target &&
+        !(action === 'scroll' && !selector && !text)
+      ) {
+        return result(call, {
+          ok: false,
+          error: '没有找到目标元素，请先调用 client_dom_snapshot',
+        })
+      }
+
+      if (target && action === 'click') {
+        target.click()
+      } else if (target && action === 'click_at') {
+        target.click()
+      } else if (target && action === 'focus') {
+        target.focus()
+      } else if (target && action === 'fill') {
+        if (!setClientElementValue(target, String(args.value ?? ''))) {
+          return result(call, { ok: false, error: '目标元素不可填写' })
+        }
+      } else if (target && action === 'select') {
+        if (!(target instanceof HTMLSelectElement)) {
+          return result(call, { ok: false, error: '目标元素不是下拉框' })
+        }
+        target.value = String(args.value ?? '')
+        target.dispatchEvent(new Event('input', { bubbles: true }))
+        target.dispatchEvent(new Event('change', { bubbles: true }))
+      } else if (target && (action === 'check' || action === 'uncheck')) {
+        const input = target as HTMLInputElement
+        if (typeof input.checked === 'boolean') {
+          input.checked = action === 'check'
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+          input.dispatchEvent(new Event('change', { bubbles: true }))
+        } else {
+          target.click()
+        }
+      } else if (target && action === 'hover') {
+        for (const type of ['pointerover', 'mouseover', 'mousemove']) {
+          target.dispatchEvent(new MouseEvent(type, { bubbles: true }))
+        }
+      } else if (target && action === 'press_key') {
+        target.focus()
+        const key = String(args.key ?? 'Enter')
+        for (const type of ['keydown', 'keypress', 'keyup']) {
+          target.dispatchEvent(
+            new KeyboardEvent(type, { key, bubbles: true, cancelable: true }),
+          )
+        }
+        if (key === 'Enter' && target instanceof HTMLInputElement) {
+          target.form?.requestSubmit()
+        }
+      } else if (target && action === 'scroll') {
+        target.scrollBy({
+          left: Number(args.scroll_x) || 0,
+          top: Number(args.scroll_y) || 0,
+          behavior: 'smooth',
+        })
+      } else {
+        return result(call, { ok: false, error: `不支持的 DOM 操作：${action}` })
+      }
+
+      await new Promise((resolve) => window.setTimeout(resolve, 120))
+      return result(call, {
+        ok: true,
+        action,
+        element: target ? describeClientElement(target) : null,
+        title: document.title,
+        url: window.location.href,
+      })
+    }
+
+    if (!active) {
+      return result(call, {
+        ok: false,
+        error: '当前界面不支持该操作',
+      })
+    }
+
     if (call.name === 'client_open_browser') {
       const url = String(args.url ?? '').trim()
       const info = await active.openBrowser(url ? { url } : {})

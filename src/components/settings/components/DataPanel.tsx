@@ -1,4 +1,4 @@
-import { Database, HardDrive, RotateCcw, Trash2 } from 'lucide-react'
+import { HardDrive, RotateCcw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import SettingsPanel from './SettingsPanel'
 import SettingGroup from './SettingGroup'
@@ -154,7 +154,7 @@ export default function DataPanel({ settings, notify, reset }: SettingsPanelProp
   }
 
   return (
-    <SettingsPanel icon={<Database className="size-5" />} title="数据" desc="导出设置，清理缓存与对话历史">
+    <SettingsPanel title="数据" desc="导出设置，清理缓存与对话历史">
       <SettingGroup title="数据导出">
         <ClickableRow
           icon={<HardDrive className="size-4" />}

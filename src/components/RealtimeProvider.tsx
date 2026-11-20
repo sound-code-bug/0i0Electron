@@ -4,6 +4,7 @@ import { realtimeClient, type RealtimeEvent } from '@/services/realtime'
 import { useAuthStore } from '@/stores/authStore'
 import { useNotificationStore } from '@/stores/notificationStore'
 import { showLocalMessageNotification } from '@/services/notification'
+import { claimNotificationDelivery } from '@/utils/notification-delivery'
 
 interface RealtimeProviderProps {
   children: ReactNode
@@ -38,7 +39,16 @@ export function RealtimeProvider({ children }: RealtimeProviderProps) {
           typeof notification?.title === 'string'
             ? notification.title
             : ''
-        if (title.startsWith('定时任务：')) {
+        const notificationId =
+          typeof notification?.id === 'number'
+            ? String(notification.id)
+            : typeof notification?.id === 'string'
+              ? notification.id
+              : ''
+        if (
+          title.startsWith('定时任务：') &&
+          claimNotificationDelivery(notificationId)
+        ) {
           void showLocalMessageNotification({
             title,
             body:

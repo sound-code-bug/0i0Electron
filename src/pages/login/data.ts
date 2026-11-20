@@ -89,7 +89,7 @@ export function buildOAuthAuthorizeUrl(id: OAuthProviderId, state: string): stri
 /** 登录页品牌文案 */
 export const BRAND = {
   name: '0i0',
-  slogan: 'AI 剧情对话平台',
+  slogan: '0i0平台',
   tagline: '与角色畅聊，开启属于你的剧情世界',
   features: [
     { title: '海量角色', desc: '数百位原创角色，等你来解锁' },

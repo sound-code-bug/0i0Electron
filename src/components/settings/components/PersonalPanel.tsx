@@ -17,7 +17,7 @@ const ACCENT_COLORS = [
 /** 个性化面板：内容推荐 + 主题偏好 */
 export default function PersonalPanel({ settings, update, notify }: SettingsPanelProps) {
   return (
-    <SettingsPanel icon={<Palette className="size-5" />} title="个性化" desc="定制内容推荐与界面偏好">
+    <SettingsPanel title="个性化" desc="定制内容推荐与界面偏好">
       <SettingGroup title="主题色">
         <div className="flex items-center justify-between gap-4 px-4 py-3.5">
           <div className="flex min-w-0 items-center gap-3">

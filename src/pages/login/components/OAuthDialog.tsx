@@ -169,7 +169,7 @@ function ConsentStage({
         <p className="mt-1 text-[13px] text-(--color-text-secondary)">
           {realGoogle
             ? '将打开 Google 官方窗口，安全完成身份验证'
-            : '请求授权「0i0 AI 剧情对话」访问你的公开资料'}
+            : '请求授权「0i0 0i0」访问你的公开资料'}
         </p>
       </div>
 

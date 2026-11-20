@@ -8,6 +8,7 @@ import { ToastProvider } from '@/components/ui/toast'
 import Update from '@/components/update'
 import { shouldReduceMotion } from '@/utils/motion'
 import routes from '~react-pages'
+import SettingsWindowPage from '@/components/settings/SettingsWindowPage'
 
 /** 路由懒加载时的占位动画：四根品牌色竖条循环律动 */
 function RouteLoading() {
@@ -59,6 +60,12 @@ function AppContent() {
 
 function App() {
   const location = useLocation()
+
+  // 独立系统设置窗口：不套主布局/侧边栏/登录守卫/实时轮询，
+  // 就是一个干净的、可拖到副屏的设置窗口。
+  if (location.pathname === '/settings-window') {
+    return <SettingsWindowPage />
+  }
 
   // 登录页只隐藏侧边栏，顶部菜单栏等全局 UI 仍常驻显示
   const hideSidebar = location.pathname === '/login'

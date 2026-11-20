@@ -125,13 +125,13 @@ export default function SystemPanel({ settings, update, notify }: SettingsPanelP
               onChange={(next) => setMode(next)}
             />
           </SettingRow>
-          <SettingRow icon={<Languages className="size-4" />} label="界面语言" desc="仅保存偏好，界面文案暂未全量切换">
+          {/* <SettingRow icon={<Languages className="size-4" />} label="界面语言" desc="仅保存偏好，界面文案暂未全量切换">
             <SegmentedOptions
               value={settings.language}
               options={LANGUAGE_OPTIONS}
               onChange={(language) => update({ language })}
             />
-          </SettingRow>
+          </SettingRow> */}
           <SettingRow icon={<Type className="size-4" />} label="字体大小" desc="调整界面文字大小">
             <SegmentedOptions
               value={settings.fontSize}

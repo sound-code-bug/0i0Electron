@@ -83,7 +83,9 @@ import {
   compactToolResultContent,
   completePendingToolResults,
   MAX_IDENTICAL_TOOL_CALLS,
+  MAX_TOOL_CALLS_PER_ROUND,
   MAX_TOOL_ROUNDS,
+  excessToolCallResult,
   repeatedToolCallResult,
   resolveToolRoundBudget,
   toolCallSignature,
@@ -1327,9 +1329,10 @@ export function useDialogueChat({
         let forceFinal = false;
         /** 连续多少轮工具结果全部失败（用于提前收尾，避免模型不停重试） */
         let failedToolRounds = 0;
+        /** 整次请求累计失败工具数，防止穿插成功调用后无限试错。 */
+        let failedToolCalls = 0;
         const toolAttempts = new Map<string, number>();
         let webSearchCallCount = 0;
-        let lastToolSignature = "";
         // 摄像头等客户端工具产生的图片，在下一次模型请求中作为多模态输入发送。
         const pendingCameraImages: string[] = [];
 
@@ -2207,12 +2210,13 @@ export function useDialogueChat({
 
           const results: ToolResultPayload[] = [];
           let blockedExtraWebSearch = false;
+          let executedCallsThisRound = 0;
           for (const call of pendingToolCalls) {
-            const signature = toolCallSignature(call);
-            if (signature !== lastToolSignature) {
-              toolAttempts.clear();
-              lastToolSignature = signature;
+            if (executedCallsThisRound >= MAX_TOOL_CALLS_PER_ROUND) {
+              results.push(excessToolCallResult(call));
+              continue;
             }
+            const signature = toolCallSignature(call);
             const attempts = (toolAttempts.get(signature) ?? 0) + 1;
             toolAttempts.set(signature, attempts);
             if (attempts > MAX_IDENTICAL_TOOL_CALLS) {
@@ -2248,6 +2252,7 @@ export function useDialogueChat({
               commitAssistantText(false);
               continue;
             }
+            executedCallsThisRound += 1;
 
             const taskBeforeStop = getActiveDesktopTask(conversationId);
             const blockedPrematureStop =
@@ -2428,8 +2433,12 @@ export function useDialogueChat({
                 return true;
               }
             });
+          const failedThisRound = results.filter(
+            (item) => !toolResultSucceeded(item.content),
+          ).length;
+          failedToolCalls += failedThisRound;
           failedToolRounds = allFailed ? failedToolRounds + 1 : 0;
-          if (failedToolRounds >= 3) {
+          if (failedToolRounds >= 3 || failedToolCalls >= 3) {
             forceFinal = true;
           }
           if (blockedExtraWebSearch) {

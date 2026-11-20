@@ -12,6 +12,7 @@ import type {
 } from '../../src/types/memory-notes'
 import type { SettingsStorageApi } from '../../src/types/settings-storage'
 import type { PaymentWindowApi } from '../../src/types/payment-window'
+import type { SettingsWindowApi } from '../../src/types/settings-window'
 import type { DataExportApi } from '../../src/types/data-export'
 import type { TaskRunnerApi } from '../../src/types/task-runner'
 import type { SoulToolsApi } from '../../src/types/soul-tools'
@@ -68,6 +69,9 @@ const ALLOWED_INVOKE = new Set<string>([
   'settings-storage:save-memories',
   'settings-storage:save-settings',
   'settings-storage:status',
+  'settings-window:changed',
+  'settings-window:close',
+  'settings-window:open',
   'skill-registry:get',
   'skill-registry:load',
   'skill-registry:refresh',
@@ -116,6 +120,8 @@ const ALLOWED_EVENT_CHANNELS = new Set<string>([
   'main-process-message',
   'notification:clicked',
   'skill-registry:changed',
+  'settings-window:changed',
+  'settings-window:initial-key',
   'update:download-progress',
   'update:downloaded',
   'update:error',
@@ -142,6 +148,14 @@ function sendChannel(channel: string, ...args: unknown[]): void {
   ipcRenderer.send(channel, ...args)
 }
 
+// contextBridge 不能直接把渲染层函数交给 ipcRenderer.on（跨上下文），
+// 必须包一层；同时保存「原函数 → 包装函数」映射，让 off 能真正移除，
+// 否则每次 React effect 卸载都会残留一个监听器。
+const eventWrapperMap = new WeakMap<
+  (...args: any[]) => void,
+  (event: Electron.IpcRendererEvent, ...args: any[]) => void
+>()
+
 function onChannel(
   channel: string,
   listener: (event: Electron.IpcRendererEvent, ...args: any[]) => void,
@@ -149,7 +163,10 @@ function onChannel(
   if (typeof channel !== 'string' || !ALLOWED_EVENT_CHANNELS.has(channel)) {
     throw unauthorizedChannel('event', channel)
   }
-  return ipcRenderer.on(channel, listener)
+  const wrapped = (event: Electron.IpcRendererEvent, ...args: any[]) =>
+    listener(event, ...args)
+  eventWrapperMap.set(listener, wrapped)
+  return ipcRenderer.on(channel, wrapped)
 }
 
 function offChannel(
@@ -159,7 +176,9 @@ function offChannel(
   if (typeof channel !== 'string' || !ALLOWED_EVENT_CHANNELS.has(channel)) {
     throw unauthorizedChannel('event', channel)
   }
-  ipcRenderer.off(channel, listener)
+  const wrapped = eventWrapperMap.get(listener)
+  ipcRenderer.off(channel, wrapped ?? listener)
+  if (wrapped) eventWrapperMap.delete(listener)
 }
 
 // --------- Expose some API to the Renderer process ---------
@@ -235,6 +254,15 @@ const paymentWindowApi: PaymentWindowApi = {
   close: () => invokeChannel('payment:close'),
 }
 contextBridge.exposeInMainWorld('paymentWindow', paymentWindowApi)
+
+const settingsWindowApi: SettingsWindowApi = {
+  open: (key?: string, themeMode?: 'light' | 'dark' | 'system') =>
+    invokeChannel('settings-window:open', key, themeMode),
+  close: () => invokeChannel('settings-window:close'),
+  broadcastChange: (payload: unknown) =>
+    invokeChannel('settings-window:changed', payload),
+}
+contextBridge.exposeInMainWorld('settingsWindow', settingsWindowApi)
 
 const externalBrowserApi: ExternalBrowserApi = {
   execute: (action, args = {}) =>
@@ -488,6 +516,13 @@ function useLoading() {
   const SHOWN_KEY = 'app-loading-shown'
   return {
     appendLoading() {
+      // 独立系统设置窗口不是「应用启动」，不该闪启动画面。
+      // 每个 BrowserWindow 有独立的 sessionStorage，光靠标记拦不住。
+      try {
+        if (window.location.hash.startsWith('#/settings-window')) return
+      } catch {
+        // location 异常时继续走下面的常规判定
+      }
       try {
         if (window.sessionStorage.getItem(SHOWN_KEY) === '1') return
         window.sessionStorage.setItem(SHOWN_KEY, '1')

@@ -46,9 +46,9 @@ export default function TrustAndFaq() {
         {GUARANTEES.map(({ icon: Icon, title, desc }) => (
           <div
             key={title}
-            className="flex items-start gap-2.5 rounded-xl border border-(--color-border) bg-(--color-bg-secondary) px-3.5 py-3"
+            className="flex items-start gap-2.5 rounded-xl bg-(--color-bg-primary) px-3.5 py-3"
           >
-            <Icon className="mt-[1px] size-3.5 shrink-0 text-(--color-accent)" />
+            <Icon className="mt-[1px] size-4 shrink-0 text-(--color-accent)" />
             <div className="min-w-0">
               <div className="text-[11.5px] font-medium text-(--color-text-primary)">{title}</div>
               <div className="mt-0.5 text-[10.5px] leading-4 text-(--color-text-secondary)">
@@ -60,7 +60,7 @@ export default function TrustAndFaq() {
       </div>
 
       <section>
-        <h2 className="m-0 mb-2 text-[13px] font-medium text-(--color-text-primary)">常见问题</h2>
+        <h2 className="m-0 mb-2 text-[14px] font-semibold text-(--color-text-primary)">常见问题</h2>
         <div className="divide-y divide-(--color-border) overflow-hidden rounded-xl border border-(--color-border) bg-(--color-bg-secondary)">
           {FAQS.map((item, index) => {
             const open = openIndex === index

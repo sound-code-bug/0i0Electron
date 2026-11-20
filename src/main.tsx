@@ -31,6 +31,13 @@ if (typeof window !== 'undefined' && (window as unknown as { ipcRenderer?: unkno
   document.documentElement.classList.add('electron-shell')
 }
 
+if (
+  typeof window !== 'undefined' &&
+  window.location.hash.startsWith('#/settings-window')
+) {
+  document.documentElement.classList.add('settings-window-shell')
+}
+
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
     <HashRouter>

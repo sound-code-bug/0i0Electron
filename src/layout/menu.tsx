@@ -28,6 +28,7 @@ interface SidebarProps {
   onOpenSettings?: (key?: SettingsKey) => void;
   notificationsSlot?: ReactNode;
   wechatSlot?: ReactNode;
+  notificationUnread?: number;
 }
 
 export function Sidebar({
@@ -38,6 +39,7 @@ export function Sidebar({
   onOpenSettings,
   notificationsSlot,
   wechatSlot,
+  notificationUnread = 0,
 }: SidebarProps) {
   const asideRef = useRef<HTMLElement>(null);
 
@@ -186,6 +188,17 @@ export function Sidebar({
                         >
                           {item.label}
                         </span>
+                        {item.key === "notifications" && notificationUnread > 0 && (
+                          <span
+                            className={cn(
+                              "grid min-w-[18px] shrink-0 place-items-center rounded-full bg-(--color-accent) px-1 text-[9px] font-semibold leading-[16px] text-white",
+                              collapsed &&
+                                "absolute right-1 top-1 min-w-[14px] px-0.5 leading-[14px] max-[900px]:static",
+                            )}
+                          >
+                            {notificationUnread > 99 ? "99+" : notificationUnread}
+                          </span>
+                        )}
                         {item.shortcut && (
                           <kbd
                             className={cn(

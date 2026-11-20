@@ -83,7 +83,7 @@ export default function BindModal({
   const placeholder = type === 'mobile' ? '请输入 11 位手机号' : '请输入邮箱地址'
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>
+    <div className="app-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>
       <div
         className="mx-4 w-full max-w-sm rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-6 shadow-xl"
         onClick={(e) => e.stopPropagation()}

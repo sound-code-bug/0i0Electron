@@ -25,6 +25,8 @@ export interface NotificationItem {
   conversationId?: string
   /** 来源 Agent id */
   agentId?: number
+  /** 等待用户处理的交互请求 ID */
+  interactionId?: string
   /** 角色头像（dataURL 或可访问 URL，通知中心 / 弹窗展示用） */
   icon?: string
 }
@@ -38,11 +40,37 @@ const NOTIFICATION_KEY = 'app:notifications'
 /** 服务端通知与本地通知去重键（同一次事件两边各有一条记录）。 */
 function notificationKey(item: NotificationItem): string {
   return [
-    item.title,
+    item.type,
     item.desc,
     item.route ?? '',
     item.conversationId ?? '',
   ].join('|')
+}
+
+/** 本地主动消息和服务端回推可能相差几秒，同内容短时间内只保留一条。 */
+const CONTENT_DEDUPE_WINDOW = 2 * 60_000
+
+function mergeRecentDuplicates(items: NotificationItem[]): NotificationItem[] {
+  const sorted = [...items].sort((a, b) => b.time - a.time)
+  const merged: NotificationItem[] = []
+  for (const item of sorted) {
+    const duplicate = merged.find(
+      (candidate) =>
+        notificationKey(candidate) === notificationKey(item) &&
+        Math.abs(candidate.time - item.time) <= CONTENT_DEDUPE_WINDOW,
+    )
+    if (!duplicate) {
+      merged.push(item)
+      continue
+    }
+    duplicate.title =
+      item.title.length > duplicate.title.length ? item.title : duplicate.title
+    duplicate.time = Math.max(duplicate.time, item.time)
+    duplicate.read = duplicate.read && item.read
+    duplicate.icon ||= item.icon
+    duplicate.agentId ||= item.agentId
+  }
+  return merged
 }
 
 interface NotificationState {
@@ -84,8 +112,30 @@ export const useNotificationStore = create<NotificationState>()(
             time: Date.now(),
             read: false,
           }
+          const duplicate = state.notifications.find(
+            (candidate) =>
+              notificationKey(candidate) === notificationKey(item) &&
+              Math.abs(candidate.time - item.time) <= CONTENT_DEDUPE_WINDOW,
+          )
           return {
-            notifications: [item, ...state.notifications].slice(0, MAX_NOTIFICATIONS),
+            notifications: duplicate
+              ? [
+                  {
+                    ...duplicate,
+                    title:
+                      item.title.length > duplicate.title.length
+                        ? item.title
+                        : duplicate.title,
+                    time: item.time,
+                    read: false,
+                    icon: duplicate.icon || item.icon,
+                    agentId: duplicate.agentId || item.agentId,
+                  },
+                  ...state.notifications.filter(
+                    (candidate) => candidate.id !== duplicate.id,
+                  ),
+                ].slice(0, MAX_NOTIFICATIONS)
+              : [item, ...state.notifications].slice(0, MAX_NOTIFICATIONS),
             unreadCount: state.unreadCount !== null ? state.unreadCount + 1 : state.unreadCount,
           }
         }),
@@ -150,10 +200,12 @@ export const useNotificationStore = create<NotificationState>()(
               const localOnly = state.notifications.filter(
                 (item) => !serverKeys.has(notificationKey(item)),
               )
+              const notifications = mergeRecentDuplicates([
+                ...serverItems,
+                ...localOnly,
+              ])
               return {
-                notifications: [...serverItems, ...localOnly]
-                  .sort((a, b) => b.time - a.time)
-                  .slice(0, MAX_NOTIFICATIONS),
+                notifications: notifications.slice(0, MAX_NOTIFICATIONS),
                 unreadCount:
                   res.data.unread_count +
                   localOnly.filter((item) => !item.read).length,

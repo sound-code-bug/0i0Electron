@@ -29,12 +29,12 @@ export default function VipPlanCard({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`relative flex cursor-pointer flex-col rounded-xl border p-3.5 text-left transition-colors duration-150 ${
+      className={`relative flex cursor-pointer flex-col rounded-2xl border p-4 text-left transition-all duration-150 ${
         active
-          ? 'border-(--color-accent) bg-(--color-accent)/5'
+          ? 'border-(--color-accent) bg-[color-mix(in_srgb,var(--color-accent)_8%,var(--color-bg-secondary))] shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_14%,transparent)]'
           : fallbackBadge
-            ? 'border-(--color-accent)/30 bg-(--color-bg-secondary) hover:border-(--color-accent)/50'
-            : 'border-(--color-border) bg-(--color-bg-secondary) hover:border-(--color-accent)/45'
+            ? 'border-(--color-accent)/45 bg-(--color-bg-secondary) hover:border-(--color-accent)'
+            : 'border-(--color-border) bg-(--color-bg-secondary) hover:border-(--color-accent)/50'
       }`}
     >
       <div className="flex items-center justify-between gap-2 pr-5">
@@ -42,7 +42,7 @@ export default function VipPlanCard({
           {plan.days > 0 ? `${plan.days} 天有效` : plan.duration}
         </span>
         {badge && !active && (
-          <span className="rounded-full bg-(--color-accent)/10 px-1.5 py-[1px] text-[10px] font-medium text-(--color-accent)">
+          <span className="shrink-0 rounded-full bg-(--color-accent) px-1.5 py-[2px] text-[10px] font-medium text-white">
             {badge}
           </span>
         )}

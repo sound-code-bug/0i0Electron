@@ -8,16 +8,12 @@ import { sendMessageNotification } from '@/services/notification'
 import { useNotificationStore } from '@/stores/notificationStore'
 import { attachUrl } from '@/utils/attach'
 import { urlToDataUrl } from '@/utils/image-reference'
+import {
+  getActiveConversationUuid,
+  setActiveConversationUuid,
+} from '@/utils/active-conversation'
 
-/** 全局激活会话 uuid（由对话页设置/清空，供通知判断"用户是否正在查看该会话"） */
-export function setActiveConversationUuid(uuid: string) {
-  ;(window as unknown as { __activeConversationUuid: string }).__activeConversationUuid = uuid
-}
-
-/** 读取当前激活会话 uuid（供通知判断"用户是否正在查看该会话"） */
-export function getActiveConversationUuid(): string {
-  return (window as unknown as { __activeConversationUuid?: string }).__activeConversationUuid ?? ''
-}
+export { getActiveConversationUuid, setActiveConversationUuid } from '@/utils/active-conversation'
 
 /**
  * 全局主动消息轮询泵（独立于对话页面，挂在 MainLayout 内）。
@@ -76,7 +72,7 @@ export function ProactivePollPump() {
         if (!watching) {
           void sendMessageNotification({
             title: `${msg.agent_name || 'AI 主动消息'}${msg.mood ? ` · ${msg.mood}` : ''}`,
-            body: msg.content.slice(0, 80),
+            body: msg.content,
             source: msg.story_name || '主动对话',
             icon: iconDataUrl,
             route: '/dialogue',

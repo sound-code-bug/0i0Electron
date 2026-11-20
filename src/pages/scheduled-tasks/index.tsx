@@ -25,38 +25,48 @@ import {
   type ScheduledTask,
   type ScheduledTaskStatus,
 } from '@/services/api/client-scheduled-tasks'
+import { cn } from '@/lib/utils'
+
+type TaskFilter = 'all' | 'active' | 'waiting' | 'paused' | 'failed'
 
 const STATUS_META: Record<
   ScheduledTaskStatus,
-  { label: string; className: string }
+  { label: string; className: string; dotClassName: string }
 > = {
   active: {
     label: '运行中',
-    className: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-500',
+    className: 'bg-emerald-500/10 text-emerald-500',
+    dotClassName: 'bg-emerald-500',
   },
   running: {
     label: '执行中',
-    className: 'border-sky-500/30 bg-sky-500/10 text-sky-500',
+    className: 'bg-sky-500/10 text-sky-500',
+    dotClassName: 'animate-pulse bg-sky-500',
   },
   awaiting_confirmation: {
     label: '等待确认',
-    className: 'border-amber-500/30 bg-amber-500/10 text-amber-500',
+    className: 'bg-amber-500/10 text-amber-500',
+    dotClassName: 'bg-amber-500',
   },
   paused: {
     label: '已关闭',
-    className: 'border-(--color-border) bg-(--color-surface-muted) text-(--color-text-secondary)',
+    className: 'bg-(--color-surface-muted) text-(--color-text-secondary)',
+    dotClassName: 'bg-(--color-text-muted)',
   },
   completed: {
     label: '已完成',
-    className: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-500',
+    className: 'bg-emerald-500/10 text-emerald-500',
+    dotClassName: 'bg-emerald-500',
   },
   cancelled: {
     label: '已取消',
-    className: 'border-(--color-border) bg-(--color-surface-muted) text-(--color-text-secondary)',
+    className: 'bg-(--color-surface-muted) text-(--color-text-secondary)',
+    dotClassName: 'bg-(--color-text-muted)',
   },
   failed: {
     label: '执行失败',
-    className: 'border-red-500/30 bg-red-500/10 text-red-500',
+    className: 'bg-red-500/10 text-red-500',
+    dotClassName: 'bg-red-500',
   },
 }
 
@@ -109,12 +119,17 @@ function formatDateTime(
   }
 }
 
+function isFinishedTask(task: ScheduledTask): boolean {
+  return task.status === 'completed' || task.status === 'cancelled'
+}
+
 export default function ScheduledTasksPage() {
   const { settings, update, syncError } = useSettings()
   const [tasks, setTasks] = useState<ScheduledTask[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [busyId, setBusyId] = useState<number | null>(null)
+  const [filter, setFilter] = useState<TaskFilter>('all')
   const { confirm, dialog } = useConfirm()
 
   const loadTasks = useCallback(async () => {
@@ -126,9 +141,7 @@ export default function ScheduledTasksPage() {
       }
       setTasks(response.data?.data ?? [])
     } catch (reason) {
-      setError(
-        reason instanceof Error ? reason.message : '读取定时任务失败',
-      )
+      setError(reason instanceof Error ? reason.message : '读取定时任务失败')
     } finally {
       setLoading(false)
     }
@@ -148,29 +161,36 @@ export default function ScheduledTasksPage() {
     }
   }, [loadTasks])
 
-  const counts = useMemo(() => {
-    return {
-      active: tasks.filter((task) => task.status === 'active').length,
-      waiting: tasks.filter(
+  // 已执行的单次任务、已取消任务不再占用列表和统计位置。
+  const retainedTasks = useMemo(
+    () => tasks.filter((task) => !isFinishedTask(task)),
+    [tasks],
+  )
+
+  const counts = useMemo(
+    () => ({
+      all: retainedTasks.length,
+      active: retainedTasks.filter(
+        (task) => task.status === 'active' || task.status === 'running',
+      ).length,
+      waiting: retainedTasks.filter(
         (task) => task.status === 'awaiting_confirmation',
       ).length,
-      paused: tasks.filter((task) => task.status === 'paused').length,
-    }
-  }, [tasks])
-
-  const [filter, setFilter] = useState<'all' | 'active' | 'waiting' | 'paused'>(
-    'all',
+      paused: retainedTasks.filter((task) => task.status === 'paused').length,
+      failed: retainedTasks.filter((task) => task.status === 'failed').length,
+    }),
+    [retainedTasks],
   )
+
   const visibleTasks = useMemo(() => {
-    if (filter === 'all') return tasks
-    return tasks.filter((task) => {
-      if (filter === 'active') {
-        return task.status === 'active' || task.status === 'running'
-      }
-      if (filter === 'waiting') return task.status === 'awaiting_confirmation'
-      return task.status === 'paused'
-    })
-  }, [filter, tasks])
+    if (filter === 'all') return retainedTasks
+    if (filter === 'active') {
+      return retainedTasks.filter(
+        (task) => task.status === 'active' || task.status === 'running',
+      )
+    }
+    return retainedTasks.filter((task) => task.status === filter)
+  }, [filter, retainedTasks])
 
   const changeStatus = async (
     task: ScheduledTask,
@@ -191,9 +211,7 @@ export default function ScheduledTasksPage() {
       )
       await loadTasks()
     } catch (reason) {
-      message.error(
-        reason instanceof Error ? reason.message : '操作失败',
-      )
+      message.error(reason instanceof Error ? reason.message : '操作失败')
     } finally {
       setBusyId(null)
     }
@@ -217,9 +235,7 @@ export default function ScheduledTasksPage() {
       message.success('任务已删除')
       await loadTasks()
     } catch (reason) {
-      message.error(
-        reason instanceof Error ? reason.message : '删除失败',
-      )
+      message.error(reason instanceof Error ? reason.message : '删除失败')
     } finally {
       setBusyId(null)
     }
@@ -243,6 +259,16 @@ export default function ScheduledTasksPage() {
     }
   }
 
+  const filters: { key: TaskFilter; label: string; count: number }[] = [
+    { key: 'all', label: '全部', count: counts.all },
+    { key: 'active', label: '运行中', count: counts.active },
+    { key: 'waiting', label: '等待确认', count: counts.waiting },
+    { key: 'paused', label: '已关闭', count: counts.paused },
+    ...(counts.failed > 0
+      ? [{ key: 'failed' as const, label: '异常', count: counts.failed }]
+      : []),
+  ]
+
   return (
     <AppPageShell
       title="定时任务"
@@ -250,31 +276,25 @@ export default function ScheduledTasksPage() {
       icon={CalendarClock}
     >
       <div className="workspace-canvas">
-        <section className="mb-3 grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto]">
-          <div className="flex items-center justify-between gap-4 rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) px-5 py-4">
-            <div className="flex min-w-0 items-center gap-3">
-              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-(--color-accent)/12 text-(--color-accent-text)">
-                <Brain className="size-4" />
+        <section className="mb-4 rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-5">
+          <div className="flex flex-wrap items-center justify-between gap-5">
+            <div className="flex min-w-0 items-center gap-3.5">
+              <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-(--color-accent)/10 text-(--color-accent-text)">
+                <Brain className="size-[18px]" />
               </span>
               <div className="min-w-0">
-                <h2 className="text-[13.5px] font-medium text-(--color-text-primary)">
+                <h2 className="text-[14px] font-semibold text-(--color-text-primary)">
                   后台学习
                 </h2>
-                <p className="mt-0.5 text-[11px] leading-4 text-(--color-text-secondary)">
+                <p className="mt-1 text-[11.5px] leading-5 text-(--color-text-secondary)">
                   {settings.backgroundLearningEnabled
-                    ? '按计划自动运行，到点执行任务'
-                    : '已暂停自动执行；你明确安排的主动消息仍会按时发送'}
+                    ? '任务会按计划自动运行，完成后从待办列表中移除'
+                    : '自动学习已暂停；你明确安排的主动消息仍会按时发送'}
                 </p>
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-2.5">
-              <span
-                className={`text-[11px] ${
-                  settings.backgroundLearningEnabled
-                    ? 'text-(--color-accent-text)'
-                    : 'text-(--color-text-secondary)'
-                }`}
-              >
+            <label className="flex shrink-0 cursor-pointer items-center gap-2.5 rounded-xl bg-(--color-surface-muted) px-3 py-2">
+              <span className="text-[11.5px] text-(--color-text-secondary)">
                 {settings.backgroundLearningEnabled ? '已开启' : '已关闭'}
               </span>
               <Switch
@@ -284,25 +304,24 @@ export default function ScheduledTasksPage() {
                   update({ backgroundLearningEnabled })
                 }
               />
-            </div>
+            </label>
           </div>
 
-          <div className="grid grid-cols-3 gap-3 lg:w-[320px]">
-            {[
-              { label: '运行中', value: counts.active, tone: 'text-(--color-accent-text)' },
-              { label: '等待确认', value: counts.waiting, tone: 'text-amber-500' },
-              { label: '已关闭', value: counts.paused, tone: 'text-(--color-text-secondary)' },
-            ].map((item) => (
-              <div
-                key={item.label}
-                className="rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) px-4 py-3"
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-(--color-border) pt-4">
+            {filters.slice(1).map((item) => (
+              <span
+                key={item.key}
+                className="inline-flex items-center gap-2 rounded-full bg-(--color-surface-muted) px-3 py-1.5 text-[11px] text-(--color-text-secondary)"
               >
-                <p className="text-[10.5px] text-(--color-text-secondary)">{item.label}</p>
-                <p className={`mt-1 text-[20px] font-semibold leading-none tabular-nums ${item.tone}`}>
-                  {item.value}
-                </p>
-              </div>
+                {item.label}
+                <strong className="text-[12px] font-semibold tabular-nums text-(--color-text-primary)">
+                  {item.count}
+                </strong>
+              </span>
             ))}
+            <span className="ml-auto text-[10.5px] text-(--color-text-muted)">
+              已完成任务自动隐藏
+            </span>
           </div>
         </section>
 
@@ -313,47 +332,42 @@ export default function ScheduledTasksPage() {
         ) : null}
 
         <section className="overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary)">
-          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-(--color-border) px-4 py-3">
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-(--color-border) px-5 py-3.5">
             <div className="flex flex-wrap items-center gap-1.5">
-              {[
-                { key: 'all', label: '全部', value: tasks.length },
-                { key: 'active', label: '运行中', value: counts.active },
-                { key: 'waiting', label: '等待确认', value: counts.waiting },
-                { key: 'paused', label: '已关闭', value: counts.paused },
-              ].map((item) => {
+              {filters.map((item) => {
                 const active = filter === item.key
                 return (
                   <button
                     key={item.key}
                     type="button"
-                    onClick={() => setFilter(item.key as typeof filter)}
-                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
+                    onClick={() => setFilter(item.key)}
+                    className={cn(
+                      'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] transition-colors',
                       active
-                        ? 'border-(--color-accent)/40 bg-(--color-accent)/10 text-(--color-accent-text)'
-                        : 'border-(--color-border) text-(--color-text-secondary) hover:text-(--color-text-primary)'
-                    }`}
+                        ? 'bg-(--color-sidebar-active-bg) font-medium text-(--color-accent-text)'
+                        : 'text-(--color-text-secondary) hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)',
+                    )}
                   >
                     {item.label}
-                    <span className={`tabular-nums ${active ? 'text-(--color-accent-text)' : 'text-(--color-text-secondary)'}`}>
-                      {item.value}
+                    <span className="text-[10.5px] tabular-nums opacity-65">
+                      {item.count}
                     </span>
                   </button>
                 )
               })}
             </div>
-
             <button
               type="button"
               title="刷新任务列表"
               onClick={() => void loadTasks()}
               disabled={loading}
-              className="grid size-8 cursor-pointer place-items-center rounded-lg border border-(--color-border) text-(--color-text-secondary) transition-colors hover:text-(--color-text-primary) disabled:cursor-wait disabled:opacity-50"
+              className="grid size-8 cursor-pointer place-items-center rounded-lg text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary) disabled:cursor-wait disabled:opacity-50"
             >
-              <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
+              <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
             </button>
           </header>
 
-          {loading && tasks.length === 0 ? (
+          {loading && retainedTasks.length === 0 ? (
             <div className="flex items-center justify-center gap-2 px-4 py-16 text-xs text-(--color-text-secondary)">
               <LoaderCircle className="size-4 animate-spin" />
               正在读取定时任务…
@@ -370,16 +384,16 @@ export default function ScheduledTasksPage() {
                 重试
               </button>
             </div>
-          ) : tasks.length === 0 ? (
+          ) : retainedTasks.length === 0 ? (
             <div className="flex flex-col items-center px-4 py-16 text-center">
               <span className="grid size-12 place-items-center rounded-2xl bg-(--color-surface-muted) text-(--color-text-secondary)">
                 <CalendarClock className="size-5" />
               </span>
               <p className="mt-3 text-[13px] font-medium text-(--color-text-primary)">
-                还没有定时任务
+                当前没有待处理任务
               </p>
-              <p className="mt-1 max-w-[280px] text-[11px] leading-5 text-(--color-text-secondary)">
-                在对话里告诉 Agent「每天早上 9 点帮我整理一次科技新闻」，它会自己建好任务。
+              <p className="mt-1 max-w-[320px] text-[11px] leading-5 text-(--color-text-secondary)">
+                在对话里告诉 Agent「每天早上 9 点帮我整理科技新闻」，它会创建并执行任务。
               </p>
             </div>
           ) : visibleTasks.length === 0 ? (
@@ -387,86 +401,89 @@ export default function ScheduledTasksPage() {
               当前筛选下没有任务
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3 p-3 lg:grid-cols-2">
+            <div className="divide-y divide-(--color-border)">
               {visibleTasks.map((task) => {
                 const status = STATUS_META[task.status]
                 const busy = busyId === task.id
-                const nextRun = task.next_run_at
-                  ? formatDateTime(task.next_run_at, task.timezone)
-                  : '—'
                 return (
                   <article
                     key={task.id}
-                    className="flex min-w-0 flex-col rounded-xl border border-(--color-border) bg-(--color-bg-primary) p-4"
+                    className="grid gap-4 px-5 py-4 transition-colors hover:bg-(--color-sidebar-hover)/25 xl:grid-cols-[minmax(0,1fr)_250px] xl:items-start"
                   >
-                    <div className="flex items-start gap-2.5">
-                      <span
-                        className={`mt-[7px] size-2 shrink-0 rounded-full ${
-                          task.status === 'failed'
-                            ? 'bg-red-500'
-                            : task.status === 'awaiting_confirmation'
-                              ? 'bg-amber-500'
-                              : task.status === 'paused' || task.status === 'cancelled'
-                                ? 'bg-(--color-text-secondary)/40'
-                                : task.status === 'running'
-                                  ? 'animate-pulse bg-sky-500'
-                                  : 'bg-emerald-500'
-                        }`}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <h3 className="truncate text-[13.5px] font-medium text-(--color-text-primary)">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={cn(
+                            'size-2 shrink-0 rounded-full',
+                            status.dotClassName,
+                          )}
+                        />
+                        <h3 className="min-w-0 truncate text-[14px] font-medium text-(--color-text-primary)">
                           {task.title}
                         </h3>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-(--color-text-secondary)">
-                          <span className="inline-flex items-center gap-1">
-                            <Clock3 className="size-3" />
-                            {scheduleText(task)}
-                          </span>
-                          <span className="opacity-60">·</span>
-                          <span>已执行 {task.run_count} 次</span>
+                        <span
+                          className={cn(
+                            'shrink-0 rounded-full px-2 py-0.5 text-[9.5px] font-medium',
+                            status.className,
+                          )}
+                        >
+                          {status.label}
+                        </span>
+                      </div>
+
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-[10.5px] text-(--color-text-secondary)">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-(--color-surface-muted) px-2 py-1">
+                          <Clock3 className="size-3" />
+                          {scheduleText(task)}
+                        </span>
+                        <span className="rounded-md bg-(--color-surface-muted) px-2 py-1">
+                          已执行 {task.run_count} 次
+                        </span>
+                      </div>
+
+                      <p className="mt-3 line-clamp-2 whitespace-pre-wrap break-words text-[11.5px] leading-5 text-(--color-text-secondary)">
+                        {task.instruction}
+                      </p>
+
+                      {task.last_error ? (
+                        <p className="mt-2 line-clamp-2 rounded-lg bg-red-500/7 px-2.5 py-1.5 text-[10.5px] leading-4 text-red-500">
+                          {task.last_error}
+                        </p>
+                      ) : null}
+
+                      {task.last_result ? (
+                        <details className="mt-2">
+                          <summary className="cursor-pointer text-[10.5px] font-medium text-(--color-accent-text)">
+                            查看最近结果
+                          </summary>
+                          <div className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-(--color-surface-muted) px-3 py-2 text-[11px] leading-5 text-(--color-text-secondary)">
+                            {task.last_result}
+                          </div>
+                        </details>
+                      ) : null}
+                    </div>
+
+                    <div className="flex min-w-0 flex-col gap-3 xl:items-end">
+                      <div className="grid w-full grid-cols-2 gap-2 xl:max-w-[250px]">
+                        <div className="rounded-xl bg-(--color-surface-muted) px-3 py-2">
+                          <div className="text-[9.5px] text-(--color-text-muted)">
+                            下次执行
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] font-medium tabular-nums text-(--color-text-primary)">
+                            {formatDateTime(task.next_run_at, task.timezone)}
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-(--color-surface-muted) px-3 py-2">
+                          <div className="text-[9.5px] text-(--color-text-muted)">
+                            上次执行
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] text-(--color-text-secondary)">
+                            {formatDateTime(task.last_run_at, task.timezone)}
+                          </div>
                         </div>
                       </div>
-                      <span
-                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[9.5px] font-medium ${status.className}`}
-                      >
-                        {status.label}
-                      </span>
-                    </div>
 
-                    <div className="mt-3 flex items-center gap-2 rounded-lg bg-(--color-surface-muted) px-3 py-2 text-[11px]">
-                      <CalendarClock className="size-3.5 shrink-0 text-(--color-accent-text)" />
-                      <span className="shrink-0 text-(--color-text-secondary)">下次</span>
-                      <span className="min-w-0 truncate font-medium tabular-nums text-(--color-text-primary)">
-                        {nextRun}
-                      </span>
-                      <span className="ml-auto shrink-0 text-[10.5px] text-(--color-text-secondary)">
-                        上次 {formatDateTime(task.last_run_at, task.timezone)}
-                      </span>
-                    </div>
-
-                    <p className="mt-2.5 line-clamp-2 whitespace-pre-wrap break-words text-[11.5px] leading-5 text-(--color-text-secondary)">
-                      {task.instruction}
-                    </p>
-
-                    {task.last_error ? (
-                      <p className="mt-2.5 line-clamp-2 rounded-lg border border-red-500/20 bg-red-500/5 px-2.5 py-1.5 text-[10.5px] leading-4 text-red-500">
-                        {task.last_error}
-                      </p>
-                    ) : null}
-
-                    {task.last_result ? (
-                      <details className="mt-2.5 rounded-lg border border-(--color-border) px-2.5 py-1.5">
-                        <summary className="cursor-pointer text-[10.5px] font-medium text-(--color-text-secondary)">
-                          最近结果
-                        </summary>
-                        <div className="mt-2 max-h-52 overflow-y-auto whitespace-pre-wrap break-words text-[11px] leading-5 text-(--color-text-secondary)">
-                          {task.last_result}
-                        </div>
-                      </details>
-                    ) : null}
-
-                    <footer className="mt-auto flex items-center gap-2 border-t border-(--color-border) pt-3">
-                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <div className="flex w-full flex-wrap items-center justify-end gap-2 xl:max-w-[250px]">
                         {task.status === 'awaiting_confirmation' ? (
                           <button
                             type="button"
@@ -517,17 +534,17 @@ export default function ScheduledTasksPage() {
                             </button>
                           </>
                         ) : null}
+                        <button
+                          type="button"
+                          title="删除任务"
+                          disabled={busy || task.status === 'running'}
+                          onClick={() => void removeTask(task)}
+                          className="grid size-8 cursor-pointer place-items-center rounded-lg text-(--color-text-muted) transition-colors hover:bg-red-500/10 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        title="删除任务"
-                        disabled={busy || task.status === 'running'}
-                        onClick={() => void removeTask(task)}
-                        className="ml-auto grid size-8 cursor-pointer place-items-center rounded-lg border border-transparent text-(--color-text-secondary) transition-colors hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    </footer>
+                    </div>
                   </article>
                 )
               })}

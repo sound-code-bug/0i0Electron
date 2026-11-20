@@ -507,15 +507,14 @@ export default function RechargePage() {
       description="充值积分或开通会员，按实际用量扣减"
       icon={Coins}
     >
-      <div className="workspace-canvas w-full max-w-[1120px]">
-        {/* API 错误横幅 */}
+      <div className="workspace-canvas flex w-full max-w-[1200px] flex-col gap-5 pb-40">
+        {/* 状态提示：统一放顶部，flex gap 保证彼此与主内容都有间距 */}
         {apiError && (
           <div className="flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-500">
             {apiError}
           </div>
         )}
 
-        {/* 成功提示横幅 */}
         {successMsg && (
           <div className="flex items-center gap-2 rounded-lg border border-(--color-accent)/40 bg-(--color-accent)/10 px-3.5 py-2.5 text-xs text-(--color-accent) animate-page-enter">
             <BadgeCheck className="size-3.5 shrink-0" />
@@ -523,7 +522,6 @@ export default function RechargePage() {
           </div>
         )}
 
-        {/* 充值错误横幅 */}
         {error && (
           <div className="flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-500">
             {error}
@@ -578,125 +576,175 @@ export default function RechargePage() {
           />
         )}
 
-        {/* 左：套餐选择；右：固定结算栏 */}
-        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
-          <div className="flex min-w-0 flex-col gap-5">
-            {/* 充值方式 Tab + 记录入口（页面无全局头部，入口必须落在内容区） */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex w-fit gap-0.5 rounded-lg border border-(--color-border) bg-(--color-bg-secondary) p-1">
-                {RECHARGE_TABS.map(({ key, label, icon: Icon }) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setTab(key)}
-                    className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-[12px] transition-colors duration-150 ${
-                      tab === key
-                        ? 'bg-(--color-sidebar-active) font-medium text-(--color-sidebar-active-text)'
-                        : 'text-(--color-text-secondary) hover:text-(--color-text-primary)'
-                    }`}
+        {/* ① 账户概览：页面标题 + 余额锚点（原顶栏无 H1、余额只是 11px 小徽标） */}
+        <section className="relative overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) px-5 py-5 sm:px-6 sm:py-6">
+          <div
+            className="pointer-events-none absolute -right-20 -top-28 size-72 rounded-full bg-[radial-gradient(circle,color-mix(in_srgb,var(--color-accent)_16%,transparent),transparent_70%)]"
+            aria-hidden
+          />
+          <div className="relative flex flex-wrap items-center justify-between gap-6">
+            <div className="min-w-0">
+              <p className="m-0 text-[10px] font-semibold uppercase tracking-[0.16em] text-(--color-accent)">
+                Credits
+              </p>
+              <h1 className="m-0 mt-1.5 text-[22px] font-semibold tracking-[-0.02em] text-(--color-text-primary)">
+                积分充值
+              </h1>
+              <p className="m-0 mt-1 text-[12px] leading-5 text-(--color-text-secondary)">
+                充值积分或开通会员，按实际用量扣减
+              </p>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {['按量计费，不订阅也能用', '积分余额永久有效', '支付成功即时到账'].map((text) => (
+                  <span
+                    key={text}
+                    className="rounded-full border border-(--color-border) bg-(--color-bg-primary)/70 px-2 py-0.5 text-[10px] text-(--color-text-secondary)"
                   >
-                    <Icon className="size-3.5" />
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center gap-1">
-                {/* 余额在窄屏（右侧栏折到下方）时也能看到 */}
-                <span className="flex h-8 items-center gap-1.5 rounded-lg border border-(--color-border) bg-(--color-bg-secondary) px-2.5 text-[11.5px] text-(--color-text-secondary)">
-                  <Coins className="size-3.5 text-(--color-accent)" />
-                  <span className="tabular-nums font-medium text-(--color-text-primary)">
-                    {pointsLoading ? '—' : points.toLocaleString()}
+                    {text}
                   </span>
-                  积分
-                </span>
-                <button
-                  type="button"
-                  onClick={() => navigate('/recharge/records')}
-                  className="flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)"
-                >
-                  <ReceiptText className="size-3.5" />
-                  充值记录
-                </button>
+                ))}
               </div>
             </div>
 
-            {/* 积分套餐 */}
-            {tab === 'points' && (
-              <PointsPlans
-                plans={pointsPlans}
-                loading={plansLoading}
-                selected={selectedPlan}
-                onSelect={setSelectedPlan}
-              />
-            )}
-
-            {/* 会员套餐 */}
-            {tab === 'vip' && (
-              <section>
-                <div className="mb-3 flex items-baseline justify-between gap-3">
-                  <h2 className="m-0 text-[13px] font-medium text-(--color-text-primary)">
-                    选择会员套餐
-                  </h2>
-                  <span className="text-[11px] text-(--color-text-secondary)">
-                    开通即到账 · 到期转存 50%
-                  </span>
-                </div>
-                {vipPlans.length === 0 ? (
-                  <p className="m-0 rounded-xl border border-dashed border-(--color-border) px-4 py-8 text-center text-xs text-(--color-text-secondary)">
-                    暂无会员套餐
-                  </p>
+            {/* 当前余额：全页最大的数字，选中套餐后实时给出「充值后」预览 */}
+            <div className="flex w-[248px] shrink-0 flex-col gap-2.5 rounded-xl border border-[color-mix(in_srgb,var(--color-accent)_28%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_7%,var(--color-bg-primary))] px-4 py-3.5 backdrop-blur-sm">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[11px] text-(--color-text-secondary)">当前积分余额</span>
+                <Coins className="size-4 text-(--color-accent)" />
+              </div>
+              <div className="flex items-baseline gap-1.5">
+                {pointsLoading ? (
+                  <span className="h-8 w-28 animate-pulse rounded-md bg-(--color-border)/60" />
                 ) : (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    {vipPlans.map((plan) => (
-                      <VipPlanCard
-                        key={plan.id}
-                        plan={plan}
-                        active={plan.id === selectedVip}
-                        onClick={() => setSelectedVip(plan.id)}
-                        fallbackBadge={plan.id === bestVipId ? '最划算' : undefined}
-                      />
-                    ))}
-                  </div>
+                  <>
+                    <span className="text-[30px] font-semibold leading-none tabular-nums tracking-tight text-(--color-accent)">
+                      {points.toLocaleString()}
+                    </span>
+                    <span className="text-[11px] text-(--color-text-secondary)">积分</span>
+                  </>
                 )}
-                <p className="mt-3 text-[10.5px] leading-4 text-(--color-text-secondary)">
-                  三档会员到账积分与权益一致，区别只在有效期与总价：买得越久越省。
+              </div>
+              {order.amount > 0 && !pointsLoading && (
+                <p className="m-0 text-[10.5px] text-(--color-text-secondary)">
+                  充值后共{' '}
+                  <span className="font-medium tabular-nums text-(--color-text-primary)">
+                    {(points + order.points).toLocaleString()}
+                  </span>{' '}
+                  积分
                 </p>
-              </section>
-            )}
-
-            {/* 自定义充值 */}
-            {tab === 'custom' && (
-              <CustomRecharge
-                amount={customAmount}
-                onAmountChange={setCustomAmount}
-                num={customNum}
-                base={customBase}
-                bonus={customBonus}
-                total={customTotal}
-                pointsPerYuan={customConfig.pointsPerYuan}
-              />
-            )}
-
-            {/* 保障说明 + 常见问题：解答「怎么扣 / 会不会过期 / 没到账怎么办」 */}
-            <TrustAndFaq />
+              )}
+              <button
+                type="button"
+                onClick={() => navigate('/recharge/records')}
+                className="flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-(--color-border) bg-(--color-bg-secondary) px-3 text-[11.5px] text-(--color-text-secondary) transition-colors hover:border-(--color-accent)/45 hover:text-(--color-text-primary)"
+              >
+                <ReceiptText className="size-3.5" />
+                充值记录
+              </button>
+            </div>
           </div>
+        </section>
 
-          {/* 右：结算栏。lg 下至少撑满可视高度，支付按钮压到底部，页面滚动时始终可见 */}
-          <div className="lg:sticky lg:top-4">
-            <CheckoutPanel
-              balance={points}
-              balanceLoading={pointsLoading}
-              tab={tab}
-              vipName={vip?.name}
-              order={order}
-              methods={payMethods}
-              selectedMethod={payMethod}
-              onSelectMethod={setPayMethod}
-              loading={loading}
-              disabled={!canPay}
-              onRecharge={handleRecharge}
-            />
+        {/* ② 充值方式切换 */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex w-fit gap-0.5 rounded-xl border border-(--color-border) bg-(--color-bg-secondary) p-1">
+            {RECHARGE_TABS.map(({ key, label, icon: Icon }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTab(key)}
+                className={`flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-[12px] transition-colors duration-150 ${
+                  tab === key
+                    ? 'bg-(--color-sidebar-active) font-medium text-(--color-sidebar-active-text)'
+                    : 'text-(--color-text-secondary) hover:text-(--color-text-primary)'
+                }`}
+              >
+                <Icon className="size-3.5" />
+                {label}
+              </button>
+            ))}
           </div>
+          <span className="text-[11px] text-(--color-text-secondary)">
+            {tab === 'vip'
+              ? '开通即到账 · 到期转存 50%'
+              : tab === 'custom'
+                ? `1 元 = ${customConfig.pointsPerYuan} 积分`
+                : '一次性到账 · 余额永久有效'}
+          </span>
+        </div>
+
+        {/* ③ 套餐选择（去掉右侧结算栏后获得全宽，卡片可排到 4 列） */}
+        {tab === 'points' && (
+          <PointsPlans
+            plans={pointsPlans}
+            loading={plansLoading}
+            selected={selectedPlan}
+            onSelect={setSelectedPlan}
+          />
+        )}
+
+        {tab === 'vip' && (
+          <section>
+            <div className="mb-3 flex items-baseline justify-between gap-3">
+              <h2 className="m-0 text-[14px] font-semibold text-(--color-text-primary)">
+                选择会员套餐
+              </h2>
+              <span className="text-[11px] text-(--color-text-secondary)">
+                开通即到账 · 到期转存 50%
+              </span>
+            </div>
+            {vipPlans.length === 0 ? (
+              <p className="m-0 rounded-xl border border-dashed border-(--color-border) px-4 py-8 text-center text-xs text-(--color-text-secondary)">
+                暂无会员套餐
+              </p>
+            ) : (
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3">
+                {vipPlans.map((plan) => (
+                  <VipPlanCard
+                    key={plan.id}
+                    plan={plan}
+                    active={plan.id === selectedVip}
+                    onClick={() => setSelectedVip(plan.id)}
+                    fallbackBadge={plan.id === bestVipId ? '最划算' : undefined}
+                  />
+                ))}
+              </div>
+            )}
+            <p className="mt-3 text-[10.5px] leading-4 text-(--color-text-secondary)">
+              三档会员到账积分与权益一致，区别只在有效期与总价：买得越久越省。
+            </p>
+          </section>
+        )}
+
+        {tab === 'custom' && (
+          <CustomRecharge
+            amount={customAmount}
+            onAmountChange={setCustomAmount}
+            num={customNum}
+            base={customBase}
+            bonus={customBonus}
+            total={customTotal}
+            pointsPerYuan={customConfig.pointsPerYuan}
+          />
+        )}
+
+        {/* ④ 保障说明 + 常见问题：辅助信息统一后置 */}
+        <TrustAndFaq />
+
+        {/* ⑤ 吸底结算条：横向排布、页面滚动时常驻可见 */}
+        <div className="sticky bottom-0 z-20">
+          <CheckoutPanel
+            balance={points}
+            balanceLoading={pointsLoading}
+            tab={tab}
+            vipName={vip?.name}
+            order={order}
+            methods={payMethods}
+            selectedMethod={payMethod}
+            onSelectMethod={setPayMethod}
+            loading={loading}
+            disabled={!canPay}
+            onRecharge={handleRecharge}
+          />
         </div>
       </div>
     </AppPageShell>

@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "./styles/workspace.css";
 @import "./theme.css";
+@import "./styles/settings.css";
 
 
 
@@ -79,6 +80,13 @@
      否则 body 的不透明背景会把四角填满，圆角就看不出来了。 */
   .electron-shell,
   .electron-shell body {
+    background: transparent;
+  }
+
+  /* 独立设置窗口不依赖 preload 是否可用，也要保持透明圆角外框。 */
+  html.settings-window-shell,
+  html.settings-window-shell body,
+  html.settings-window-shell #root {
     background: transparent;
   }
 
@@ -390,11 +398,32 @@
   opacity: 0.5;
 }
 
+/* 窗口圆角（挂在 html 上）：遮罩等 Portal 内容统一读取。
+ * 最大化时收平，和 .app-window-maximized 保持一致。 */
+.electron-shell {
+  --app-window-radius: 10px;
+}
+
+.electron-shell.window-maximized {
+  --app-window-radius: 0px;
+}
+
+/* 弹窗遮罩：铺满整个窗口矩形（含四角），保持直角。
+ *
+ * 透明窗口下四角本是透明的：一旦给遮罩加圆角，圆角之外那四个方形角落
+ * 就会透出桌面/浅色底，看起来像窗口四角镶了一圈「白边」。
+ * 因此这里让遮罩直角铺满——弹窗期间窗口视觉上接近直角，
+ * 但整块背景被统一压暗，不会再出现浅色透明角。 */
+.electron-shell .app-dialog-backdrop {
+  inset: 0;
+  border-radius: 0;
+}
+
 /* 客户端外壳：1px 细描边 + 圆角。原生窗口在透明模式下不画边框，
  * 这里用 CSS 补一圈极细的线，让窗口在浅色桌面上也有清晰边界。
  * 最大化 / 全屏时收平，避免四角透出桌面。 */
 .electron-shell .app-window {
-  border-radius: 10px;
+  border-radius: var(--app-window-radius, 10px);
   border: 1px solid var(--app-window-border);
   overflow: hidden;
   /* 原来挂在 body 上的顶部光晕挪到这里：body 变透明后它没地方画了 */
