@@ -210,6 +210,36 @@ export function deleteAgentMemory(id: string): Promise<ClientApiResult<null>> {
   return del(`/client/agent-memories/${id}`, requestConfig)
 }
 
+/** 虚拟生命记忆（character_memories）单条结构 */
+export interface CharacterMemoryItem {
+  id: number
+  agentId: number
+  layer: string
+  title: string
+  content: string
+  emotion: string
+  importance: number
+  activationLevel: number
+  createdAt: string
+}
+
+/**
+ * 虚拟生命记忆列表。
+ *
+ * 这套记忆由心跳、漫游和记忆巩固写入，和「长期记忆」面板看的 agent_memories
+ * 不是同一套存储；之前没有读取入口，所以几百条记忆在界面上完全看不到。
+ */
+export function getCharacterMemories(params?: {
+  agentId?: number
+  keyword?: string
+  page?: number
+  pageSize?: number
+}): Promise<
+  ClientApiResult<{ items: CharacterMemoryItem[]; total: number }>
+> {
+  return get('/client/agent-memories/character', params, requestConfig)
+}
+
 /** 清空角色长期记忆（传 agentId 时只清该角色） */
 export function clearAgentMemories(agentId?: number): Promise<ClientApiResult<null>> {
   return del('/client/agent-memories', {

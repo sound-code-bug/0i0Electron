@@ -1,1 +1,0 @@
-import{Dr as e,cn as t,kr as n}from"./index-IviBBCPk.js";var r=t();function i(){let{id:t}=n(),i=t&&/^\d+$/.test(t)?t:``;return(0,r.jsx)(e,{to:i?`/dialogue?agent=${encodeURIComponent(i)}`:`/dialogue`,replace:!0})}export{i as default};

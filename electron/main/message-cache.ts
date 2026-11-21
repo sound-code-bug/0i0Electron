@@ -52,6 +52,7 @@ export function registerMessageCacheHandlers(): void {
       payload: {
         uuid?: string
         messages?: unknown[]
+        rawMessages?: unknown[]
         fetchedAt?: number
         hasMore?: boolean
         nextBeforeId?: number | null
@@ -67,9 +68,29 @@ export function registerMessageCacheHandlers(): void {
       }
       try {
         await fs.mkdir(cacheDir(), { recursive: true })
+        let rawMessages = Array.isArray(payload.rawMessages)
+          ? payload.rawMessages
+          : null
+        // 渲染层更新气泡状态时不一定重新传原始消息；保留上一版原始数据，
+        // 避免一次界面保存把可用于本地分页的历史记录覆盖掉。
+        if (rawMessages === null) {
+          try {
+            const current = JSON.parse(
+              safeStorage.decryptString(
+                await fs.readFile(cacheFile(id)),
+              ),
+            ) as { rawMessages?: unknown }
+            if (Array.isArray(current.rawMessages)) {
+              rawMessages = current.rawMessages
+            }
+          } catch {
+            // 首次保存或旧缓存没有 rawMessages 时继续写入 v1 兼容结构。
+          }
+        }
         const encrypted = safeStorage.encryptString(
           JSON.stringify({
             messages: payload.messages,
+            ...(rawMessages ? { rawMessages } : {}),
             fetchedAt: Number(payload.fetchedAt) || Date.now(),
             hasMore: Boolean(payload.hasMore),
             nextBeforeId:

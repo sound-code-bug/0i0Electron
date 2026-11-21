@@ -1,4 +1,5 @@
 import type { DialogueMessage } from '@/pages/dialogue/data'
+import type { ChatMessage } from '@/services/api/client-chat'
 
 /**
  * 对话消息本地缓存（加密）。
@@ -12,6 +13,8 @@ export const MESSAGE_CACHE_TTL_MS = 5 * 60 * 1000
 
 export interface CachedMessages {
   messages: DialogueMessage[]
+  /** 原始接口消息，作为向上滚动和增量同步的主数据。 */
+  rawMessages?: ChatMessage[]
   /** 最后一次从接口拉取的时间；本机新增消息不会推进它 */
   fetchedAt: number
   hasMore: boolean
@@ -32,6 +35,7 @@ export async function loadCachedMessages(
       ok?: boolean
       data?: {
         messages?: unknown
+        rawMessages?: unknown
         fetchedAt?: number
         hasMore?: boolean
         nextBeforeId?: number | null
@@ -42,6 +46,9 @@ export async function loadCachedMessages(
     if (!Array.isArray(messages)) return null
     return {
       messages: messages as DialogueMessage[],
+      rawMessages: Array.isArray(result.data.rawMessages)
+        ? (result.data.rawMessages as ChatMessage[])
+        : undefined,
       fetchedAt: Number(result.data.fetchedAt) || 0,
       hasMore: Boolean(result.data.hasMore),
       nextBeforeId:
@@ -59,11 +66,18 @@ export async function saveCachedMessages(
   data: Omit<CachedMessages, 'messages'> & { messages: DialogueMessage[] },
 ): Promise<void> {
   const ipc = bridge()
-  if (!ipc || !uuid || data.messages.length === 0) return
+  if (
+    !ipc ||
+    !uuid ||
+    (data.messages.length === 0 && !data.rawMessages?.length)
+  ) {
+    return
+  }
   try {
     await ipc.invoke('message-cache:save', {
       uuid,
       messages: data.messages,
+      rawMessages: data.rawMessages,
       fetchedAt: data.fetchedAt,
       hasMore: data.hasMore,
       nextBeforeId: data.nextBeforeId,

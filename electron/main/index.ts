@@ -254,11 +254,27 @@ function denyUntrustedSender(
   }
 }
 
-function applicationIconPath() {
-  const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png'
+function applicationAssetPath(fileName: string) {
   return VITE_DEV_SERVER_URL
-    ? path.join(process.env.APP_ROOT, 'build', iconFile)
-    : path.join(process.resourcesPath, iconFile)
+    ? path.join(process.env.APP_ROOT, 'build', fileName)
+    : path.join(process.resourcesPath, fileName)
+}
+
+function applicationIconPath() {
+  // PNG is the most reliable cross-platform input for nativeImage and Windows
+  // taskbar/window icons. The ICO remains the executable/installer resource.
+  return applicationAssetPath('icon.png')
+}
+
+function applicationExecutableIconPath() {
+  return applicationAssetPath('icon.ico')
+}
+
+function applicationWindowIcon() {
+  const icon = nativeImage.createFromPath(applicationIconPath())
+  return icon.isEmpty()
+    ? icon
+    : icon.resize({ width: 256, height: 256, quality: 'best' })
 }
 
 function rebuildTrayMenu() {
@@ -335,7 +351,7 @@ async function showMainWindow() {
 async function createWindow() {
   win = new BrowserWindow({
     title: APP_DISPLAY_NAME,
-    icon: applicationIconPath(),
+    icon: applicationWindowIcon(),
     // 去除 Windows 系统原生标题栏（默认显示「Electron - Vite - React」），
     // 改为由 React 渲染层 MenuBar 作为窗口顶栏（已含 logo、菜单与自绘窗口控制按钮）。
     frame: false,
@@ -373,11 +389,11 @@ async function createWindow() {
   })
 
   if (process.platform === 'win32') {
-    const taskbarIcon = nativeImage.createFromPath(applicationIconPath())
+    const taskbarIcon = applicationWindowIcon()
     if (!taskbarIcon.isEmpty()) win.setIcon(taskbarIcon)
     win.setAppDetails({
       appId: isDevelopmentInstance ? process.execPath : APP_USER_MODEL_ID,
-      appIconPath: applicationIconPath(),
+      appIconPath: applicationExecutableIconPath(),
       appIconIndex: 0,
       relaunchCommand: process.execPath,
       relaunchDisplayName: APP_DISPLAY_NAME,
@@ -570,12 +586,14 @@ app.on('child-process-gone', (_event, details) => {
   )
 })
 
-// 侧边栏 webview：去掉 allowpopups 后，window.open 默认会被拦截。
-// 这里统一把 http(s) 链接交给系统浏览器，其余协议直接拒绝，避免弹窗滥用。
+// 侧边栏 webview 允许页面发起 window.open，但主进程统一接管新窗口请求：
+// target=_blank 的 http(s) 链接转交侧栏新建标签页，其余协议直接拒绝。
 app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() !== 'webview') return
   contents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
+    if (/^https?:\/\//i.test(url) && win && !win.isDestroyed()) {
+      win.webContents.send('browser:open-tab', url)
+    }
     return { action: 'deny' }
   })
   contents.on('will-navigate', (event, url) => {

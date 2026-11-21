@@ -2,8 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   SquarePen,
   X,
 } from 'lucide-react'
@@ -335,11 +333,29 @@ export default function InteractionCard({
       ? request.options[selectedIndex]
       : null
   const customSelected = supportsCustom && selectedIndex === optionCount
-  const canSubmit = customSelected
-    ? Boolean(customText.trim())
-    : Boolean(selectedOption)
+  // 审批卡片只留「跳过 / 提交」两个动作：提交即执行建议的批准项，
+  // 跳过等同于拒绝，不再罗列批准/拒绝选项。
+  const isApproval = request.kind === 'approval'
+  const approveOption = isApproval
+    ? (request.options.find(
+        (option) => option.id === 'approve' || option.tone === 'primary',
+      ) ??
+      request.options.find(
+        (option) => option.id !== 'deny' && option.tone !== 'danger',
+      ) ??
+      request.options[0])
+    : undefined
+  const canSubmit = isApproval
+    ? Boolean(approveOption)
+    : customSelected
+      ? Boolean(customText.trim())
+      : Boolean(selectedOption)
 
   const submitSelection = () => {
+    if (isApproval) {
+      if (approveOption) choose(approveOption)
+      return
+    }
     if (customSelected) {
       submitCustom()
       return
@@ -361,11 +377,11 @@ export default function InteractionCard({
 
   return (
     <div
-      className={`w-full min-w-0 max-w-[82%] overflow-hidden rounded-[18px] border border-(--dlg-border) bg-(--dlg-panel) backdrop-blur-xl py-1 ${className}`}
+      className={`w-full min-w-0 max-w-[82%] overflow-hidden rounded-2xl border border-(--dlg-border) bg-(--dlg-panel) ${className}`}
       data-interaction-card
     >
-      <div className="flex items-center gap-2 px-5">
-        <span className="min-w-0 flex-1 truncate text-[12px] text-(--dlg-text-faint)">
+      <div className="flex items-center gap-2 px-4 py-1.5">
+        <span className="min-w-0 flex-1 truncate text-[11.5px] text-(--dlg-text-faint)">
           {cardLabel}
         </span>
         {risk && (
@@ -378,10 +394,10 @@ export default function InteractionCard({
           aria-expanded={!collapsed}
           aria-label={collapsed ? '展开交互卡片' : '收起交互卡片'}
           onClick={() => setCollapsed((value) => !value)}
-          className="flex size-8 shrink-0 items-center justify-center rounded-lg text-(--dlg-text-faint) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-(--dlg-text-faint) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
         >
           <ChevronDown
-            className={`size-4 transition-transform ${collapsed ? '-rotate-90' : ''}`}
+            className={`size-3.5 transition-transform ${collapsed ? '-rotate-90' : ''}`}
             strokeWidth={1.8}
           />
         </button>
@@ -389,25 +405,25 @@ export default function InteractionCard({
           type="button"
           aria-label="关闭"
           onClick={dismissInteraction}
-          className="flex size-8 shrink-0 items-center justify-center rounded-lg text-(--dlg-text-faint) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-(--dlg-text-faint) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
         >
-          <X className="size-[18px]" strokeWidth={1.7} />
+          <X className="size-4" strokeWidth={1.7} />
         </button>
       </div>
 
       {!collapsed && (
-        <div className="px-5 pb-4 pt-1">
-          <p className="whitespace-pre-wrap text-[16px] font-medium leading-[1.55] text-(--dlg-text)">
+        <div className="px-4 pb-3.5 pt-1">
+          <p className="whitespace-pre-wrap text-[15px] font-medium leading-[1.55] text-(--dlg-text)">
             {question}
           </p>
           {description && (
-            <p className="mt-2 whitespace-pre-wrap text-[12px] leading-[1.65] text-(--dlg-text-muted)">
+            <p className="mt-1.5 whitespace-pre-wrap text-[11.5px] leading-[1.65] text-(--dlg-text-muted)">
               {description}
             </p>
           )}
 
           {request.fields.length > 0 && (
-            <dl className="mt-3 space-y-1">
+            <dl className="mt-2.5 space-y-1">
               {request.fields.map((field, fieldIndex) => {
                 const collapsible =
                   field.long &&
@@ -418,7 +434,7 @@ export default function InteractionCard({
                     key={`${field.label}-${fieldIndex}`}
                     className="flex gap-2 text-[11.5px] leading-[1.6]"
                   >
-                    <dt className="shrink-0 text-(--dlg-text-faint)">
+                    <dt className="w-11 shrink-0 text-(--dlg-text-faint)">
                       {field.label}
                     </dt>
                     <dd className="min-w-0 flex-1 text-(--dlg-text-muted)">
@@ -426,7 +442,7 @@ export default function InteractionCard({
                         <>
                           <pre
                             className={`whitespace-pre-wrap break-words font-sans ${collapsible && !expanded
-                              ? 'max-h-[3rem] overflow-hidden'
+                              ? 'max-h-12 overflow-hidden'
                               : 'max-h-64 overflow-auto'
                               }`}
                           >
@@ -442,8 +458,12 @@ export default function InteractionCard({
                                   [fieldIndex]: !expanded,
                                 }))
                               }
-                              className="mt-0.5 text-[11px] text-(--dlg-accent-text) hover:underline"
+                              className="mt-0.5 inline-flex items-center gap-0.5 text-[11px] text-(--dlg-text-faint) transition-colors hover:text-(--dlg-text)"
                             >
+                              <ChevronDown
+                                className={`size-3 transition-transform ${expanded ? 'rotate-180' : ''}`}
+                                strokeWidth={1.8}
+                              />
                               {expanded ? '收起' : '展开'}
                             </button>
                           )}
@@ -458,7 +478,8 @@ export default function InteractionCard({
             </dl>
           )}
 
-          <div className="mt-3 space-y-0.5" role="listbox" aria-label="选项">
+          {!isApproval && (
+          <div className="mt-2.5 space-y-0.5" role="listbox" aria-label="选项">
             {request.options.map((option, index) => {
               const selected = selectedIndex === index
               const danger = option.tone === 'danger'
@@ -476,23 +497,29 @@ export default function InteractionCard({
                     setActiveIndex(index)
                     setSelectedIndex(index)
                   }}
-                  className={`flex w-full items-start gap-2.5 rounded-xl px-3 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-(--dlg-accent-text)/30 ${selected
-                    ? 'bg-(--dlg-hover)'
-                    : 'hover:bg-(--dlg-hover)/60'
+                  className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-(--dlg-accent-text)/30 ${selected
+                    ? 'bg-(--dlg-hover)/70'
+                    : 'hover:bg-(--dlg-hover)/40'
                     }`}
                 >
                   <span
-                    className={`flex size-6 shrink-0 items-center justify-center text-[13px] tabular-nums ${selected
-                      ? 'text-(--dlg-text)'
-                      : 'text-(--dlg-text-faint)'
+                    className={`mt-[5px] flex size-3 shrink-0 items-center justify-center rounded-full border transition-colors ${selected
+                      ? danger
+                        ? 'border-red-500'
+                        : 'border-(--dlg-accent-text)'
+                      : 'border-(--dlg-text-faint)/45'
                       }`}
                     aria-hidden="true"
                   >
-                    {index + 1}
+                    {selected && (
+                      <span
+                        className={`size-1.5 rounded-full ${danger ? 'bg-red-500' : 'bg-(--dlg-accent-text)'}`}
+                      />
+                    )}
                   </span>
-                  <span className="min-w-0 flex-1 pt-px text-[13px] leading-[1.6] text-(--dlg-text-muted)">
+                  <span className="min-w-0 flex-1 text-[13px] leading-[1.6] text-(--dlg-text-muted)">
                     <span
-                      className={`text-[14px] font-medium leading-[1.6] ${danger
+                      className={`text-[13.5px] font-medium leading-[1.6] ${danger
                         ? 'text-red-500'
                         : primary
                           ? 'text-(--dlg-accent-text)'
@@ -516,17 +543,17 @@ export default function InteractionCard({
               )
             })}
           </div>
+          )}
 
           {supportsCustom && (
             <form
-              className="mt-3"
               onSubmit={(event) => {
                 event.preventDefault()
                 submitSelection()
               }}
             >
-              <label className="flex h-10 items-center gap-2.5 rounded-xl px-3 text-(--dlg-text-faint) transition-colors focus-within:bg-(--dlg-hover)/60">
-                <SquarePen className="size-4 shrink-0" strokeWidth={1.6} />
+              <label className="mt-2 flex h-9 items-center gap-2 rounded-lg px-2 text-(--dlg-text-faint) transition-colors focus-within:bg-(--dlg-hover)/50">
+                <SquarePen className="size-3.5 shrink-0" strokeWidth={1.6} />
                 <span className="sr-only">输入你的答案</span>
                 <input
                   ref={inputRef}
@@ -553,46 +580,22 @@ export default function InteractionCard({
             </p>
           )}
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-1 text-(--dlg-text-faint)">
-              {/* <button
-                type="button"
-                disabled
-                aria-label="上一页"
-                className="flex size-8 items-center justify-center rounded-lg disabled:opacity-35"
-              >
-                <ChevronLeft className="size-4" strokeWidth={1.6} />
-              </button>
-              <span className="min-w-8 text-center text-[12px] tabular-nums">
-                1/1
-              </span>
-              <button
-                type="button"
-                disabled
-                aria-label="下一页"
-                className="flex size-8 items-center justify-center rounded-lg disabled:opacity-35"
-              >
-                <ChevronRight className="size-4" strokeWidth={1.6} />
-              </button> */}
-            </div>
-
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={dismissInteraction}
-                className="h-9 rounded-lg border border-(--dlg-border) bg-(--dlg-panel) px-4 text-[13px] text-(--dlg-text-muted) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text) cursor-pointer"
-              >
-                跳过
-              </button>
-              <button
-                type="button"
-                disabled={!canSubmit}
-                onClick={submitSelection}
-                className="h-9 rounded-lg bg-(--dlg-text) px-4 text-[13px] font-medium text-(--dlg-panel) transition-opacity hover:opacity-90 disabled:opacity-35 cursor-pointer"
-              >
-                提交
-              </button>
-            </div>
+          <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={dismissInteraction}
+              className="h-8 rounded-lg px-3 text-[12.5px] text-(--dlg-text-muted) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
+            >
+              跳过
+            </button>
+            <button
+              type="button"
+              disabled={!canSubmit}
+              onClick={submitSelection}
+              className="h-8 rounded-lg bg-(--dlg-send-bg) px-4 text-[12.5px] font-medium text-(--dlg-send-fg) transition-opacity hover:opacity-90 disabled:opacity-35"
+            >
+              提交
+            </button>
           </div>
         </div>
       )}

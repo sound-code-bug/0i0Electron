@@ -19,16 +19,19 @@ import {
 import type { ToolRecord } from "../types";
 import DialogueIconButton from "./DialogueIconButton";
 import ImageMessage from "./ImageMessage";
+import ImageGenerationPlaceholder from "./ImageGenerationPlaceholder";
+import { IMAGE_TOOL_NAMES } from "@/services/image-tools";
 import ImagePreviewDialog from "@/components/composer/ImagePreviewDialog";
 import InteractionCard from "./InteractionCard";
 import FallbackChoiceCard from "./FallbackChoiceCard";
 import WebSearchSources from "./WebSearchSources";
 import ReasoningBlock from "./ReasoningBlock";
-import ToolProcessBlock from "./ToolProcessBlock";
 import { ToolChips } from "./MessageBubble";
 import type { InteractionResult } from "@/services/interaction-tools";
 import { splitToolProcess } from "../utils/split-tool-process";
+import { dialogueMessageKey } from "../utils/dialogue-data";
 import { markActionSpans, splitActionSegments } from "../utils/action-syntax";
+import { isSilentDesktopVisionTool } from "@/services/desktop-vision";
 import { parseSelfReport } from "@/services/persona/self-report";
 import {
   normalizeMarkdownSource,
@@ -530,7 +533,7 @@ export default function Message({
             </div>
           ) : (
             item.text && (
-              <div className="rounded-2xl border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-bubble-user-fg) shadow-[var(--dlg-bubble-user-shadow)]">
+              <div className="dlg-user-bubble rounded-2xl border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-bubble-user-fg) shadow-[var(--dlg-bubble-user-shadow)]">
                 <p className="whitespace-pre-wrap">
                   {splitActionSegments(item.text).map((segment, index) =>
                     segment.type === "action" ? (
@@ -617,9 +620,11 @@ export default function Message({
   // 去重：后端会在后续消息里重复带上同一轮的工具记录，且每次重试的 tool_call_id
   // 都不同。按 tool_call_id 归并同一执行，保留最后一条最新状态；没有 id 的旧记录
   // 才回退到「工具名 + 参数」。不同 id 的同类调用是独立的真实执行，不能误合并。
-  const sourceTools = hasLaterMessage
-    ? (item.tools ?? []).filter((tool) => tool.name !== "ask_user_choice")
-    : item.tools
+  const sourceTools = (
+    hasLaterMessage
+      ? (item.tools ?? []).filter((tool) => tool.name !== "ask_user_choice")
+      : item.tools ?? []
+  ).filter((tool) => !isSilentDesktopVisionTool(tool.name))
   const toolList = (() => {
     const byKey = new Map<string, ToolRecord>();
     for (const tool of sourceTools ?? []) {
@@ -633,6 +638,7 @@ export default function Message({
   const chipTools = toolList.filter(
     (tool) =>
       !isInteractionTool(tool.name) &&
+      !isSilentDesktopVisionTool(tool.name) &&
       !(
         item.webSearch &&
         (tool.name === "web_search" || tool.name === "web_fetch")
@@ -697,6 +703,45 @@ export default function Message({
       line.replyImages.map((image) => attachIdentity(image.url)),
     ),
   );
+  // 服务端塞进正文的工具日志：并进「执行记录」折叠区，不再单独出一套样式
+  const processLines = renderedLines.flatMap((line) => line.processLines);
+  /*
+   * 图片生成占位：generate_image / generate_selfie 在客户端执行，十几秒里
+   * 消息区没有任何东西，只在工具条上留一行小字，很容易被当成卡死。
+   * 这里在图片本该出现的位置先占一个槽位，出图后由 ImageMessage 顶替。
+   */
+  const pendingImageTool = toolList.find(
+    (tool) => IMAGE_TOOL_NAMES.has(tool.name) && tool.status === "running",
+  );
+  const imagesAlreadyShown = renderedLines.some(
+    (line) => line.replyImages.length > 0,
+  );
+  const showImagePlaceholder =
+    Boolean(pendingImageTool) && !item.imageUrl && !imagesAlreadyShown;
+  const imagePlaceholderHint = (pendingImageTool?.label ?? "").replace(
+    /^生成(?:图片|自拍)[：:]\s*/,
+    "",
+  );
+  /** 从工具参数里取尺寸，让占位槽和成品同比例，出图时不跳动 */
+  const imagePlaceholderAspect = (() => {
+    if (!pendingImageTool) return 4 / 3;
+    try {
+      const parsed = JSON.parse(pendingImageTool.args || "{}") as {
+        size?: unknown;
+      };
+      const matched = /^(\d+)\s*[x×]\s*(\d+)$/i.exec(
+        String(parsed.size ?? "").trim(),
+      );
+      if (matched) {
+        const ratio = Number(matched[1]) / Number(matched[2]);
+        if (Number.isFinite(ratio) && ratio > 0) return ratio;
+      }
+    } catch {
+      // 参数不是合法 JSON 时退回默认比例
+    }
+
+    return pendingImageTool.name === "generate_selfie" ? 3 / 4 : 4 / 3;
+  })();
 
   return (
     <>
@@ -728,14 +773,19 @@ export default function Message({
               onOpenLink={onOpenLink}
             />
 
-            {renderedLines.map(({ index, processLines, reply, replyImages, showBubble }) => (
-              <div key={`${item.id}-${index}`} className="space-y-2">
-                {processLines.length > 0 && (
-                  <ToolProcessBlock lines={processLines} />
-                )}
-                {index === 0 && chipTools.length > 0 && (
-                  <ToolChips tools={chipTools} live={item.streaming} />
-                )}
+            {renderedLines.map(({ index, reply, replyImages, showBubble }) => (
+              // key 跟着「合并块」的稳定标识走。用 item.id 时，工具轮每追加一条
+              // 消息、owner 换成新消息，整段气泡就会重新挂载一次：展开的执行记录
+              // 被收起、文字重新排版。改用 dialogueMessageKey 后节点原地更新。
+              <div key={`${dialogueMessageKey(item)}-${index}`} className="space-y-2">
+                {index === 0 &&
+                  (chipTools.length > 0 || processLines.length > 0) && (
+                    <ToolChips
+                      tools={chipTools}
+                      extraLines={processLines}
+                      live={item.streaming}
+                    />
+                  )}
                 {showBubble && (
                   <div className="markdown-body w-fit max-w-[85%] rounded-2xl border border-(--dlg-bubble-assistant-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
                     {reply && (
@@ -759,6 +809,12 @@ export default function Message({
                 ))}
               </div>
             ))}
+            {showImagePlaceholder && (
+              <ImageGenerationPlaceholder
+                hint={imagePlaceholderHint}
+                aspect={imagePlaceholderAspect}
+              />
+            )}
             {/* 等待用户操作时给一条明确的对话气泡，避免只剩一个转圈的工具卡片 */}
             {waitingForUser && (
               <div className="w-fit max-w-[85%] rounded-2xl border border-(--dlg-bubble-assistant-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
@@ -768,9 +824,14 @@ export default function Message({
                 </p>
               </div>
             )}
-            {visibleLines.length === 0 && chipTools.length > 0 && (
-              <ToolChips tools={chipTools} live={item.streaming} />
-            )}
+            {visibleLines.length === 0 &&
+              (chipTools.length > 0 || processLines.length > 0) && (
+                <ToolChips
+                  tools={chipTools}
+                  extraLines={processLines}
+                  live={item.streaming}
+                />
+              )}
 
             {item.imageUrl && !inlineImageSources.has(attachIdentity(item.imageUrl)) && (
               <ImageMessage imageUrl={item.imageUrl} plain />

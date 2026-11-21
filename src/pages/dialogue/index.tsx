@@ -43,7 +43,7 @@ import DialogueHeader from "./components/DialogueHeader";
 import DialogueWelcome from "./components/DialogueWelcome";
 import AmbientDecor from "./components/AmbientDecor";
 import DynamicBackground from "./components/DynamicBackground";
-import LiveToolTrace from "./components/LiveToolTrace";
+import DialogueLiveStatus from "./components/DialogueLiveStatus";
 import MessageTimeline from "./components/MessageTimeline";
 import QueuedMessages from "./components/QueuedMessages";
 import StoryChoices from "./components/StoryChoices";
@@ -64,6 +64,14 @@ import {
 } from "@/services/terminal-approval-mode";
 import { setConversationMaxPermission } from "@/services/conversation-max-permission";
 import { grantAllAgentSystemPermissions } from "@/services/system-permissions";
+import {
+  isVirtualLifeComputerAwarenessEnabled,
+  setVirtualLifeComputerAwareness,
+} from "@/services/virtual-life-computer-awareness";
+import {
+  clearAmbientDesktopFrame,
+  refreshAmbientDesktopFrame,
+} from "@/services/desktop-vision";
 import { useDialogueHistory } from "./hooks/useDialogueHistory";
 import { useWechatConversationUuids } from "./hooks/useWechatConversations";
 import { useProactiveSchedule } from "./hooks/useProactiveSchedule";
@@ -98,20 +106,44 @@ type ContentMenuState =
   | { kind: "image"; x: number; y: number; src: string }
   | { kind: "text"; x: number; y: number; text: string };
 
+const CONVERSATION_PAGE_SIZE = 20;
+
 export default function Dialogue() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const [conversations, setConversations] =
     useState<DialogueConversation[]>(initialConversations);
   const [activeId, setActiveId] = useState("");
+  const conversationPageRef = useRef(0);
+  const conversationHasMoreRef = useRef(false);
+  const conversationLoadingMoreRef = useRef(false);
+  const [conversationHasMore, setConversationHasMore] = useState(false);
+  const [conversationLoadingMore, setConversationLoadingMore] = useState(false);
   const [storyParticipants, setStoryParticipants] = useState<
     Array<{ id: number; name: string; avatar: string; description: string }>
   >([]);
   const [speaking, setSpeaking] = useState<DialogueCharacterId>("su");
   const [showHints, setShowHints] = useState(true);
-  // 对话只有一种模式：流式 + 思考，默认固定开启。
+  // 流式固定开启；思考模式可在输入框工具条切换，选择记在本机
   const streamMode = true;
-  const thinkingMode = true;
+  const [thinkingMode, setThinkingMode] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem("dialogue.thinking-mode");
+      return saved === null ? true : saved === "1";
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        "dialogue.thinking-mode",
+        thinkingMode ? "1" : "0",
+      );
+    } catch {
+      // 本地存储不可用时只影响记忆，不影响本次切换
+    }
+  }, [thinkingMode]);
   const terminalApprovalMode = useTerminalApprovalMode();
   // 模型可以通过 client_set_theme 改主题，和设置面板共用同一套模式
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
@@ -123,6 +155,7 @@ export default function Dialogue() {
   const [configTabNonce, setConfigTabNonce] = useState(0);
   // 虚拟生命开关：每个会话独立，默认关闭
   const [lifeEnabled, setLifeEnabled] = useState(false);
+  const [, refreshComputerAwareness] = useState(0);
   const [lifeSaving, setLifeSaving] = useState(false);
   // AI 使用浏览器工具时只后台挂载 webview，不自动把侧边栏弹出来。
   const [browserBackground, setBrowserBackground] = useState(false);
@@ -147,6 +180,9 @@ export default function Dialogue() {
     }>
   >([]);
   const pendingStartRef = useRef<Promise<string> | null>(null);
+  const bootLoadKeyRef = useRef("");
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
 
   // 会话列表与角色面板默认常显；窄窗口放不下常驻侧栏时按档收起：
   // 1280 以下先收角色面板，1024 以下再收会话列表。
@@ -258,6 +294,56 @@ export default function Dialogue() {
       return [...localOnly, ...serverItems];
     });
   }, []);
+
+  const loadConversationPage = useCallback(
+    async (page: number): Promise<{
+      items: Conversation[];
+      hasMore: boolean;
+      total: number;
+    }> => {
+      const response = await getConversations(
+        page,
+        CONVERSATION_PAGE_SIZE,
+        "",
+      );
+      const items = response.data?.data ?? [];
+      const total = Number(
+        response.data?.iTotalDisplayRecords ??
+          response.data?.iTotalRecords ??
+          items.length,
+      );
+      const hasMore =
+        Number.isFinite(total) &&
+        total > 0
+          ? page * CONVERSATION_PAGE_SIZE < total
+          : items.length >= CONVERSATION_PAGE_SIZE;
+      mergeServerConversations(items);
+      conversationPageRef.current = page;
+      conversationHasMoreRef.current = hasMore;
+      setConversationHasMore(hasMore);
+      return { items, hasMore, total };
+    },
+    [mergeServerConversations],
+  );
+
+  const loadMoreConversations = useCallback(async (): Promise<void> => {
+    if (
+      conversationLoadingMoreRef.current ||
+      !conversationHasMoreRef.current
+    ) {
+      return;
+    }
+    conversationLoadingMoreRef.current = true;
+    setConversationLoadingMore(true);
+    try {
+      await loadConversationPage(conversationPageRef.current + 1);
+    } catch {
+      // 保留已经加载的列表，下一次滚到底部再重试。
+    } finally {
+      conversationLoadingMoreRef.current = false;
+      setConversationLoadingMore(false);
+    }
+  }, [loadConversationPage]);
 
   const {
     historyStates,
@@ -423,6 +509,23 @@ export default function Dialogue() {
   useEffect(() => {
     const token = getClientToken();
     if (!token) return;
+    const bootLoadKey = [
+      conversationUuidParam ?? "",
+      pendingAgentId ?? "",
+      pendingAgentsId ?? "",
+    ].join("|");
+    // StrictMode 会在开发环境重复执行 effect。相同首屏参数只启动一次，
+    // 避免同一会话的 conversations / messages / state 被并行请求两遍。
+    if (bootLoadKeyRef.current === bootLoadKey) return;
+    // activateConversation 自己会把 uuid 写入 URL；这类回写不再触发第二轮首屏加载。
+    if (
+      conversationUuidParam &&
+      activeIdRef.current === conversationUuidParam
+    ) {
+      bootLoadKeyRef.current = bootLoadKey;
+      return;
+    }
+    bootLoadKeyRef.current = bootLoadKey;
     let active = true;
     let activatedFromCache = false;
 
@@ -436,6 +539,7 @@ export default function Dialogue() {
         const first = cached.items[0]?.uuid;
         if (first) {
           activatedFromCache = true;
+          bootLoadKeyRef.current = `${first}||`;
           activateConversation(first);
         }
       })
@@ -443,14 +547,33 @@ export default function Dialogue() {
         // 缓存损坏 / 不支持加密时静默跳过，走接口
       });
 
-    void getConversations(1, 200)
-      .then((response) => {
+    void loadConversationPage(1)
+      .then(async (firstPage) => {
         if (!active) return;
-        const items = response.data?.data ?? [];
+        const requested = conversationUuidParam;
+        let items = firstPage.items;
+        let hasMore = firstPage.hasMore;
+        let page = 1;
+
+        // 深链接可能指向不在首屏的旧会话。逐页向后查找，始终保持单页请求，
+        // 不再为了定位一条会话一次性拉取 200 条。
+        while (
+          requested &&
+          active &&
+          hasMore &&
+          !items.some((item) => item.uuid === requested) &&
+          page < 10
+        ) {
+          page += 1;
+          const nextPage = await loadConversationPage(page);
+          items = [...items, ...nextPage.items];
+          hasMore = nextPage.hasMore;
+        }
+        if (!active) return;
+
         mergeServerConversations(items);
         // 接口结果同步回本地加密缓存（换账号 / 卸载由 clearCachedMessages 清理）
         void saveCachedConversationList(items, token);
-        const requested = conversationUuidParam;
         const selected =
           (requested
             ? items.find((item) => item.uuid === requested)?.uuid
@@ -459,6 +582,7 @@ export default function Dialogue() {
         if (!pendingAgentId && !pendingAgentsId && targetConversationId) {
           // 缓存已激活同一会话就不再重复 navigate + 拉历史
           if (!(activatedFromCache && targetConversationId === items[0]?.uuid)) {
+            bootLoadKeyRef.current = `${targetConversationId}||`;
             activateConversation(targetConversationId);
           }
         }
@@ -472,6 +596,7 @@ export default function Dialogue() {
   }, [
     activateConversation,
     conversationUuidParam,
+    loadConversationPage,
     mergeServerConversations,
     pendingAgentId,
     pendingAgentsId,
@@ -481,18 +606,16 @@ export default function Dialogue() {
     const handleWechatMessage = () => {
       const token = getClientToken();
       if (!token) return;
-      void getConversations(1, 200)
+      void loadConversationPage(1)
         .then((response) => {
-          const items = response.data?.data ?? [];
-          mergeServerConversations(items);
-          void saveCachedConversationList(items, token);
+          void saveCachedConversationList(response.items, token);
         })
         .catch(() => { });
     };
     window.addEventListener("wechat-message", handleWechatMessage);
     return () =>
       window.removeEventListener("wechat-message", handleWechatMessage);
-  }, [mergeServerConversations]);
+  }, [loadConversationPage]);
 
   useEffect(() => {
     if (activeId || (!pendingAgentId && !pendingAgentsId)) return;
@@ -854,6 +977,16 @@ export default function Dialogue() {
     setLifeEnabled(Boolean(active?.virtualLifeEnabled));
   }, [active?.id, active?.virtualLifeEnabled]);
 
+  // 直接在渲染时按当前会话读取授权，切换会话不会短暂保留上一个会话的
+  // true；revision 只用于本地切换后触发重新渲染。
+  const conversationLifeEnabled = lifeSaving
+    ? lifeEnabled
+    : Boolean(active?.virtualLifeEnabled);
+  const computerAwarenessEnabled =
+    Boolean(active?.id) &&
+    conversationLifeEnabled &&
+    isVirtualLifeComputerAwarenessEnabled(active?.id);
+
   const toggleLife = async () => {
     if (lifeSaving) return;
     const next = !lifeEnabled;
@@ -864,6 +997,11 @@ export default function Dialogue() {
     }
     setLifeSaving(true);
     setLifeEnabled(next);
+    if (!next && active?.id) {
+      setVirtualLifeComputerAwareness(active.id, false);
+      clearAmbientDesktopFrame(active.id);
+      refreshComputerAwareness((value) => value + 1);
+    }
     if (!active?.id) {
       setLifeSaving(false);
       return;
@@ -898,6 +1036,56 @@ export default function Dialogue() {
       setLifeSaving(false);
     }
   };
+
+  const toggleComputerAwareness = async () => {
+    if (!active?.id) return;
+    if (!lifeEnabled) {
+      message.warning("请先开启虚拟生命");
+      return;
+    }
+    if (typeof window === "undefined" || !window.desktopControl) {
+      message.warning("电脑感知仅在 Electron 桌面客户端可用");
+      return;
+    }
+
+    const next = !computerAwarenessEnabled;
+    setVirtualLifeComputerAwareness(active.id, next);
+    refreshComputerAwareness((value) => value + 1);
+  };
+
+  // 电脑感知只在 0i0 不在前台时低频采样，不抢焦点、不弹窗，也不生成
+  // 对话消息。样本仅留在内存，模型下一轮可静默取用。
+  useEffect(() => {
+    if (
+      !activeId ||
+      !computerAwarenessEnabled ||
+      active?.type === "group" ||
+      active?.type === "story"
+    ) {
+      return;
+    }
+
+    let disposed = false;
+    let timer = 0;
+    const schedule = () => {
+      const jitter = Math.floor(Math.random() * 45_000);
+      timer = window.setTimeout(run, 180_000 + jitter);
+    };
+    const run = () => {
+      if (disposed) return;
+      if (!document.hasFocus()) {
+        void refreshAmbientDesktopFrame(activeId).finally(schedule);
+      } else {
+        schedule();
+      }
+    };
+
+    schedule();
+    return () => {
+      disposed = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [active?.type, activeId, computerAwarenessEnabled]);
 
   // 通知点击后通过 ?uuid= 打开对应角色会话；记录当前视图，
   // 只有窗口聚焦且会话匹配时才把主动消息视为已读。
@@ -1103,6 +1291,7 @@ export default function Dialogue() {
     streamMode,
     thinkingMode,
     lifeEnabled,
+    computerAwarenessEnabled,
   });
   const persona = useDialoguePersona(
     activeId,
@@ -1224,6 +1413,15 @@ export default function Dialogue() {
         lifeEnabled ? undefined : agentPersona?.scene?.trim() || undefined,
     }
     : undefined;
+  const liveProcessLabel = useMemo(
+    () =>
+      [...thinkingStages]
+        .reverse()
+        .find(
+          (stage) => stage.status === "active" || stage.status === "error",
+        )?.label,
+    [thinkingStages],
+  );
 
   return (
     <DialogueIdentityProvider activeId={activeId}>
@@ -1263,6 +1461,9 @@ export default function Dialogue() {
             generatingIds={sendingConversationIds}
             waitingInteractionIds={waitingInteractionIds}
             visible={leftOpen}
+            hasMore={conversationHasMore}
+            loadingMore={conversationLoadingMore}
+            onLoadMore={() => void loadMoreConversations()}
             onSelect={handleSelectConversation}
             onCreate={createConversation}
             onCollapse={() => setLeftOpen(false)}
@@ -1301,6 +1502,8 @@ export default function Dialogue() {
             personaState={displayPersona}
             lifeEnabled={lifeEnabled}
             onToggleLife={() => void toggleLife()}
+            computerAwarenessEnabled={computerAwarenessEnabled}
+            onToggleComputerAwareness={() => void toggleComputerAwareness()}
             requestedTab="config"
             requestedTabNonce={configTabNonce}
             conversationUuid={active?.id}
@@ -1356,11 +1559,14 @@ export default function Dialogue() {
                       }}
                       onConversationsChanged={() => {
                         const token = getClientToken();
-                        void getConversations(1, 200)
+                        void loadConversationPage(1)
                           .then((response) => {
-                            const items = response.data?.data ?? [];
-                            mergeServerConversations(items);
-                            if (token) void saveCachedConversationList(items, token);
+                            if (token) {
+                              void saveCachedConversationList(
+                                response.items,
+                                token,
+                              );
+                            }
                           })
                           .catch(() => { });
                       }}
@@ -1400,15 +1606,21 @@ export default function Dialogue() {
                       </div>
 
                       <div className="relative z-30 shrink-0">
-                        <div className="mx-auto w-full max-w-[780px] px-6 pb-5 pt-3">
+                        <div className="mx-auto w-full max-w-[780px] px-6 pb-5">
                           <QueuedMessages
                             items={queuedMessages}
                             onEdit={updateQueuedMessage}
                             onRemove={removeQueuedMessage}
                             onSendNow={sendQueuedMessageNow}
                           />
-                          {/* 工具执行过程：只要还在跑就一直显示在输入框上方 */}
-                          <LiveToolTrace tools={thinkingTools} />
+                          {/* 固定高度的执行状态位：生成 / 工具执行 / 等待选择在同一行切换，消息区不再被顶来顶去 */}
+                          <DialogueLiveStatus
+                            sending={isSending}
+                            waitingForInteraction={waitingForInteraction}
+                            tools={thinkingTools}
+                            startedAt={thinkingStartedAt ?? null}
+                            label={liveProcessLabel}
+                          />
                           {latestRemainingPoints !== null &&
                             latestRemainingPoints > 0 &&
                             latestRemainingPoints <= 30 && (
@@ -1487,9 +1699,18 @@ export default function Dialogue() {
                             waitingForInteraction={waitingForInteraction}
                             onShowHintsChange={setShowHints}
                             onSend={send}
+                            onBusySend={(mode, text, busyAttachments) => {
+                              void send(text, busyAttachments, [], [], {
+                                queueMode: mode,
+                              });
+                            }}
                             onStop={stop}
                             proactiveEnabled={proactiveSchedule.enabled}
                             proactiveLoading={proactiveSchedule.loading}
+                            thinkingEnabled={thinkingMode}
+                            onToggleThinking={() =>
+                              setThinkingMode((current) => !current)
+                            }
                             onToggleProactive={(enabled) => {
                               if (proactiveSchedule.loading) return;
                               void proactiveSchedule.toggle(enabled).then((saved) => {

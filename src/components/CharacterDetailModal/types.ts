@@ -19,7 +19,7 @@ export interface Character {
   personality?: string
   /** 第三人称旁白 */
   narration?: string
-  /** 按顺序展示的开场白 */
+  /** 可供随机发送的开场白 */
   openingLines?: string[]
   /** 剧情参与角色 */
   participants?: Array<{

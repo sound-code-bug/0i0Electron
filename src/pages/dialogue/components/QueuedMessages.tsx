@@ -16,6 +16,7 @@ export interface QueuedMessageItem {
   createdAt: number;
   attachmentCount: number;
   reason?: "generating" | "sleeping";
+  mode?: "insert" | "wait";
 }
 
 interface QueuedMessagesProps {
@@ -94,11 +95,19 @@ export default function QueuedMessages({
 
   const sleepingOnly = items.every((item) => item.reason === "sleeping");
   const hasSleeping = items.some((item) => item.reason === "sleeping");
-  const summary = sleepingOnly ? "她睡着时收到" : "生成完成后自动发送";
+  const insertedOnly = items.every((item) => item.mode === "insert");
+  const hasInserted = items.some((item) => item.mode === "insert");
+  const summary = sleepingOnly
+    ? "她睡着时收到"
+    : insertedOnly
+      ? "已插入对话，当前任务结束后回复"
+      : "生成完成后自动发送";
   const subtitle = sleepingOnly
     ? "醒来后自动回复"
     : hasSleeping
       ? "含睡着时的消息，醒来后发送"
+      : hasInserted
+        ? "含已插入对话的消息"
       : summary;
 
   const saveEdit = (id: string) => {
@@ -172,6 +181,11 @@ export default function QueuedMessages({
           className="min-w-0 flex-1 truncate text-[12px] leading-5 text-(--dlg-text)"
           title={item.text || "（仅附件）"}
         >
+          {item.mode === "insert" && (
+            <span className="mr-1.5 rounded border border-(--color-accent)/30 bg-(--color-accent)/8 px-1 py-0.5 text-[9px] text-(--color-accent-text)">
+              已插入
+            </span>
+          )}
           {item.text || "（仅附件）"}
         </span>
 
@@ -196,7 +210,7 @@ export default function QueuedMessages({
             <Pencil className="size-3.5" />
           </QueueAction>
           <QueueAction
-            label="发送（插队）"
+            label="立即发送（会停止当前任务）"
             tone="accent"
             onClick={() => onSendNow(item.id)}
           >

@@ -10,6 +10,7 @@ import { getDesktopToolDefs } from '@/services/desktop-tools'
 import {
   getDesktopControlToolDefs,
 } from '@/services/desktop-control-tools'
+import { DESKTOP_VISION_TOOL } from '@/services/desktop-vision'
 import { COMPUTER_USE_TOOL } from '@/services/computer-use-tool'
 import {
   INTERACTION_TOOL_NAMES,
@@ -127,11 +128,23 @@ function toolName(tool: unknown): string {
 export function getDialogueToolDefs(
   agentId?: number,
   conversationId?: string | null,
+  options?: {
+    virtualLifeEnabled?: boolean
+    computerAwarenessEnabled?: boolean
+  },
 ): unknown[] {
+  const computerAwarenessEnabled =
+    Boolean(options?.virtualLifeEnabled) &&
+    Boolean(options?.computerAwarenessEnabled) &&
+    typeof window !== 'undefined' &&
+    Boolean(window.desktopControl)
   const tools = [
     // 桌面控制放在最前面。部分模型在长工具列表中只会读取前部 schema，
     // 放到文件工具之后会出现“请求里有 desktop_control，但模型声称没有”。
     ...(getDesktopControlToolDefs() as unknown as unknown[]),
+    // 虚拟生命获准电脑感知时才下发只读观察工具。它不是桌面控制的一部分，
+    // 关闭开关后模型连 schema 都看不到。
+    ...(computerAwarenessEnabled ? [DESKTOP_VISION_TOOL] : []),
     // 高层“手”：模型给一个目标，客户端循环观察、规划、执行并验证。
     // 之前执行器支持 computer_use，但 schema 没有注册，模型永远看不到它。
     COMPUTER_USE_TOOL as unknown,

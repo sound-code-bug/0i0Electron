@@ -63,7 +63,6 @@ import { QRCodeSVG } from "qrcode.react";
 import SettingsDialog from "@/components/settings";
 import CameraSessionPanel from "@/components/CameraSessionPanel";
 import NotificationFallback from "@/components/NotificationFallback";
-import NotificationPump from "@/components/NotificationPump";
 import ScheduledTaskPump from "@/components/ScheduledTaskPump";
 import { ProactivePollPump } from "@/components/ProactivePollPump";
 import WechatMessageRouter from "@/components/WechatMessageRouter";
@@ -673,13 +672,13 @@ function NotificationsPopover({
     const onRealtime = (event: Event) => {
       const detail = (event as CustomEvent<{ event?: string }>).detail;
       if (detail?.event?.startsWith('notification.')) {
+        // RealtimeProvider 已刷新完整通知列表；这里只同步轻量未读数。
         void fetchUnreadCount();
-        void fetchNotifications();
       }
     };
     window.addEventListener("app-realtime-event", onRealtime);
     return () => window.removeEventListener("app-realtime-event", onRealtime);
-  }, [fetchNotifications, fetchUnreadCount]);
+  }, [fetchUnreadCount]);
 
   // 侧边栏折叠时收起弹窗
   useEffect(() => {
@@ -1785,7 +1784,6 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
       <WechatMessageRouter />
       <ProactivePollPump />
       <NotificationFallback />
-      <NotificationPump />
       <ScheduledTaskPump />
       <CameraSessionPanel />
     </div>

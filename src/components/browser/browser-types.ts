@@ -65,13 +65,6 @@ export interface WebviewTag extends HTMLElement {
       | 'render-process-gone',
     listener: EventListener,
   ): void
-  addEventListener(type: 'new-window', listener: (e: NewWindowEvent) => void): void
-  removeEventListener(type: 'new-window', listener: (e: NewWindowEvent) => void): void
-}
-
-export type NewWindowEvent = Event & {
-  url?: string
-  detail?: { url?: string; frameName?: string }
 }
 
 /** 浏览器视图状态 + 错误态 */

@@ -1,0 +1,1 @@
+import{Br as e,Hr as t,vn as n}from"./index-BWZXb8cd.js";var r=n();function i(){let{id:n=``}=t();return(0,r.jsx)(e,{replace:!0,to:`/dialogue?uuid=${encodeURIComponent(n)}`})}export{i as default};

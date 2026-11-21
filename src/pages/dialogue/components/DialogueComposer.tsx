@@ -1,5 +1,6 @@
 import {
   BellRing,
+  Brain,
   ArrowUp,
   Camera,
   ChevronDown,
@@ -95,10 +96,19 @@ interface DialogueComposerProps {
   waitingForInteraction?: boolean;
   onShowHintsChange: (visible: boolean) => void;
   onSend: (text: string, attachments: ComposerAttachment[]) => void;
+  /** 当前轮仍在执行时，把新消息追加到队列。 */
+  onBusySend?: (
+    mode: "insert" | "wait",
+    text: string,
+    attachments: ComposerAttachment[],
+  ) => void;
   onStop: () => void;
   proactiveEnabled?: boolean;
   proactiveLoading?: boolean;
   onToggleProactive?: (enabled: boolean) => void;
+  /** 思考模式：开启时模型先思考再回答，关闭时首字更快 */
+  thinkingEnabled?: boolean;
+  onToggleThinking?: () => void;
   /* ---- 以下原本在顶栏，现统一收进输入区工具条 ---- */
   cameraSessionActive: boolean;
   terminalApprovalMode: TerminalApprovalMode;
@@ -122,10 +132,13 @@ export default function DialogueComposer({
   waitingForInteraction = false,
   onShowHintsChange,
   onSend,
+  onBusySend,
   onStop,
   proactiveEnabled = false,
   proactiveLoading = false,
   onToggleProactive,
+  thinkingEnabled = true,
+  onToggleThinking,
   cameraSessionActive,
   terminalApprovalMode,
   conversationId,
@@ -148,7 +161,13 @@ export default function DialogueComposer({
   const identity = useDialogueIdentity();
   const submitBlocked = disabled || submitDisabled;
   const allowFileAttachments = !isStory;
+  const busy = sending || waitingForInteraction;
 
+  /*
+   * 生成中的状态（「正在生成 + 计时」）改由输入框上方的固定高度状态位
+   * （DialogueLiveStatus）承载：放在输入框内部会把它顶高一行，一发送/一结束
+   * 消息区就重新排版一次。输入框这里只保留边框高亮和顶部扫光线（不占布局）。
+   */
   useEffect(() => {
     attachmentsRef.current = attachments;
   }, [attachments]);
@@ -370,6 +389,14 @@ export default function DialogueComposer({
       message.warning("有附件上传失败，请移除后重试");
       return;
     }
+    if (busy && onBusySend) {
+      onBusySend("wait", text, attachments);
+      sentAttachmentsRef.current.push(...attachments);
+      setInput("");
+      setAttachments([]);
+      requestAnimationFrame(() => textareaRef.current?.focus());
+      return;
+    }
     onSend(text, attachments);
     sentAttachmentsRef.current.push(...attachments);
     setInput("");
@@ -395,7 +422,7 @@ export default function DialogueComposer({
       toggleVoiceInput();
       return;
     }
-    if (sending) {
+    if (sending && !canSubmit) {
       onStop();
       return;
     }
@@ -447,11 +474,22 @@ export default function DialogueComposer({
         className="relative w-full"
       >
         <div
-          className={`relative rounded-2xl border bg-(--dlg-panel) backdrop-blur-xl transition-colors duration-300 ${focused || dragging
-              ? "border-(--color-accent)/60"
-              : "border-(--dlg-border)"
+          className={`relative rounded-2xl border bg-(--dlg-panel) backdrop-blur-xl transition-colors duration-300 ${sending
+              ? "border-(--color-accent)/55 shadow-[0_0_0_1px_color-mix(in_srgb,var(--color-accent)_14%,transparent)]"
+              : focused || dragging
+                ? "border-(--color-accent)/60"
+                : "border-(--dlg-border)"
             }`}
         >
+          {sending && (
+            // 顶部扫光线：绝对定位、不占布局，只在生成时出现
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[2px] overflow-hidden rounded-t-2xl"
+            >
+              <span className="dialogue-image-progress block h-full w-1/3 bg-gradient-to-r from-transparent via-(--color-accent) to-transparent" />
+            </span>
+          )}
           {attachments.length > 0 && (
             <ComposerAttachments
               items={attachments}
@@ -474,7 +512,7 @@ export default function DialogueComposer({
                 : waitingForInteraction
                   ? "等待你完成上方选择…"
                   : sending
-                  ? "生成中，Enter 可排队发送下一条…"
+                  ? "生成中，发送后会加入队列…"
                   : getComposerPlaceholder({
                     isGroup,
                     isStory,
@@ -495,7 +533,7 @@ export default function DialogueComposer({
           />
 
           <div className="toolbar flex items-center justify-between px-3 pb-2.5">
-            <div className="flex min-w-0 flex-1 items-center gap-1">
+            <div className="scrollbar-none flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
               {/* 高频动作在左：附件优先，其次语音 */}
               {allowFileAttachments && (
                 <DialogueIconButton
@@ -530,6 +568,14 @@ export default function DialogueComposer({
                   onClick={() => onToggleProactive(!proactiveEnabled)}
                 />
               )}
+              {onToggleThinking && (
+                <ModeChip
+                  icon={Brain}
+                  label="思考"
+                  active={thinkingEnabled}
+                  onClick={onToggleThinking}
+                />
+              )}
               {isStory && (
                 <ModeChip
                   icon={Lightbulb}
@@ -540,7 +586,7 @@ export default function DialogueComposer({
               )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-2 pl-2">
+            <div className="flex shrink-0 items-center gap-2 pl-1 sm:pl-2">
               {/* 固定宽度占位：清空键出现/消失时不会把右侧控件挤来挤去 */}
               <span className="inline-flex size-7 items-center justify-center">
                 {(input || attachments.length > 0) && (
@@ -669,17 +715,6 @@ export default function DialogueComposer({
                 )}
               </div>
               )}
-              {sending && canSubmit && !listening && (
-                <button
-                  type="button"
-                  onClick={submit}
-                  aria-label="排队发送"
-                  title="排队发送（当前回复结束后自动发送）"
-                  className="flex size-7 cursor-pointer items-center justify-center rounded-full border border-(--dlg-border) bg-(--dlg-surface) text-(--dlg-text-muted) transition-colors hover:border-(--color-accent)/45 hover:text-(--color-accent)"
-                >
-                  <ArrowUp className="size-4" strokeWidth={2} />
-                </button>
-              )}
               <button
                 type="button"
                 data-slot="dialogue-send-button"
@@ -688,8 +723,8 @@ export default function DialogueComposer({
                 aria-label={
                   listening
                     ? "停止语音输入"
-                    : sending
-                      ? "暂停生成"
+                    : sending && !canSubmit
+                      ? "停止生成"
                       : "发送消息"
                 }
                 aria-pressed={listening || sending}
@@ -697,7 +732,7 @@ export default function DialogueComposer({
                   listening
                     ? "停止语音输入"
                     : sending
-                      ? "暂停生成"
+                      ? "停止生成"
                       : "发送消息"
                 }
                 className={`relative flex size-8 cursor-pointer items-center justify-center rounded-full transition-all duration-300 outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${listening
@@ -709,11 +744,11 @@ export default function DialogueComposer({
                       : "cursor-not-allowed bg-(--dlg-surface-strong) text-(--dlg-text-faint)"
                   }`}
               >
-                {listening || sending ? (
+                {listening || (sending && !canSubmit) ? (
                   <>
-                    {listening && (
+                    {(listening || sending) && (
                       <span
-                        className="pointer-events-none absolute inset-0 animate-ping rounded-full border border-(--color-accent)/45"
+                        className="pointer-events-none absolute inset-0 animate-ping rounded-full border border-(--color-accent)/45 motion-reduce:animate-none"
                         aria-hidden="true"
                       />
                     )}

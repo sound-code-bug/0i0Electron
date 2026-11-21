@@ -166,6 +166,8 @@ export interface ConversationPage {
  * 注意：messages 在 data 内部；读取历史用 res.data.messages，不要误以为已解包。
  */
 export interface ConversationMessagesResponse {
+  status?: number;
+  info?: string;
   data: {
     conversation_id: string;
     agent_id: number;
@@ -226,6 +228,8 @@ export interface ChatRequest {
   contextBindings?: HomeContextBinding[];
   /** 用户上传的图片：http(s) URL 或 data:image base64（可选，最多 4 张） */
   images?: string[];
+  /** 图片只作为本轮模型输入，不写入会话附件或历史元数据。 */
+  ephemeralImages?: boolean;
   /** 已通过 /client/files/upload 上传的文件 ID（可选，最多 4 个） */
   fileIds?: number[];
   /** 本地文件引用：只传路径/元数据，正文不上传服务端 */
@@ -292,6 +296,8 @@ export interface ImageReference {
   type: "source" | "face" | "character" | "action" | "garment" | "body";
   image: string;
   weight?: number;
+  /** 这张参考图对应谁（人物名/物件名），多人物参考时用于身份映射 */
+  label?: string;
 }
 
 export interface ImageGenerateRequest {
@@ -1221,6 +1227,7 @@ export async function streamChat(
         ? { context_bindings: params.contextBindings }
         : {}),
       ...(params.images && params.images.length ? { images: params.images } : {}),
+      ...(params.ephemeralImages ? { ephemeral_images: 1 } : {}),
       ...(params.fileIds && params.fileIds.length
         ? { file_ids: params.fileIds }
         : {}),

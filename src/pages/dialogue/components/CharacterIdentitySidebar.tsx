@@ -32,6 +32,9 @@ interface CharacterIdentitySidebarProps {
   /** 虚拟生命开关 */
   lifeEnabled: boolean;
   onToggleLife: () => void;
+  /** 虚拟生命的只读电脑感知开关 */
+  computerAwarenessEnabled: boolean;
+  onToggleComputerAwareness: () => void;
   /** 顶栏图标点进来时请求的页签 */
   requestedTab?: PanelTab;
   requestedTabNonce?: number;
@@ -68,6 +71,8 @@ export default function CharacterIdentitySidebar({
   personaState,
   lifeEnabled,
   onToggleLife,
+  computerAwarenessEnabled,
+  onToggleComputerAwareness,
   requestedTab,
   requestedTabNonce,
   conversationUuid,
@@ -384,6 +389,8 @@ export default function CharacterIdentitySidebar({
                   <FeatureConfigPanel
                     lifeEnabled={lifeEnabled}
                     onToggleLife={onToggleLife}
+                    computerAwarenessEnabled={computerAwarenessEnabled}
+                    onToggleComputerAwareness={onToggleComputerAwareness}
                   />
                 )}
                 {panelTab === "config" && !isStory && (

@@ -227,10 +227,13 @@ function shortToolLabel(tool: ToolRecord): string {
 export const ToolChips = memo(function ToolChips({
   tools,
   live = false,
+  extraLines,
 }: {
   tools?: ToolRecord[]
   /** 当前这一轮是否仍在生成，用于运行态动画。 */
   live?: boolean
+  /** 服务端塞进正文的工具日志行，与工具记录共用同一套折叠样式。 */
+  extraLines?: string[]
   onOpenToolLink?: (tool: ToolRecord) => void
 }) {
   const [expanded, setExpanded] = useState(false)
@@ -241,8 +244,9 @@ export const ToolChips = memo(function ToolChips({
       !isInternalTool(tool) &&
       !isSupersededTool(tool),
   )
+  const lines = (extraLines ?? []).map((line) => line.trim()).filter(Boolean)
 
-  if (!items.length) return null
+  if (!items.length && !lines.length) return null
 
   const groups: Array<{
     key: string
@@ -266,22 +270,21 @@ export const ToolChips = memo(function ToolChips({
         aria-expanded={expanded}
         aria-busy={live}
         onClick={() => setExpanded((value) => !value)}
-        className="inline-flex max-w-full select-none items-center gap-1.5 rounded-full border border-(--dlg-border) bg-(--dlg-surface)/70 px-2.5 py-1 text-[11px] text-(--dlg-text-muted) transition-colors hover:bg-(--dlg-hover)"
+        className="inline-flex max-w-full select-none items-center gap-1 rounded-md px-1 py-0.5 text-[11px] text-(--dlg-text-muted) transition-colors hover:text-(--dlg-text)"
       >
-        <span className="size-1.5 shrink-0 rounded-full bg-(--dlg-text-muted)/55" />
-        <span className="font-medium text-(--dlg-text)">执行记录</span>
-        <span className="text-[10px] tabular-nums opacity-65">
-          {items.length} 项
-        </span>
         <ChevronDown
-          className={`size-3 shrink-0 opacity-60 transition-transform ${
+          className={`size-3 shrink-0 opacity-55 transition-transform ${
             expanded ? 'rotate-180' : ''
           }`}
         />
+        <span>执行记录</span>
+        <span className="text-[10px] tabular-nums opacity-55">
+          {items.length + lines.length} 项
+        </span>
       </button>
 
       {expanded && (
-        <ul className="w-full max-w-[560px] space-y-0.5 rounded-xl border border-(--dlg-border) bg-(--dlg-surface)/45 p-1.5">
+        <ul className="max-h-64 w-full max-w-[560px] space-y-0.5 overflow-y-auto scrollbar-hide pl-1">
           {groups.map((group) => {
             const detailOpen = expandedTools[group.key] === true
             return (
@@ -296,19 +299,16 @@ export const ToolChips = memo(function ToolChips({
                       [group.key]: !detailOpen,
                     }))
                   }
-                  className="group flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] leading-[1.6] transition-colors hover:bg-(--dlg-hover)"
+                  className="flex w-full items-start gap-2 rounded-md px-1.5 py-1 text-left text-[11px] leading-[1.6] text-(--dlg-text-muted) transition-colors hover:text-(--dlg-text)"
                 >
-                  <span className="mt-[7px] size-1 shrink-0 rounded-full bg-(--dlg-text-muted)/55" />
-                  <span className="min-w-0 flex-1 truncate text-(--dlg-text-muted)">
+                  <span className="mt-[7px] size-1 shrink-0 rounded-full bg-(--dlg-text-muted)/40" />
+                  <span className="min-w-0 flex-1 truncate">
                     {group.label}
                     {group.tools.length > 1 && (
-                      <span className="ml-1.5 text-[10px] tabular-nums opacity-55">
+                      <span className="ml-1.5 text-[10px] tabular-nums opacity-50">
                         ×{group.tools.length}
                       </span>
                     )}
-                  </span>
-                  <span className="mt-0.5 shrink-0 text-[10px] text-(--dlg-text-faint) opacity-0 transition-opacity group-hover:opacity-100">
-                    {detailOpen ? '收起' : '详情'}
                   </span>
                 </button>
                 {detailOpen && (
@@ -324,6 +324,15 @@ export const ToolChips = memo(function ToolChips({
               </li>
             )
           })}
+          {lines.map((line, index) => (
+            <li
+              key={`process-${index}-${line.slice(0, 12)}`}
+              className="flex items-start gap-2 px-1.5 py-1 text-[11px] leading-[1.6] text-(--dlg-text-muted)"
+            >
+              <span className="mt-[7px] size-1 shrink-0 rounded-full bg-(--dlg-text-muted)/40" />
+              <span className="min-w-0 flex-1 break-words">{line}</span>
+            </li>
+          ))}
         </ul>
       )}
     </div>
@@ -673,7 +682,7 @@ export default memo(function MessageBubble({
               {contentSegments.map((segment, index) => (
                 <div
                   key={`${m.id}-content-${index}`}
-                  className={`rounded-[18px] px-4 py-2.5 text-sm leading-relaxed ${isUser
+                  className={`wrap-anywhere rounded-[18px] px-4 py-2.5 text-sm leading-relaxed ${isUser
                     ? 'rounded-tr-[6px] bg-(--dlg-bubble-user-bg) text-(--dlg-bubble-user-fg) shadow-[var(--dlg-bubble-user-shadow)] whitespace-pre-wrap'
                     : `rounded-tl-[6px] border border-(--dlg-bubble-assistant-border) bg-(--dlg-bubble-assistant-bg) text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)] markdown-body ${
                       m.streaming || isRevealing ? 'is-streaming' : ''

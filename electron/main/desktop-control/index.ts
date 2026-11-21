@@ -4,6 +4,7 @@ import type {
   DesktopControlActOptions,
   DesktopControlFocusOptions,
   DesktopControlObserveOptions,
+  DesktopControlPeekOptions,
   DesktopControlStartOptions,
   DesktopControlWaitOptions,
 } from '../../../src/types/desktop-control'
@@ -21,6 +22,11 @@ export function registerDesktopControlHandlers(): void {
       service!.start(payload),
   )
   ipcMain.handle('desktop-control:stop', () => service!.stop('ipc'))
+  ipcMain.handle(
+    'desktop-control:peek',
+    (_event, payload: DesktopControlPeekOptions = {}) =>
+      service!.peek(payload as Record<string, unknown>),
+  )
   ipcMain.handle(
     'desktop-control:observe',
     (_event, payload: DesktopControlObserveOptions = {}) =>

@@ -1,5 +1,12 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { PanelLeftClose, Plus, Search, SearchX, X } from "lucide-react";
+import {
+  LoaderCircle,
+  PanelLeftClose,
+  Plus,
+  Search,
+  SearchX,
+  X,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { DialogueConversation } from "../data";
 import { filterConversations } from "../utils/search";
@@ -18,6 +25,9 @@ interface ConversationSidebarProps {
   /** 正在等待用户选择或确认的会话 id。 */
   waitingInteractionIds: Set<string>;
   visible: boolean;
+  hasMore: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => void;
   onSelect: (id: string) => void;
   onCreate: () => void;
   onCollapse: () => void;
@@ -35,6 +45,9 @@ export default function ConversationSidebar({
   generatingIds,
   waitingInteractionIds,
   visible,
+  hasMore,
+  loadingMore,
+  onLoadMore,
   onSelect,
   onCreate,
   onCollapse,
@@ -190,7 +203,20 @@ export default function ConversationSidebar({
           </span>
         </div>
 
-        <div className="dialogue-scroll min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-1.5 pb-2">
+        <div
+          className="dialogue-scroll min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-1.5 pb-2"
+          onScroll={(event) => {
+            const target = event.currentTarget;
+            if (
+              target.scrollHeight -
+                target.scrollTop -
+                target.clientHeight <
+              240
+            ) {
+              onLoadMore();
+            }
+          }}
+        >
           {filteredConversations.map((conversation) => (
             <ConversationItem
               key={conversation.id}
@@ -229,6 +255,17 @@ export default function ConversationSidebar({
                   清空搜索
                 </button>
               )}
+            </div>
+          )}
+          {loadingMore && (
+            <div className="flex items-center justify-center gap-1.5 py-2 text-[10px] text-(--dlg-text-faint)">
+              <LoaderCircle className="size-3 animate-spin" />
+              加载更多会话…
+            </div>
+          )}
+          {!loadingMore && !hasMore && conversations.length > 0 && (
+            <div className="py-2 text-center text-[9.5px] text-(--dlg-text-faint)">
+              已加载全部会话
             </div>
           )}
         </div>

@@ -2,7 +2,6 @@ import { Check } from "lucide-react";
 import { attachUrl } from "@/utils/attach";
 import {
   BasicInfo,
-  CategoryField,
   CreateTip,
   Hint,
   Input,
@@ -27,20 +26,20 @@ export function PlotCreate({
   participants?: Array<{ id: number; name: string; avatar?: string }>;
 }) {
   return (
-    <div className="space-y-8">
-      <BasicInfo form={form} patch={patch} example={example} />
-      <CategoryField form={form} patch={patch} example={example} />
+    <div className="scene-form space-y-4">
+      <BasicInfo form={form} patch={patch} example={example} showCategory />
 
       <section>
         <div className="flex items-baseline justify-between gap-3">
           <SectionTitle>参与角色</SectionTitle>
           <span className="text-[10.5px] text-(--color-text-secondary)">
-            可多选 · 仅自己创建的角色
+            可多选 · 仅限用户创建且已通过审核的角色
           </span>
         </div>
         {participants.length === 0 ? (
           <p className="mt-3 rounded-xl border border-dashed border-(--color-border) px-3.5 py-3 text-[11.5px] leading-relaxed text-(--color-text-secondary)">
-            还没有创建角色。先到「我的创作 → 角色」创建一个，再回来加入剧情。
+            还没有可参与剧情的角色。先到「我的创作 → 角色」创建一个并提交审核，
+            通过后就会出现在这里。
           </p>
         ) : (
           <div className="mt-3 flex flex-wrap gap-2">
@@ -108,7 +107,7 @@ export function PlotCreate({
 
       <section>
         <SectionTitle>剧情设定</SectionTitle>
-        <div className="mt-4 space-y-5">
+        <div className="mt-4 grid gap-5 sm:grid-cols-2">
           <div>
             <Label>世界观</Label>
             <Input
@@ -152,3 +151,6 @@ export function PlotCreate({
     </div>
   );
 }
+
+
+

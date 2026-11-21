@@ -16,6 +16,8 @@ export function useChatScroll<T extends HTMLElement = HTMLDivElement>() {
   const previousScrollTopRef = useRef(0);
   const touchStartYRef = useRef<number | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [isAtBottom, setIsAtBottom] = useState(true);
+  const [isScrollable, setIsScrollable] = useState(false);
 
   const stopFollowing = useCallback(() => {
     followingRef.current = false;
@@ -64,13 +66,32 @@ export function useChatScroll<T extends HTMLElement = HTMLDivElement>() {
         viewport.scrollHeight - top - viewport.clientHeight;
       const movedUp = top < previousScrollTopRef.current - 1;
       const atBottom = distance <= STICK_TO_BOTTOM_DISTANCE;
+      const content = viewport.firstElementChild;
+      const contentPaddingBottom = content
+        ? Number.parseFloat(getComputedStyle(content).paddingBottom) || 0
+        : 0;
+      // 贴底状态会移除消息内容的条件尾随留白。计算是否可滚动时先剔除
+      // 这段留白，避免 padding 变化反过来反复切换 scrollable 状态。
+      const naturalScrollHeight =
+        viewport.scrollHeight - contentPaddingBottom;
+      const scrollable =
+        naturalScrollHeight > viewport.clientHeight + 1;
+      setIsAtBottom(atBottom);
+      setIsScrollable(scrollable);
 
-      if (movedUp) {
-        followingRef.current = false;
-        setShowScrollToBottom(true);
-      } else if (atBottom) {
+      /*
+       * Reaching the real bottom always re-establishes follow mode. Content shrink
+       * (for example the thinking panel giving way to the reply bubble) can lower
+       * scrollTop while the viewport is still pinned to the bottom; treating that
+       * programmatic adjustment as a user scroll would release follow mode and make
+       * the next streaming update jump back to the latest message.
+       */
+      if (atBottom) {
         followingRef.current = true;
         setShowScrollToBottom(false);
+      } else if (movedUp) {
+        followingRef.current = false;
+        setShowScrollToBottom(true);
       } else if (!followingRef.current) {
         setShowScrollToBottom(true);
       }
@@ -109,6 +130,14 @@ export function useChatScroll<T extends HTMLElement = HTMLDivElement>() {
 
     previousScrollTopRef.current = viewport.scrollTop;
     syncPosition();
+    const resizeObserver =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(syncPosition);
+    resizeObserver?.observe(viewport);
+    if (viewport.firstElementChild) {
+      resizeObserver?.observe(viewport.firstElementChild);
+    }
     viewport.addEventListener("scroll", syncPosition, { passive: true });
     viewport.addEventListener("wheel", handleWheel, { passive: true });
     viewport.addEventListener("touchstart", handleTouchStart, {
@@ -123,6 +152,7 @@ export function useChatScroll<T extends HTMLElement = HTMLDivElement>() {
     viewport.addEventListener("keydown", handleKeyDown);
 
     return () => {
+      resizeObserver?.disconnect();
       viewport.removeEventListener("scroll", syncPosition);
       viewport.removeEventListener("wheel", handleWheel);
       viewport.removeEventListener("touchstart", handleTouchStart);
@@ -135,6 +165,8 @@ export function useChatScroll<T extends HTMLElement = HTMLDivElement>() {
   return {
     viewportRef,
     showScrollToBottom,
+    isAtBottom,
+    isScrollable,
     scrollToBottom,
     followIfNeeded,
     resetToBottom,

@@ -323,8 +323,8 @@ export default function Scenes() {
     return () => observer.disconnect();
   });
 
-  const goCreate = () => navigate("/scenes/create");
-  const goEdit = (id: number) => navigate(`/scenes/create?id=${id}`);
+  const goCreate = () => navigate("/scenes/create?type=role");
+  const goEdit = (id: number, category?: number) => navigate(`/scenes/create?id=${id}&type=${category === 2 ? "plot" : "role"}`);
   const remove = async (id: number) => {
     await deleteMyAgent(id);
     setItems(items.filter((item) => item.id !== id));
@@ -473,15 +473,15 @@ export default function Scenes() {
 
   return (
     <div className="min-h-full bg-(--color-bg-primary) text-(--color-text-primary)">
-      <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8 lg:py-10">
-        {/* ───── 顶部 ───── */}
-        <header className="mb-6 flex items-end justify-between gap-6 sm:mb-8">
-          <div>
-            <h1 className="text-[22px] font-semibold tracking-tight text-(--color-text-primary)">
+      <div className="mx-auto w-full max-w-[1320px] px-[clamp(16px,2.4vw,40px)] pt-[clamp(20px,3vw,34px)] pb-16">
+        {/* ───── 页头 ───── */}
+        <header className="mb-6 flex flex-wrap items-end justify-between gap-5 border-b border-(--color-border) pb-5">
+          <div className="min-w-0">
+            <h1 className="m-0 text-[clamp(26px,2.4vw,34px)] leading-[1.1] font-semibold tracking-[-0.03em]">
               我的创作
             </h1>
-            <p className="mt-1 text-[12.5px] text-(--color-text-secondary)">
-              {items.length} 个作品
+            <p className="mt-2 max-w-[62ch] text-[13px] leading-6 text-(--color-text-secondary)">
+              角色、剧情和技能扩展都收在这里；点开一件继续打磨，或者从右上角新建。
             </p>
           </div>
 
@@ -491,29 +491,36 @@ export default function Scenes() {
               onClick={() => setCreateMenuOpen((open) => !open)}
               aria-haspopup="menu"
               aria-expanded={createMenuOpen}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-(--color-surface-muted) px-3.5 text-[12px] font-medium text-(--color-text-primary) transition-colors hover:bg-(--color-sidebar-hover)"
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full bg-(--color-accent-strong) px-5 text-[13px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
             >
-              <Plus className="size-3.5" />
-              创建
+              <Plus className="size-4" />
+              新建创作
               <ChevronDown
-                className={`size-3 text-(--color-text-secondary) transition-transform ${
-                  createMenuOpen ? "rotate-180" : ""
-                }`}
+                className={`size-3.5 transition-transform ${createMenuOpen ? "rotate-180" : ""}`}
               />
             </button>
 
             {createMenuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 top-full z-30 mt-1.5 w-60 overflow-hidden rounded-xl border border-(--color-border) bg-(--color-bg-secondary) p-1 shadow-[var(--shadow-panel)]"
+                className="absolute top-full right-0 z-30 mt-2 w-64 overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-1.5 shadow-[var(--shadow-panel)]"
               >
                 <CreateMenuItem
                   icon={User}
-                  title="角色 / 剧情"
-                  description="对话人格与互动故事"
+                  title="创建角色"
+                  description="可对话的 AI 人格"
                   onSelect={() => {
                     setCreateMenuOpen(false);
-                    navigate("/scenes/create");
+                    navigate("/scenes/create?type=role");
+                  }}
+                />
+                <CreateMenuItem
+                  icon={BookOpen}
+                  title="创建剧情"
+                  description="带世界观的互动故事"
+                  onSelect={() => {
+                    setCreateMenuOpen(false);
+                    navigate("/scenes/create?type=plot");
                   }}
                 />
                 <CreateMenuItem
@@ -531,31 +538,33 @@ export default function Scenes() {
         </header>
 
         {/* ───── 工具栏 ───── */}
-        <div className="mb-6 flex flex-col items-stretch gap-3 border-b border-(--color-border) pb-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-          {/* 分类 */}
-          <nav className="scrollbar-none -mx-1 flex items-center gap-1 overflow-x-auto px-1 sm:mx-0 sm:px-0">
-            {TABS.map(({ key, label, icon }) => {
+        <div className="mb-6 flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div
+            role="tablist"
+            aria-label="创作类型"
+            className="inline-flex w-fit items-center gap-1 rounded-full border border-(--color-border) bg-(--color-surface-muted)/60 p-1"
+          >
+            {TABS.map(({ key, label }) => {
               const active = category === key;
               return (
                 <button
                   key={key}
                   type="button"
+                  role="tab"
+                  aria-selected={active}
                   onClick={() => changeCategory(key)}
                   className={
-                    "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[12.5px] transition-colors " +
+                    "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12.5px] whitespace-nowrap transition-colors " +
                     (active
-                      ? "text-(--color-text-primary)"
+                      ? "bg-(--color-bg-secondary) font-medium text-(--color-text-primary) shadow-[0_1px_2px_rgba(16,24,40,0.08)]"
                       : "text-(--color-text-secondary) hover:text-(--color-text-primary)")
                   }
                 >
-                  {icon}
-                  <span>{label}</span>
+                  {label}
                   <span
                     className={
-                      "text-[10.5px] tabular-nums " +
-                      (active
-                        ? "text-(--color-accent-text)"
-                        : "text-(--color-text-secondary)")
+                      "tabular-nums " +
+                      (active ? "text-(--color-accent-text)" : "text-(--color-text-secondary)")
                     }
                   >
                     {counts[key]}
@@ -563,47 +572,68 @@ export default function Scenes() {
                 </button>
               );
             })}
-          </nav>
+          </div>
 
-          {/* 技能来源：区分用户创建与 Agent 自行创建 */}
-          {category === "skill" && (
-            <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-(--color-border) p-0.5">
-              {SKILL_ORIGINS.map(({ key, label }) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => void changeSkillOrigin(key)}
-                  className={
-                    "h-6 shrink-0 rounded-full px-2.5 text-[11.5px] transition-colors " +
-                    (skillOrigin === key
-                      ? "bg-(--color-surface-muted) font-medium text-(--color-text-primary)"
-                      : "text-(--color-text-secondary) hover:text-(--color-text-primary)")
-                  }
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-2.5">
+            {category === "skill" && (
+              <div className="inline-flex items-center gap-0.5 rounded-full border border-(--color-border) bg-(--color-bg-secondary) p-1">
+                {SKILL_ORIGINS.map(({ key, label }) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => void changeSkillOrigin(key)}
+                    className={
+                      "h-7 shrink-0 cursor-pointer rounded-full px-3 text-[12px] transition-colors " +
+                      (skillOrigin === key
+                        ? "bg-(--color-surface-muted) font-medium text-(--color-text-primary)"
+                        : "text-(--color-text-secondary) hover:text-(--color-text-primary)")
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
 
-          {/* 搜索 */}
-          <div className="relative w-full sm:w-48">
-            <Search className="pointer-events-none absolute left-0 top-1/2 size-3.5 -translate-y-1/2 text-(--color-text-secondary)" />
-            <input
-              type="text"
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              placeholder="搜索"
-              className="h-7 w-full border-b border-transparent bg-transparent pl-5 text-[12.5px] text-(--color-text-primary) outline-none transition-colors placeholder:text-(--color-text-secondary) focus:border-(--color-accent)"
-            />
+            <label className="relative block w-full sm:w-60">
+              <span className="sr-only">搜索创作</span>
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-(--color-text-secondary)" />
+              <input
+                type="text"
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                placeholder="搜索名称或描述"
+                className="h-10 w-full rounded-full border border-(--color-border) bg-(--color-bg-secondary) pr-3 pl-9 text-[12.5px] text-(--color-text-primary) outline-none transition-colors placeholder:text-(--color-text-secondary) focus:border-(--color-accent)/55"
+              />
+            </label>
           </div>
         </div>
 
-        {/* ───── 内容 ───── */}
+        {/* ───── 卡片网格 ───── */}
         {loading ? (
           <Skeleton />
         ) : visible.length > 0 ? (
-          <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 gap-y-7 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+            {/* 新建入口，作为网格的第一张卡 */}
+            <button
+              type="button"
+              onClick={goCreate}
+              className="group flex cursor-pointer flex-col text-left"
+            >
+              <span className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-(--color-border) bg-(--color-bg-secondary) text-(--color-text-secondary) transition-colors group-hover:border-(--color-accent)/50 group-hover:text-(--color-accent-text)">
+                <span className="grid size-11 place-items-center rounded-full bg-(--color-accent)/10 text-(--color-accent-text) transition-transform group-hover:scale-105">
+                  <Plus className="size-5" />
+                </span>
+                <span className="text-[12.5px] font-medium">新建创作</span>
+              </span>
+              <span className="mt-3 block text-[14px] font-semibold text-(--color-text-primary)">
+                从一张白纸开始
+              </span>
+              <span className="mt-1 block text-[12px] leading-5 text-(--color-text-secondary)">
+                角色、剧情，或者一个可安装的技能扩展
+              </span>
+            </button>
+
             {visible.map((item) => (
               <Card
                 key={item.id}
@@ -612,7 +642,7 @@ export default function Scenes() {
                 onEdit={() =>
                   item.category === 3
                     ? navigate(`/extensions/create?id=${item.id}&from=scenes`)
-                    : goEdit(item.id)
+                    : goEdit(item.id, item.category)
                 }
                 onDelete={() => void remove(item.id)}
                 onUpload={() => void submitSkill(item.id)}
@@ -623,12 +653,14 @@ export default function Scenes() {
           <Empty
             keyword={keyword}
             onAction={goCreate}
+            onPlot={() => navigate("/scenes/create?type=plot")}
             onExtension={() => navigate("/extensions/create?from=scenes")}
           />
         )}
+
         <div ref={loadMoreRef} className="h-1" aria-hidden="true" />
         {loadingMore && (
-          <div className="py-6 text-center text-[11.5px] text-(--color-text-secondary)">
+          <div className="py-8 text-center text-[12px] text-(--color-text-secondary)">
             加载更多创作…
           </div>
         )}
@@ -665,22 +697,21 @@ function Card({
   onUpload: () => void;
 }) {
   const hue = item.name ? (item.name.charCodeAt(0) * 7) % 360 : 200;
-  // Agent 自行创建的技能免审核，用「Agent 创建」标识代替审核状态
   const isAgentSkill = item.category === 3 && item.skillOrigin === "agent";
-  const auditStatus = isAgentSkill
-    ? { label: "Agent 创建", className: "bg-blue-500/85 text-white" }
-    : item.auditStatus === -2
-      ? { label: "未上传", className: "bg-slate-500/85 text-white" }
-      : item.auditStatus === 1
-        ? { label: "已通过", className: "bg-emerald-500/85 text-white" }
-        : item.auditStatus === -1
-          ? { label: "已拒绝", className: "bg-red-500/85 text-white" }
-          : { label: "待审核", className: "bg-amber-500/85 text-white" };
+  const audit =
+    isAgentSkill
+      ? { label: "Agent 创建", tone: "bg-blue-500/12 text-blue-600 dark:text-blue-400" }
+      : item.auditStatus === -2
+        ? { label: "未上传", tone: "bg-slate-500/12 text-slate-600 dark:text-slate-300" }
+        : item.auditStatus === 1
+          ? { label: "已通过", tone: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400" }
+          : item.auditStatus === -1
+            ? { label: "已拒绝", tone: "bg-red-500/12 text-red-600 dark:text-red-400" }
+            : { label: "待审核", tone: "bg-amber-500/12 text-amber-600 dark:text-amber-400" };
 
   return (
-    <div onClick={onClick} className="group cursor-pointer">
-      {/* 封面 */}
-      <div className="relative aspect-[4/5] w-full overflow-hidden rounded-xl bg-(--color-surface-muted)">
+    <article onClick={onClick} className="group cursor-pointer">
+      <div className="relative aspect-[4/5] w-full overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-surface-muted)">
         {item.image ? (
           <img
             src={item.image}
@@ -691,30 +722,30 @@ function Card({
           <div
             className="flex h-full w-full items-center justify-center"
             style={{
-              /* 与主题底色混合，明暗模式下自动保持低饱和色块 */
               background: `linear-gradient(160deg, color-mix(in srgb, hsl(${hue} 45% 60%) 20%, var(--color-surface-muted)), color-mix(in srgb, hsl(${(hue + 40) % 360} 50% 60%) 12%, var(--color-surface-muted)))`,
             }}
           >
             {item.category === 3 ? (
-              <Swords className="size-6 text-(--color-text-secondary)" />
+              <Swords className="size-7 text-(--color-text-secondary)" strokeWidth={1.6} />
             ) : (
-              <ImageIcon className="size-6 text-(--color-text-secondary)" />
+              <ImageIcon className="size-7 text-(--color-text-secondary)" strokeWidth={1.6} />
             )}
           </div>
         )}
-        {/* 分类标签 */}
-        <span className="absolute left-2.5 top-2.5 rounded-md bg-black/35 px-1.5 py-0.5 text-[10.5px] font-medium text-white/90">
-          {item.categoryName || LABEL[item.category]}
-        </span>
 
-        <span
-          className={`absolute right-2.5 top-2.5 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium backdrop-blur-md ${auditStatus.className}`}
-        >
-          {auditStatus.label}
-        </span>
+        <div className="absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3">
+          <span className="rounded-full bg-black/35 px-2 py-0.5 text-[10.5px] font-medium text-white backdrop-blur-sm">
+            {item.categoryName || LABEL[item.category]}
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium backdrop-blur-sm ${audit.tone}`}
+          >
+            <span className="size-1.5 rounded-full bg-current" aria-hidden />
+            {audit.label}
+          </span>
+        </div>
 
-        {/* hover 操作浮层 */}
-        <div className="absolute inset-0 flex items-end justify-end gap-1 bg-gradient-to-t from-black/70 via-black/0 to-black/0 p-3 opacity-0 transition-opacity duration-300 group-hover:opacity-100">
+        <div className="absolute inset-0 flex items-end justify-end gap-1.5 bg-gradient-to-t from-black/55 via-black/0 to-black/0 p-3 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
           {item.canSubmit && (
             <IconBtn title="上传审核" onClick={onUpload}>
               <Upload className="size-3.5" />
@@ -729,20 +760,21 @@ function Card({
         </div>
       </div>
 
-      {/* 信息 */}
-      <div className="mt-2.5 px-0.5">
-        <h3 className="truncate text-[13px] font-medium text-(--color-text-primary)">
-          {item.name}
-        </h3>
-        <p className="mt-0.5 truncate text-[11.5px] text-(--color-text-secondary)">
+      <div className="mt-3">
+        <div className="flex items-baseline justify-between gap-2">
+          <h3 className="m-0 truncate text-[14px] font-semibold text-(--color-text-primary)">
+            {item.name}
+          </h3>
+          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-(--color-text-secondary)">
+            <MessageCircle className="size-3" />
+            {item.useCount}
+          </span>
+        </div>
+        <p className="mt-1 line-clamp-2 min-h-9 text-[12px] leading-[1.6] text-(--color-text-secondary)">
           {item.description || "暂无描述"}
         </p>
-        <div className="mt-1.5 flex items-center gap-1 text-[10.5px] text-(--color-text-secondary)">
-          <MessageCircle className="size-3" />
-          <span className="tabular-nums">{item.useCount}</span>
-        </div>
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -761,15 +793,14 @@ function IconBtn({
     <button
       type="button"
       title={title}
+      aria-label={title}
       onClick={(e) => {
         e.stopPropagation();
         onClick?.();
       }}
       className={
-        "flex size-7 items-center justify-center rounded-md text-white backdrop-blur-sm transition-colors " +
-        (danger
-          ? "bg-black/40 hover:bg-red-500/80"
-          : "bg-black/40 hover:bg-black/70")
+        "flex size-8 cursor-pointer items-center justify-center rounded-full text-white backdrop-blur-sm transition-colors " +
+        (danger ? "bg-black/45 hover:bg-red-500/85" : "bg-black/45 hover:bg-black/75")
       }
     >
       {children}
@@ -781,12 +812,12 @@ function IconBtn({
 
 function Skeleton() {
   return (
-    <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4">
+    <div className="grid grid-cols-2 gap-4 gap-y-7 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
       {Array.from({ length: 8 }).map((_, i) => (
         <div key={i} className="animate-pulse">
-          <div className="aspect-[4/5] w-full rounded-xl bg-(--color-surface-muted)" />
-          <div className="mt-2.5 h-3 w-2/3 rounded bg-(--color-surface-muted)" />
-          <div className="mt-1.5 h-3 w-full rounded bg-(--color-surface-muted)" />
+          <div className="aspect-[4/5] w-full rounded-2xl bg-(--color-surface-muted)" />
+          <div className="mt-3 h-3 w-2/3 rounded bg-(--color-surface-muted)" />
+          <div className="mt-2 h-3 w-full rounded bg-(--color-surface-muted)" />
         </div>
       ))}
     </div>
@@ -798,30 +829,48 @@ function Skeleton() {
 function Empty({
   keyword,
   onAction,
+  onPlot,
   onExtension,
 }: {
   keyword: string;
   onAction: () => void;
+  onPlot: () => void;
   onExtension: () => void;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center py-32 text-center">
-      <p className="text-[13px] text-(--color-text-secondary)">
+    <div className="flex flex-col items-center justify-center rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) px-6 py-16 text-center">
+      <span className="grid size-12 place-items-center rounded-2xl bg-(--color-accent)/10 text-(--color-accent-text)">
+        <Swords className="size-5" />
+      </span>
+      <p className="mt-4 text-[14px] font-semibold text-(--color-text-primary)">
         {keyword ? "没有找到匹配的创作" : "还没有创作"}
       </p>
-      <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+      <p className="mt-1.5 max-w-[44ch] text-[12.5px] leading-6 text-(--color-text-secondary)">
+        {keyword
+          ? "换个关键词，或者把分类切回「全部」再看看。"
+          : "先做一个角色或一段剧情，它们会出现在这里，随时可以回来继续写。"}
+      </p>
+      <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
         <button
           type="button"
           onClick={onAction}
-          className="inline-flex h-8 items-center gap-1.5 rounded-full bg-(--color-surface-muted) px-3.5 text-[12px] font-medium text-(--color-text-primary) transition-colors hover:bg-(--color-sidebar-hover)"
+          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-(--color-accent-strong) px-4 text-[12.5px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
         >
           <Plus className="size-3.5" />
-          创建角色 / 剧情
+          创建角色
+        </button>
+        <button
+          type="button"
+          onClick={onPlot}
+          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-(--color-border) px-4 text-[12.5px] font-medium text-(--color-text-primary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
+        >
+          <BookOpen className="size-3.5" />
+          创建剧情
         </button>
         <button
           type="button"
           onClick={onExtension}
-          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-(--color-border) px-3.5 text-[12px] font-medium text-(--color-text-primary) transition-colors hover:bg-(--color-surface-muted)"
+          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-(--color-border) px-4 text-[12.5px] font-medium text-(--color-text-primary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
         >
           <Swords className="size-3.5" />
           新建扩展
@@ -849,19 +898,23 @@ function CreateMenuItem({
       type="button"
       role="menuitem"
       onClick={onSelect}
-      className="flex w-full items-start gap-2.5 rounded-lg p-2 text-left transition-colors hover:bg-(--color-surface-muted)"
+      className="flex w-full cursor-pointer items-start gap-2.5 rounded-xl p-2.5 text-left transition-colors hover:bg-(--color-surface-muted)"
     >
-      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-(--color-accent)/10 text-(--color-accent-text)">
+      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-(--color-accent)/10 text-(--color-accent-text)">
         <Icon className="size-3.5" />
       </span>
       <span className="min-w-0">
-        <span className="block text-[12px] font-medium text-(--color-text-primary)">
+        <span className="block text-[12.5px] font-medium text-(--color-text-primary)">
           {title}
         </span>
-        <span className="mt-0.5 block text-[10.5px] leading-relaxed text-(--color-text-secondary)">
+        <span className="mt-0.5 block text-[11px] leading-relaxed text-(--color-text-secondary)">
           {description}
         </span>
       </span>
     </button>
   );
 }
+
+
+
+

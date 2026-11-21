@@ -693,26 +693,6 @@ export default function GroupChatPanel({
       }
       return
     }
-    if (round >= 8) {
-      const exhausted = pendingCalls.map((call) => ({
-        tool_call_id: call.tool_call_id,
-        name: call.name,
-        arguments: call.arguments,
-        content: JSON.stringify({
-          ok: false,
-          error: '工具调用轮次已达上限，请基于已有结果给出最终答复。',
-        }),
-      }))
-      await runGroupTurn({
-        ...input,
-        message: '',
-        atAgentId: responderAgentId,
-        toolResults: exhausted,
-        assistantReasoningContent: reasoning,
-        round: round + 1,
-      })
-      return
-    }
 
     const results: ToolResultPayload[] = []
     const toolImages: string[] = []
@@ -1205,7 +1185,7 @@ export default function GroupChatPanel({
         />
       </div>
 
-      <div className="mx-auto w-full max-w-[780px] px-6 pb-5 pt-3">
+      <div className="mx-auto w-full max-w-[780px] px-6 pb-5">
         <DialogueComposer
           isGroup
           isStory={false}

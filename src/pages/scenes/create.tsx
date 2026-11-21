@@ -33,6 +33,7 @@ import {
 import { message } from "@/components/ui/message";
 import { attachUrl } from "@/utils/attach";
 import { PlotCreate } from "./caeate/PlotCreate";
+import "./scenes.css";
 import { RoleCreate } from "./caeate/RoleCreate";
 import { INITIAL_FORM } from "./caeate/CreateShared";
 import type { CreateForm, CreateType } from "./caeate/CreateShared";
@@ -40,26 +41,6 @@ import type { CreateForm, CreateType } from "./caeate/CreateShared";
 /* ─────────────────────────────────────────────
    类型 & 常量
    ───────────────────────────────────────────── */
-
-const TYPE_TABS: {
-  type: CreateType;
-  label: string;
-  icon: LucideIcon;
-  hint: string;
-}[] = [
-  {
-    type: "role",
-    label: "角色",
-    icon: User,
-    hint: "可对话的 AI 人格",
-  },
-  {
-    type: "plot",
-    label: "剧情",
-    icon: BookOpen,
-    hint: "带世界观的互动故事",
-  },
-];
 
 /** 一键填充示例，直接对应表单字段 */
 const EXAMPLES: Record<CreateType, Partial<CreateForm>> = {
@@ -112,7 +93,9 @@ export default function SceneCreate() {
     editingId != null ? (items.find((i) => i.id === editingId) ?? null) : null;
   const isEditing = !!editing;
 
-  const [type, setType] = useState<CreateType>("role");
+  const [type, setType] = useState<CreateType>(
+    params.get("type") === "plot" ? "plot" : "role",
+  );
   const [form, setForm] = useState<CreateForm>(INITIAL_FORM);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -138,18 +121,26 @@ export default function SceneCreate() {
     setForm((current) => ({ ...current, ...next }));
 
   useEffect(() => {
-    // 剧情只能选择用户自己创建的角色
+    // 剧情只能选择「用户自己创建且已通过审核」的角色
     void getMyAgents({ page: 1, pageSize: 200 })
       .then((response) => {
-        setParticipantAgents(
-          (response.data?.data ?? [])
-            .filter((agent) => agent.category === 1)
-            .map((agent) => ({
-              id: agent.id,
-              name: agent.name,
-              avatar: agent.avatar,
-            })),
+        const allowed = (response.data?.data ?? []).filter(
+          (agent) => agent.category === 1 && agent.audit_status === 1,
         );
+        setParticipantAgents(
+          allowed.map((agent) => ({
+            id: agent.id,
+            name: agent.name,
+            avatar: agent.avatar,
+          })),
+        );
+        const allowedIds = new Set(allowed.map((agent) => agent.id));
+        setForm((current) => ({
+          ...current,
+          participantAgentIds: current.participantAgentIds.filter((id) =>
+            allowedIds.has(id),
+          ),
+        }));
       })
       .catch(() => {});
   }, []);
@@ -405,7 +396,7 @@ export default function SceneCreate() {
         user_setting: payload.userSetting,
         prompt: payload.prompt,
         narration: payload.narration || undefined,
-        participant_agent_ids: payload.participantAgentIds,
+        participant_agent_ids: payload.participantAgentIds.filter((id) => participantAgents.some((agent) => agent.id === id)),
         category_name: payload.categoryName,
         tags: payload.categoryName ? [payload.categoryName] : [],
         opening_lines: payload.openingLinesText
@@ -462,7 +453,7 @@ export default function SceneCreate() {
           <div className="h-7 w-px shrink-0 bg-(--color-border)" />
 
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1 text-[10.5px] text-(--color-text-secondary)">
+            <div className="flex items-center gap-1 text-[11px] text-(--color-text-secondary)">
               <button
                 type="button"
                 onClick={goBack}
@@ -473,7 +464,7 @@ export default function SceneCreate() {
               <ChevronRight className="size-3 opacity-60" />
               <span>{typeLabel}</span>
             </div>
-            <h1 className="truncate text-[14px] font-semibold leading-tight">
+            <h1 className="truncate text-[18px] font-semibold tracking-[-0.02em] leading-tight">
               {isEditing ? "编辑" : "新建"}
               {typeLabel}
             </h1>
@@ -510,19 +501,26 @@ export default function SceneCreate() {
       {/* ═════════ 主体 ═════════ */}
       <main className="relative mx-auto grid max-w-6xl gap-8 px-5 pb-20 pt-8 sm:px-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-10">
         <div className="min-w-0">
-          {/* 类型选择 */}
-          <div className="mb-3 flex items-end justify-between gap-3">
-            <div>
-              <h2 className="text-[13px] font-semibold">创作类型</h2>
-              <p className="mt-0.5 text-[11.5px] text-(--color-text-secondary)">
-                选择内容类型，下面的字段会随之切换
-              </p>
+                    {/* 表单工具行 */}
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="grid size-8 place-items-center rounded-full bg-(--color-accent)/10 text-(--color-accent-text)">
+                {isRole ? <User className="size-4" /> : <BookOpen className="size-4" />}
+              </span>
+              <div>
+                <p className="m-0 text-[13px] font-medium text-(--color-text-primary)">
+                  {isRole ? "角色信息" : "剧情信息"}
+                </p>
+                <p className="m-0 text-[11.5px] text-(--color-text-secondary)">
+                  {isRole ? "填得越具体，对话时越像这个人" : "先立世界，再放人物"}
+                </p>
+              </div>
             </div>
             {!isEditing && (
               <button
                 type="button"
                 onClick={applyExample}
-                className="flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
+                className="flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
               >
                 <Wand2 className="size-3" />
                 填入示例
@@ -530,50 +528,8 @@ export default function SceneCreate() {
             )}
           </div>
 
-          <div className="mb-8 grid grid-cols-2 gap-2.5">
-            {TYPE_TABS.map(({ type: t, label, icon: Icon, hint }) => {
-              const active = type === t;
-              return (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setType(t)}
-                  disabled={isEditing}
-                  className={`group relative flex flex-col items-start rounded-xl border p-3 text-left transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
-                    active
-                      ? "border-(--color-accent)/50 bg-(--color-accent)/8"
-                      : "border-(--color-border) hover:border-(--color-accent)/30 hover:bg-(--color-surface-muted)/50"
-                  }`}
-                >
-                  <span
-                    className={`flex size-7 items-center justify-center rounded-lg ${
-                      active
-                        ? "bg-(--color-accent)/15 text-(--color-accent-text)"
-                        : "bg-(--color-surface-muted) text-(--color-text-secondary)"
-                    }`}
-                  >
-                    <Icon className="size-3.5" />
-                  </span>
-                  <span
-                    className={`mt-2 text-[12.5px] font-medium ${
-                      active ? "text-(--color-accent-text)" : ""
-                    }`}
-                  >
-                    {label}
-                  </span>
-                  <span className="mt-0.5 text-[10.5px] leading-tight text-(--color-text-secondary)">
-                    {hint}
-                  </span>
-                  {active && (
-                    <Check className="absolute right-2.5 top-2.5 size-3.5 text-(--color-accent)" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
           {/* 表单 */}
-          <div className="rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary)/30 p-5 sm:p-7">
+          <div>
             <div key={type} className="animate-[fadeSlide_0.3s_ease]">
               {isRole && (
                 <RoleCreate form={form} patch={patch} example={example} />
@@ -595,8 +551,8 @@ export default function SceneCreate() {
           <div className="sticky top-24 space-y-3">
             <PreviewPanel type={type} form={form} />
 
-            <div className="rounded-2xl border border-dashed border-(--color-border) p-4">
-              <div className="flex items-center gap-1.5 text-[11.5px] font-medium">
+            <div className="rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-5">
+              <div className="flex items-center gap-2 text-[12.5px] font-semibold text-(--color-text-primary)">
                 <Lightbulb className="size-3.5 text-(--color-accent)" />
                 写作提示
               </div>
@@ -604,7 +560,7 @@ export default function SceneCreate() {
                 {CREATE_TIPS[type].map((tip) => (
                   <li
                     key={tip}
-                    className="flex gap-1.5 text-[10.5px] leading-relaxed text-(--color-text-secondary)"
+                    className="flex gap-2 text-[12px] leading-relaxed text-(--color-text-secondary)"
                   >
                     <span className="mt-[5px] size-1 shrink-0 rounded-full bg-(--color-text-secondary)/40" />
                     {tip}
@@ -616,7 +572,7 @@ export default function SceneCreate() {
             <button
               type="button"
               onClick={openTest}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-(--color-border) bg-(--color-bg-secondary)/40 py-2.5 text-[11.5px] text-(--color-text-secondary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-text-primary)"
+              className="flex h-10 w-full items-center justify-center gap-1.5 rounded-full border border-(--color-border) bg-(--color-bg-secondary) text-[12.5px] font-medium text-(--color-text-primary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-text-primary)"
             >
               <Sparkles className="size-3.5" />
               用当前设定试聊一段
@@ -677,9 +633,9 @@ export default function SceneCreate() {
           from { opacity: 0; transform: translateY(8px) scale(0.96); filter: blur(4px); }
           to   { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
         }
-        @keyframes dotBounce {
-          0%, 80%, 100% { transform: translateY(0); opacity: 0.4; }
-          40%           { transform: translateY(-4px); opacity: 1; }
+        @keyframes dotPulse {
+          0%, 100% { transform: scale(0.92); opacity: 0.35; }
+          50%      { transform: scale(1); opacity: 1; }
         }
         @keyframes shake {
           0%, 100% { transform: translateX(0); }
@@ -725,10 +681,10 @@ function PreviewPanel({
   const done = checks.filter((item) => item.ok).length;
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary)/40">
-      <div className="flex items-center justify-between border-b border-(--color-border)/60 px-4 py-2.5">
-        <span className="text-[11.5px] font-medium">实时预览</span>
-        <span className="text-[10.5px] tabular-nums text-(--color-text-secondary)">
+    <div className="overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary)">
+      <div className="flex items-center justify-between border-b border-(--color-border) px-4 py-3">
+        <span className="text-[12.5px] font-semibold text-(--color-text-primary)">实时预览</span>
+        <span className="text-[11.5px] tabular-nums text-(--color-text-secondary)">
           {done}/{checks.length}
         </span>
       </div>
@@ -750,22 +706,22 @@ function PreviewPanel({
           </div>
         )}
         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-3.5">
-          <p className="truncate text-[13.5px] font-semibold text-white">
+          <p className="truncate text-[14px] font-semibold text-white">
             {name}
           </p>
-          <p className="mt-0.5 truncate text-[10.5px] text-white/70">
+          <p className="mt-0.5 truncate text-[11px] text-white/70">
             {category}
           </p>
         </div>
       </div>
 
-      <p className="line-clamp-3 px-4 pt-3 text-[11.5px] leading-relaxed text-(--color-text-secondary)">
+      <p className="line-clamp-3 px-4 pt-3 text-[12.5px] leading-relaxed text-(--color-text-secondary)">
         {form.description.trim() || "还没有描述"}
       </p>
 
-      <div className="mt-3 space-y-2 border-t border-(--color-border)/60 px-4 py-3">
+      <div className="mt-3 space-y-2 border-t border-(--color-border) px-4 py-3">
         {checks.map((item) => (
-          <div key={item.label} className="flex items-center gap-2 text-[11px]">
+          <div key={item.label} className="flex items-center gap-2 text-[12px]">
             {item.ok ? (
               <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
             ) : (
@@ -948,15 +904,15 @@ function TestPanel({
             <span className="flex items-center gap-1">
               <span
                 className="size-1.5 rounded-full bg-(--color-accent)"
-                style={{ animation: "dotBounce 1.2s infinite 0s" }}
+                style={{ animation: "dotPulse 1.4s cubic-bezier(0.2, 0.8, 0.2, 1) infinite 0s" }}
               />
               <span
                 className="size-1.5 rounded-full bg-(--color-accent)"
-                style={{ animation: "dotBounce 1.2s infinite 0.15s" }}
+                style={{ animation: "dotPulse 1.4s cubic-bezier(0.2, 0.8, 0.2, 1) infinite 0.15s" }}
               />
               <span
                 className="size-1.5 rounded-full bg-(--color-accent)"
-                style={{ animation: "dotBounce 1.2s infinite 0.3s" }}
+                style={{ animation: "dotPulse 1.4s cubic-bezier(0.2, 0.8, 0.2, 1) infinite 0.3s" }}
               />
             </span>
             <span>思考中…</span>
@@ -1019,3 +975,10 @@ function Bubble({ msg }: { msg: TestMessage }) {
     </div>
   );
 }
+
+
+
+
+
+
+

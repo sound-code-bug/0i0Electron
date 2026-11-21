@@ -140,11 +140,10 @@ export function Input({
   return (
     <div className="relative">
       <div
-        className={`relative rounded-xl border bg-(--color-bg-primary) transition-all duration-200 ${
-          focused
+        className={`relative rounded-xl border bg-(--color-bg-primary) transition-all duration-200 ${focused
             ? "border-(--color-accent)/60 shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_12%,transparent)]"
             : "border-(--color-border)"
-        }`}
+          }`}
       >
         {textarea ? (
           <textarea
@@ -156,9 +155,8 @@ export function Input({
             placeholder={placeholder}
             rows={rows}
             maxLength={max}
-            className={`w-full resize-none bg-transparent px-3.5 py-3 text-[13px] leading-relaxed outline-none placeholder:text-(--color-text-secondary)/70 ${
-              mono ? "font-mono text-[12px]" : ""
-            }`}
+            className={`w-full resize-none bg-transparent px-3.5 py-3 text-[13px] leading-relaxed outline-none placeholder:text-(--color-text-secondary)/70 ${mono ? "font-mono text-[12px]" : ""
+              }`}
           />
         ) : (
           <input
@@ -176,13 +174,12 @@ export function Input({
 
         {max != null && (
           <span
-            className={`pointer-events-none absolute bottom-2.5 right-3 text-[10px] tabular-nums transition-colors ${
-              over
+            className={`pointer-events-none absolute bottom-2.5 right-3 text-[10px] tabular-nums transition-colors ${over
                 ? "text-red-500 dark:text-red-400"
                 : near
                   ? "text-amber-600 dark:text-amber-400 animate-[shake_0.4s_ease]"
                   : "text-(--color-text-secondary)/50"
-            }`}
+              }`}
           >
             {value.length}/{max}
           </span>
@@ -190,11 +187,10 @@ export function Input({
       </div>
 
       <div
-        className={`pointer-events-none absolute bottom-0 left-3 right-3 h-px origin-center transition-transform duration-300 ${
-          focused
+        className={`pointer-events-none absolute bottom-0 left-3 right-3 h-px origin-center transition-transform duration-300 ${focused
             ? "scale-x-100 bg-(--color-accent)/40"
             : "scale-x-0 bg-transparent"
-        }`}
+          }`}
       />
     </div>
   );
@@ -210,12 +206,19 @@ export function BasicInfo({
   example,
   showAvatar = false,
   showCover = true,
-}: CreateFieldsProps & { showAvatar?: boolean; showCover?: boolean }) {
+  showGender = false,
+  showCategory = false,
+}: CreateFieldsProps & {
+  showAvatar?: boolean;
+  showCover?: boolean;
+  showGender?: boolean;
+  showCategory?: boolean;
+}) {
   return (
     <section>
       <SectionTitle>基础信息</SectionTitle>
       <div className="mt-4 space-y-5">
-        {/* 封面 + 名称 */}
+        {/* 封面 + 名称 / 分类 */}
         <div className="flex items-start gap-4">
           {showAvatar && (
             <ImageUpload
@@ -234,14 +237,32 @@ export function BasicInfo({
             />
           )}
 
-          <div className="min-w-0 flex-1">
-            <Label required>名称</Label>
-            <Input
-              value={form.name}
-              onChange={(v) => patch({ name: v })}
-              placeholder={example?.name ?? "给这个创作起个名字"}
-              max={LIMITS.name}
-            />
+          <div
+            className={`grid min-w-0 flex-1 gap-4 ${showCategory ? "sm:grid-cols-2" : ""
+              }`}
+          >
+            <div>
+              <Label required>名称</Label>
+              <Input
+                value={form.name}
+                onChange={(v) => patch({ name: v })}
+                placeholder={example?.name ?? "给这个创作起个名字"}
+                max={LIMITS.name}
+              />
+            </div>
+
+            {showCategory && (
+              <div>
+                <Label>分类</Label>
+                <Input
+                  value={form.categoryName}
+                  onChange={(value) => patch({ categoryName: value })}
+                  placeholder={example?.categoryName ?? "例如：赛博女友"}
+                  max={LIMITS.categoryName}
+                />
+                <Hint>只能填一个分类，会显示在卡片上。</Hint>
+              </div>
+            )}
           </div>
         </div>
 
@@ -256,6 +277,36 @@ export function BasicInfo({
             rows={2}
           />
         </div>
+
+        {showGender && (
+          <div>
+            <Label>性别</Label>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {[
+                { value: "male", label: "男" },
+                { value: "female", label: "女" },
+                { value: "other", label: "其他" },
+              ].map((option) => {
+                const active = form.gender === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => patch({ gender: active ? "" : option.value })}
+                    className={`h-9 cursor-pointer rounded-full border px-4 text-[12px] transition-colors ${active
+                        ? "border-(--color-accent)/40 bg-(--color-accent)/10 text-(--color-accent-text)"
+                        : "border-(--color-border) text-(--color-text-secondary) hover:text-(--color-text-primary)"
+                      }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+            <Hint>仅用于详情展示，可留空</Hint>
+          </div>
+        )}
       </div>
     </section>
   );
@@ -318,7 +369,7 @@ export function NarrationFields({ form, patch, example }: CreateFieldsProps) {
   return (
     <section>
       <SectionTitle>开场内容</SectionTitle>
-      <div className="mt-4 space-y-5">
+      <div className="mt-4 grid gap-5 sm:grid-cols-2">
         <div>
           <Label>旁白</Label>
           <Input
@@ -335,11 +386,15 @@ export function NarrationFields({ form, patch, example }: CreateFieldsProps) {
           <Input
             value={form.openingLinesText}
             onChange={(value) => patch({ openingLinesText: value })}
-            placeholder={example?.openingLinesText ?? "每行一条，创建对话时依次发送"}
+            placeholder={example?.openingLinesText ?? "每行一句，创建对话时随机抽一句发送"}
             max={LIMITS.openingLines}
             textarea
-            rows={4}
+            rows={3}
           />
+          <Hint>
+            每次新建对话会从这些开场白里随机选一句发出；旁白固定作为开场，
+            开场白跟在旁白之后。留空则只发旁白。
+          </Hint>
         </div>
       </div>
     </section>
@@ -359,3 +414,4 @@ export function CreateTip({ children }: { children: ReactNode }) {
     </div>
   );
 }
+

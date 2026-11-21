@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react'
+import { useEffect } from 'react'
 import ReactDOM from 'react-dom/client'
 import { HashRouter } from 'react-router-dom'
 import App from './App'
@@ -39,12 +39,10 @@ if (
 }
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
-  <React.StrictMode>
-    <HashRouter>
-      <ThemeProvider>
-        <App />
-        <AppBoot />
-      </ThemeProvider>
-    </HashRouter>
-  </React.StrictMode>,
+  <HashRouter>
+    <ThemeProvider>
+      <App />
+      <AppBoot />
+    </ThemeProvider>
+  </HashRouter>,
 )

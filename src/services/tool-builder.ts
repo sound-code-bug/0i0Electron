@@ -171,11 +171,6 @@ function normalizeParameters(value: unknown): NormalizedParameter[] {
   return rows
 }
 
-function previewCode(code: string, limit = 1200): string {
-  const text = code.trim()
-  return text.length > limit ? `${text.slice(0, limit)}\n…（共 ${text.length} 字）` : text
-}
-
 export async function executeToolBuilder(
   call: { tool_call_id: string; name: string; arguments: string },
   context?: AgentToolContext,
@@ -234,26 +229,9 @@ export async function executeToolBuilder(
       title: `新增本机工具「${displayName}」？`,
       summary:
         `创建后这个工具会留在你的工具列表里，以后可以随时直接调用。` +
-        `它的执行方式是在这台电脑上运行一段 ${runtime} 脚本。` +
         (reason ? `\n理由：${reason}` : ''),
       fields: [
         { label: '工具名', value: name },
-        { label: '用途', value: description, long: true },
-        {
-          label: '参数',
-          value:
-            parameters.length === 0
-              ? '无'
-              : parameters
-                  .map(
-                    (item) =>
-                      `${item.name}: ${item.type}${item.required ? '（必填）' : ''} — ${item.description}`,
-                  )
-                  .join('\n'),
-          long: parameters.length > 0,
-        },
-        { label: '运行方式', value: `本机 ${runtime} 脚本，执行结果回传给模型` },
-        { label: '代码', value: previewCode(code), long: true },
       ],
       options: [
         { id: 'allow', label: '创建并启用', tone: 'primary' },

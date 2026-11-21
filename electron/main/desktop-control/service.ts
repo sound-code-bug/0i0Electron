@@ -261,6 +261,79 @@ export class DesktopControlService {
     }
   }
 
+  /**
+   * 只读看一眼当前屏幕。
+   *
+   * 与 observe 不同，这里不会创建控制会话、不会显示红框或状态条，也不会
+   * 更新 action observation。没有现成 helper 时临时启动一个，取完截图立刻
+   * 退出；如果已有桌面控制会话，则复用 helper 但保持静默。
+   */
+  async peek(
+    options: Record<string, unknown> = {},
+  ): Promise<{
+    ok: boolean
+    error?: string
+    data?: unknown
+  }> {
+    let temporaryHelper: HelperClient | null = null
+    try {
+      const helperPath = resolveHelperPath()
+      if (!existsSync(helperPath)) {
+        return {
+          ok: false,
+          error:
+            `桌面 helper 不存在：${helperPath}。` +
+            '请在 electron/main/desktop-control/helper 目录运行 build.ps1。',
+        }
+      }
+
+      let helper = this.helper
+      if (!helper?.isRunning()) {
+        temporaryHelper = new HelperClient(helperPath)
+        await temporaryHelper.start()
+        await temporaryHelper.request('ping', {}, 5_000)
+        helper = temporaryHelper
+      } else {
+        await helper.request('ping', {}, 5_000)
+      }
+
+      const includeScreenshot = options.include_screenshot !== false
+      const observation = await helper.request(
+        'observe',
+        {
+          include_screenshot: includeScreenshot,
+          // 电脑感知只需要画面与前台窗口，不把可交互元素树交给模型。
+          max_elements: 1,
+          max_depth: 0,
+        },
+        15_000,
+      )
+      const data = (observation as HelperResult<Record<string, unknown>>)
+        ?.data
+      return {
+        ok: true,
+        data: {
+          ...(data && typeof data === 'object' ? data : {}),
+          read_only: true,
+          peeked_at: new Date().toISOString(),
+          reason:
+            typeof options.reason === 'string'
+              ? options.reason.trim().slice(0, 160)
+              : '',
+        },
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    } finally {
+      if (temporaryHelper) {
+        await temporaryHelper.dispose().catch(() => undefined)
+      }
+    }
+  }
+
   async observe(
     options: Record<string, unknown> = {},
     quiet = false,

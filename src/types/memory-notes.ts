@@ -62,5 +62,7 @@ export interface MemoryNotesApi {
     title: string,
   ): Promise<MemoryNotesResult<LocalMemoryNote | null>>
   remove(id: string): Promise<MemoryNotesResult<{ removed: boolean }>>
+  /** 清空本地记忆库，返回删掉的笔记数 */
+  clear(): Promise<MemoryNotesResult<{ removed: number }>>
   openVault(): Promise<{ ok: boolean; error?: string }>
 }

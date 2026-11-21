@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { LoaderCircle } from "lucide-react";
 import {
   getExtensions,
   getMyCreatedExtensions,
@@ -38,12 +37,16 @@ export default function ExtensionsPage() {
   }, [load]);
 
   return (
-    <div className="min-h-full p-4 text-(--color-text-primary) sm:p-6 lg:p-8">
-      <div className="mx-auto max-w-[1440px]">
+    <div className="min-h-full bg-(--color-bg-primary) text-(--color-text-primary)">
+      <div className="relative mx-auto w-full max-w-[1320px] px-[clamp(16px,2.4vw,40px)] pt-[clamp(18px,2.4vw,28px)] pb-16">
         {loading ? (
-          <div className="flex min-h-[360px] items-center justify-center gap-2 text-[12px] text-(--color-text-secondary)">
-            <LoaderCircle className="size-4 animate-spin" />
-            正在加载扩展…
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-3">
+            {Array.from({ length: 9 }).map((_, index) => (
+              <div
+                key={index}
+                className="h-[168px] animate-pulse rounded-2xl bg-(--color-bg-secondary)"
+              />
+            ))}
           </div>
         ) : (
           <SkillsView skills={extensions} />
@@ -52,3 +55,4 @@ export default function ExtensionsPage() {
     </div>
   );
 }
+

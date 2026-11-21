@@ -22,7 +22,9 @@ import {
   type MemoryOverviewResponse,
 } from '@/services/api/client-settings'
 import { getAgents, type Agent } from '@/services/api/client-characters'
+import VirtualLifeMemoryDialog from './components/VirtualLifeMemoryDialog'
 import { message } from '@/components/ui/message'
+import { useConfirm } from '@/components/ui/use-confirm'
 import type { LocalMemoryNote, MemoryRelation } from '@/types/memory-notes'
 import { attachUrl } from '@/utils/attach'
 import { useTheme } from '@/contexts/ThemeContext'
@@ -376,6 +378,7 @@ export default function MemoryPage() {
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
   const [activeModule, setActiveModule] = useState<BrainModule>('neuron')
   const [showLife, setShowLife] = useState(false)
+  const [virtualLifeOpen, setVirtualLifeOpen] = useState(false)
   const [showCore, setShowCore] = useState(false)
   const [layoutMode, setLayoutMode] = useState<'graph' | 'list'>('graph')
   const [searchQuery, setSearchQuery] = useState('')
@@ -386,6 +389,7 @@ export default function MemoryPage() {
   const starTheme = appTheme === 'dark' ? 'dark' : 'light'
   const nebulaViewMode: NebulaViewMode = 'multi'
   const [moreOpen, setMoreOpen] = useState(false)
+  const confirmDialog = useConfirm()
   const [selectedConnection, setSelectedConnection] =
     useState<NebulaConnection | null>(null)
   const [refreshingLocal, setRefreshingLocal] = useState(false)
@@ -1245,6 +1249,16 @@ export default function MemoryPage() {
               </button>
             ))}
 
+            <button
+              type="button"
+              onClick={() => setVirtualLifeOpen(true)}
+              title="查看心跳、漫游与记忆巩固写入的记忆"
+              className="ml-1 flex cursor-pointer items-center gap-1 rounded-full border border-(--color-border) px-2.5 py-1 text-[11px] text-(--color-text-secondary) transition-colors hover:border-(--color-accent)/50 hover:text-(--color-accent)"
+            >
+              <Sparkles className="size-3" />
+              虚拟生命
+            </button>
+
             {localAvailable && (
               <button
                 type="button"
@@ -1291,6 +1305,37 @@ export default function MemoryPage() {
                         className="flex w-full cursor-pointer items-center rounded-lg px-2 py-1.5 text-left text-[11px] text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)"
                       >
                         打开记忆库
+                      </button>
+                    )}
+                    {localAvailable && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setMoreOpen(false)
+                          const api = window.memoryNotes
+                          if (!api?.clear) {
+                            message.error('当前客户端不支持清空本地记忆，请更新客户端')
+                            return
+                          }
+                          const ok = await confirmDialog.confirm({
+                            title: '清空本地记忆',
+                            description:
+                              '会删除本地记忆库里的全部记忆笔记，不可恢复。清空前建议先在记忆库里备份。',
+                            status: 'error',
+                            confirmText: '清空',
+                          })
+                          if (!ok) return
+                          const result = await api.clear()
+                          if (!result.ok) {
+                            message.error(result.error || '清空失败')
+                            return
+                          }
+                          message.success(`已清空 ${result.data.removed} 篇本地记忆`)
+                          await reloadLocalMemories()
+                        }}
+                        className="flex w-full cursor-pointer items-center rounded-lg px-2 py-1.5 text-left text-[11px] text-red-500 transition-colors hover:bg-red-500/10"
+                      >
+                        清空本地记忆
                       </button>
                     )}
                     {localAvailable && (
@@ -1755,6 +1800,16 @@ export default function MemoryPage() {
           </aside>
         )}
       </main>
+
+      {virtualLifeOpen && (
+        <VirtualLifeMemoryDialog
+          agentId={activeAgentId || undefined}
+          agentName={agents.find((agent) => agent.id === activeAgentId)?.name}
+          onClose={() => setVirtualLifeOpen(false)}
+        />
+      )}
+
+      {confirmDialog.dialog}
     </div>
   )
 }

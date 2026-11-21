@@ -1,120 +1,280 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, PackageCheck } from "lucide-react";
 import {
-  getMySkills,
-  toggleSkill,
-  type InstalledSkill,
-} from "@/services/api/client-characters";
+  ArrowLeft,
+  CircleAlert,
+  PackageCheck,
+  Plus,
+  RefreshCw,
+} from "lucide-react";
 import { message } from "@/components/ui/message";
+import {
+  extensionErrorMessage,
+  extensionKey,
+  loadInstalledExtensions,
+  setExtensionInstalled,
+  setSkillEnabled,
+  type InstalledExtension,
+} from "@/pages/extensions/components/extension-model";
 import { SkillCard } from "@/pages/characters/skill";
+
+type Filter = "all" | "on" | "off";
+
+const FILTERS: { key: Filter; label: string }[] = [
+  { key: "all", label: "全部" },
+  { key: "on", label: "启用中" },
+  { key: "off", label: "已停用" },
+];
 
 export default function InstalledSkills() {
   const navigate = useNavigate();
-  const [installedSkills, setInstalledSkills] = useState<InstalledSkill[]>([]);
+  const [installedExtensions, setInstalledExtensions] = useState<
+    InstalledExtension[]
+  >([]);
   const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [loadError, setLoadError] = useState("");
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [busyKey, setBusyKey] = useState("");
 
-  useEffect(() => {
-    void getMySkills()
-      .then((response) => setInstalledSkills(response.data?.data ?? []))
-      .catch(() => setInstalledSkills([]))
-      .finally(() => setLoading(false));
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
+    setWarnings([]);
+    try {
+      const result = await loadInstalledExtensions();
+      setInstalledExtensions(result.items);
+      setWarnings(result.errors);
+      if (!result.skillStateReady && !result.toolStateReady) {
+        setLoadError(
+          result.errors.join("；") || "已安装扩展暂时没有加载出来",
+        );
+      }
+    } catch (error) {
+      setInstalledExtensions([]);
+      setLoadError(extensionErrorMessage(error, "已安装扩展加载失败"));
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const toggleInstall = async (skillId: number) => {
-    const target = installedSkills.find((skill) => skill.skill_id === skillId);
-    if (!target) return;
-    const enabled = !target.is_enabled;
-    const result = await toggleSkill(skillId, enabled);
-    setInstalledSkills((current) =>
-      current.map((skill) =>
-        skill.skill_id === skillId ? { ...skill, is_enabled: enabled } : skill,
-      ),
-    );
-    if (result.data?.local_save_error) {
-      message.warning(
-        `服务器状态已更新，但本地技能目录同步失败：${result.data.local_save_error}`,
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const toggleEnabled = async (extension: InstalledExtension) => {
+    const key = extensionKey(extension);
+    const enabled = !extension.enabled;
+    setBusyKey(key);
+    try {
+      if (extension.extension_type === "tool") {
+        const result = await setExtensionInstalled(extension, enabled);
+        setInstalledExtensions((current) =>
+          current.map((item) =>
+            extensionKey(item) === key
+              ? { ...item, enabled: result.enabled }
+              : item,
+          ),
+        );
+        message.success(enabled ? "工具扩展已启用" : "工具扩展已停用");
+        return;
+      }
+
+      const result = await setSkillEnabled(extension.id, enabled);
+      setInstalledExtensions((current) =>
+        current.map((item) =>
+          extensionKey(item) === key
+            ? { ...item, enabled: result.enabled }
+            : item,
+        ),
       );
-    } else {
-      message.success(enabled ? "Skill 已启用" : "Skill 已停用");
+      if (result.localSaveError) {
+        message.warning(
+          `服务器状态已更新，但本地技能目录同步失败：${result.localSaveError}`,
+        );
+      } else {
+        message.success(enabled ? "技能已启用" : "技能已停用");
+      }
+    } catch (error) {
+      message.error(extensionErrorMessage(error, "扩展状态更新失败"));
+    } finally {
+      setBusyKey("");
     }
   };
 
-  return (
-    <div className="min-h-full p-4 text-(--color-text-primary) sm:p-6 lg:p-8">
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-6">
-        <header className="flex flex-col gap-4 border-b border-(--color-border) pb-4">
-          <button
-            type="button"
-            onClick={() => navigate("/extensions")}
-            className="
-              inline-flex w-fit items-center gap-1.5 text-[11.5px] font-medium
-              text-(--color-text-secondary) transition-colors
-              hover:text-(--color-text-primary)
-            "
-          >
-            <ArrowLeft className="size-3.5" />
-            返回扩展中心
-          </button>
+  const counts = useMemo(
+    () => ({
+      all: installedExtensions.length,
+      on: installedExtensions.filter((extension) => extension.enabled).length,
+      off: installedExtensions.filter((extension) => !extension.enabled)
+        .length,
+    }),
+    [installedExtensions],
+  );
 
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center gap-1.5 text-[9.5px] font-bold uppercase tracking-[0.22em] text-(--color-accent-text)">
-              <PackageCheck className="size-3" />
-              My Skills
-            </div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-[22px] font-bold tracking-tight text-(--color-text-primary)">
-                我安装的
-              </h1>
-              <span className="rounded-md border border-(--color-accent)/30 bg-(--color-accent)/10 px-2 py-0.5 text-[11px] font-bold tabular-nums text-(--color-accent-text)">
-                {installedSkills.length}
-              </span>
-            </div>
-            <p className="text-[12.5px] text-(--color-text-secondary)">
-              这里是你已安装的扩展，随时可以停用或回到扩展中心发现更多
+  const visible = useMemo(
+    () =>
+      installedExtensions.filter((extension) => {
+        if (filter === "on") return extension.enabled;
+        if (filter === "off") return !extension.enabled;
+        return true;
+      }),
+    [installedExtensions, filter],
+  );
+
+  return (
+    <div className="min-h-full bg-(--color-bg-primary) text-(--color-text-primary)">
+      <div className="mx-auto w-full max-w-[1320px] px-[clamp(16px,2.4vw,40px)] pt-[clamp(20px,3vw,34px)] pb-16">
+        <header className="mb-6 flex flex-wrap items-end justify-between gap-5 border-b border-(--color-border) pb-5">
+          <div className="min-w-0">
+            <h1 className="m-0 text-[clamp(26px,2.4vw,34px)] leading-[1.1] font-semibold tracking-[-0.03em]">
+              我安装的
+            </h1>
+            <p className="mt-2 max-w-[62ch] text-[13px] leading-6 text-(--color-text-secondary)">
+              已经装进工作台的技能与工具，可以随时停用或卸下；停用后仍保留在本地技能目录。
             </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => navigate("/extensions")}
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-(--color-border) bg-(--color-bg-secondary) px-4 text-[13px] font-medium text-(--color-text-primary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
+            >
+              <ArrowLeft className="size-4" />
+              返回扩展中心
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate("/extensions/create")}
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full bg-(--color-accent-strong) px-4 text-[13px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
+            >
+              <Plus className="size-4" />
+              创建扩展
+            </button>
           </div>
         </header>
 
-        {loading ? (
-          <p className="py-12 text-center text-sm text-(--color-text-secondary)">
-            加载中…
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="tablist"
+            aria-label="安装状态"
+            className="inline-flex w-fit items-center gap-1 rounded-full border border-(--color-border) bg-(--color-surface-muted)/60 p-1"
+          >
+            {FILTERS.map((item) => {
+              const active = filter === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setFilter(item.key)}
+                  className={
+                    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12.5px] whitespace-nowrap transition-colors " +
+                    (active
+                      ? "bg-(--color-bg-secondary) font-medium text-(--color-text-primary) shadow-[0_1px_2px_rgba(16,24,40,0.08)]"
+                      : "text-(--color-text-secondary) hover:text-(--color-text-primary)")
+                  }
+                >
+                  {item.label}
+                  <span
+                    className={
+                      "tabular-nums " +
+                      (active
+                        ? "text-(--color-accent-text)"
+                        : "text-(--color-text-secondary)")
+                    }
+                  >
+                    {counts[item.key]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <p className="m-0 inline-flex items-center gap-1.5 text-[12px] text-(--color-text-secondary)">
+            <PackageCheck className="size-3.5" />
+            启用中 {counts.on} · 已停用 {counts.off}
           </p>
-        ) : installedSkills.length > 0 ? (
-          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-            {installedSkills.map((skill) => (
-              <SkillCard
-                key={skill.skill_id}
-                skill={{
-                  id: skill.skill_id,
-                  name: skill.name,
-                  category: skill.category,
-                  description: skill.description ?? skill.remark,
-                  remark: skill.remark,
-                  owner: skill.owner,
-                  source: skill.source,
-                  version: skill.version,
-                  installed_count: skill.installed_count,
-                  rating: skill.rating,
-                  tags: skill.tags,
-                }}
-                installed
-                onToggleInstall={() => void toggleInstall(skill.skill_id)}
+        </div>
+
+        {warnings.length > 0 && installedExtensions.length > 0 && (
+          <div
+            role="status"
+            className="mb-4 flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/8 px-3.5 py-2.5 text-[12px] leading-5 text-amber-700 dark:text-amber-300"
+          >
+            <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
+            <span>{warnings.join("；")}</span>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
+            {Array.from({ length: 5 }).map((_, index) => (
+              <div
+                key={index}
+                className="h-[236px] animate-pulse rounded-2xl border border-(--color-border) bg-(--color-bg-secondary)"
               />
             ))}
           </div>
-        ) : (
-          <div className="rounded-2xl border border-dashed border-(--color-border) bg-(--color-surface-muted)/30 px-6 py-12 text-center">
-            <p className="text-[13px] font-semibold text-(--color-text-primary)">
-              还没有安装任何扩展
+        ) : loadError && installedExtensions.length === 0 ? (
+          <div
+            role="alert"
+            className="flex flex-col items-center justify-center rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) px-6 py-16 text-center"
+          >
+            <span className="grid size-12 place-items-center rounded-2xl bg-red-500/10 text-red-600 dark:text-red-400">
+              <CircleAlert className="size-5" />
+            </span>
+            <p className="mt-4 text-[14px] font-semibold text-(--color-text-primary)">
+              已安装扩展没有加载出来
             </p>
-            <p className="mt-1 text-[11.5px] text-(--color-text-secondary)">
-              去扩展中心看看，安装后会出现在这里
+            <p className="mt-1.5 max-w-[48ch] text-[12.5px] leading-6 text-(--color-text-secondary)">
+              {loadError}
+            </p>
+            <button
+              type="button"
+              onClick={() => void load()}
+              className="mt-5 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-(--color-accent-strong) px-4 text-[12.5px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
+            >
+              <RefreshCw className="size-3.5" />
+              重新加载
+            </button>
+          </div>
+        ) : visible.length > 0 ? (
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
+            {visible.map((extension) => {
+              const key = extensionKey(extension);
+              return (
+              <SkillCard
+                key={key}
+                mode="installed"
+                installed
+                enabled={extension.enabled}
+                busy={busyKey === key}
+                skill={extension}
+                onToggleEnabled={() => void toggleEnabled(extension)}
+              />
+              );
+            })}
+          </div>
+        ) : (
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) px-6 py-16 text-center">
+            <span className="grid size-12 place-items-center rounded-2xl bg-(--color-accent)/10 text-(--color-accent-text)">
+              <PackageCheck className="size-5" />
+            </span>
+            <p className="mt-4 text-[14px] font-semibold text-(--color-text-primary)">
+              {filter === "all" ? "还没有安装任何扩展" : "没有符合这个状态的扩展"}
+            </p>
+            <p className="mt-1.5 max-w-[42ch] text-[12.5px] leading-6 text-(--color-text-secondary)">
+              {filter === "all"
+                ? "去扩展中心看看，安装后会出现在这里。"
+                : "切换到「全部」看看其它扩展。"}
             </p>
             <button
               type="button"
               onClick={() => navigate("/extensions")}
-              className="mt-3 text-[11px] font-bold text-(--color-accent-text) hover:underline"
+              className="mt-5 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-(--color-accent-strong) px-4 text-[12.5px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
             >
               前往扩展中心
             </button>
@@ -124,3 +284,4 @@ export default function InstalledSkills() {
     </div>
   );
 }
+

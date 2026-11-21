@@ -18,7 +18,6 @@ import type {
   BrowserControlApi,
   BrowserTabHandle,
   BrowserViewState,
-  NewWindowEvent,
   WebviewTag,
 } from './browser-types'
 
@@ -29,7 +28,6 @@ interface BrowserTabViewProps {
   onStateChange: (tabId: string, state: BrowserViewState) => void
   onUrlChange: (tabId: string, url: string) => void
   onControlReady: (tabId: string, control: BrowserControlApi | null) => void
-  onNewWindow: (url: string) => void
 }
 
 /**
@@ -47,7 +45,6 @@ const BrowserTabView = forwardRef<BrowserTabHandle, BrowserTabViewProps>(
       onStateChange,
       onUrlChange,
       onControlReady,
-      onNewWindow,
     },
     ref,
   ) {
@@ -61,11 +58,9 @@ const BrowserTabView = forwardRef<BrowserTabHandle, BrowserTabViewProps>(
     const onStateChangeRef = useRef(onStateChange)
     const onUrlChangeRef = useRef(onUrlChange)
     const onControlReadyRef = useRef(onControlReady)
-    const onNewWindowRef = useRef(onNewWindow)
     onStateChangeRef.current = onStateChange
     onUrlChangeRef.current = onUrlChange
     onControlReadyRef.current = onControlReady
-    onNewWindowRef.current = onNewWindow
 
     const [state, setState] = useState<BrowserViewState>({
       url: initialUrl || '',
@@ -329,13 +324,6 @@ const BrowserTabView = forwardRef<BrowserTabHandle, BrowserTabViewProps>(
           }
         }, 200)
       }
-      const onNewWindow = (event: NewWindowEvent) => {
-        const raw = event.url || event.detail?.url || ''
-        const url = normalizeBrowserUrl(raw)
-        if (!url || !/^(https?|file):\/\//i.test(url)) return
-        onNewWindowRef.current(url)
-      }
-
       wv.addEventListener('dom-ready', onDomReady)
       wv.addEventListener('did-start-loading', onStartLoading)
       wv.addEventListener('did-stop-loading', onStopLoading)
@@ -345,8 +333,6 @@ const BrowserTabView = forwardRef<BrowserTabHandle, BrowserTabViewProps>(
       wv.addEventListener('did-fail-load', onFailLoad)
       wv.addEventListener('did-crash', onCrash)
       wv.addEventListener('render-process-gone', onCrash)
-      wv.addEventListener('new-window', onNewWindow as EventListener)
-
       return () => {
         wv.removeEventListener('dom-ready', onDomReady)
         wv.removeEventListener('did-start-loading', onStartLoading)
@@ -357,7 +343,6 @@ const BrowserTabView = forwardRef<BrowserTabHandle, BrowserTabViewProps>(
         wv.removeEventListener('did-fail-load', onFailLoad)
         wv.removeEventListener('did-crash', onCrash)
         wv.removeEventListener('render-process-gone', onCrash)
-        wv.removeEventListener('new-window', onNewWindow as EventListener)
       }
     }, [applyNavigation, syncState, tabId])
 
@@ -370,10 +355,9 @@ const BrowserTabView = forwardRef<BrowserTabHandle, BrowserTabViewProps>(
     return (
       <div className={active ? 'absolute inset-0' : 'absolute inset-0 hidden'}>
         {/*
-          安全基线：侧边浏览器只保留分区（partition）和 nodeintegration=false。
-          不要加 disablewebsecurity（关闭同源策略会让页面能读取跨域内容与本地文件）
-          或 allowpopups（允许任意页面自行弹窗）。代价是页面里的 window.open 会被
-          Electron 默认拦截，target=_blank 链接不再自动开新标签。
+          安全基线：侧边浏览器保留分区（partition）和 nodeintegration=false，
+          不关闭同源策略。保留 allowpopups 是必要的浏览器行为开关，主进程会拦截
+          所有新窗口请求，只把合法 http(s) 地址转交侧栏新建标签页。
         */}
         <webview
           ref={webviewRef}
@@ -383,6 +367,7 @@ const BrowserTabView = forwardRef<BrowserTabHandle, BrowserTabViewProps>(
           {...({
             nodeintegration: 'false',
             partition: 'persist:browser-sidebar',
+            allowpopups: 'true',
           } as Record<string, string>)}
         />
       </div>

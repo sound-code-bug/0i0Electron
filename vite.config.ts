@@ -88,6 +88,18 @@ export default defineConfig(({ command, mode }) => {
     resolve: {
       alias: { '@': path.join(__dirname, 'src') },
     },
+    // 会话页是懒加载路由；提前预构建其中的浏览器依赖，避免首次点击
+    // “会话中心”时 Vite 在运行中发现新依赖并触发整页 reload。
+    optimizeDeps: {
+      include: [
+        '@base-ui/react/button',
+        'class-variance-authority',
+        'react-markdown',
+        'rehype-raw',
+        'rehype-sanitize',
+        'remark-gfm',
+      ],
+    },
     server: {
       ...APP_CONFIG.server,
       strictPort: true,

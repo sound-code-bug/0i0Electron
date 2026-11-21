@@ -178,6 +178,21 @@ export default function BrowserSidebar({
     return tab
   }, [])
 
+  useEffect(() => {
+    const ipc = window.ipcRenderer
+    if (!ipc?.on || !ipc?.off) return
+    const onOpenInTab = (_event: unknown, rawUrl: unknown) => {
+      const target = String(rawUrl ?? '').trim()
+      if (!/^https?:\/\//i.test(target)) return
+      takeOverBrowser('新页面已在侧栏打开')
+      createTab(target)
+    }
+    ipc.on('browser:open-tab', onOpenInTab)
+    return () => {
+      ipc.off('browser:open-tab', onOpenInTab)
+    }
+  }, [createTab])
+
   const selectTab = useCallback((tabId: string) => {
     if (!tabsRef.current.some((tab) => tab.id === tabId)) return
     activeTabIdRef.current = tabId
@@ -644,9 +659,6 @@ export default function BrowserSidebar({
                 onStateChange={handleTabState}
                 onUrlChange={handleUrlChange}
                 onControlReady={handleControlReady}
-                onNewWindow={(nextUrl) => {
-                  createTab(nextUrl)
-                }}
               />
             ))
           : null}

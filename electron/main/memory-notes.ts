@@ -373,6 +373,38 @@ export async function removeLocalMemoryNote(id: string): Promise<boolean> {
   }
 }
 
+/**
+ * 清空本地记忆库。
+ *
+ * 只删 vault 里的记忆笔记（.md，索引除外），不动用户自己放进去的其它文件；
+ * 删完重建索引，避免留下指向已删笔记的条目。
+ */
+export async function clearLocalMemoryNotes(): Promise<number> {
+  const root = memoryVaultRoot()
+  const files = await listMemoryNoteFiles(root)
+  let removed = 0
+  for (const file of files) {
+    try {
+      await fs.unlink(file)
+      removed += 1
+    } catch {
+      // 单篇删除失败不阻断整体清理
+    }
+  }
+  try {
+    await fs.unlink(memoryIndexPath(root))
+  } catch {
+    // 索引不存在时忽略
+  }
+  try {
+    await ensureMemoryIndex(root)
+  } catch {
+    // 索引重建失败不影响清理结果
+  }
+  invalidateMemoryContextCache()
+  return removed
+}
+
 export function registerMemoryNoteHandlers(): void {
   ipcMain.handle('memory-notes:list', async () => {
     try {
@@ -387,6 +419,15 @@ export function registerMemoryNoteHandlers(): void {
       const note = await saveLocalMemoryNote(input)
       invalidateMemoryContextCache()
       return { ok: true, data: note }
+    } catch (error) {
+      return { ok: false, error: (error as Error).message }
+    }
+  })
+
+  ipcMain.handle('memory-notes:clear', async () => {
+    try {
+      const removed = await clearLocalMemoryNotes()
+      return { ok: true, data: { removed } }
     } catch (error) {
       return { ok: false, error: (error as Error).message }
     }

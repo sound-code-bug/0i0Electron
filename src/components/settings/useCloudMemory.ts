@@ -1,24 +1,36 @@
 import { useCallback, useEffect, useState } from 'react'
-import { clearAgentMemories, getAgentMemories } from '@/services/api/client-settings'
+import {
+  clearAgentMemories,
+  getAgentMemories,
+  getCharacterMemories,
+} from '@/services/api/client-settings'
 
 /**
- * 云端记忆（后端 agent_memories，也就是「记忆星图」里的框架记忆）。
+ * 云端记忆，其实是两套：
+ * - agent_memories：每轮对话后提炼的长期记忆（记忆星图里的「框架记忆」）
+ * - character_memories：角色经历记忆，由虚拟生命心跳/漫游写入
  *
- * 只在云端读写，不在本地落盘：
- * - 统计：只取一页 1 条，用 total 作为条数，避免为了一个数字拉全量；
- * - 清空：删除当前用户全部角色的云端记忆，不可恢复。
+ * 清空接口（DELETE /client/agent-memories）现在会把两套一起清，
+ * 所以这里的条数也要合并展示，否则用户会觉得"显示 0 条却清掉几百条"。
  */
 export function useCloudMemory() {
   const [total, setTotal] = useState(0)
+  const [characterTotal, setCharacterTotal] = useState(0)
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
 
   const reload = useCallback(async () => {
     setBusy(true)
     try {
-      const res = await getAgentMemories({ page: 1, pageSize: 1 })
-      if (res.status === 200 && res.data) {
-        setTotal(Number(res.data.total ?? res.data.items?.length ?? 0))
+      const [memoryRes, characterRes] = await Promise.all([
+        getAgentMemories({ page: 1, pageSize: 1 }),
+        getCharacterMemories({ page: 1, pageSize: 1 }),
+      ])
+      if (memoryRes.status === 200 && memoryRes.data) {
+        setTotal(Number(memoryRes.data.total ?? memoryRes.data.items?.length ?? 0))
+      }
+      if (characterRes.status === 200 && characterRes.data) {
+        setCharacterTotal(Number(characterRes.data.total ?? 0))
       }
     } catch {
       // 未登录 / 网络异常：保留当前统计，页面仍可操作
@@ -38,10 +50,11 @@ export function useCloudMemory() {
     try {
       await clearAgentMemories()
       setTotal(0)
+      setCharacterTotal(0)
     } finally {
       setBusy(false)
     }
   }, [])
 
-  return { total, loaded, busy, reload, clearAll }
+  return { total, characterTotal, loaded, busy, reload, clearAll }
 }

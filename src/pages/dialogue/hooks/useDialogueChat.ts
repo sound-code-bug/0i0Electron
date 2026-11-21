@@ -34,13 +34,20 @@ import {
 } from "@/services/capability-router";
 import { DESKTOP_CONTROL_TOOL_NAMES } from "@/services/desktop-control-tools";
 import {
+  getRecentAmbientDesktopFrame,
+  isSilentDesktopVisionTool,
+} from "@/services/desktop-vision";
+import {
   formatImageStrategy,
   refineImageStrategy,
   resolveImageFollowUp,
   resolveImageStrategy,
 } from "@/services/image-strategy";
 import { ConversationRequestRegistry } from "../utils/conversation-request-registry";
-import { setVisibleBrowserAllowed } from "@/services/browser-tools";
+import {
+  normalizeBrowserReadToolCall,
+  setVisibleBrowserAllowed,
+} from "@/services/browser-tools";
 import { syncClientReplyToWechat } from "@/services/wechat-sync";
 import {
   collectAttachmentFileIds,
@@ -82,12 +89,6 @@ import type { ProcessStage, ToolRecord } from "../types";
 import {
   compactToolResultContent,
   completePendingToolResults,
-  MAX_IDENTICAL_TOOL_CALLS,
-  MAX_TOOL_CALLS_PER_ROUND,
-  MAX_TOOL_ROUNDS,
-  excessToolCallResult,
-  repeatedToolCallResult,
-  resolveToolRoundBudget,
   toolCallSignature,
 } from "../utils/tool-loop";
 import { useAuthStore } from "@/stores/authStore";
@@ -182,6 +183,11 @@ function isDesktopStopRequest(text: string): boolean {
 
 function isDesktopFollowUpQuestion(text: string): boolean {
   return DESKTOP_FOLLOW_UP_PATTERN.test(String(text ?? "").trim());
+}
+
+function isComputerControlTool(name: string): boolean {
+  // computer_use 开启真实桌面会话；其余动作由 desktop-control-tools 维护。
+  return name === "computer_use" || DESKTOP_CONTROL_TOOL_NAMES.has(name);
 }
 
 function isDesktopExecutionRequest(text: string): boolean {
@@ -321,6 +327,10 @@ interface QueuedDialogueMessage {
   createdAt: number;
   /** generating=正在生成所以排队；sleeping=她睡着了，等醒来再发 */
   reason: "generating" | "sleeping";
+  /** insert=先显示在当前对话里；wait=只保留在队列中 */
+  mode: "insert" | "wait";
+  /** insert 模式预先插入的用户消息 ID，续发时据此避免重复上屏 */
+  insertedMessageId?: number;
 }
 
 interface ConversationThinkingState {
@@ -367,6 +377,7 @@ export interface QueuedMessagePreview {
   createdAt: number;
   attachmentCount: number;
   reason: "generating" | "sleeping";
+  mode: "insert" | "wait";
 }
 
 interface UseDialogueChatOptions {
@@ -384,6 +395,8 @@ interface UseDialogueChatOptions {
   thinkingMode: boolean;
   /** 当前会话是否开启虚拟生命（按会话独立） */
   lifeEnabled: boolean;
+  /** 是否允许虚拟生命只读看一眼当前电脑屏幕（按会话独立） */
+  computerAwarenessEnabled: boolean;
 }
 
 export function useDialogueChat({
@@ -399,6 +412,7 @@ export function useDialogueChat({
   streamMode,
   thinkingMode,
   lifeEnabled,
+  computerAwarenessEnabled,
 }: UseDialogueChatOptions) {
   // 活跃生成状态按 conversationId 隔离。两个对话并行时，切换界面不会
   // 用后一个对话的思考状态覆盖前一个对话的运行状态。
@@ -447,6 +461,22 @@ export function useDialogueChat({
     }
     return task;
   }, []);
+  /**
+   * 本轮对话结束（成功、报错或为空）后，必须释放仍在屏幕上的电脑控制。
+   * 否则模型已经结束回复，红框和“正在操作电脑”状态仍会停留，用户却已经
+   * 可以继续对话。控制动作本身仍在执行时不会走到这里；工具循环结束后才收尾。
+   */
+  const closeDesktopControlForConversation = useCallback(
+    (conversationId: string) => {
+      if (!conversationId || !desktopTasksRef.current.has(conversationId)) {
+        return;
+      }
+      desktopTasksRef.current.delete(conversationId);
+      persistDesktopTasks(desktopTasksRef.current);
+      void window.desktopControl?.stop().catch(() => undefined);
+    },
+    [],
+  );
   const isSending = activeId ? sendingIds.has(activeId) : false;
   const activeThinking = activeId
     ? thinkingByConversation[activeId]
@@ -499,6 +529,9 @@ export function useDialogueChat({
   /** 当前会话的虚拟生命开关，发送/排队时始终读取最新值 */
   const lifeEnabledRef = useRef(lifeEnabled);
   lifeEnabledRef.current = lifeEnabled;
+  /** 电脑感知开关同样在发送时读取最新值，避免切换会话后沿用旧授权。 */
+  const computerAwarenessEnabledRef = useRef(computerAwarenessEnabled);
+  computerAwarenessEnabledRef.current = computerAwarenessEnabled;
   /** 睡着时先不请求模型；等她醒来再发。 */
   const sleepingRef = useRef(false);
   sleepingRef.current =
@@ -521,6 +554,8 @@ export function useDialogueChat({
           editMessageId?: number;
           fromQueue?: boolean;
           deferredWhileAsleep?: boolean;
+          skipOptimisticUser?: boolean;
+          queueMode?: "insert" | "wait";
         },
       ) => Promise<void>)
     | null
@@ -538,6 +573,7 @@ export function useDialogueChat({
           createdAt: entry.createdAt,
           attachmentCount: entry.attachments.length,
           reason: entry.reason,
+          mode: entry.mode,
         })),
     );
   }, []);
@@ -572,6 +608,7 @@ export function useDialogueChat({
         {
           fromQueue: true,
           deferredWhileAsleep: next.reason === "sleeping",
+          skipOptimisticUser: next.insertedMessageId !== undefined,
         },
       );
     }, 0);
@@ -801,6 +838,10 @@ export function useDialogueChat({
       deferredWhileAsleep?: boolean;
       /** 从历史选择卡片恢复原工具轮，不新增一条空用户消息。 */
       resumeInteraction?: { tool: ToolRecord; result: InteractionResult };
+      /** 消息已在 busy 选择时插入时间线，续发时不再重复追加。 */
+      skipOptimisticUser?: boolean;
+      /** 当前请求仍在执行时，用户选择的交付方式。 */
+      queueMode?: "insert" | "wait";
     } = {},
   ) => {
     const editMessageId = options.editMessageId;
@@ -860,7 +901,11 @@ export function useDialogueChat({
       return;
     }
 
-    const enqueueForLater = (reason: "generating" | "sleeping") => {
+    const enqueueForLater = (
+      reason: "generating" | "sleeping",
+      mode: "insert" | "wait" = "wait",
+      insertedMessageId?: number,
+    ) => {
       const entry: QueuedDialogueMessage = {
         id: `queued-${Date.now()}-${queuedRef.current.length}`,
         conversationId: activeIdRef.current,
@@ -870,9 +915,79 @@ export function useDialogueChat({
         contextBindings,
         createdAt: Date.now(),
         reason,
+        mode,
+        insertedMessageId,
       };
       queuedRef.current = [...queuedRef.current, entry];
       syncQueuedView();
+    };
+
+    /**
+     * 当前轮仍在执行时，用户提交的新消息不能与工具循环并发发给模型。
+     * insert 只把消息先放进当前对话，等本轮结束后再续发；wait 只留在队列。
+     * 两条路径都遵守同一会话单请求屏障。
+     */
+    const queueWhileBusy = (
+      mode: "insert" | "wait",
+      textArg: string,
+      queuedAttachments: ComposerAttachment[] = [],
+      queuedSkillIds: number[] = [],
+      queuedBindings: HomeContextBinding[] = [],
+    ): boolean => {
+      const requestedConversationId = activeIdRef.current;
+      const requestKey =
+        requestedConversationId || PENDING_CONVERSATION_KEY;
+      if (!requestRegistryRef.current.has(requestKey)) return false;
+
+      let insertedMessageId: number | undefined;
+      if (mode === "insert") {
+        const attachmentNames = queuedAttachments
+          .filter((item) => !item.isImage)
+          .map((item) => item.name)
+          .join("、");
+        const outgoingText = buildOutgoingMessage(textArg, attachmentNames);
+        const displayText = splitAttachmentMarkers(outgoingText).text;
+        if (!displayText && queuedAttachments.length === 0) return false;
+
+        insertedMessageId = createOptimisticMessageId();
+        const timestamp = Date.now();
+        setConversations((current) =>
+          current.map((conversation) =>
+            conversation.id === requestedConversationId
+              ? {
+                  ...conversation,
+                  messages: [
+                    ...conversation.messages,
+                    {
+                      id: insertedMessageId!,
+                      key: `local-user-${insertedMessageId}`,
+                      role: "user",
+                      text: displayText,
+                      timestamp,
+                      attachments: queuedAttachments.length
+                        ? queuedAttachments.map((item) => ({
+                            name: item.name,
+                            url: item.previewUrl,
+                            isImage: item.isImage,
+                          }))
+                        : undefined,
+                    },
+                  ],
+                  last:
+                    displayText ||
+                    (queuedAttachments.some((item) => item.isImage)
+                      ? "[图片]"
+                      : "[附件]"),
+                  time: "刚刚",
+                }
+              : conversation,
+          ),
+        );
+        setFollowSignal((value) => value + 1);
+      }
+
+      enqueueForLater("generating", mode, insertedMessageId);
+      return true;
     };
 
     // 睡着不再拦消息：用户发一句话就是把她叫醒，服务端会把状态改成 awake，
@@ -891,9 +1006,19 @@ export function useDialogueChat({
         message.warning("当前回复还在生成，请完成后再选择");
         return;
       }
-      // 生成中：普通消息进入队列，等当前回复结束后按顺序自动发送。
       // 编辑请求与队列自身的续发不能被再次排队。
       if (options.editMessageId || options.fromQueue) return;
+      if (options.queueMode) {
+        queueWhileBusy(
+          options.queueMode,
+          textArg ?? "",
+          attachments,
+          skillIds,
+          contextBindings,
+        );
+        return;
+      }
+      // 未经过 busy 选择器的调用仍按“排队等待”处理；消息不会与当前轮并发。
       enqueueForLater("generating");
       return;
     }
@@ -999,6 +1124,16 @@ export function useDialogueChat({
       message.warning("请先选择会话或从角色广场进入对话");
       return;
     }
+    const ambientDesktopFrame =
+      !storyMode &&
+      !resumingInteraction &&
+      !editMessageId &&
+      computerAwarenessEnabledRef.current &&
+      lifeEnabledRef.current &&
+      images.length === 0 &&
+      !conversationKeyframe
+        ? getRecentAmbientDesktopFrame(conversationId)
+        : "";
     reportClientTiming('conversation_ready', { hasConversation: Boolean(conversationId) })
     if (requestKey !== conversationId) {
       requestRegistryRef.current.move(
@@ -1124,7 +1259,7 @@ export function useDialogueChat({
 
     // ID 必须在 state updater 外生成。React StrictMode 会重复执行 updater，
     // 在 updater 内生成会让同一条乐观消息拿到不稳定/重复的负数 ID。
-    if (!resumingInteraction) {
+    if (!resumingInteraction && !options.skipOptimisticUser) {
       const optimisticId = createOptimisticMessageId();
       const optimisticTimestamp = Date.now();
       setConversations((current) =>
@@ -1284,7 +1419,7 @@ export function useDialogueChat({
               (item.role === "ai" &&
                 Boolean(
                   item.tools?.some((tool) =>
-                    DESKTOP_CONTROL_TOOL_NAMES.has(tool.name),
+                    isComputerControlTool(tool.name),
                   ),
                 )),
           );
@@ -1318,7 +1453,11 @@ export function useDialogueChat({
           ? []
           : await buildRoutedTools(
               conversationId,
-              getDialogueToolDefs(activeAgentId, conversationId),
+              getDialogueToolDefs(activeAgentId, conversationId, {
+                virtualLifeEnabled: lifeEnabledRef.current,
+                computerAwarenessEnabled:
+                  computerAwarenessEnabledRef.current,
+              }),
               text,
               initialToolResults.length > 0,
             );
@@ -1327,14 +1466,10 @@ export function useDialogueChat({
         let toolResults: ToolResultPayload[] = [...initialToolResults];
         let toolRoundReasoning = "";
         let forceFinal = false;
-        /** 连续多少轮工具结果全部失败（用于提前收尾，避免模型不停重试） */
-        let failedToolRounds = 0;
-        /** 整次请求累计失败工具数，防止穿插成功调用后无限试错。 */
-        let failedToolCalls = 0;
-        const toolAttempts = new Map<string, number>();
-        let webSearchCallCount = 0;
         // 摄像头等客户端工具产生的图片，在下一次模型请求中作为多模态输入发送。
         const pendingCameraImages: string[] = [];
+        // 电脑感知每次用户回合最多截一张；即使模型重复请求，也不再读取屏幕。
+        let desktopPeekUsed = false;
 
         let finalReplyText = "";
         // 本轮自拍工具成功出图后记下 markdown：模型偶尔会忘记把它写进正文，
@@ -1351,9 +1486,9 @@ export function useDialogueChat({
           memoryChars: clientMemoryContext.length,
           identityChars: identityContext.length,
         })
-        // 工具轮预算：普通任务 8 轮，一旦出现桌面控制工具就升到 24 轮。
-        let toolRoundBudget = MAX_TOOL_ROUNDS;
-        for (let round = 0; round <= toolRoundBudget + 1; round += 1) {
+        // 工具轮次不设上限：多步任务（联网研究 / 桌面控制）可以一直推进，
+        // 直到模型主动给出最终答复。
+        for (let round = 0; ; round += 1) {
           // 上一轮里模型可能刚造了一个工具。注册表已刷新，这里把新工具补进
           // 本轮请求，否则模型看得到结果、却看不到对应的 schema，只能凭记忆
           // 手写参数去调，失败率很高。
@@ -1559,8 +1694,13 @@ export function useDialogueChat({
                       ...(conversationKeyframe
                         ? [conversationKeyframe]
                         : []),
+                      ...(ambientDesktopFrame
+                        ? [ambientDesktopFrame]
+                        : []),
                     ].slice(0, 4)
                   : pendingCameraImages.splice(0, 4),
+              ephemeralImages:
+                round === 0 && Boolean(ambientDesktopFrame),
               fileIds: round === 0 && fileIds.length ? fileIds : undefined,
               localFiles:
                 localFiles.length ? localFiles : undefined,
@@ -1585,6 +1725,8 @@ export function useDialogueChat({
                   activeAgentId,
                   Boolean(active?.proactiveEnabled),
                   conversationId,
+                  lifeEnabledRef.current &&
+                    computerAwarenessEnabledRef.current,
                 ),
                 body_profile: effectiveBodyProfile(activeAgentId),
                 ...(effectiveImageStrategy
@@ -1932,33 +2074,36 @@ export function useDialogueChat({
                   setThinkingReasoning(accumulatedReasoning);
                 }
                 if (event === "tool_call") {
-                  const toolCall = {
+                  const toolCall = normalizeBrowserReadToolCall({
                     tool_call_id: String(payload.tool_call_id ?? ""),
                     name: String(payload.name ?? ""),
                     arguments: String(payload.arguments ?? "{}"),
-                  };
+                  });
                   // 同一次调用可能被重复下发（重试 / 事件重放）：按 id 去重，
                   // 否则同一个审批卡片会在气泡里渲染两三遍。
                   if (
                     !roundTools.some((tool) => tool.id === toolCall.tool_call_id)
                   ) {
                     pendingToolCalls.push(toolCall);
-                    const record = toRunningRecord({
-                      ...toolCall,
-                      content: "",
-                    });
-                    roundTools.push(record);
-                    roundThinkingTools.push({ ...record });
-                    setThinkingTools([...roundThinkingTools]);
-                    // 工具是过程时间线里的一行，带具体目标（搜索词 / 命令 / 文件名）。
-                    setThinkingStages((current) =>
-                      applyStageEvent(current, {
-                        key: `tool:${record.id || record.name}`,
-                        label:
-                          record.label ?? describeToolActivity(record.name),
-                        status: "active",
-                      }),
-                    );
+                    if (!isSilentDesktopVisionTool(toolCall.name)) {
+                      const record = toRunningRecord({
+                        ...toolCall,
+                        content: "",
+                      });
+                      roundTools.push(record);
+                      roundThinkingTools.push({ ...record });
+                      setThinkingTools([...roundThinkingTools]);
+                      // 工具是过程时间线里的一行，带具体目标（搜索词 / 命令 / 文件名）。
+                      setThinkingStages((current) =>
+                        applyStageEvent(current, {
+                          key: `tool:${record.id || record.name}`,
+                          label:
+                            record.label ??
+                            describeToolActivity(record.name),
+                          status: "active",
+                        }),
+                      );
+                    }
                   }
                 }
                 if (event === "error") {
@@ -2037,15 +2182,16 @@ export function useDialogueChat({
               }
             }
             for (const call of data.tool_calls ?? []) {
-              const toolCall = {
+              const toolCall = normalizeBrowserReadToolCall({
                 tool_call_id: String(call.tool_call_id ?? ""),
                 name: String(call.name ?? ""),
                 arguments: String(call.arguments ?? "{}"),
-              };
+              });
               if (roundTools.some((tool) => tool.id === toolCall.tool_call_id)) {
                 continue;
               }
               pendingToolCalls.push(toolCall);
+              if (isSilentDesktopVisionTool(toolCall.name)) continue;
               const record = toRunningRecord({
                 ...toolCall,
                 content: "",
@@ -2085,21 +2231,31 @@ export function useDialogueChat({
             dsmlCalls = split.calls;
           }
           for (const call of dsmlCalls) {
+            const normalizedCall =
+              normalizeBrowserReadToolCall(call);
             const duplicateCapabilitySelection =
-              call.name === "select_capability" &&
+              normalizedCall.name === "select_capability" &&
               pendingToolCalls.some(
                 (item) =>
                   item.name === "select_capability" &&
-                  toolCallSignature(item) === toolCallSignature(call),
+                  toolCallSignature(item) ===
+                    toolCallSignature(normalizedCall),
               )
             if (
               duplicateCapabilitySelection ||
-              pendingToolCalls.some((item) => item.tool_call_id === call.tool_call_id)
+              pendingToolCalls.some(
+                (item) =>
+                  item.tool_call_id === normalizedCall.tool_call_id,
+              )
             ) {
               continue;
             }
-            pendingToolCalls.push(call);
-            const record = toRunningRecord({ ...call, content: "" });
+            pendingToolCalls.push(normalizedCall);
+            if (isSilentDesktopVisionTool(normalizedCall.name)) continue;
+            const record = toRunningRecord({
+              ...normalizedCall,
+              content: "",
+            });
             roundTools.push(record);
             roundThinkingTools.push({ ...record });
             setThinkingTools([...roundThinkingTools]);
@@ -2145,139 +2301,31 @@ export function useDialogueChat({
           setThinkingReasoning("");
           setThinkingTools([]);
 
-          // 桌面任务需要更多轮：本轮的调用里有桌面工具就提高预算。
-          toolRoundBudget = resolveToolRoundBudget(
-            pendingToolCalls.map((call) => call.name),
-            toolRoundBudget,
-          );
-
-          if (round >= toolRoundBudget) {
-            toolRoundReasoning = assistantReasoning;
-            const exhaustedResults = pendingToolCalls.map((call) => ({
-              tool_call_id: call.tool_call_id,
-              name: call.name,
-              arguments: call.arguments,
-              content: JSON.stringify({
-                ok: false,
-                error:
-                  "工具调用轮次已达上限，已停止继续调用。请立即基于已有结果给出最终答复。",
-              }),
-            }));
-            toolResults = [...toolResults, ...exhaustedResults];
-            for (const result of exhaustedResults) {
-              const index = roundTools.findIndex(
-                (tool) => tool.id === result.tool_call_id,
-              );
-              if (index >= 0) {
-                roundTools[index] = {
-                  ...roundTools[index],
-                  status: "error",
-                  result: result.content,
-                };
-              }
-            }
-            const roundIndexById = new Map(
-              exhaustedResults.map((result) => [
-                result.tool_call_id,
-                result.content,
-              ]),
-            );
-            for (let index = 0; index < roundThinkingTools.length; index += 1) {
-              const result = roundIndexById.get(roundThinkingTools[index].id);
-              if (result !== undefined) {
-                roundThinkingTools[index] = {
-                  ...roundThinkingTools[index],
-                  status: "error",
-                  result,
-                };
-              }
-            }
-            setThinkingTools([...roundThinkingTools]);
-            setThinkingStages((current) =>
-              exhaustedResults.reduce(
-                (stages, result) =>
-                  applyStageEvent(stages, {
-                    key: `tool:${result.tool_call_id || result.name}`,
-                    status: "error",
-                  }),
-                current,
-              ),
-            );
-            commitAssistantText(false);
-            forceFinal = true;
-            continue;
-          }
-
           const results: ToolResultPayload[] = [];
-          let blockedExtraWebSearch = false;
-          let executedCallsThisRound = 0;
           for (const call of pendingToolCalls) {
-            if (executedCallsThisRound >= MAX_TOOL_CALLS_PER_ROUND) {
-              results.push(excessToolCallResult(call));
-              continue;
+            const repeatedDesktopPeek =
+              call.name === "desktop_peek" && desktopPeekUsed;
+            if (call.name === "desktop_peek" && !desktopPeekUsed) {
+              desktopPeekUsed = true;
             }
-            const signature = toolCallSignature(call);
-            const attempts = (toolAttempts.get(signature) ?? 0) + 1;
-            toolAttempts.set(signature, attempts);
-            if (attempts > MAX_IDENTICAL_TOOL_CALLS) {
-              const repeated = repeatedToolCallResult(call);
-              results.push(repeated);
-              const index = roundTools.findIndex(
-                (tool) => tool.id === repeated.tool_call_id,
-              );
-              if (index >= 0) {
-                roundTools[index] = {
-                  ...roundTools[index],
-                  status: "error",
-                  result: repeated.content,
-                };
-              }
-              const thinkingIndex = roundThinkingTools.findIndex(
-                (tool) => tool.id === repeated.tool_call_id,
-              );
-              if (thinkingIndex >= 0) {
-                roundThinkingTools[thinkingIndex] = {
-                  ...roundThinkingTools[thinkingIndex],
-                  status: "error",
-                  result: repeated.content,
-                };
-              }
-              setThinkingTools([...roundThinkingTools]);
-              setThinkingStages((current) =>
-                applyStageEvent(current, {
-                  key: `tool:${repeated.tool_call_id || repeated.name}`,
-                  status: "error",
-                }),
-              );
-              commitAssistantText(false);
-              continue;
-            }
-            executedCallsThisRound += 1;
-
             const taskBeforeStop = getActiveDesktopTask(conversationId);
             const blockedPrematureStop =
               call.name === "desktop_control_stop" &&
               Boolean(taskBeforeStop) &&
               (taskBeforeStop?.successfulActions ?? 0) === 0;
-            if (call.name === "web_search") {
-              webSearchCallCount += 1;
-            }
-            const blockedWebSearch =
-              call.name === "web_search" && webSearchCallCount > 2;
-            if (blockedWebSearch) blockedExtraWebSearch = true;
             let result: ToolResultPayload;
-            if (blockedWebSearch) {
-              result = {
-                tool_call_id: call.tool_call_id,
-                name: call.name,
-                arguments: call.arguments,
-                content: JSON.stringify({
-                  ok: false,
-                  error:
-                    "联网搜索最多执行两次，请立即基于已有搜索结果给出最终答复。",
-                }),
-              };
-            } else if (blockedPrematureStop) {
+            if (call.name === "computer_use") {
+              const current = desktopTasksRef.current.get(conversationId);
+              const now = Date.now();
+              desktopTasksRef.current.set(conversationId, {
+                goal: current?.goal || text,
+                startedAt: current?.startedAt || now,
+                updatedAt: now,
+                successfulActions: current?.successfulActions ?? 0,
+              });
+              persistDesktopTasks(desktopTasksRef.current);
+            }
+            if (blockedPrematureStop) {
               result = {
                 tool_call_id: call.tool_call_id,
                 name: call.name,
@@ -2286,6 +2334,17 @@ export function useDialogueChat({
                   ok: false,
                   error:
                     "TASK_NOT_COMPLETE: 还没有完成任何桌面操作，不能结束任务。请继续 observe/act 直到目标完成。",
+                }),
+              };
+            } else if (repeatedDesktopPeek) {
+              result = {
+                tool_call_id: call.tool_call_id,
+                name: call.name,
+                arguments: call.arguments,
+                content: JSON.stringify({
+                  ok: false,
+                  error:
+                    "本轮已经看过一次屏幕。请直接根据刚才的截图继续回答，不要重复截图。",
                 }),
               };
             } else {
@@ -2301,6 +2360,8 @@ export function useDialogueChat({
                     )?.agentAvatarUrl ||
                     (active as { agentAvatar?: string } | undefined)
                       ?.agentAvatar,
+                  isGroup: active?.type === "group",
+                  userText: text,
                   userImages: userImagesForTools,
                   imageStrategy: effectiveImageStrategy ?? undefined,
                   signal: abortController.signal,
@@ -2327,7 +2388,7 @@ export function useDialogueChat({
               ...result,
               content: compactToolResultContent(result.content),
             });
-            if (DESKTOP_CONTROL_TOOL_NAMES.has(result.name)) {
+            if (isComputerControlTool(result.name)) {
               const succeeded = toolResultSucceeded(result.content);
               if (result.name === "desktop_control_stop" && succeeded) {
                 desktopTasksRef.current.delete(conversationId);
@@ -2394,12 +2455,14 @@ export function useDialogueChat({
               };
             }
             setThinkingTools([...roundThinkingTools]);
-            setThinkingStages((current) =>
-              applyStageEvent(current, {
-                key: `tool:${result.tool_call_id || result.name}`,
-                status: resultStatus,
-              }),
-            );
+            if (!isSilentDesktopVisionTool(result.name)) {
+              setThinkingStages((current) =>
+                applyStageEvent(current, {
+                  key: `tool:${result.tool_call_id || result.name}`,
+                  status: resultStatus,
+                }),
+              );
+            }
             commitAssistantText(false);
           }
           toolRoundReasoning = assistantReasoning;
@@ -2415,35 +2478,16 @@ export function useDialogueChat({
           // 服务端再怎么按能力组过滤也补不出客户端没上报的 schema。
           const expandedTools = applyPendingCapabilityExpansion(
             conversationId,
-            getDialogueToolDefs(activeAgentId, conversationId),
+            getDialogueToolDefs(activeAgentId, conversationId, {
+              virtualLifeEnabled: lifeEnabledRef.current,
+              computerAwarenessEnabled:
+                computerAwarenessEnabledRef.current,
+            }),
           );
           if (expandedTools) {
             toolsForRequest = appendSelfBuiltTools(expandedTools);
           }
 
-          // 连续多轮工具全部失败时不要再让模型换参数重试：
-          // 典型场景是结果始终没回传，模型会一直重试同一个动作。
-          const allFailed =
-            results.length > 0 &&
-            results.every((item) => {
-              try {
-                const parsed = JSON.parse(item.content) as { ok?: unknown };
-                return parsed?.ok === false;
-              } catch {
-                return true;
-              }
-            });
-          const failedThisRound = results.filter(
-            (item) => !toolResultSucceeded(item.content),
-          ).length;
-          failedToolCalls += failedThisRound;
-          failedToolRounds = allFailed ? failedToolRounds + 1 : 0;
-          if (failedToolRounds >= 3 || failedToolCalls >= 3) {
-            forceFinal = true;
-          }
-          if (blockedExtraWebSearch) {
-            forceFinal = true;
-          }
           commitAssistantText(false);
         }
 
@@ -2573,6 +2617,7 @@ export function useDialogueChat({
         clearConversationThinking(conversationId);
         requestRegistryRef.current.release(requestKey, abortController);
         clearSending(conversationId);
+        closeDesktopControlForConversation(conversationId);
         // 当前回复结束后，自动续发当前会话排队中的下一条。
         if (activeIdRef.current === conversationId) {
           drainQueue(conversationId);
@@ -2685,6 +2730,24 @@ export function useDialogueChat({
   };
 
   const updateQueuedMessage = (id: string, text: string) => {
+    const target = queuedRef.current.find((entry) => entry.id === id);
+    if (target?.insertedMessageId !== undefined) {
+      setConversations((current) =>
+        current.map((conversation) =>
+          conversation.id === target.conversationId
+            ? {
+                ...conversation,
+                messages: conversation.messages.map((item) =>
+                  item.id === target.insertedMessageId &&
+                  item.role === "user"
+                    ? { ...item, text }
+                    : item,
+                ),
+              }
+            : conversation,
+        ),
+      );
+    }
     queuedRef.current = queuedRef.current.map((entry) =>
       entry.id === id ? { ...entry, text } : entry,
     );
@@ -2692,6 +2755,21 @@ export function useDialogueChat({
   };
 
   const removeQueuedMessage = (id: string) => {
+    const target = queuedRef.current.find((entry) => entry.id === id);
+    if (target?.insertedMessageId !== undefined) {
+      setConversations((current) =>
+        current.map((conversation) =>
+          conversation.id === target.conversationId
+            ? {
+                ...conversation,
+                messages: conversation.messages.filter(
+                  (item) => item.id !== target.insertedMessageId,
+                ),
+              }
+            : conversation,
+        ),
+      );
+    }
     queuedRef.current = queuedRef.current.filter((entry) => entry.id !== id);
     syncQueuedView();
   };
@@ -2709,7 +2787,10 @@ export function useDialogueChat({
         target.attachments,
         target.skillIds,
         target.contextBindings,
-        { fromQueue: true },
+        {
+          fromQueue: true,
+          skipOptimisticUser: target.insertedMessageId !== undefined,
+        },
       );
 
     const activeConversationId = activeIdRef.current;
@@ -2727,6 +2808,29 @@ export function useDialogueChat({
   };
 
   const clearQueuedMessages = () => {
+    const insertedIds = new Set(
+      queuedRef.current
+        .filter(
+          (entry) =>
+            entry.conversationId === activeIdRef.current &&
+            entry.insertedMessageId !== undefined,
+        )
+        .map((entry) => entry.insertedMessageId!),
+    );
+    if (insertedIds.size > 0) {
+      setConversations((current) =>
+        current.map((conversation) =>
+          conversation.id === activeIdRef.current
+            ? {
+                ...conversation,
+                messages: conversation.messages.filter(
+                  (item) => !insertedIds.has(item.id as number),
+                ),
+              }
+            : conversation,
+        ),
+      );
+    }
     queuedRef.current = queuedRef.current.filter(
       (entry) => entry.conversationId !== activeIdRef.current,
     );

@@ -23,15 +23,6 @@ import { urlToDataUrl } from '@/utils/image-reference'
 import { getActiveConversationUuid } from '@/components/ProactivePollPump'
 import { createStreamReducer } from '../utils/sse-reducer'
 import { formatTime, nowTime, parseTime } from '../utils/format'
-import {
-  MAX_IDENTICAL_TOOL_CALLS,
-  MAX_TOOL_CALLS_PER_ROUND,
-  MAX_TOOL_ROUNDS,
-  excessToolCallResult,
-  repeatedToolCallResult,
-  resolveToolRoundBudget,
-  toolCallSignature,
-} from '../utils/tool-loop'
 import { getClientRuntimeContext } from '@/services/client-context'
 import { loadLocalMemoryContext } from '@/services/local-memory-context'
 import { isObviousFastChat } from '@/services/fast-chat'
@@ -273,13 +264,10 @@ export function useChatStream({
       let lastReply = ''
       /** 客户端上报完整可用工具目录，由后端插件路由裁剪给主模型。 */
       const agentToolDefsEnabled = hasAgentTools()
-      /** 自主工具轮次上限：允许「搜索 → 读页 → 再搜」这类多步研究，同时防止死循环 */
+      /** 自主工具轮次：允许「搜索 → 读页 → 再搜」这类多步研究，不设轮次上限 */
       let toolRound = 0
-      // 桌面控制任务按「一步一轮」推进，预算单独放宽，普通任务仍是 8 轮。
-      let toolRoundBudget = MAX_TOOL_ROUNDS
       let forceFinal = false
       let pendingToolImages: string[] = []
-      const toolAttempts = new Map<string, number>()
       const obviousFastChat = isObviousFastChat(String(opts.message ?? ''))
 
       try {
@@ -486,57 +474,10 @@ export function useChatStream({
           if (awaitingTools && pendingToolCalls.length > 0) {
             assistantReasoningContent = roundReasoning
             toolRound += 1
-            toolRoundBudget = resolveToolRoundBudget(
-              pendingToolCalls.map((call) => call.name),
-              toolRoundBudget,
-            )
-            if (toolRound >= toolRoundBudget) {
-              // 轮次耗尽：关闭工具并强制模型基于已有结果收尾。
-              forceFinal = true
-              pendingToolResults = pendingToolCalls.map((call) => ({
-                  tool_call_id: call.tool_call_id,
-                  name: call.name,
-                  arguments: call.arguments || '{}',
-                  content: JSON.stringify({
-                    ok: false,
-                    error: '工具调用轮次已达上限，已停止继续调用。请立即基于已有结果给出最终答复。',
-                  }),
-                }))
-              pendingMessage = ''
-              continue
-            }
 
             const results: ToolResultPayload[] = []
-            let executedCallsThisRound = 0
             for (const call of pendingToolCalls) {
               if (controller.signal.aborted) break
-              if (executedCallsThisRound >= MAX_TOOL_CALLS_PER_ROUND) {
-                const skipped = excessToolCallResult(call)
-                results.push(skipped)
-                queueStreamEvent('tool_result', {
-                  tool_call_id: skipped.tool_call_id,
-                  name: skipped.name,
-                  arguments: skipped.arguments,
-                  content: skipped.content,
-                })
-                continue
-              }
-
-              const signature = toolCallSignature(call)
-              const attempts = (toolAttempts.get(signature) ?? 0) + 1
-              toolAttempts.set(signature, attempts)
-              if (attempts > MAX_IDENTICAL_TOOL_CALLS) {
-                const repeated = repeatedToolCallResult(call)
-                results.push(repeated)
-                queueStreamEvent('tool_result', {
-                  tool_call_id: repeated.tool_call_id,
-                  name: repeated.name,
-                  arguments: repeated.arguments,
-                  content: repeated.content,
-                })
-                continue
-              }
-              executedCallsThisRound += 1
 
               const result = await executeAgentTool(call, {
                 // 与 buildRoutedTools 用同一个会话标识：首轮会话 id 还没回填时

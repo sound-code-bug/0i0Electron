@@ -72,6 +72,10 @@ import { SOUL_TOOL_NAMES, executeSoulTool } from '@/services/soul-tools'
 import { VISIT_TOOL_NAMES, executeVisitTool } from '@/services/visit-tools'
 import { executeComputerUseTool } from '@/services/computer-use-tool'
 import {
+  DESKTOP_VISION_TOOL_NAME,
+  executeDesktopVisionTool,
+} from '@/services/desktop-vision'
+import {
   describeCustomTool,
   executeCustomTool,
 } from '@/services/custom-tool-registry'
@@ -147,6 +151,10 @@ export interface AgentToolContext {
   agentName?: string
   /** 当前对话角色头像（自拍保脸的参考图） */
   agentAvatar?: string
+  /** 当前是否群聊：群像图需要拿到其他成员的头像做参考 */
+  isGroup?: boolean
+  /** 本轮用户原文：模型误发空工具参数时用于恢复图片描述 */
+  userText?: string
   /** 用户最近发送的图片（data URL），换装/参考图生成时作为服装参考 */
   userImages?: string[]
   /** 策略层本轮判定的图片策略：决定取景/模板/约束，Agent 只负责执行 */
@@ -241,12 +249,24 @@ async function executeWebTool(
       call.name === 'web_search'
         ? await webSearchPage(String(args.query ?? ''), { agentId })
         : await webFetchPage(String(args.url ?? ''))
+    /*
+     * 服务端失败时返回的是 { status: -1, message }，成功时是 { status: 200, message, data }。
+     * 这里原来只读 response.info —— 服务端从不返回这个字段，于是任何失败都退化成
+     * 同一句「服务端联网查询失败」，403 / SSL / 域名解析这些真实原因全被吞掉。
+     */
+    const payload = (response ?? {}) as {
+      status?: number
+      info?: string
+      message?: string
+      data?: unknown
+    }
+    const failureReason = String(payload.info ?? payload.message ?? '').trim()
     result =
-      response.status === 200 && response.data
-        ? { ok: true, ...response.data }
+      payload.status === 200 && payload.data
+        ? { ok: true, ...(payload.data as Record<string, unknown>) }
         : {
             ok: false,
-            error: response.info || '服务端联网查询失败',
+            error: failureReason || '服务端联网查询失败',
           }
   } catch (e) {
     result = { ok: false, error: e instanceof Error ? e.message : String(e) }
@@ -440,9 +460,12 @@ async function dispatchAgentTool(
       at: now,
     })
     const sample = readyTools.slice(0, 6).join('、')
+    const hasSkillSelection = skillIds.length > 0
     const readyNote =
       readyTools.length > 0
         ? `这组能力对应的 ${readyTools.length} 个工具${expandedCount > 0 ? '已补进' : '已经在'}你手里（${sample} 等），直接调用它们执行，不要再调用 select_capability 申请，也不要复述申请过程。`
+        : hasSkillSelection
+          ? `已选择 ${skillIds.length} 个 Skill，服务端会在下一轮提供其依赖工具。直接继续任务，不要再重复调用 select_capability。`
         : '本机没有这些能力组的可用工具（可能未安装或系统权限未开启），换一组能力或改用已有工具完成。'
     const repeatNote =
       repeatCount > 1
@@ -461,7 +484,9 @@ async function dispatchAgentTool(
         type: 'capability_selection',
         capability_keys: capabilityKeys,
         skill_ids: skillIds,
-        ready: readyTools.length > 0,
+        // Skill 依赖工具由服务端 Registry 注入，客户端本地没有同名能力组
+        // 也仍然是有效选择；不能把它误报成“本机没有可用工具”。
+        ready: readyTools.length > 0 || hasSkillSelection,
         ready_tools: readyTools.slice(0, 12),
         expanded_tool_count: expandedCount,
         repeat_count: repeatCount,
@@ -469,6 +494,10 @@ async function dispatchAgentTool(
         reason: String(args.reason ?? ''),
       }),
     }
+  }
+
+  if (call.name === DESKTOP_VISION_TOOL_NAME) {
+    return executeDesktopVisionTool(call)
   }
 
   if (DESKTOP_CONTROL_TOOL_NAMES.has(call.name)) {

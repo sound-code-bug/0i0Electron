@@ -26,6 +26,7 @@ export function describeToolActivity(name: string): string {
   if (name === "desktop_system_info" || name === "desktop_now_playing") {
     return "正在读取系统信息…";
   }
+  if (name === "desktop_peek") return "正在看一眼你的电脑…";
   if (name === "camera_look") return "正在获取摄像头画面…";
   if (name === "run_script") return "正在执行本机脚本…";
   if (name === "run_server_script") return "正在执行服务器脚本…";

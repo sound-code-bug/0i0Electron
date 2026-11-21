@@ -163,6 +163,9 @@ export const ROUTE_ALWAYS_KEEP = [
   "send_progress_message",
   "web_search",
   "web_fetch",
+  // 会话授权后的只读电脑感知由客户端先裁掉未授权项；已存在就常驻，
+  // 让虚拟生命能自主决定看一眼，而不是等路由模型先选中 desktop 组。
+  "desktop_peek",
   // 界面操作常驻：用户一句「打开浏览器/换个深色」就该能立刻执行，
   // 不能因为路由模型没选中而被裁掉。
   "client_open_browser",

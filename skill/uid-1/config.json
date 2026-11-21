@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "uid": "1",
+  "preferences": {},
+  "routing": {
+    "skillAutoMatch": true,
+    "fallbackToMainModel": true,
+    "confidenceThreshold": 0.8,
+    "routerTimeoutMs": 3000
+  }
+}

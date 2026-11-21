@@ -37,6 +37,7 @@ const ALLOWED_INVOKE = new Set<string>([
   'desktop-control:focus',
   'desktop-control:observe',
   'desktop-control:pause',
+  'desktop-control:peek',
   'desktop-control:resume',
   'desktop-control:start',
   'desktop-control:status',
@@ -47,6 +48,7 @@ const ALLOWED_INVOKE = new Set<string>([
   'external-browser:execute',
   'image:download',
   'memory-notes:context',
+  'memory-notes:clear',
   'memory-notes:list',
   'memory-notes:open-vault',
   'memory-notes:read-by-title',
@@ -117,6 +119,7 @@ const ALLOWED_SEND = new Set<string>([
 
 /** 主进程 → 渲染进程的事件通道（on/off 只允许订阅这些）。 */
 const ALLOWED_EVENT_CHANNELS = new Set<string>([
+  'browser:open-tab',
   'main-process-message',
   'notification:clicked',
   'skill-registry:changed',
@@ -215,6 +218,7 @@ contextBridge.exposeInMainWorld('desktopTools', {
 const desktopControlApi: DesktopControlApi = {
   start: (options) => invokeChannel('desktop-control:start', options),
   stop: () => invokeChannel('desktop-control:stop'),
+  peek: (options) => invokeChannel('desktop-control:peek', options),
   observe: (options) => invokeChannel('desktop-control:observe', options),
   act: (options) => invokeChannel('desktop-control:act', options),
   wait: (options) => invokeChannel('desktop-control:wait', options),
@@ -279,6 +283,7 @@ const memoryNotesApi: MemoryNotesApi = {
   readByTitle: (title: string) =>
     invokeChannel('memory-notes:read-by-title', title),
   remove: (id: string) => invokeChannel('memory-notes:remove', id),
+  clear: () => invokeChannel('memory-notes:clear'),
   openVault: () => invokeChannel('memory-notes:open-vault'),
 }
 contextBridge.exposeInMainWorld('memoryNotes', memoryNotesApi)

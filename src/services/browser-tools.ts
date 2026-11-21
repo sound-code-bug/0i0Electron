@@ -248,7 +248,14 @@ export const BROWSER_TOOLS = [
     function: {
       name: 'open_webpage',
       description:
-        '在侧边栏浏览器中打开一个明确的网页地址或本地文件（所有浏览器操作的前置步骤）。当用户指定具体站点或平台并要求在站内寻找内容时，必须先用本工具打开对应站点首页，再调用 browser_snapshot、browser_type、browser_click、browser_read 完成站内搜索，禁止把站内任务降级为 browser_search。用户给出明确 URL 或本地文件路径时也使用本工具。参数 url 支持 http://、https:// 和本机文件路径；打开后可用 browser_snapshot → browser_click/browser_type → browser_read 等工具链操作页面。打开后会返回页面标题与正文（截断），通常可直接据此回答，不需要再单独调用 browser_read。必须实际调用工具，不能只用文字声称已打开。本工具在后台挂载页面，不会把侧边栏弹出来；如果用户想在界面上看着你操作（「打开给我看」「让我看看」），先调用 client_open_browser 展开侧边栏。',
+        '在受管理的页面中打开一个网页或本地文件，供后续点击、输入、登录和多步页面操作使用。'
+        + '只想知道用户给出的链接里写了什么时，不要用本工具：调用 web_fetch（传 url），'
+        + '没有 web_fetch 时调用 browser_read。开放式关键词查询用 web_search / browser_search。'
+        + '只有用户明确要求打开页面、查看页面、在站内操作，或任务确实需要 browser_snapshot → '
+        + 'browser_click / browser_type 的多步交互时才使用本工具。'
+        + '用户只提供 URL 并要求总结、摘录、翻译或回答问题，不属于“打开浏览器”。'
+        + '参数 url 支持 http://、https:// 和本机文件路径；后台挂载时不会自动弹出侧边栏。'
+        + '如果用户要看着操作页面，先调用 client_open_browser 展开侧边栏。',
       parameters: {
         type: 'object',
         properties: {
@@ -460,6 +467,34 @@ export function setVisibleBrowserAllowed(allowed: boolean): void {
 
 export function isVisibleBrowserAllowed(): boolean {
   return visibleBrowserAllowed
+}
+
+/**
+ * 普通“读这个链接”不应先走可见浏览器。
+ *
+ * 模型偶尔仍会选 open_webpage。执行前把它归一成 web_fetch，工具卡会显示
+ * “阅读网页”，后台直接抓正文；只有用户明确要求打开/操作页面时才保留
+ * 原工具，不会悄悄弹窗。
+ */
+export function normalizeBrowserReadToolCall<
+  T extends { name: string; arguments: string },
+>(call: T): T {
+  if (
+    visibleBrowserAllowed ||
+    (call.name !== 'open_webpage' &&
+      call.name !== 'open_desktop_browser')
+  ) {
+    return call
+  }
+  const args = parseArgs(call.arguments)
+  const rawUrl = typeof args.url === 'string' ? args.url.trim() : ''
+  const url = normalizeBrowserUrl(rawUrl)
+  if (!/^https?:\/\//i.test(url)) return call
+  return {
+    ...call,
+    name: 'web_fetch',
+    arguments: JSON.stringify({ ...args, url }),
+  } as T
 }
 
 /**
@@ -946,11 +981,33 @@ export async function executeBrowserTool(call: {
       (call.name === 'open_webpage' || call.name === 'open_desktop_browser') &&
       !visibleBrowserAllowed
     ) {
-      result = {
-        ok: false,
-        error:
-          '用户没有要求打开浏览器。读取网页请用 browser_read（传 url）或 browser_search，'
-          + '它们在后台完成，不会弹窗口。',
+      const args = parseArgs(call.arguments)
+      const url = normalizeBrowserUrl(
+        typeof args.url === 'string' ? args.url : '',
+      )
+      if (!/^https?:\/\//i.test(url)) {
+        result = {
+          ok: false,
+          error: '缺少可直接读取的 http/https 网页地址',
+        }
+      } else if (shouldStopTrying()) {
+        result = {
+          ok: false,
+          error:
+            '网页已经连续读取失败三次，不要再用别的链接重试。'
+            + '如实告诉用户现在读不到。',
+        }
+      } else {
+        const content = (await readHeadless(url)) ?? {
+          ok: false,
+          error: '网页抓取没有返回内容',
+        }
+        noteWebResult(Boolean((content as { ok?: boolean })?.ok))
+        result = {
+          ...content,
+          redirected_from: call.name,
+          read_mode: 'headless',
+        }
       }
       return {
         tool_call_id: call.tool_call_id,

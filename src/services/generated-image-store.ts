@@ -55,6 +55,23 @@ export function generatedImageFileName(url: string, fallback?: string): string {
  * 鉴权头限制，主进程拿到的就是当前会话已登录的响应。
  * 保存失败不影响出图本身：气泡仍显示远程地址，只是结果里不带 local_path。
  */
+/**
+ * 主进程下载图片需要绝对地址；渲染层的 attachUrl() 在没配附件服务时
+ * 会返回 `/attach/...` 这种相对路径，直接传给主进程会拿到空内容
+ * （工具结果里的 local_error: 导出内容为空）。
+ */
+function absoluteForDownload(source: string): string {
+  if (!source) return source
+  if (/^(https?:|file:|data:|blob:)/i.test(source)) return source
+  const base = (import.meta.env.VITE_ATTACH_BASE_URL || import.meta.env.VITE_API_BASE_URL || '').trim()
+  if (!base) return source
+  try {
+    return new URL(source.startsWith('/') ? source : `/${source}`, base).toString()
+  } catch {
+    return source
+  }
+}
+
 export async function saveGeneratedImageLocally(
   imageUrl: string,
   fileName?: string,
@@ -64,7 +81,7 @@ export async function saveGeneratedImageLocally(
   if (!bridge) {
     return { ok: false, error: '本地保存仅在桌面客户端可用' }
   }
-  const source = attachUrl(String(imageUrl ?? '').trim())
+  const source = absoluteForDownload(attachUrl(String(imageUrl ?? '').trim()))
   if (!source) {
     return { ok: false, error: '图片地址为空' }
   }

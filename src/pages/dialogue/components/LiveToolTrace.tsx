@@ -1,5 +1,6 @@
 import type { ToolRecord } from "../types";
 import { isInteractionTool } from "@/services/interaction-tools";
+import { isSilentDesktopVisionTool } from "@/services/desktop-vision";
 
 /**
  * 实时活动条：贴在输入框上方，显示当前正在执行的工具与目标。
@@ -11,7 +12,11 @@ import { isInteractionTool } from "@/services/interaction-tools";
 export default function LiveToolTrace({ tools }: { tools: ToolRecord[] }) {
   // Choice/approval cards are not background work: the agent is intentionally
   // paused until the user answers. The card carries the waiting state itself.
-  const visibleTools = tools.filter((tool) => !isInteractionTool(tool.name));
+  const visibleTools = tools.filter(
+    (tool) =>
+      !isInteractionTool(tool.name) &&
+      !isSilentDesktopVisionTool(tool.name),
+  );
   if (!visibleTools.length) return null;
 
   const running = visibleTools.filter((tool) => tool.status === "running");
@@ -22,7 +27,7 @@ export default function LiveToolTrace({ tools }: { tools: ToolRecord[] }) {
   return (
     <div
       data-live-tool-trace
-      className="mb-2 flex w-fit max-w-full items-center gap-2 rounded-lg border border-(--dlg-border) bg-(--dlg-panel) px-2.5 py-1.5 text-[11px] text-(--dlg-text-muted) backdrop-blur-xl"
+      className="flex h-8 w-fit max-w-full items-center gap-2 rounded-lg border border-(--dlg-border) bg-(--dlg-panel) px-2.5 text-[11px] text-(--dlg-text-muted) backdrop-blur-xl"
       role="status"
       aria-live="polite"
     >

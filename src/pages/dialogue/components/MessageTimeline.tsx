@@ -5,7 +5,6 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
   type ErrorInfo,
   type ReactNode,
 } from "react";
@@ -21,7 +20,10 @@ import DialogueIconButton from "./DialogueIconButton";
 import Message from "./Message";
 import Thinking from "./Thinking";
 import type { ProcessStage, ToolRecord } from "../types";
-import { type InteractionResult } from "@/services/interaction-tools";
+import {
+  isInteractionTool,
+  type InteractionResult,
+} from "@/services/interaction-tools";
 import { useDialogueCharactersContext } from "../contexts/DialogueCharactersContext";
 import TimeSeparator from "./TimeSeparator";
 import {
@@ -33,6 +35,9 @@ import {
   isPunctuationOnlyRepeat,
 } from "../utils/dialogue-data";
 import { useChatScroll } from "../hooks/useChatScroll";
+
+/** 向上滚动到距离顶部 320px 时发起分页，不等真正到顶。 */
+const HISTORY_LOAD_DISTANCE_FROM_TOP = 320;
 
 class MessageErrorBoundary extends Component<
   { children: ReactNode },
@@ -264,14 +269,13 @@ export default function MessageTimeline({
   );
   const contentRef = useRef<HTMLDivElement>(null);
   const loadingOlderRef = useRef(false);
-  const pendingPrependRef = useRef<{
-    firstMessageId: DialogueMessage["id"] | undefined;
-    scrollHeight: number;
-    scrollTop: number;
-  } | null>(null);
+  const historyLoadBlockedRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
   const {
     viewportRef: scrollRef,
     showScrollToBottom,
+    isAtBottom,
+    isScrollable,
     scrollToBottom,
     followIfNeeded,
     resetToBottom,
@@ -351,6 +355,14 @@ export default function MessageTimeline({
 
       result.push({
         ...owner,
+        /*
+         * 合并块的身份跟着「这一轮的第一条消息」走。
+         *
+         * owner 取的是最后一条带正文的消息：工具轮每追加一条消息，owner 就会换成
+         * 新消息，用它当 key 会让整块在每一轮重新挂载 —— 展开的「执行记录」被收起、
+         * 气泡重新排版，执行过程中看起来一直在跳。固定成 run-<首条 id> 后节点原地更新。
+         */
+        key: `run-${dialogueMessageKey(assistantRun[0])}`,
         lines: finalLines,
         tools: tools.length > 0 ? tools : undefined,
         reasoning: latestReasoning?.reasoning ?? owner.reasoning,
@@ -372,18 +384,6 @@ export default function MessageTimeline({
     flushAssistantRun();
     return result;
   }, [visibleMessages]);
-  /**
-   * 是否已有正在流式输出的正文。
-   * 正文一旦开始就由消息气泡承载，实时面板只负责「等待首字 / 思考中」，
-   * 否则同一段内容会在气泡和面板里各渲染一遍。
-   */
-  const hasStreamingContent = visibleMessages.some((item) => {
-    if (item.role === "user") return false;
-    if (!item.streaming) return false;
-    // 旁白先出现也算已有内容，此时不需要再挂一个等待指示
-    if (item.role === "narration") return item.text.trim().length > 0;
-    return item.lines.join("").trim().length > 0;
-  });
   const unrepresentedThinkingTools = useMemo(
     () => filterThinkingToolsByMessages(thinkingTools, visibleMessages),
     [visibleMessages, thinkingTools],
@@ -391,6 +391,15 @@ export default function MessageTimeline({
   const unrepresentedThinkingReasoning = useMemo(
     () => filterThinkingReasoningByMessages(thinkingReasoning, visibleMessages),
     [thinkingReasoning, visibleMessages],
+  );
+  /*
+   * 普通生成过程只放在输入框上方的固定状态位里。若同时挂进消息时间线，
+   * 「思考中」面板会在首字到达时整块消失，正文再挂进来，时间线高度先缩
+   * 后涨；即使贴着底部，也会看到一次明显的跳页。只有等待用户确认/选择
+   * 的交互卡必须留在时间线里，因为它是本轮继续生成的阻塞内容。
+   */
+  const hasUnrepresentedInteraction = unrepresentedThinkingTools.some(
+    (tool) => isInteractionTool(tool.name),
   );
   const hasLiveProcessContent =
     unrepresentedThinkingReasoning.trim() !== "" ||
@@ -400,39 +409,11 @@ export default function MessageTimeline({
         stage.status === "active" ||
         stage.status === "error",
     );
-  // 已被消息气泡接管的工具不再进入底部面板，避免同一 tool_call_id 被渲染两份。
-  const hasResolvedStages = thinkingStages.some(
-    (stage) =>
-      stage.key.split(":")[0] === "think" ||
-      stage.status === "done" ||
-      stage.status === "error",
-  );
-  // 首包前的占位计划延迟出现：后端通常 100~300ms 就下发真实 stages，
-  // 立刻显示占位会让「正在理解你的消息…」闪一下就被替换掉。
-  const [thinkingReady, setThinkingReady] = useState(false);
-  const thinkingCharacterRef = useRef<DialogueCharacterId | null>(null);
-  useEffect(() => {
-    if (!thinking) {
-      thinkingCharacterRef.current = null;
-      setThinkingReady(false);
-      return;
-    }
-    const isNewCharacter = thinkingCharacterRef.current !== thinking;
-    thinkingCharacterRef.current = thinking;
-    if (hasResolvedStages) {
-      setThinkingReady(true);
-      return;
-    }
-    if (!isNewCharacter) return;
-    setThinkingReady(false);
-    const timer = window.setTimeout(() => setThinkingReady(true), 500);
-    return () => window.clearTimeout(timer);
-  }, [thinking, hasResolvedStages]);
   const showThinking =
-    thinkingReady &&
+    hasUnrepresentedInteraction &&
     shouldShowThinkingPanel(
       thinking,
-      hasStreamingContent,
+      false,
       unrepresentedThinkingTools,
       hasLiveProcessContent,
     );
@@ -461,7 +442,7 @@ export default function MessageTimeline({
       />
     ) : null;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     resetToBottom();
     // 发送是强制跟随：新消息、思考面板、输入区高度变化都可能延后改变滚动高度，
     // 只在 180ms 补一次会停在半路，所以在一段时间内多次补滚。
@@ -483,14 +464,16 @@ export default function MessageTimeline({
     };
   }, [followIfNeeded, followSignal, resetToBottom]);
 
-  useEffect(() => {
-    pendingPrependRef.current = null;
+  useLayoutEffect(() => {
     loadingOlderRef.current = false;
+    historyLoadBlockedRef.current = false;
+    lastScrollTopRef.current = Number.MAX_SAFE_INTEGER;
     resetToBottom();
   }, [conversationId, resetToBottom]);
 
-  useEffect(() => {
-    // 流式内容/思考面板变化时直接置底；smooth 会被连续更新不断打断。
+  useLayoutEffect(() => {
+    // 在浏览器绘制前完成布局锚定。若放到普通 effect 里，新增正文会先绘制在
+    // 旧滚动位置，下一帧才补到底部，用户就会看到一次明显的页面跳动。
     followIfNeeded("auto");
   }, [
     messages,
@@ -515,82 +498,46 @@ export default function MessageTimeline({
     return () => observer.disconnect();
   }, [followIfNeeded, scrollRef]);
 
-  useLayoutEffect(() => {
-    const pending = pendingPrependRef.current;
-    if (!pending) return;
-    if (messages[0]?.id === pending.firstMessageId) return;
-
-    const container = scrollRef.current;
-    if (container) {
-      container.scrollTop =
-        pending.scrollTop + (container.scrollHeight - pending.scrollHeight);
-    }
-    pendingPrependRef.current = null;
-  }, [messages]);
-
+  /*
+   * 打字效果和 Markdown 节流会在消息组件内部更新文本节点，父级 messages
+   * 引用不一定变化。MutationObserver 在浏览器绘制前补上这次贴底，避免
+   * ResizeObserver 晚一帧才修正，产生逐行上跳。
+   */
   useEffect(() => {
-    if (historyLoadingOlder) return;
-    const pending = pendingPrependRef.current;
-    if (pending && messages[0]?.id === pending.firstMessageId) {
-      pendingPrependRef.current = null;
-    }
-  }, [historyLoadingOlder, messages]);
+    const content = contentRef.current;
+    if (!content || typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(() => followIfNeeded("auto"));
+    observer.observe(content, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    return () => observer.disconnect();
+  }, [followIfNeeded]);
 
-  const loadOlderMessages = async () => {
+  const loadOlderMessages = async (allowAutoBurst = false) => {
     const container = scrollRef.current;
     if (
       !container ||
       !historyHasMore ||
       historyLoadingOlder ||
       loadingOlderRef.current ||
+      (!allowAutoBurst && historyLoadBlockedRef.current) ||
       !onLoadOlder
     ) {
       return;
     }
 
     loadingOlderRef.current = true;
+    historyLoadBlockedRef.current = true;
     stopFollowing();
-    pendingPrependRef.current = {
-      firstMessageId: messages[0]?.id,
-      scrollHeight: container.scrollHeight,
-      scrollTop: container.scrollTop,
-    };
 
     try {
-      const prepended = await onLoadOlder();
-      if (!prepended) pendingPrependRef.current = null;
+      await onLoadOlder();
     } finally {
       loadingOlderRef.current = false;
     }
   };
-
-  // 历史清洗后，一页原始数据可能只剩一两条可见消息，页面没有滚动条，
-  // 用户就无法触发“滚动到顶部加载更早记录”。此时自动向前补页。
-  useEffect(() => {
-    if (
-      historyLoading ||
-      historyLoadingOlder ||
-      !historyHasMore ||
-      !onLoadOlder
-    ) {
-      return;
-    }
-    const container = scrollRef.current;
-    if (!container || container.scrollHeight > container.clientHeight + 24) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      void loadOlderMessages();
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [
-    historyHasMore,
-    historyLoading,
-    historyLoadingOlder,
-    messages.length,
-    onLoadOlder,
-    visibleMessages.length,
-  ]);
 
   return (
     <>
@@ -599,13 +546,28 @@ export default function MessageTimeline({
         onScroll={() => {
           const container = scrollRef.current;
           if (!container) return;
-          if (container.scrollTop <= 200) void loadOlderMessages();
+          const previousTop = lastScrollTopRef.current;
+          const nextTop = container.scrollTop;
+          lastScrollTopRef.current = nextTop;
+          const scrollingUp = nextTop < previousTop - 1;
+          if (nextTop > HISTORY_LOAD_DISTANCE_FROM_TOP + 120) {
+            historyLoadBlockedRef.current = false;
+          }
+          if (
+            scrollingUp &&
+            nextTop <= HISTORY_LOAD_DISTANCE_FROM_TOP &&
+            !historyLoadBlockedRef.current
+          ) {
+            void loadOlderMessages();
+          }
         }}
-        className="dialogue-timeline scrollbar-hide h-full overflow-y-auto"
+        className="dialogue-timeline h-full overflow-y-auto"
+        data-at-bottom={isAtBottom ? "true" : "false"}
+        data-scrollable={isScrollable ? "true" : "false"}
       >
         <div
           ref={contentRef}
-          className="mx-auto max-w-[780px] space-y-5 px-5 pb-6 pt-2"
+          className="mx-auto max-w-195 space-y-5 px-5 pb-6 pt-2"
           role="log"
           aria-label="对话消息"
         >

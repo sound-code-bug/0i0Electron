@@ -34,6 +34,8 @@ export interface ClientRuntimeContext {
     memory_write: boolean
     proactive: boolean
     proactive_enabled: boolean
+    /** 当前会话是否允许虚拟生命只读看一眼电脑屏幕 */
+    virtual_life_vision: boolean
     /** 当前界面是否支持被模型直接操作（展开侧边浏览器、切面板、跳页面等） */
     client_ui: boolean
   }
@@ -57,6 +59,7 @@ export function getClientRuntimeContext(
   agentId?: number,
   proactiveEnabled = false,
   conversationId?: string | null,
+  virtualLifeVisionEnabled = false,
 ): ClientRuntimeContext {
   const now = new Date()
   const permissions = getAgentSystemPermissions(agentId, conversationId)
@@ -138,6 +141,10 @@ export function getClientRuntimeContext(
       memory_write: permissions.memory_write,
       proactive: permissions.proactive,
       proactive_enabled: proactiveEnabled,
+      virtual_life_vision:
+        typeof window !== 'undefined' &&
+        Boolean(window.desktopControl) &&
+        virtualLifeVisionEnabled,
       // 客户端界面能不能被模型直接操作：展开侧边浏览器、切面板、跳页面等
       client_ui: hasClientUiBridge(),
     },

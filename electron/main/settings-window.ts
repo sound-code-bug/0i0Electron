@@ -102,9 +102,12 @@ export function openSettingsWindow(
 
   if (process.platform === 'win32') {
     const iconPath = VITE_DEV_SERVER_URL
-      ? path.join(process.env.APP_ROOT ?? '', 'build', 'icon.ico')
-      : path.join(process.resourcesPath, 'icon.ico')
-    const icon = nativeImage.createFromPath(iconPath)
+      ? path.join(process.env.APP_ROOT ?? '', 'build', 'icon.png')
+      : path.join(process.resourcesPath, 'icon.png')
+    const loadedIcon = nativeImage.createFromPath(iconPath)
+    const icon = loadedIcon.isEmpty()
+      ? loadedIcon
+      : loadedIcon.resize({ width: 256, height: 256, quality: 'best' })
     if (!icon.isEmpty()) settingsWindow.setIcon(icon)
   }
 

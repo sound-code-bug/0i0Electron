@@ -40,6 +40,7 @@ import {
 } from "@/services/capability-label";
 import { useScenesStore } from "@/stores/scenesStore";
 import { attachUrl } from "@/utils/attach";
+import "./ext-create.css";
 
 /* ─────────────────────────────────────────────
    常量
@@ -431,7 +432,7 @@ export default function ExtensionCreate() {
               <ChevronRight className="size-3 opacity-60" />
               <span>扩展</span>
             </div>
-            <h1 className="truncate text-[14px] font-semibold leading-tight">
+            <h1 className="truncate text-[18px] font-semibold tracking-[-0.02em] leading-tight">
               {isEditing ? "编辑扩展" : "新建扩展"}
             </h1>
           </div>
@@ -470,7 +471,7 @@ export default function ExtensionCreate() {
       </header>
 
       {/* ═════════ 主体 ═════════ */}
-      <main className="relative mx-auto grid max-w-5xl gap-8 px-5 pb-20 pt-8 sm:px-8 lg:grid-cols-[minmax(0,1fr)_310px] lg:gap-10">
+      <main className="relative mx-auto grid max-w-6xl gap-8 px-5 pb-20 pt-8 sm:px-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-10">
         <div className="min-w-0">
           {loading ? (
             <div className="flex min-h-64 items-center justify-center gap-2 text-[12px] text-(--color-text-secondary)">
@@ -478,7 +479,7 @@ export default function ExtensionCreate() {
               正在加载扩展…
             </div>
           ) : (
-            <div className="space-y-9 rounded-xl border border-(--color-border) bg-(--color-surface-raised) p-5">
+            <div className="ext-form">
               {isEditing && (
                 <div className="flex flex-wrap items-center gap-2 rounded-xl border border-(--color-border) bg-(--color-surface-muted)/40 px-3.5 py-2.5 text-[11px] text-(--color-text-secondary)">
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-(--color-bg-primary) px-2 py-0.5 font-medium text-(--color-text-primary)">
@@ -746,7 +747,7 @@ export default function ExtensionCreate() {
               editing={isEditing}
             />
 
-            <div className="rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary)/40 p-4">
+            <div className="rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-5">
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1.5 text-[11.5px] font-medium">
                   <CheckCircle2 className="size-3.5 text-(--color-accent)" />
@@ -787,7 +788,7 @@ export default function ExtensionCreate() {
               )}
             </div>
 
-            <div className="rounded-2xl border border-dashed border-(--color-border) p-4">
+            <div className="rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-5">
               <div className="flex items-center gap-1.5 text-[11.5px] font-medium">
                 <Lightbulb className="size-3.5 text-(--color-accent)" />
                 写作提示
@@ -835,7 +836,7 @@ function ExtensionPreview({
   const version = form.version.trim() || "1.0.0";
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary)/40">
+    <div className="overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary)">
       <div className="flex items-center justify-between border-b border-(--color-border)/60 px-4 py-2.5">
         <span className="text-[11.5px] font-medium">卡片预览</span>
         <span className="text-[10.5px] text-(--color-text-secondary)">
@@ -920,3 +921,5 @@ function ExtensionPreview({
     </div>
   );
 }
+
+

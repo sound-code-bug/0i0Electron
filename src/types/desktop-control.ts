@@ -34,6 +34,12 @@ export interface DesktopControlObserveOptions {
   raw_walker?: boolean
 }
 
+export interface DesktopControlPeekOptions {
+  /** 只用于工具结果和排查，不改变系统状态。 */
+  reason?: string
+  include_screenshot?: boolean
+}
+
 export interface DesktopControlActOptions {
   /** 这一步要做什么，显示在桌面顶部状态条。 */
   intent?: string
@@ -84,6 +90,8 @@ export interface DesktopControlFocusOptions {
 export interface DesktopControlApi {
   start(options?: DesktopControlStartOptions): Promise<DesktopControlResult>
   stop(): Promise<DesktopControlResult>
+  /** 只读看一眼前台窗口；不需要也不创建桌面控制会话。 */
+  peek(options?: DesktopControlPeekOptions): Promise<DesktopControlResult>
   observe(
     options?: DesktopControlObserveOptions,
   ): Promise<DesktopControlResult>

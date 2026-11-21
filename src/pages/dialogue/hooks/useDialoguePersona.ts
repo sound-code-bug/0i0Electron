@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   getConversationState,
   type DialoguePersonaState,
@@ -64,15 +64,44 @@ export function useDialoguePersona(
   agentName: string | undefined,
   isSending: boolean,
 ) {
-  const [persona, setPersona] = useState<DialoguePersonaState>(EMPTY_PERSONA)
-  const [loading, setLoading] = useState(false)
+  const [personaSnapshot, setPersonaSnapshot] = useState<{
+    key: string
+    persona: DialoguePersonaState
+  }>({ key: '', persona: EMPTY_PERSONA })
+  const [loadingKey, setLoadingKey] = useState('')
   const wasSendingRef = useRef(false)
+  const requestSequenceRef = useRef(0)
+  const latestRequestByKeyRef = useRef(new Map<string, number>())
+  const personaCacheRef = useRef(new Map<string, DialoguePersonaState>())
+  const agentNameRef = useRef(agentName)
+  agentNameRef.current = agentName
+  const currentKey =
+    conversationId && agentId ? `${conversationId}:${agentId}` : ''
+  const currentKeyRef = useRef(currentKey)
+  currentKeyRef.current = currentKey
 
-  const refresh = async (id: string, currentAgentId?: number) => {
+  const refresh = useCallback(async (id: string, currentAgentId?: number) => {
     if (!id || !currentAgentId) return
-    setLoading(true)
+    const requestKey = `${id}:${currentAgentId}`
+    const requestId = requestSequenceRef.current + 1
+    requestSequenceRef.current = requestId
+    latestRequestByKeyRef.current.set(requestKey, requestId)
+    const isLatestRequest = () =>
+      latestRequestByKeyRef.current.get(requestKey) === requestId
+    const requestAgentName = agentNameRef.current
+    if (currentKeyRef.current === requestKey) setLoadingKey(requestKey)
+
+    const commit = (nextPersona: DialoguePersonaState) => {
+      if (!isLatestRequest()) return
+      personaCacheRef.current.set(requestKey, nextPersona)
+      if (currentKeyRef.current === requestKey) {
+        setPersonaSnapshot({ key: requestKey, persona: nextPersona })
+      }
+    }
+
     try {
       const localResult = await window.memoryNotes?.list()
+      if (!isLatestRequest()) return
       const localNote = localResult?.ok
         ? localResult.data.find(
             (note) =>
@@ -81,12 +110,13 @@ export function useDialoguePersona(
           )
         : undefined
       const localPersona = readLocalPersonaNote(localNote)
-      if (localPersona) setPersona(localPersona)
+      if (localPersona) commit(localPersona)
 
       const memoryResponse = await getAgentMemories({
         agentId: currentAgentId,
         pageSize: 200,
       })
+      if (!isLatestRequest()) return
       const relationshipMemory = memoryResponse.data?.items?.find(
         (item) =>
           item.memoryKey === 'relationship_state' &&
@@ -98,12 +128,12 @@ export function useDialoguePersona(
         const nextPersona = normalizePersonaState(
           relationshipMemory.metadata.state,
         )
-        setPersona(nextPersona)
+        commit(nextPersona)
         if (window.memoryNotes) {
           void window.memoryNotes.save({
             localId: `${currentAgentId}/relationship_state.md`,
             memoryKey: 'relationship_state',
-            title: `${agentName || relationshipMemory.agentName || '角色'} · 关系成长`,
+            title: `${requestAgentName || relationshipMemory.agentName || '角色'} · 关系成长`,
             content:
               relationshipMemory.content
               + '\n\n<!-- 0i0-persona-state:'
@@ -112,7 +142,7 @@ export function useDialoguePersona(
             tags: ['relationship', 'relationship_state', '0i0'],
             agentId: currentAgentId,
             agentName:
-              agentName || relationshipMemory.agentName || '角色',
+              requestAgentName || relationshipMemory.agentName || '角色',
             importance: 5,
           })
         }
@@ -122,21 +152,28 @@ export function useDialoguePersona(
 
       // 兼容尚未生成关系记忆的旧会话。
       const stateResponse = await getConversationState(id)
+      if (!isLatestRequest()) return
       if (stateResponse.status === 200 && stateResponse.data?.persona_state) {
-        setPersona(normalizePersonaState(stateResponse.data.persona_state))
+        commit(normalizePersonaState(stateResponse.data.persona_state))
       }
     } catch {
       // 成长状态是增强信息，失败不影响对话。
     } finally {
-      setLoading(false)
+      if (isLatestRequest()) {
+        setLoadingKey((current) =>
+          current === requestKey ? '' : current,
+        )
+      }
     }
-  }
+  }, [])
 
   useEffect(() => {
-    setPersona(EMPTY_PERSONA)
-    if (!conversationId || !agentId) return
+    if (!conversationId || !agentId) {
+      setLoadingKey('')
+      return
+    }
     void refresh(conversationId, agentId)
-  }, [agentId, agentName, conversationId])
+  }, [agentId, conversationId, refresh])
 
   useEffect(() => {
     const wasSending = wasSendingRef.current
@@ -163,5 +200,14 @@ export function useDialoguePersona(
     }
   }, [agentId, conversationId, isSending])
 
-  return { persona, loading, refresh }
+  const persona =
+    personaSnapshot.key === currentKey
+      ? personaSnapshot.persona
+      : personaCacheRef.current.get(currentKey) ?? EMPTY_PERSONA
+
+  return {
+    persona,
+    loading: Boolean(currentKey && loadingKey === currentKey),
+    refresh,
+  }
 }
