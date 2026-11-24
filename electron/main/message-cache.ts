@@ -60,9 +60,6 @@ export function registerMessageCacheHandlers(): void {
     ) => {
       const id = String(payload.uuid ?? '').trim()
       if (!id) return { ok: false, error: '缺少会话 ID' }
-      if (!Array.isArray(payload.messages)) {
-        return { ok: false, error: '消息格式无效' }
-      }
       if (!safeStorage.isEncryptionAvailable()) {
         return { ok: false, error: '当前系统不支持本地加密存储' }
       }
@@ -71,17 +68,24 @@ export function registerMessageCacheHandlers(): void {
         let rawMessages = Array.isArray(payload.rawMessages)
           ? payload.rawMessages
           : null
-        // 渲染层更新气泡状态时不一定重新传原始消息；保留上一版原始数据，
-        // 避免一次界面保存把可用于本地分页的历史记录覆盖掉。
-        if (rawMessages === null) {
+        let messages = Array.isArray(payload.messages)
+          ? payload.messages
+          : null
+        // 渲染层有两种保存：带首屏气泡的完整保存，和只带原始消息 / 分页游标的
+        // 后台同步。后者不能把上一版首屏视图写成空数组，否则下次打开会话时
+        // 「先用缓存出首屏」会直接失效。两段缺失的数据都从上一版里补。
+        if (rawMessages === null || messages === null) {
           try {
             const current = JSON.parse(
               safeStorage.decryptString(
                 await fs.readFile(cacheFile(id)),
               ),
-            ) as { rawMessages?: unknown }
-            if (Array.isArray(current.rawMessages)) {
+            ) as { rawMessages?: unknown; messages?: unknown }
+            if (rawMessages === null && Array.isArray(current.rawMessages)) {
               rawMessages = current.rawMessages
+            }
+            if (messages === null && Array.isArray(current.messages)) {
+              messages = current.messages
             }
           } catch {
             // 首次保存或旧缓存没有 rawMessages 时继续写入 v1 兼容结构。
@@ -89,7 +93,7 @@ export function registerMessageCacheHandlers(): void {
         }
         const encrypted = safeStorage.encryptString(
           JSON.stringify({
-            messages: payload.messages,
+            messages: messages ?? [],
             ...(rawMessages ? { rawMessages } : {}),
             fetchedAt: Number(payload.fetchedAt) || Date.now(),
             hasMore: Boolean(payload.hasMore),

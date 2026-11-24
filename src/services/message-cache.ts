@@ -63,20 +63,21 @@ export async function loadCachedMessages(
 
 export async function saveCachedMessages(
   uuid: string,
-  data: Omit<CachedMessages, 'messages'> & { messages: DialogueMessage[] },
+  data: Omit<CachedMessages, 'messages'> & { messages?: DialogueMessage[] },
 ): Promise<void> {
   const ipc = bridge()
   if (
     !ipc ||
     !uuid ||
-    (data.messages.length === 0 && !data.rawMessages?.length)
+    ((data.messages?.length ?? 0) === 0 && !data.rawMessages?.length)
   ) {
     return
   }
   try {
     await ipc.invoke('message-cache:save', {
       uuid,
-      messages: data.messages,
+      // 不传 messages 时主进程会保留上一版首屏视图，只更新原始消息与分页游标
+      ...(data.messages ? { messages: data.messages } : {}),
       rawMessages: data.rawMessages,
       fetchedAt: data.fetchedAt,
       hasMore: data.hasMore,

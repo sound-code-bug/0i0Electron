@@ -1,0 +1,83 @@
+import { useEffect, useRef, useState } from 'react'
+
+import {
+  getAgentCapabilities,
+  type AgentCapabilities,
+} from '@/services/api/client-chat'
+import { getClientToken } from '@/services/api'
+import { selectIsLoggedIn, useAuthStore } from '@/stores/authStore'
+
+/**
+ * 当前角色模型的四项能力开关（后台「能力与提示词」里配置）。
+ *
+ * 未拿到结果之前一律按“全部可用”处理：能力接口失败时宁可多给入口，
+ * 也不要因为一次网络抖动把图片上传和工具全关掉——真正的收口在服务端，
+ * 模型关闭的能力即使客户端漏判也不会生效。
+ */
+export interface ModelCapabilities {
+  /** 支持工具调用：关闭后不再下发任何工具 */
+  functionCall: boolean
+  /** 支持图片识别：关闭后输入框不允许上传图片 */
+  vision: boolean
+  /** 支持输出思考：关闭后隐藏思考开关，也不请求思考 */
+  reasoning: boolean
+  /** 联网查询：关闭后完全不可联网检索 */
+  webSearch: boolean
+  /** 是否已经从后端拿到真实值（false 表示仍在用兜底值） */
+  loaded: boolean
+}
+
+const PERMISSIVE: ModelCapabilities = {
+  functionCall: true,
+  vision: true,
+  reasoning: true,
+  webSearch: true,
+  loaded: false,
+}
+
+function toState(capabilities: AgentCapabilities): ModelCapabilities {
+  return {
+    functionCall: capabilities.function_call,
+    vision: capabilities.vision,
+    reasoning: capabilities.reasoning,
+    webSearch: capabilities.web_search,
+    loaded: true,
+  }
+}
+
+/**
+ * @param agentId 当前角色 ID，会话尚未创建时靠它兜底
+ * @param conversationUuid 当前会话 uuid，有值时以会话绑定的角色为准
+ */
+export function useModelCapabilities(
+  agentId?: number,
+  conversationUuid?: string,
+): ModelCapabilities {
+  const [state, setState] = useState<ModelCapabilities>(PERMISSIVE)
+  const isLoggedIn = useAuthStore(selectIsLoggedIn)
+  // 角色/会话切换后旧请求的结果要丢弃，避免 A 模型的开关套到 B 模型上。
+  const requestKeyRef = useRef('')
+
+  useEffect(() => {
+    const key = `${conversationUuid ?? ''}:${agentId ?? ''}`
+    requestKeyRef.current = key
+    // 能力配置来自需要 customerAuth 的接口：未登录时不发无效请求，
+    // 登录态变化后 effect 会重跑并自动补取真实配置。
+    if ((!conversationUuid && !agentId) || !isLoggedIn || !getClientToken()) {
+      setState(PERMISSIVE)
+      return
+    }
+
+    let cancelled = false
+    void getAgentCapabilities(conversationUuid, agentId).then((capabilities) => {
+      if (cancelled || requestKeyRef.current !== key) return
+      setState(capabilities ? toState(capabilities) : PERMISSIVE)
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [agentId, conversationUuid, isLoggedIn])
+
+  return state
+}

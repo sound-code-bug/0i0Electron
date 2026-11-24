@@ -12,7 +12,7 @@ export type ViewAction =
   | 'toggleFullScreen'
 
 /** 菜单栏右侧窗口控制按钮动作 */
-export type WindowControl = 'minimize' | 'maximize' | 'close'
+export type WindowControl = 'minimize' | 'maximize' | 'restore' | 'close'
 
 /** 由 preload 暴露的窗口动作 API */
 export interface WindowActionsApi {

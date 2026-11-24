@@ -82,18 +82,20 @@ export function openSettingsWindow(
     minWidth: 720,
     minHeight: 520,
     center: true,
-    // 与主窗口保持一致的视觉：无边框 + 渲染层自绘顶栏/外框。
-    frame: false,
-    transparent: true,
-    backgroundColor: '#00000000',
-    hasShadow: false,
+    // 与主窗口保持一致：隐藏原生标题栏，由渲染层自绘顶栏与外框。
+    // 同样用 titleBarStyle: 'hidden' 而不是 frame: false —— 保留标准窗口样式位，
+    // 边缘缩放、双击标题栏最大化/还原、拖动还原、贴边吸附都交给系统。
+    titleBarStyle: 'hidden',
+    backgroundColor: '#111111',
     show: false,
     autoHideMenuBar: true,
     // 关键：不设 parent，这样窗口能真正脱离主窗口、拖到别的显示器，
     // 也不会随主窗口最小化/关闭而一起消失。
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.mjs'),
-      sandbox: false,
+      // 不要设 sandbox: false：preload 产物是 CJS 代码（走 require('electron')）
+      // 但文件名是 .mjs，关闭沙箱后会被当成 ESM 加载而报
+      // "require is not defined in ES module scope"，导致 window.* 全部缺失。
       contextIsolation: true,
       nodeIntegration: false,
       backgroundThrottling: false,
@@ -119,6 +121,35 @@ export function openSettingsWindow(
   // 首帧就绪再显示，避免透明窗口先透出桌面闪一下。
   settingsWindow.once('ready-to-show', () => {
     if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.show()
+  })
+
+  // 与主窗口一致：最大化 / 全屏时通知渲染层收平外框留白与圆角。
+  let lastFrameState: boolean | null = null
+  const pushWindowFrameState = () => {
+    if (!settingsWindow || settingsWindow.isDestroyed()) return
+    const next = settingsWindow.isMaximized() || settingsWindow.isFullScreen()
+    lastFrameState = next
+    settingsWindow.webContents.send('window:maximized', next)
+  }
+  settingsWindow.on('maximize', pushWindowFrameState)
+  settingsWindow.on('unmaximize', pushWindowFrameState)
+  settingsWindow.on('enter-full-screen', pushWindowFrameState)
+  settingsWindow.on('leave-full-screen', pushWindowFrameState)
+  settingsWindow.webContents.on('did-finish-load', pushWindowFrameState)
+
+  // 与主窗口同样的兜底：被 Aero Snap 甩到边上最大化后再拖回来，
+  // 系统不一定补发 unmaximize，只改 bounds，圆角就还原不回来。
+  let frameCheckTimer: NodeJS.Timeout | null = null
+  settingsWindow.on('resize', () => {
+    if (frameCheckTimer) return
+    frameCheckTimer = setTimeout(() => {
+      frameCheckTimer = null
+      if (!settingsWindow || settingsWindow.isDestroyed()) return
+      const next =
+        settingsWindow.isMaximized() || settingsWindow.isFullScreen()
+      if (next === lastFrameState) return
+      pushWindowFrameState()
+    }, 60)
   })
   // 兜底：3 秒还没 ready 也强制显示，避免加载异常时窗口一直不出现。
   const revealTimer = setTimeout(() => {

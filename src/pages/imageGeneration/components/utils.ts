@@ -36,6 +36,39 @@ export async function fileToDataUrl(file: File): Promise<string> {
   }
 }
 
+/**
+ * 把网络图片转成 data URL。
+ *
+ * 后端只认 data:image/...;base64 或 http(s) 完整地址，而素材库返回的是
+ * attach/... 相对路径，直接提交会被静默丢弃；统一转 data URL 后
+ * 与本地选图的提交流程一致。
+ */
+export async function imageUrlToDataUrl(url: string): Promise<string> {
+  // 打包后页面跑在 file:// 下，渲染层 fetch 远端附件会被 CORS 拦截，
+  // 优先交给主进程读取原始字节；浏览器 / dev 环境再回落到 fetch。
+  if (window.ipcRenderer?.invoke) {
+    try {
+      const result = (await window.ipcRenderer.invoke('image:read-data-url', { url })) as
+        | { ok?: boolean; dataUrl?: string }
+        | undefined
+      if (result?.ok && result.dataUrl) {
+        const blob = await (await fetch(result.dataUrl)).blob()
+        return fileToDataUrl(new File([blob], 'reference-image', { type: blob.type || 'image/jpeg' }))
+      }
+    } catch {
+      // 旧版主进程没有该 IPC 时继续走浏览器读取。
+    }
+  }
+
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`图片加载失败（HTTP ${response.status}）`)
+
+  const blob = await response.blob()
+  if (!blob.type.startsWith('image/')) throw new Error('素材不是图片')
+
+  return fileToDataUrl(new File([blob], 'reference-image', { type: blob.type }))
+}
+
 export function imageFilename(url: string): string {
   const pathname = url.split('?')[0]?.split('#')[0] ?? ''
   const name = pathname.split('/').pop()?.trim()

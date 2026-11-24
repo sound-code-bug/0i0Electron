@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   BadgeCheck,
-  Bot,
   ChevronLeft,
   ChevronRight,
   Code2,
@@ -243,12 +242,12 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
     { key: "latest", label: "最新" },
   ];
 
+  // 扩展中心只有两个分类：技能、工具。专家/角色是独立的页面，不在这里。
   const typeTabs: {
-    key: ExtensionFilter | "agents";
+    key: ExtensionFilter;
     label: string;
     icon: LucideIcon;
   }[] = [
-    { key: "agents", label: "专家", icon: Bot },
     { key: "skill", label: "技能", icon: Wrench },
     { key: "tool", label: "连接器", icon: Link2 },
   ];
@@ -277,13 +276,7 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
                 key={key}
                 type="button"
                 aria-pressed={active}
-                onClick={() => {
-                  if (key === "agents") {
-                    navigate("/characters/agents");
-                    return;
-                  }
-                  setFilter(key);
-                }}
+                onClick={() => setFilter(key)}
                 className={`inline-flex cursor-pointer items-center gap-2 text-[16px] transition-colors ${
                   active
                     ? "font-semibold text-(--color-text-primary)"

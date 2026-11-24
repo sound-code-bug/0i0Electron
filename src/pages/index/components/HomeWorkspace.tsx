@@ -9,6 +9,7 @@ import { useNavigate } from "react-router-dom";
 import { animate, createTimeline } from "animejs";
 import {
   createComposerAttachments,
+  isImageFile,
   releaseComposerAttachment,
   resolveAttachmentImages,
   uploadComposerAttachment,
@@ -17,6 +18,7 @@ import {
 import { message } from "@/components/ui/message";
 import { AppPageShell } from "@/layout";
 import { useSpeechInput } from "@/hooks/useSpeechInput";
+import { useModelCapabilities } from "@/pages/dialogue/hooks/useModelCapabilities";
 import { getHomeAssistant } from "@/services/api/client-characters";
 import { startConversation } from "@/services/api/client-chat";
 import { stashHomeEntry } from "@/services/home-entry";
@@ -117,6 +119,9 @@ export default function HomeWorkspace() {
       active = false;
     };
   }, []);
+
+  // 首页助手模型的图片识别开关：关闭后这里的输入框同样不接受图片
+  const homeCapabilities = useModelCapabilities(homeAssistantId || undefined);
 
   useEffect(() => {
     const root = homeRef.current;
@@ -385,12 +390,21 @@ export default function HomeWorkspace() {
 
   const addFiles = useCallback((files: File[]) => {
     if (files.length === 0) return;
+    // 后台关闭「支持图片识别」时，图片不进输入框；文档附件照旧可用。
+    let accepted = files;
+    if (!homeCapabilities.vision) {
+      accepted = files.filter((file) => !isImageFile(file));
+      if (accepted.length < files.length) {
+        message.warning("当前模型未开启图片识别，无法上传图片");
+      }
+      if (accepted.length === 0) return;
+    }
     const available = MAX_ATTACHMENTS - attachmentsRef.current.length;
     if (available <= 0) {
       message.warning(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
       return;
     }
-    const created = createComposerAttachments(files.slice(0, available));
+    const created = createComposerAttachments(accepted.slice(0, available));
     setAttachments((current) => [...current, ...created]);
     // 选中即上传，避免卡片一直停留在上传中。
     created.forEach((item) => {
@@ -410,7 +424,7 @@ export default function HomeWorkspace() {
         );
       });
     });
-  }, []);
+  }, [homeCapabilities.vision]);
 
   // 整窗拖放：文件丢在程序任意位置都能收进来，不再只认输入框那一小块。
   // 输入框自己处理过的 drop 会 preventDefault，这里跳过以免重复添加。

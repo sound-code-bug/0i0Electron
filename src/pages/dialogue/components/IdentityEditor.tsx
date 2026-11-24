@@ -1,5 +1,4 @@
 import { Camera, Loader2 } from "lucide-react";
-import { attachUrl } from "@/utils/attach";
 import type { DialogueIdentity } from "../data";
 
 interface IdentityEditorProps {

@@ -9,7 +9,24 @@ export interface GeneratedImage {
   createdAt: number
 }
 
-export type RefKey = 'face' | 'character' | 'action'
+/**
+ * 参考图槽位：与后端 ImageReference.type 一一对应。
+ *
+ * 九个语义维度 + 服装/身材，后端对每种类型都有独立的约束说明，
+ * 视频/图片模型会按类型分别提取面部、动作、表情、场景等特征。
+ */
+export type RefKey =
+  | 'face'
+  | 'character'
+  | 'action'
+  | 'expression'
+  | 'hair'
+  | 'garment'
+  | 'scene'
+  | 'lighting'
+  | 'props'
+  | 'furniture'
+  | 'body'
 
 export interface RefSlot {
   /** 本地预览地址 */

@@ -93,7 +93,7 @@ export default function OverviewHero({
   return (
     <section
       ref={homeRef}
-      className="relative flex min-h-full flex-1 flex-col items-center justify-center px-6 max-[640px]:min-h-[calc(100vh-92px)] max-[640px]:px-0 max-[640px]:py-8 mx-6"
+      className="relative flex min-h-full flex-1 flex-col items-center justify-center max-[640px]:min-h-[calc(100vh-92px)] max-[640px]:px-0 max-[640px]:py-8 mx-6"
     >
       <div className="home-grid" aria-hidden />
 

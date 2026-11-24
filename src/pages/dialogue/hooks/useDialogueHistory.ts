@@ -25,8 +25,15 @@ import {
   saveCachedMessages,
 } from "@/services/message-cache";
 
-/** 首次进入和每次向上分页都严格获取 20 条原始消息。 */
-const HISTORY_PAGE_SIZE = 20;
+/**
+ * 首次进入和每次向上分页都按 50 条原始消息取。
+ *
+ * 不能用 20：分页按「原始行」计数，而工具调用密集的会话里，后端会把
+ * 空正文的 assistant + 工具记录合并成工具轮，20 行经常只剩 3~5 个可见气泡，
+ * 连一屏都铺不满（容器不可滚动 → 用户滚不动也触发不了加载）。
+ * 50 行在绝大多数会话里能直接铺满首屏，再配合时间线的自动补页兜底。
+ */
+const HISTORY_PAGE_SIZE = 50;
 
 export interface ConversationHistoryState {
   loaded: boolean;
@@ -194,6 +201,8 @@ export function useDialogueHistory({
       // 直接插入，不访问网络；本地覆盖不足时才回落到云端接口。
       if (!initial && beforeId !== undefined) {
         const cached = await loadCachedMessages(conversationId);
+        // 期间可能被清空/删除：序号变了就别再把旧消息插回列表
+        if (historyRequestSeqRef.current[conversationId] !== seq) return false;
         const raw = mergeRawMessages(
           rawMessagesByConversationRef.current.get(conversationId),
           cached?.rawMessages,
@@ -292,8 +301,9 @@ export function useDialogueHistory({
           sourceMessages,
         );
         rawMessagesByConversationRef.current.set(conversationId, mergedRaw);
+        // 只更新原始消息与分页游标：首屏气泡由页面按 messages 变化统一落盘，
+        // 这里传空数组会把上一版可用缓存覆盖掉，导致下次打开无法秒开。
         void saveCachedMessages(conversationId, {
-          messages: [],
           rawMessages: mergedRaw,
           fetchedAt: Date.now(),
           hasMore: page.hasMore,
@@ -366,6 +376,26 @@ export function useDialogueHistory({
     ],
   );
 
+  /**
+   * 丢弃某个会话在内存里的历史（分页游标 + 原始消息）。
+   *
+   * 清空聊天记录 / 删除会话后必须调用：否则 `nextBeforeId` 还停在旧位置，
+   * 而 `rawMessagesByConversationRef` 里仍留着已删除的原始消息，用户再往上
+   * 翻一页时本地分页会把这些“已清空”的消息重新插回列表。
+   * 同时推进请求序号，让仍在飞的首屏/分页响应作废。
+   */
+  const resetConversationHistory = useCallback((conversationId: string) => {
+    if (!conversationId) return;
+    historyRequestSeqRef.current[conversationId] =
+      (historyRequestSeqRef.current[conversationId] ?? 0) + 1;
+    rawMessagesByConversationRef.current.delete(conversationId);
+    if (!(conversationId in historyStatesRef.current)) return;
+    const next = { ...historyStatesRef.current };
+    delete next[conversationId];
+    historyStatesRef.current = next;
+    setHistoryStates(next);
+  }, []);
+
   const activateConversation = useCallback(
     (conversationId: string) => {
       if (!conversationId) return;
@@ -394,5 +424,6 @@ export function useDialogueHistory({
     activateConversation,
     loadConversationHistory,
     loadOlderMessages,
+    resetConversationHistory,
   };
 }

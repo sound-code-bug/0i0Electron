@@ -6,6 +6,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   net,
   session,
   shell,
@@ -70,6 +71,10 @@ import {
   disposeSettingsWindow,
   registerSettingsWindowHandlers,
 } from './settings-window'
+import {
+  disposeReferencePickerWindow,
+  registerReferencePickerWindowHandlers,
+} from './reference-picker-window'
 import { registerNotificationHandlers } from './notifications'
 import { searchDesktopFiles } from './file-search'
 import { readLocalDocument } from './document-reader'
@@ -148,12 +153,11 @@ if (process.platform === 'win32' && os.release().startsWith('6.1')) app.disableH
 // 开发实例使用独立源码和 Vite 服务，不应被正在运行的安装版抢占单实例锁。
 // 正式包仍保持只能启动一个实例，避免托盘、通知和更新任务重复运行。
 const isDevelopmentInstance = Boolean(process.env.VITE_DEV_SERVER_URL)
-// 开发态使用 electron.exe 的路径作为通知身份，否则 Windows 可能静默丢弃通知。
-// 正式安装包使用与安装快捷方式一致的稳定 AppUserModelID。
+// 始终使用稳定的 AppUserModelID。若开发态把它设成 electron.exe 路径，
+// Windows 任务栏会按该 AUMID 取 electron.exe 的默认图标，导致不显示应用 logo。
+// 代价是开发态 Windows 系统通知可能被静默丢弃，打包安装版不受影响。
 if (process.platform === 'win32') {
-  app.setAppUserModelId(
-    isDevelopmentInstance ? process.execPath : APP_USER_MODEL_ID,
-  )
+  app.setAppUserModelId(APP_USER_MODEL_ID)
 }
 if (!isDevelopmentInstance && !app.requestSingleInstanceLock()) {
   app.quit()
@@ -352,16 +356,21 @@ async function createWindow() {
   win = new BrowserWindow({
     title: APP_DISPLAY_NAME,
     icon: applicationWindowIcon(),
-    // 去除 Windows 系统原生标题栏（默认显示「Electron - Vite - React」），
-    // 改为由 React 渲染层 MenuBar 作为窗口顶栏（已含 logo、菜单与自绘窗口控制按钮）。
-    frame: false,
-    // Windows 会给「无边框 + 不透明」的窗口补一圈 1px 系统描边（颜色随系统主题），
-    // 表现为窗口最外圈一条突兀的细线。改成透明窗口后这圈描边不再绘制，
-    // 同时保留 WS_THICKFRAME，边缘拖拽缩放与窗口吸附都还可用。
-    // 页面根容器本身有实心背景，所以视觉上仍是不透明界面。
-    transparent: true,
-    backgroundColor: '#00000000',
-    hasShadow: false,
+    // 隐藏原生标题栏，改由 React 渲染层 MenuBar 充当窗口顶栏。
+    //
+    // 这里用 titleBarStyle: 'hidden'，不用 frame: false：
+    // 'hidden' 只是「不画标题栏」，窗口仍然是标准有框窗口，
+    // WS_THICKFRAME / WS_MAXIMIZEBOX 这些样式位都还在，于是
+    //   边缘缩放热区 = 可见边缘、双击拖拽区最大化/还原、
+    //   拖动最大化窗口先还原成原尺寸、Aero Snap 贴边，
+    // 全部由系统自己完成，不需要在主进程/渲染层模拟。
+    //
+    // 同理不要加 transparent: true。可缩放的透明窗口在 Electron 里是
+    // 未支持的组合（electron#48421），既会掉原生投影与 Win11 圆角，
+    // 也是之前「鼠标要移到阴影上才能拉伸」「双击没反应」的根源。
+    titleBarStyle: 'hidden',
+    // 首帧渲染前的底色，避免深色主题下闪白（渲染层随后会铺满同色背景）
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#111111' : '#ffffff',
     // 先隐藏，等首帧渲染好再显示：透明窗口在加载完成前会透出桌面，容易闪一下
     show: false,
     // 默认窗口大小（打开时居中显示）
@@ -392,7 +401,7 @@ async function createWindow() {
     const taskbarIcon = applicationWindowIcon()
     if (!taskbarIcon.isEmpty()) win.setIcon(taskbarIcon)
     win.setAppDetails({
-      appId: isDevelopmentInstance ? process.execPath : APP_USER_MODEL_ID,
+      appId: APP_USER_MODEL_ID,
       appIconPath: applicationExecutableIconPath(),
       appIconIndex: 0,
       relaunchCommand: process.execPath,
@@ -414,17 +423,103 @@ async function createWindow() {
 
   // 窗口外框由渲染层自绘（透明窗口 + CSS 圆角描边）：
   // 最大化 / 全屏时要把圆角收掉，否则四角会透出桌面。
-  const pushWindowFrameState = () => {
+  let lastFrameState: boolean | null = null
+  const pushWindowFrameState = (animate = true) => {
     if (!win || win.isDestroyed()) return
-    win.webContents.send(
-      'window:maximized',
-      win.isMaximized() || win.isFullScreen(),
-    )
+    const next = win.isMaximized() || win.isFullScreen()
+    lastFrameState = next
+    win.webContents.send('window:maximized', next, animate)
   }
-  win.on('maximize', pushWindowFrameState)
-  win.on('unmaximize', pushWindowFrameState)
-  win.on('enter-full-screen', pushWindowFrameState)
-  win.on('leave-full-screen', pushWindowFrameState)
+  win.on('maximize', () => pushWindowFrameState())
+  win.on('unmaximize', () => pushWindowFrameState())
+  win.on('enter-full-screen', () => pushWindowFrameState())
+  win.on('leave-full-screen', () => pushWindowFrameState())
+
+  // 兜底：最大化之后用鼠标拖边缘把它拉小（或 Aero Snap 甩到边上），
+  // Windows 只改窗口 bounds，不一定补发 unmaximize，渲染层就会一直
+  // 当成最大化 —— 圆角、描边、投影全都收不回来。
+  // 延后一拍再判定：maximize / unmaximize 是同步派发的，先让它们把
+  // lastFrameState 更新掉，这里只处理「状态变了但没人通知」的情况，
+  // 避免和正常路径抢着推送，把放大动画顶掉。
+  // 60ms 远小于一次拖拽的时长，用户感知不到延迟；状态没变时直接不发。
+  let frameCheckTimer: NodeJS.Timeout | null = null
+  win.on('resize', () => {
+    if (frameCheckTimer) return
+    frameCheckTimer = setTimeout(() => {
+      frameCheckTimer = null
+      if (!win || win.isDestroyed()) return
+      const next = win.isMaximized() || win.isFullScreen()
+      if (next === lastFrameState) return
+      // 此刻用户正在连续拖动，补间会和拖动打架，静默同步即可
+      appendDiag(`frame-state resync via resize maximized=${next}`)
+      pushWindowFrameState(false)
+    }, 60)
+  })
+
+  // 双击拖拽区（HTCAPTION）切换最大化 / 还原。
+  // 窗口现在是 titleBarStyle: 'hidden'，样式位齐全，系统本身就会处理；
+  // 这里只是兜底：双击后先等 160ms，若系统已经把状态改掉就什么都不做，
+  // 避免一次双击被处理两次。系统完全不响应时才手动切换。
+  // 有些环境窗口类没有 CS_DBLCLKS，不发 WM_NCLBUTTONDBLCLK，
+  // 再用两次非客户区抬起（间隔 <600ms）补一条判定路径。
+  if (process.platform === 'win32') {
+    const WM_NCLBUTTONUP = 0x00a2
+    const WM_NCLBUTTONDBLCLK = 0x00a4
+    // 上一次双击被处理的时间，用来让两条检测路径互斥
+    let dblclickHandledAt = 0
+
+    // 这两个消息的 wParam 是 hit-test code。只对标题栏（HTCAPTION=2）响应，
+    // 免得在边框上连点两下也把窗口最大化。读不出来时按标题栏处理 ——
+    // 宁可多响应一次，也别让双击整个失灵。
+    const isCaptionHit = (wParam?: Buffer): boolean => {
+      try {
+        if (!wParam || wParam.length < 4) return true
+        const code = wParam.readInt32LE(0)
+        if (!Number.isInteger(code) || code < 0 || code > 20) return true
+        return code === 2
+      } catch {
+        return true
+      }
+    }
+
+    const toggleAfterSystemCheck = (wasMaximized: boolean, reason: string) => {
+      setTimeout(() => {
+        if (!win || win.isDestroyed()) return
+        if (win.isMaximized() !== wasMaximized) return
+        appendDiag(`titlebar-dblclick ${reason} toggle from=${wasMaximized}`)
+        if (wasMaximized) win.unmaximize()
+        else win.maximize()
+      }, 160)
+    }
+
+    // 主路径：系统确实派发了非客户区双击
+    win.hookWindowMessage(WM_NCLBUTTONDBLCLK, (wParam) => {
+      if (!win || win.isDestroyed()) return
+      if (!isCaptionHit(wParam)) return
+      dblclickHandledAt = Date.now()
+      appendDiag(`titlebar-dblclk received maximized=${win.isMaximized()}`)
+      toggleAfterSystemCheck(win.isMaximized(), 'dblclk')
+    })
+
+    // 兜底：有些环境下系统根本不派发 WM_NCLBUTTONDBLCLK（窗口类没有
+    // CS_DBLCLKS），两次非客户区点击的抬起会紧挨着到来，按间隔自己判定。
+    // 用抬起而不是按下，是为了避开系统「按住标题栏进入移动循环」的那一段。
+    let lastCaptionUpAt = 0
+    win.hookWindowMessage(WM_NCLBUTTONUP, (wParam) => {
+      if (!win || win.isDestroyed()) return
+      if (!isCaptionHit(wParam)) return
+      const now = Date.now()
+      const isSecondUp = now - lastCaptionUpAt < 600
+      lastCaptionUpAt = now
+      if (!isSecondUp) return
+      // 已经走 dblclk 路径处理过，别再来一次
+      if (now - dblclickHandledAt < 800) return
+      dblclickHandledAt = now
+      appendDiag('titlebar-dblclk inferred from caption up pair')
+      toggleAfterSystemCheck(win.isMaximized(), 'down-pair')
+    })
+  }
+
   win.on('closed', () => {
     win = null
   })
@@ -550,6 +645,7 @@ app.whenReady().then(async () => {
   registerSettingsStorageHandlers()
   registerPaymentWindowHandlers()
   registerSettingsWindowHandlers()
+  registerReferencePickerWindowHandlers()
   registerMessageCacheHandlers()
   registerNotificationHandlers({
     getWindow: () => win,
@@ -621,6 +717,7 @@ app.on('before-quit', (event) => {
   disposeDesktopControl()
   // 真正退出时关掉独立设置窗口，避免主窗口隐藏到托盘后留下孤儿窗口。
   disposeSettingsWindow()
+  disposeReferencePickerWindow()
   if (quitUpdateHandled) return
 
   // 给已下载的安装包一次可见启动的机会；安装器启动后再继续正常退出。
@@ -630,12 +727,20 @@ app.on('before-quit', (event) => {
 })
 
 // New window example arg: new windows url
-ipcMain.handle('window:control', (event, action: 'minimize' | 'maximize' | 'close') => {
+ipcMain.handle('window:control', (event, action: 'minimize' | 'maximize' | 'restore' | 'close') => {
   const target = BrowserWindow.fromWebContents(event.sender)
   if (!target) return false
 
   if (action === 'minimize') {
     target.minimize()
+    return true
+  }
+  if (action === 'restore') {
+    // 只还原，不切换：菜单里的「还原」在非最大化时应是禁用的，
+    // 这里再兜一层，避免误把普通窗口也走一遍恢复流程。
+    if (target.isMaximized()) target.unmaximize()
+    else if (target.isMinimized()) target.restore()
+    else if (target.isFullScreen()) target.setFullScreen(false)
     return true
   }
   if (action === 'maximize') {
@@ -829,6 +934,43 @@ ipcMain.handle('image:download', async (event, payload: { url?: string } = {}) =
     }
   }
 })
+
+ipcMain.handle(
+  'image:read-data-url',
+  async (_event, payload: { url?: string } = {}) => {
+    // 打包后页面跑在 file:// 下，渲染层直接 fetch 远端附件会被 CORS 拦截；
+    // 参考图需要在渲染层转 dataURL，所以交给主进程用 net.fetch 读取。
+    const url = String(payload.url ?? '').trim()
+    if (!/^https?:\/\//i.test(url)) {
+      return { ok: false, error: '图片地址无效' }
+    }
+
+    try {
+      const response = await net.fetch(url)
+      if (!response.ok) {
+        return { ok: false, error: `图片加载失败（HTTP ${response.status}）` }
+      }
+
+      const contentType = (response.headers.get('content-type') || 'image/jpeg')
+        .split(';')[0]
+        .trim()
+      if (!contentType.startsWith('image/')) {
+        return { ok: false, error: '素材不是图片' }
+      }
+
+      const buffer = Buffer.from(await response.arrayBuffer())
+      return {
+        ok: true,
+        dataUrl: `data:${contentType};base64,${buffer.toString('base64')}`,
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  },
+)
 
 ipcMain.handle(
   'window:view',

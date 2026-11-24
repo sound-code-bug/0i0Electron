@@ -30,9 +30,10 @@
   );
 }
 
+/* 圆角/描边跟随外壳变量：最大化时 --app-window-radius 归零，设置窗口也能收平。 */
 .app-window.settings-window {
-  border-radius: 10px;
-  border-color: color-mix(in srgb, var(--color-text-primary) 11%, transparent);
+  border-radius: var(--app-window-radius, 10px);
+  border-color: var(--app-window-border);
   background:
     radial-gradient(
       860px 420px at 58% -20%,

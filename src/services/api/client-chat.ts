@@ -241,6 +241,13 @@ export interface ChatRequest {
   }>;
   /** 思考模式：auto / enabled / disabled（默认 auto） */
   thinkingMode?: "auto" | "enabled" | "disabled";
+  /**
+   * 覆盖模型级 top-p（核采样阈值）。
+   *
+   * 不传时后端使用模型自己的配置，模型也没配就完全不下发；
+   * 传了也只在后台该模型开启「展示 Top-p 参数」时生效。
+   */
+  topP?: number;
   /** 会话 uuid（新对话不传，与 conversationUuid 互为别名，后者优先） */
   uuid?: string;
   /** 允许在已有对话中切换 Agent（微信路由使用，避免已有会话绑定旧角色导致微信角色选择失效） */
@@ -293,7 +300,23 @@ export interface EditMessageRequest {
 
 /** 文生图 / 图改图请求 */
 export interface ImageReference {
-  type: "source" | "face" | "character" | "action" | "garment" | "body";
+  /**
+   * 参考维度。前六种是人物/服装/体型类，后六种是画面元素类；
+   * 后端 ImageGenerationService 为每种类型定义了独立的约束说明。
+   */
+  type:
+    | "source"
+    | "face"
+    | "character"
+    | "action"
+    | "garment"
+    | "body"
+    | "expression"
+    | "hair"
+    | "scene"
+    | "lighting"
+    | "props"
+    | "furniture";
   image: string;
   weight?: number;
   /** 这张参考图对应谁（人物名/物件名），多人物参考时用于身份映射 */
@@ -1048,6 +1071,87 @@ export interface AgentInfoResponse {
  */
 const agentInfoCache = new Map<string, Promise<AgentInfoResponse>>();
 
+/** 当前角色模型的能力开关（后台「能力与提示词」里配置） */
+export interface AgentCapabilities {
+  agent_id?: number;
+  model_id?: string;
+  model_name?: string;
+  /** 支持工具调用：关闭后不再下发任何工具 */
+  function_call: boolean;
+  /** 支持图片识别：关闭后输入框不允许上传图片 */
+  vision: boolean;
+  /** 支持输出思考：关闭后不显示思考开关，也不请求思考 */
+  reasoning: boolean;
+  /** 联网查询：关闭后完全不可联网检索 */
+  web_search: boolean;
+}
+
+/** 能力结果的进程内缓存：切换会话 / 重渲染不必每次重拉。60 秒过期，后台改完开关能较快生效。 */
+const CAPABILITIES_TTL_MS = 60_000;
+const capabilitiesCache = new Map<
+  string,
+  { at: number; value: AgentCapabilities }
+>();
+
+/**
+ * 拉取当前角色模型的四项能力开关。
+ *
+ * 传 uuid 时以会话绑定的角色为准；会话还没建好时用 agentId 兜底。
+ * 同一 key 的并发请求共享一个 Promise。
+ */
+const capabilitiesInflight = new Map<string, Promise<AgentCapabilities | null>>();
+
+export function getAgentCapabilities(
+  uuid?: string,
+  agentId?: number,
+): Promise<AgentCapabilities | null> {
+  const cacheKey = `${uuid ?? ""}:${agentId ?? ""}`;
+  if (!uuid && !agentId) return Promise.resolve(null);
+
+  const cached = capabilitiesCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < CAPABILITIES_TTL_MS) {
+    return Promise.resolve(cached.value);
+  }
+
+  const inflight = capabilitiesInflight.get(cacheKey);
+  if (inflight) return inflight;
+
+  const params: Record<string, unknown> = {};
+  if (uuid) params.uuid = uuid;
+  if (agentId) params.agent_id = agentId;
+
+  const promise = (get("/client/chat/capabilities", params, {
+    repeatable: true,
+  }) as Promise<{ data?: AgentCapabilities }>)
+    .then((response) => {
+      const data = response?.data;
+      if (!data) return null;
+      const capabilities: AgentCapabilities = {
+        agent_id: data.agent_id,
+        model_id: data.model_id,
+        model_name: data.model_name,
+        function_call: Boolean(data.function_call),
+        vision: Boolean(data.vision),
+        reasoning: Boolean(data.reasoning),
+        web_search: Boolean(data.web_search),
+      };
+      capabilitiesCache.set(cacheKey, { at: Date.now(), value: capabilities });
+      return capabilities;
+    })
+    .catch(() => null)
+    .finally(() => {
+      capabilitiesInflight.delete(cacheKey);
+    });
+
+  capabilitiesInflight.set(cacheKey, promise);
+  return promise;
+}
+
+/** 后台改了模型开关后让客户端重新拉取（设置页保存时调用） */
+export function clearAgentCapabilitiesCache(): void {
+  capabilitiesCache.clear();
+}
+
 export function getAgentInfo(
   uuid: string,
   agentId?: number,
@@ -1235,6 +1339,7 @@ export async function streamChat(
         ? { local_files: params.localFiles }
         : {}),
       ...(params.thinkingMode ? { thinking_mode: params.thinkingMode } : {}),
+      ...(typeof params.topP === "number" ? { top_p: params.topP } : {}),
       ...(params.allowAgentSwitch ? { allow_agent_switch: 1 } : {}),
       ...(params.clientContext ? { client_context: params.clientContext } : {}),
       ...(params.clientSoul ? { client_soul: params.clientSoul } : {}),

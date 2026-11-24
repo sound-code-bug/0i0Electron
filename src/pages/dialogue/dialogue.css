@@ -304,6 +304,245 @@
   bottom: 1rem;
 }
 
+/* ============ 右侧消息目录（借鉴 Hermes） ============ */
+/* 两层结构：一层是贴右边缘的细刻度列，一层是绝对定位在它左侧的摘要面板。
+   两者互不牵连 —— 面板不参与刻度列的布局，所以展开/收起都不会让刻度移动。 */
+
+/* 外壳只负责定位，本身不接收鼠标：中间那片空白不能挡住消息区。
+   贴着滚动条左侧，比原先的刻度位置整体右移。 */
+.dialogue-rail {
+  /* 消息区右侧有 10px 滚动条（scrollbar-gutter: stable），留 12px 让刻度整列
+     都在滚动条左侧 —— 既不会和滚动条抢鼠标，也已经是贴近右边缘的位置。 */
+  right: 0.75rem;
+  /* 比刻度本身宽：悬停命中区有横向余量，不用贴边、不用精准压在 2px 细线上 */
+  width: 2.5rem;
+  pointer-events: none;
+}
+
+/* 刻度列：竖向铺开，内部每根刻度绝对定位。间距由 JS 均分轨道高度得到，
+   整列始终等距，不会因为消息长短出现疏密不一。 */
+.dialogue-rail-track {
+  position: absolute;
+  right: 0;
+  width: 100%;
+  pointer-events: none;
+}
+
+/* 一根刻度 = 一个铺满分格高度的命中区（横杆只是居中的 span）。
+   这样鼠标扫过整条刻度轨道都能触发，不必精准压在 2px 的线上。 */
+.dialogue-rail-tick {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  pointer-events: auto;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 再往外扩一圈命中区：横向多出几像素，纵向由分格高度兜住 */
+.dialogue-rail-tick::before {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+}
+
+/* 短横杆：默认短而淡。悬停时不是单根跳变，而是以光标为中心向上下一段
+   逐级变长变亮（proximity 0/1/2/3），鼠标滑动时是连续过渡。
+   长度用 --rail-unit（= 刻度间距）换算，条数很多、间距被压缩时整列等比变小。 */
+.dialogue-rail-dash {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: min(14px, calc(var(--rail-unit, 18px) * 0.68));
+  height: 2px;
+  border-radius: 999px;
+  background: var(--dlg-border-strong);
+  opacity: 0.85;
+  transition:
+    width 170ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 170ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 170ms ease,
+    opacity 170ms ease,
+    box-shadow 170ms ease;
+}
+
+/* 面板展开时整列提亮，和消息区拉开层次 */
+.dialogue-rail-track[data-engaged="true"] .dialogue-rail-dash {
+  opacity: 1;
+}
+
+/* 当前阅读位置：加长、染强调色，不参与悬停衰减，位置才稳定可认 */
+.dialogue-rail-tick[data-current="true"] .dialogue-rail-dash {
+  width: min(17px, calc(var(--rail-unit, 18px) * 0.85));
+  background: var(--color-accent);
+  opacity: 1;
+}
+
+/* 悬停联动：距离越近越长越亮，四个档位构成连续的「光晕」 */
+.dialogue-rail-tick[data-proximity="3"] .dialogue-rail-dash {
+  width: min(15px, calc(var(--rail-unit, 18px) * 0.76));
+  opacity: 1;
+  background: color-mix(in srgb, var(--color-accent) 22%, var(--dlg-border-strong));
+}
+
+.dialogue-rail-tick[data-proximity="2"] .dialogue-rail-dash {
+  width: min(17px, calc(var(--rail-unit, 18px) * 0.88));
+  opacity: 1;
+  background: color-mix(in srgb, var(--color-accent) 45%, var(--dlg-border-strong));
+}
+
+.dialogue-rail-tick[data-proximity="1"] .dialogue-rail-dash {
+  width: min(20px, calc(var(--rail-unit, 18px) * 1.05));
+  opacity: 1;
+  background: color-mix(in srgb, var(--color-accent) 75%, var(--dlg-border-strong));
+}
+
+/* 光标正下方那根：最长最粗、纯强调色。不加底、不加框，只靠它自己说话 */
+.dialogue-rail-tick[data-proximity="0"] .dialogue-rail-dash {
+  width: min(30px, calc(var(--rail-unit, 18px) * 1.65));
+  height: 3px;
+  background: var(--color-accent);
+  opacity: 1;
+}
+
+/* 摘要面板：贴在刻度列左侧的独立浮层。
+   top / height 由 JS 给出（被悬停的那一行对准对应的刻度），这里只管外观与过渡。 */
+.dialogue-rail-panel {
+  position: absolute;
+  /* 面板右边缘离刻度列 8px：贴着刻度但不重叠 */
+  right: calc(100% + 0.5rem);
+  width: 15rem;
+  padding: 6px;
+  border-radius: 12px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  /* 面板自己滚动，不要第二条粗滚动条；滚到头也别带动外层 */
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  /* 背景直接设在面板上（不能用伪元素 —— 滚动容器里绝对定位的伪元素会跟着
+     内容滚走，滚到中段就露底）。用属性切换而非 opacity，刻度才能常驻可见。 */
+  background: transparent;
+  border: 1px solid transparent;
+  box-shadow: none;
+  /* 收起态：略向右缩一点，从刻度那一侧滑出来；不透明、不接收鼠标 */
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(10px) scale(0.98);
+  transform-origin: right center;
+  pointer-events: none;
+  transition:
+    opacity 140ms ease,
+    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    visibility 0s linear 180ms;
+}
+
+/* 展开态：不透明圆角卡片。这里才启用 top 过渡 —— 关闭态若也过渡，
+   面板会从上一根刻度的位置一路滑过来，看起来像自己乱跑。 */
+.dialogue-rail-panel[data-open="true"] {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  pointer-events: auto;
+  border-color: var(--dlg-border);
+  background: var(--dlg-bg);
+  box-shadow:
+    0 2px 6px -2px rgba(0, 0, 0, 0.14),
+    0 18px 48px -22px rgba(0, 0, 0, 0.45);
+  transition:
+    opacity 160ms ease,
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 170ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    visibility 0s linear 0s;
+}
+
+/* 面板条目：固定行高（JS 按同一常量算位置），单行右对齐截断 */
+.dialogue-rail-entry {
+  display: block;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: right;
+  font-size: 12px;
+  line-height: 30px;
+  color: var(--dlg-text-muted);
+  cursor: pointer;
+  opacity: 0;
+  transform: translateX(8px);
+  transition:
+    opacity 150ms ease,
+    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.dialogue-rail-panel[data-open="true"] .dialogue-rail-entry {
+  opacity: 1;
+  transform: none;
+}
+
+.dialogue-rail-entry:hover,
+.dialogue-rail-entry[data-preview="true"] {
+  background: var(--dlg-hover);
+  color: var(--dlg-text);
+}
+
+.dialogue-rail-entry[data-current="true"] {
+  color: var(--dlg-text);
+  font-weight: 600;
+}
+
+.dialogue-rail-entry[data-preview="true"] {
+  font-weight: 600;
+}
+
+/* 从导航轨跳转后的定位反馈：只闪一次背景，不加 padding / margin，不产生位移 */
+.dialogue-row-flash {
+  border-radius: 18px;
+  animation: dialogue-row-flash 1.4s ease-out 1;
+}
+
+@keyframes dialogue-row-flash {
+  0% {
+    background: color-mix(in srgb, var(--color-accent) 20%, transparent);
+    box-shadow: 0 0 0 8px
+      color-mix(in srgb, var(--color-accent) 12%, transparent);
+  }
+  60% {
+    background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+    box-shadow: 0 0 0 8px
+      color-mix(in srgb, var(--color-accent) 6%, transparent);
+  }
+  100% {
+    background: transparent;
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+
+/* 窄窗口下导轨会压到气泡，直接收起 */
+@media (max-width: 760px) {
+  .dialogue-rail {
+    display: none;
+  }
+}
+
 @media (max-height: 620px) {
   .dialogue-timeline {
     padding-top: 0.5rem;

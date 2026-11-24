@@ -22,6 +22,9 @@ export default function ImageGeneration() {
       )}
 
       <GenerationStyles />
+
+      {/* 清空历史等破坏性操作使用应用内确认弹窗，替代浏览器原生 confirm */}
+      {generation.confirmDialog.dialog}
     </div>
   )
 }

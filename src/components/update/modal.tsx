@@ -15,7 +15,7 @@ const ModalTemplate: React.FC<
   const { title, children, footer, onCancel, width = 440, closable = true } = props
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center">
+    <div className="app-dialog-backdrop fixed inset-0 z-[100] flex items-center justify-center overflow-hidden">
       <div
         className="absolute inset-0 bg-black/45 backdrop-blur-sm"
         onClick={closable ? onCancel : undefined}

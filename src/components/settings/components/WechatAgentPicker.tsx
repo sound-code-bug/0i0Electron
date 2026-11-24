@@ -3,6 +3,7 @@ import { Bot, Loader2 } from 'lucide-react'
 import { getAgents, type Agent } from '@/services/api/client-characters'
 import { saveWechatSelection } from '@/services/wechat-selection'
 import SettingRow from './SettingRow'
+import SettingSelect from './SettingSelect'
 import type { AppSettings } from '../useSettings'
 
 interface WechatAgentPickerProps {
@@ -59,19 +60,19 @@ export default function WechatAgentPicker({
     >
       <div className="flex items-center gap-2">
         {loading && <Loader2 className="size-3 animate-spin text-(--color-text-secondary)" />}
-        <select
-          value={settings.wechatAgentId ?? ''}
-          onChange={(event) => handleChange(event.target.value)}
+        <SettingSelect
+          value={settings.wechatAgentId == null ? '' : String(settings.wechatAgentId)}
           disabled={loading}
-          className="max-w-48 cursor-pointer rounded-lg border border-(--color-border) bg-(--color-bg-primary) px-2.5 py-1.5 text-xs text-(--color-text-primary) outline-none transition-colors focus:border-(--color-accent) disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          <option value="">默认角色</option>
-          {agents.map((agent) => (
-            <option key={agent.id} value={agent.id}>
-              {agent.name}
-            </option>
-          ))}
-        </select>
+          onChange={handleChange}
+          className="max-w-48"
+          options={[
+            { value: '', label: '默认角色' },
+            ...agents.map((agent) => ({
+              value: String(agent.id),
+              label: agent.name,
+            })),
+          ]}
+        />
       </div>
     </SettingRow>
   )

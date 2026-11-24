@@ -21,13 +21,13 @@ import {
   useState,
   type ChangeEvent,
   type ClipboardEvent,
-  type DragEvent,
   type KeyboardEvent,
 } from "react";
 import { message } from "@/components/ui/message";
 import ComposerAttachments from "@/components/composer/ComposerAttachments";
 import {
   createComposerAttachments,
+  isImageFile,
   releaseComposerAttachment,
   uploadComposerAttachment,
   type ComposerAttachment,
@@ -108,7 +108,15 @@ interface DialogueComposerProps {
   onToggleProactive?: (enabled: boolean) => void;
   /** 思考模式：开启时模型先思考再回答，关闭时首字更快 */
   thinkingEnabled?: boolean;
+  /** 当前模型是否支持输出思考（后台开关）；false 时整个「思考」按钮不出现 */
+  thinkingAvailable?: boolean;
   onToggleThinking?: () => void;
+  /**
+   * 当前模型是否支持图片识别（后台开关）。
+   * false 时输入框不接受图片：文件选择、拖拽、粘贴里的图片都会被过滤掉，
+   * 普通文档附件不受影响。
+   */
+  imageAttachmentsEnabled?: boolean;
   /* ---- 以下原本在顶栏，现统一收进输入区工具条 ---- */
   cameraSessionActive: boolean;
   terminalApprovalMode: TerminalApprovalMode;
@@ -138,7 +146,9 @@ export default function DialogueComposer({
   proactiveLoading = false,
   onToggleProactive,
   thinkingEnabled = true,
+  thinkingAvailable = true,
   onToggleThinking,
+  imageAttachmentsEnabled = true,
   cameraSessionActive,
   terminalApprovalMode,
   conversationId,
@@ -254,12 +264,22 @@ export default function DialogueComposer({
       return;
     }
     if (files.length === 0) return;
+    // 后台关闭「支持图片识别」时，图片一律不进输入框。
+    // 文档类附件照旧可用，只是模型看不到图片。
+    let accepted = files;
+    if (!imageAttachmentsEnabled) {
+      accepted = files.filter((file) => !isImageFile(file));
+      if (accepted.length < files.length) {
+        message.warning("当前模型未开启图片识别，无法上传图片");
+      }
+      if (accepted.length === 0) return;
+    }
     const available = MAX_ATTACHMENTS - attachmentsRef.current.length;
     if (available <= 0) {
       message.warning(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
       return;
     }
-    const created = createComposerAttachments(files.slice(0, available));
+    const created = createComposerAttachments(accepted.slice(0, available));
     setAttachments((current) => [...current, ...created]);
     // 选中即上传，避免发送时才发现附件不可用。
     created.forEach((item) => {
@@ -279,7 +299,7 @@ export default function DialogueComposer({
         );
       });
     });
-  }, [allowFileAttachments]);
+  }, [allowFileAttachments, imageAttachmentsEnabled]);
 
   const removeAttachment = useCallback((id: string) => {
     setAttachments((current) => {
@@ -568,7 +588,7 @@ export default function DialogueComposer({
                   onClick={() => onToggleProactive(!proactiveEnabled)}
                 />
               )}
-              {onToggleThinking && (
+              {onToggleThinking && thinkingAvailable && (
                 <ModeChip
                   icon={Brain}
                   label="思考"

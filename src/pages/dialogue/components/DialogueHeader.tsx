@@ -1,5 +1,4 @@
 import { MoreHorizontal, PanelLeft, PanelRightOpen } from "lucide-react";
-import { cn } from "@/lib/utils";
 import DialogueIconButton from "./DialogueIconButton";
 import ConversationQuickMenu from "./ConversationQuickMenu";
 import type { DialogueConversation } from "../data";
@@ -32,9 +31,14 @@ interface DialogueHeaderProps {
 }
 
 /**
- * 顶栏只保留三个动作：会话列表、侧边浏览器、角色信息。
- * 「⋯」直接切换右侧角色信息面板，不再弹出二级菜单，
- * 避免为了看信息还要先点开列表再选一次。
+ * 顶栏布局：左 = 会话入口 + 标题两行（标题 / 人格摘要），右 = 两个动作。
+ *
+ * 几条约束：
+ * - 高度固定 h-14。副标题必须单行截断 —— 之前用 whitespace-normal，人格摘要一长
+ *   就换行把整条顶栏撑高，下面的消息区跟着跳，观感很差。
+ * - 副标题缩进到标题文字左缘（状态点 6px + 间距 6px = 12px = pl-3），
+ *   否则会顶在状态点下面，两行看起来是错位的。
+ * - 右侧动作统一用 DialogueIconButton：尺寸、hover 底色、焦点环、描边粗细一致。
  */
 export default function DialogueHeader({
   leftOpen,
@@ -77,8 +81,8 @@ export default function DialogueHeader({
     .join(" · ");
 
   return (
-    <header className="relative z-30 flex min-h-14 shrink-0 items-center gap-2 border-b border-(--dlg-border-soft) bg-(--dlg-panel) px-2 py-1.5 backdrop-blur-xl sm:px-3">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+    <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-(--dlg-border-soft) bg-(--dlg-panel) px-2.5 backdrop-blur-xl">
+      <div className="flex min-w-0 flex-1 items-center gap-1">
         {leftOpen ? (
           <DialogueIconButton
             icon={PanelLeft}
@@ -97,7 +101,7 @@ export default function DialogueHeader({
           />
         )}
 
-        <div className="ml-0.5 min-w-0">
+        <div className="ml-1 flex min-w-0 flex-col justify-center">
           <div className="flex min-w-0 items-center gap-1.5">
             {accentColor && (
               <span
@@ -119,7 +123,9 @@ export default function DialogueHeader({
           {personaText && (
             <p
               title={personaText}
-              className="mt-0.5 whitespace-normal break-words text-[10px] leading-3.5 text-(--dlg-text-muted)"
+              className="mt-0.5 truncate text-[10px] leading-3.5 text-(--dlg-text-muted)"
+              /* 有状态点时缩进对齐标题文字，没有时贴左 */
+              style={{ paddingLeft: accentColor ? 12 : 0 }}
             >
               {personaText}
             </p>
@@ -127,7 +133,7 @@ export default function DialogueHeader({
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-0.5">
+      <div className="flex shrink-0 items-center gap-1">
         <DialogueIconButton
           icon={PanelRightOpen}
           label={browserOpen ? "收起侧边浏览器" : "展开侧边浏览器"}
@@ -135,23 +141,13 @@ export default function DialogueHeader({
           onClick={onToggleBrowser}
           size="md"
         />
-
-        {/* 「⋯」= 角色信息面板开关：一步直达，不再弹二级列表 */}
-        <button
-          type="button"
-          aria-label={rightOpen ? "收起角色信息" : "角色信息"}
-          title={rightOpen ? "收起角色信息" : "角色信息"}
-          aria-pressed={rightOpen}
+        <DialogueIconButton
+          icon={MoreHorizontal}
+          label={rightOpen ? "收起角色信息" : "角色信息"}
+          active={rightOpen}
           onClick={onToggleRight}
-          className={cn(
-            "grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35",
-            rightOpen
-              ? " text-(--dlg-text)"
-              : "text-(--dlg-text-muted) hover:bg-(--dlg-surface-strong) hover:text-(--dlg-text)",
-          )}
-        >
-          <MoreHorizontal className="size-4" strokeWidth={2} aria-hidden="true" />
-        </button>
+          size="md"
+        />
       </div>
     </header>
   );

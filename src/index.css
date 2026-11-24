@@ -76,18 +76,19 @@
     text-rendering: optimizeLegibility;
   }
 
-  /* 桌面客户端用透明窗口承载外框：底色和圆角交给 .app-window 自己画，
-     否则 body 的不透明背景会把四角填满，圆角就看不出来了。 */
+  /* 窗口已改为 titleBarStyle: 'hidden'（不透明窗口），不再需要透明承载外框。
+     根节点直接铺主题底色：最大化/还原的缩放补间里，卡片边缘外的空隙
+     露出的就是这层颜色，而不是窗口的 backgroundColor。 */
   .electron-shell,
   .electron-shell body {
-    background: transparent;
+    background: var(--color-bg-primary);
   }
 
-  /* 独立设置窗口不依赖 preload 是否可用，也要保持透明圆角外框。 */
+  /* 独立设置窗口同理。 */
   html.settings-window-shell,
   html.settings-window-shell body,
   html.settings-window-shell #root {
-    background: transparent;
+    background: var(--color-bg-primary);
   }
 
   ::selection {
@@ -398,34 +399,55 @@
   opacity: 0.5;
 }
 
-/* 窗口圆角（挂在 html 上）：遮罩等 Portal 内容统一读取。
- * 最大化时收平，和 .app-window-maximized 保持一致。 */
+/* 窗口圆角 / 四周留白（挂在 html 上）：遮罩等 Portal 内容统一读取。
+ *
+ * 窗口改用 titleBarStyle: 'hidden'（不再是 frame:false + transparent）之后，
+ * 圆角、投影、边缘缩放热区都由 Windows 自己处理：Win11 会把整个窗口
+ * 裁成系统圆角并绘制 DWM 投影。渲染层不再需要「留白 + 自绘卡片」那套，
+ * 留白和圆角都归零，避免在原生圆角里再套一层自己的圆角出现色块。 */
 .electron-shell {
-  --app-window-radius: 10px;
+  --app-window-radius: 0px;
+  --app-window-gutter: 0px;
 }
 
 .electron-shell.window-maximized {
   --app-window-radius: 0px;
+  --app-window-gutter: 0px;
+  /* 最大化贴合屏幕边缘，描边一起收掉（设置窗口外框也读这个变量） */
+  --app-window-border: transparent;
 }
 
-/* 弹窗遮罩：铺满整个窗口矩形（含四角），保持直角。
- *
- * 透明窗口下四角本是透明的：一旦给遮罩加圆角，圆角之外那四个方形角落
- * 就会透出桌面/浅色底，看起来像窗口四角镶了一圈「白边」。
- * 因此这里让遮罩直角铺满——弹窗期间窗口视觉上接近直角，
- * 但整块背景被统一压暗，不会再出现浅色透明角。 */
+/* 根节点留出透明留白，.app-window 用 100% 撑满剩余区域（见下方规则）。 */
+.electron-shell #root {
+  height: 100vh;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: var(--app-window-gutter);
+}
+
+/* 弹窗遮罩：只覆盖窗口本体（留白内部），不压到四周透明留白上。
+ * 否则遮罩会把留白也染成半透明黑，桌面一侧出现一圈暗边。
+ * 留白内部用与窗口相同的圆角，弹窗期间也不会露出透明角。 */
 .electron-shell .app-dialog-backdrop {
-  inset: 0;
-  border-radius: 0;
+  inset: var(--app-window-gutter);
+  border-radius: var(--app-window-radius, 10px);
 }
 
-/* 客户端外壳：1px 细描边 + 圆角。原生窗口在透明模式下不画边框，
- * 这里用 CSS 补一圈极细的线，让窗口在浅色桌面上也有清晰边界。
- * 最大化 / 全屏时收平，避免四角透出桌面。 */
+/* 挂在 .app-window 内部的遮罩已经被 contain 限制在卡片上，不需要再让出留白 */
+.electron-shell .app-window .app-dialog-backdrop {
+  inset: 0;
+}
+
+/* 客户端外壳：撑满客户端区域。
+ * 外框的圆角、1px 描边和四周投影现在都由系统窗口提供（Win11 圆角 + DWM 投影），
+ * 这里不再自绘 border / box-shadow —— 叠一层会和外框描边重影。
+ * contain 让窗口内 position: fixed 的遮罩/抽屉以卡片为边界。 */
 .electron-shell .app-window {
-  border-radius: var(--app-window-radius, 10px);
-  border: 1px solid var(--app-window-border);
+  width: 100%;
+  height: 100%;
+  border-radius: var(--app-window-radius, 0px);
   overflow: hidden;
+  contain: layout paint;
   /* 原来挂在 body 上的顶部光晕挪到这里：body 变透明后它没地方画了 */
   background-image: radial-gradient(
     1100px 460px at 50% -14%,
@@ -437,6 +459,55 @@
 .electron-shell .app-window-maximized {
   border-radius: 0;
   border-color: transparent;
+  /* 最大化 / 全屏贴合屏幕边缘，不需要悬浮投影 */
+  box-shadow: none;
+}
+
+/* 最大化 / 还原的过渡。
+ *
+ * 窗口矩形本身是一次到位的：Windows 对 frame:false + transparent 的窗口
+ * 没有原生的尺寸补间动画，CSS 也插值不了窗口尺寸。所以让内容补一段反向缩放 ——
+ * 窗口瞬间变大后卡片从 97% 长回 100%，还原后从 102% 收回 100%（溢出部分被
+ * 窗口矩形裁掉）。窗口是透明的，缩放期间四角露出的正是桌面，
+ * 观感上就等价于「窗口自己在放大 / 缩小」，而不是硬切。
+ *
+ * 时长压在 200ms 内：再长会和紧随其后的内容重排脱节，显得拖沓。 */
+@keyframes app-window-expand {
+  from {
+    transform: scale(0.97);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+@keyframes app-window-shrink {
+  from {
+    transform: scale(1.02);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+.app-window-expand {
+  transform-origin: center center;
+  animation: app-window-expand 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform;
+}
+
+.app-window-shrink {
+  transform-origin: center center;
+  animation: app-window-shrink 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform;
+}
+
+/* 系统开了「减少动态效果」就别再缩放 */
+@media (prefers-reduced-motion: reduce) {
+  .app-window-expand,
+  .app-window-shrink {
+    animation: none;
+  }
 }
 
 /* 模型用 client_highlight 指路：脉冲描边 + 一条跟随元素的提示气泡 */

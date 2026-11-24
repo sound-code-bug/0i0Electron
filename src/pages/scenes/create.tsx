@@ -587,7 +587,7 @@ export default function SceneCreate() {
           <>
             <div
               ref={maskRef}
-              className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm"
+              className="app-dialog-backdrop fixed inset-0 z-50 bg-black/40 backdrop-blur-sm"
               style={{
                 opacity: 0,
                 pointerEvents: testOpen ? "auto" : "none",

@@ -93,26 +93,8 @@ export default function DataPanel({ settings, notify, reset }: SettingsPanelProp
     }
 
     // 清理 localStorage 中的非核心数据
-    const keysToKeep = [
-      'app-settings',
-      'haoka:client_token',
-      'haoka:client_refresh_token',
-      'ai-selection',
-      'wechat-agent-selection',
-    ]
-    const allKeys = Object.keys(localStorage)
-    let cleared = 0
-    for (const key of allKeys) {
-      if (!keysToKeep.includes(key)) {
-        try {
-          localStorage.removeItem(key)
-          cleared++
-        } catch {
-          // 静默
-        }
-      }
-    }
-    notify(`缓存已清理${cleared > 0 ? `，移除 ${cleared} 项临时数据` : ''}`)
+    // 清除所有本地存储缓存
+    localStorage.clear();
   }
 
   /** 清除历史记录（后端删除全部对话和消息，不处理记忆） */

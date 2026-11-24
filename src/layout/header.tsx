@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentType,
   type ReactNode,
 } from "react";
 import { useLocation } from "react-router-dom";
@@ -25,14 +26,64 @@ import type { WindowControl } from "@/types/window-actions";
 import { cn } from "@/lib/utils";
 import type { MenuNode, TopMenu } from "./types";
 
-const APP_LOGO = "0i0";
-const APP_NAME = "0i0";
 const MORE_BUTTON_WIDTH = 64;
 const SUBMENU_MIN_WIDTH = 224;
 const SUBMENU_GAP = 4;
 const VIEWPORT_GAP = 8;
 const OVERFLOW_MENU_WIDTH = 144;
 const OVERFLOW_SUBMENU_WIDTH = 188;
+
+/**
+ * Windows 风格的「向下还原」图标：两个错位叠放的方框。
+ * lucide 里没有等价图形（Minimize2 / Maximize2 是箭头），自绘一个。
+ */
+function RestoreIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden className={className}>
+      <rect
+        x="5.7"
+        y="2.6"
+        width="7.7"
+        height="7.7"
+        rx="1.1"
+        stroke="currentColor"
+        strokeWidth="1.3"
+      />
+      <path
+        d="M2.6 6.2v5a2.2 2.2 0 0 0 2.2 2.2h5"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function fixedHostBox(el: Element | null): {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+} {
+  const host = el?.closest<HTMLElement>(".app-window");
+  if (!host) {
+    return {
+      left: 0,
+      top: 0,
+      right: window.innerWidth,
+      bottom: window.innerHeight,
+    };
+  }
+  const rect = host.getBoundingClientRect();
+  const left = rect.left + host.clientLeft;
+  const top = rect.top + host.clientTop;
+  return {
+    left,
+    top,
+    right: left + host.clientWidth,
+    bottom: top + host.clientHeight,
+  };
+}
 
 function hasEditableFocus(): boolean {
   const el = document.activeElement as HTMLElement | null;
@@ -109,20 +160,27 @@ function MenuList({
     const item = itemRefs.current.get(openSubId);
     if (!item) return;
     const rect = item.getBoundingClientRect();
+    const box = fixedHostBox(item);
     const estimatedHeight = Math.min(
       540,
       Math.max(44, (openItem?.children?.length ?? 1) * 30 + 16),
     );
     const top = Math.max(
       VIEWPORT_GAP,
-      Math.min(rect.top, window.innerHeight - estimatedHeight - VIEWPORT_GAP),
+      Math.min(
+        rect.top - box.top,
+        box.bottom - box.top - estimatedHeight - VIEWPORT_GAP,
+      ),
     );
-    const rightLeft = rect.right + SUBMENU_GAP;
+    const rightLeft = rect.right - box.left + SUBMENU_GAP;
     const fitsRight =
-      rightLeft + submenuWidth + VIEWPORT_GAP <= window.innerWidth;
+      rightLeft + submenuWidth + VIEWPORT_GAP <= box.right - box.left;
     const left = fitsRight
       ? rightLeft
-      : Math.max(VIEWPORT_GAP, rect.left - submenuWidth - SUBMENU_GAP);
+      : Math.max(
+          VIEWPORT_GAP,
+          rect.left - box.left - submenuWidth - SUBMENU_GAP,
+        );
     setSubPos({ top, left });
   }, [
     openSubId,
@@ -274,6 +332,8 @@ interface HeaderProps {
   narrow?: boolean;
   /** 窄屏抽屉是否展开 */
   narrowNavOpen?: boolean;
+  /** 窗口是否已最大化 / 全屏：决定控制按钮画「最大化」还是「还原」 */
+  maximized?: boolean;
   onToggleSidebar?: () => void;
 }
 
@@ -285,6 +345,7 @@ export function Header({
   navHidden = false,
   narrow = false,
   narrowNavOpen = false,
+  maximized = false,
   onToggleSidebar,
 }: HeaderProps) {
   const location = useLocation();
@@ -310,15 +371,20 @@ export function Header({
       const anchor = overflowAnchorRef.current;
       if (!anchor) return;
       const rect = anchor.getBoundingClientRect();
+      const box = fixedHostBox(anchor);
       const maxLeft =
-        window.innerWidth -
+        box.right -
+        box.left -
         OVERFLOW_MENU_WIDTH -
         SUBMENU_GAP -
         OVERFLOW_SUBMENU_WIDTH -
         VIEWPORT_GAP;
       setOverflowMenuPos({
-        left: Math.max(VIEWPORT_GAP, Math.min(rect.left, maxLeft)),
-        top: rect.bottom + SUBMENU_GAP,
+        left: Math.max(
+          VIEWPORT_GAP,
+          Math.min(rect.left - box.left, maxLeft),
+        ),
+        top: rect.bottom - box.top + SUBMENU_GAP,
       });
     };
     updatePosition();
@@ -376,10 +442,14 @@ export function Header({
   const windowControls: {
     action: WindowControl;
     label: string;
-    icon: typeof Minus;
+    icon: ComponentType<{ className?: string }>;
   }[] = [
     { action: "minimize", label: "最小化", icon: Minus },
-    { action: "maximize", label: "最大化 / 还原", icon: Square },
+    {
+      action: "maximize",
+      label: maximized ? "向下还原" : "最大化",
+      icon: maximized ? RestoreIcon : Square,
+    },
     { action: "close", label: "关闭到托盘", icon: X },
   ];
   const isElectron = Boolean(window.windowActions?.control);
@@ -452,7 +522,7 @@ export function Header({
   }, [menus, openId, close]);
 
   const renderTop = (
-    menu: { id: string; label: string; items: MenuNode[] },
+    menu: { id: string; label: string; mnemonic?: string; items: MenuNode[] },
     isOverflow = false,
   ) => {
     const isOpen = openId === menu.id;
@@ -470,14 +540,23 @@ export function Header({
           onMouseEnter={() => {
             if (openId) setOpenId(menu.id);
           }}
-          className={`flex h-full cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-3 text-[13px] transition-colors ${
+          className={`flex h-full cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-xs transition-colors ${
             isOpen
-              ? "bg-(--color-sidebar-hover) text-(--color-text-primary)"
-              : "text-(--color-text-secondary) hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)"
+              ? "text-(--color-text-primary)"
+              : "text-(--color-text-secondary) hover:text-(--color-text-primary)"
           }`}
         >
           {isOverflow && <MoreHorizontal className="size-3.5" />}
-          {!isOverflow && menu.label}
+          {!isOverflow && (
+            <span className="flex items-center">
+              {menu.label}
+              {menu.mnemonic && (
+                <span className="ml-px text-[11px] opacity-60">
+                  ({menu.mnemonic.toUpperCase()})
+                </span>
+              )}
+            </span>
+          )}
         </button>
         {isOpen && (!isOverflow || overflowMenuPos) && (
           <div
@@ -516,17 +595,10 @@ export function Header({
     <div
       ref={barRef}
       role="menubar"
-      className="[-webkit-app-region:drag] relative z-[500] flex h-9 shrink-0 items-stretch gap-0.5 border-b border-(--color-border) bg-(--color-bg-sidebar) px-2 max-[520px]:px-1.5"
+      className={cn(
+        "relative z-500 flex h-8 shrink-0 items-stretch gap-0.5 bg-(--color-bg-sidebar) [-webkit-app-region:drag] max-[520px]:px-1.5",
+      )}
     >
-      <div className="flex shrink-0 items-center gap-1.5 pr-3 max-[520px]:gap-1 max-[520px]:pr-1.5">
-        <span className="flex size-6 items-center justify-center rounded-md bg-(--color-accent) text-[9px] font-bold text-white">
-          {APP_LOGO}
-        </span>
-        <span className="text-[13px] font-semibold text-(--color-text-primary) max-[520px]:hidden">
-          {APP_NAME}
-        </span>
-      </div>
-
       {onToggleSidebar && (
         <button
           type="button"
@@ -543,9 +615,9 @@ export function Header({
           }
           onClick={onToggleSidebar}
           className={cn(
-            "[-webkit-app-region:no-drag] my-1 ml-0.5 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)",
+            "[-webkit-app-region:no-drag] flex size-7 shrink-0 cursor-pointer items-center justify-center self-center rounded-md transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary) ",
             (narrow ? narrowNavOpen : navHidden || sidebarCollapsed)
-              ? "bg-(--color-sidebar-hover) text-(--color-text-primary)"
+              ? "text-(--color-text-primary)"
               : "text-(--color-text-secondary)",
           )}
         >
@@ -570,7 +642,7 @@ export function Header({
       {overflowItems.length > 0 &&
         renderTop({ id: "overflow", label: "更多", items: overflowItems }, true)}
 
-      <div className="ml-1 flex shrink-0 items-center gap-0.5 max-[520px]:ml-0.5">
+      <div className="ml-1 flex shrink-0 items-center gap-0 self-center max-[520px]:ml-0.5">
         {isLoggedIn && (
           <div className="[-webkit-app-region:no-drag]">
             {notificationsSlot}
@@ -580,7 +652,7 @@ export function Header({
 
         {isElectron && (
           <>
-            <div className="mx-1 h-4 w-px bg-(--color-border) max-[520px]:mx-0.5" />
+            <div className="mx-1.5 h-4 w-px bg-(--color-border) max-[520px]:mx-0.5" />
             {windowControls.map(({ action, label, icon: Icon }) => (
               <button
                 key={action}
@@ -588,9 +660,9 @@ export function Header({
                 title={label}
                 onClick={() => void window.windowActions?.control(action)}
                 className={cn(
-                  "[-webkit-app-region:no-drag] flex size-7 cursor-pointer items-center justify-center rounded-md text-(--color-text-secondary) transition",
+                  "[-webkit-app-region:no-drag] flex h-7 w-12 cursor-pointer items-center justify-center text-(--color-text-secondary) transition",
                   action === "close"
-                    ? "hover:bg-red-500 hover:text-white"
+                    ? "hover:bg-[#cf222e] hover:text-white"
                     : "hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)",
                 )}
               >

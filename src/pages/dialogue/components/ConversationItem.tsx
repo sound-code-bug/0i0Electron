@@ -3,6 +3,7 @@ import { BellRing, LoaderCircle, MessageCircleQuestion, Pin } from "lucide-react
 import { cn } from "@/lib/utils";
 import type { DialogueConversation } from "../data";
 import { getConversationDisplay, getConversationPreview } from "../utils/conversation-display";
+import { formatTime } from "../utils/format";
 import ConversationAvatar from "./ConversationAvatar";
 
 interface ConversationItemProps {
@@ -32,6 +33,9 @@ export default function ConversationItem({
   const display = getConversationDisplay(conversation);
   const preview = getConversationPreview(conversation);
   const unread = Math.max(0, conversation.unread);
+  // 接口给的是 "Y-m-d H:i:s" 原始时间，直接渲染会顶掉标题；本地新消息写的是「刚刚」，
+  // formatTime 解析失败时会原样返回，两种情况都能正常显示。
+  const timeLabel = formatTime(conversation.time);
 
   return (
     <button
@@ -95,7 +99,7 @@ export default function ConversationItem({
             </span>
           )}
           <span className="shrink-0 text-[10px] tabular-nums text-(--dlg-text-faint)">
-            {conversation.time}
+            {timeLabel}
           </span>
         </div>
 

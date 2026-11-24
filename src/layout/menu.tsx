@@ -71,12 +71,12 @@ export function Sidebar({
   return (
     <aside
       ref={asideRef}
-      className="flex h-full min-h-0 w-full flex-col border-r border-(--color-sidebar-border) bg-(--color-bg-sidebar) text-(--color-sidebar-text) max-[900px]:pb-[env(safe-area-inset-bottom)]"
+      className="flex h-full min-h-0 w-full flex-col bg-(--color-bg-sidebar) text-(--color-sidebar-text) max-[900px]:pb-[env(safe-area-inset-bottom)]"
       data-collapsed={collapsed ? "true" : "false"}
     >
       <div
         className={cn(
-          "flex min-h-[72px] flex-none items-center border-b border-(--color-sidebar-border) max-[900px]:min-h-14",
+          "flex min-h-[72px] flex-none items-center max-[900px]:min-h-14",
           collapsed
             ? "flex-col justify-center gap-0.5 px-2.5 py-0.5 max-[900px]:flex-row max-[900px]:justify-between max-[900px]:gap-2.5 max-[900px]:px-3 max-[900px]:py-3.5"
             : "justify-between px-3 py-3.5 pl-4 max-[900px]:py-3 max-[900px]:pl-3.5",
@@ -219,7 +219,7 @@ export function Sidebar({
         </ScrollArea>
       </nav>
 
-      <div className="flex-none border-t border-(--color-sidebar-border) p-2.5">
+      <div className="">
         <PersonalInfo
           collapsed={collapsed}
           onOpenSettings={onOpenSettings}

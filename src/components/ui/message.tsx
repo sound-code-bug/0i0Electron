@@ -29,18 +29,40 @@ interface MessageInstance {
   options: Required<Omit<MessageOptions, 'position'>> & { position: MessagePosition }
 }
 
-const ICONS: Record<MessageType, React.ReactNode> = {
-  success: <CheckCircle2 className="size-4 shrink-0 text-emerald-400" />,
-  error: <XCircle className="size-4 shrink-0 text-red-400" />,
-  warning: <AlertTriangle className="size-4 shrink-0 text-amber-400" />,
-  info: <Info className="size-4 shrink-0 text-(--color-accent)" />,
-}
-
-const STYLES: Record<MessageType, string> = {
-  success: 'border-emerald-500/20 bg-emerald-500/8',
-  error: 'border-red-500/20 bg-red-500/8',
-  warning: 'border-amber-500/20 bg-amber-500/8',
-  info: 'border-(--color-accent)/20 bg-(--color-accent)/8',
+/**
+ * 每种提示的配色。
+ *
+ * 以前是 8% 透明度的同色底，在浅色主题下几乎看不出颜色，也分不清成功和失败。
+ * 现在改成：不透明卡片 + 左侧 3px 色条 + 同色图标块，颜色明确且不刺眼。
+ */
+const TONES: Record<
+  MessageType,
+  { icon: React.ReactNode; bar: string; badge: string; ring: string }
+> = {
+  success: {
+    icon: <CheckCircle2 className="size-3.5" strokeWidth={2.2} />,
+    bar: 'bg-emerald-500',
+    badge: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400',
+    ring: 'border-emerald-500/25',
+  },
+  error: {
+    icon: <XCircle className="size-3.5" strokeWidth={2.2} />,
+    bar: 'bg-red-500',
+    badge: 'bg-red-500/12 text-red-600 dark:text-red-400',
+    ring: 'border-red-500/25',
+  },
+  warning: {
+    icon: <AlertTriangle className="size-3.5" strokeWidth={2.2} />,
+    bar: 'bg-amber-500',
+    badge: 'bg-amber-500/14 text-amber-600 dark:text-amber-400',
+    ring: 'border-amber-500/25',
+  },
+  info: {
+    icon: <Info className="size-3.5" strokeWidth={2.2} />,
+    bar: 'bg-(--color-accent)',
+    badge: 'bg-(--color-accent)/12 text-(--color-accent)',
+    ring: 'border-(--color-accent)/25',
+  },
 }
 
 const POSITION_CLASS: Record<MessagePosition, string> = {
@@ -83,9 +105,16 @@ function render() {
       {instances.map((item) => (
         <div
           key={item.id}
-          className={`pointer-events-auto flex animate-toast-in items-center gap-2 rounded-xl border px-3.5 py-2 text-sm shadow-lg backdrop-blur transition-all ${STYLES[item.options.type]}`}
+          className={`pointer-events-auto flex animate-toast-in items-center gap-2.5 overflow-hidden rounded-xl border bg-(--color-bg-secondary) py-2 pl-0 pr-3 text-sm shadow-[0_16px_38px_-18px_rgba(0,0,0,0.45)] transition-all ${TONES[item.options.type].ring}`}
         >
-          {ICONS[item.options.type]}
+          {/* 左侧色条：一眼分辨类型，比整块淡色底更克制 */}
+          <span className={`h-9 w-[3px] shrink-0 ${TONES[item.options.type].bar}`} />
+          <span
+            className={`flex size-6 shrink-0 items-center justify-center rounded-full ${TONES[item.options.type].badge}`}
+            aria-hidden="true"
+          >
+            {TONES[item.options.type].icon}
+          </span>
           <span className="max-w-[min(480px,calc(100vw_-_7rem))] break-words text-(--color-text-primary)">
             {item.text}
           </span>
@@ -93,7 +122,7 @@ function render() {
             <button
               type="button"
               onClick={() => close(item.id)}
-              className="ml-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-(--color-text-secondary) hover:text-(--color-text-primary)"
+              className="ml-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
             >
               <X className="size-3" />
             </button>

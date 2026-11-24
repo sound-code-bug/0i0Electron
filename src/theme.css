@@ -16,7 +16,7 @@
     --color-bg-secondary: #ffffff;
 
     /* 侧栏：比主背景略深一档，形成左右分区 */
-    --color-bg-sidebar: #eef1f5;
+    --color-bg-sidebar: #f7f7f7;
 
     /* 主区域文字 */
     --color-text-primary: #14181f;
@@ -27,7 +27,7 @@
     --color-border: #e6e9ef;
 
     /* 侧栏交互 —— 全部改成深色/中性 */
-    --color-sidebar-hover: #e4e8ee; /* hover：比侧栏底略深 */
+    --color-sidebar-hover: #e8e8e8; /* hover：比侧栏底略深 */
     --color-sidebar-active: #dcefe3; /* 选中：淡绿底，比之前明显 */
     --color-sidebar-active-text: #15803d; /* 选中文字：深绿 */
     --color-sidebar-text: #27272a; /* 侧栏普通文字：深灰（关键！） */
@@ -37,7 +37,8 @@
     --color-sidebar-border: rgba(0, 0, 0, 0.06);
     --color-sidebar-active-bg: rgba(34, 197, 94, 0.18); /* 选中背景：再加一点 */
 
-    /* 客户端窗口外框：透明窗口下自绘的 1px 细线 */
+    /* 客户端窗口外框：窗口已改为 titleBarStyle: 'hidden'，投影与圆角由
+       Windows 自己绘制，这里只保留设置窗口自绘顶栏用的 1px 细线。 */
     --app-window-border: rgba(17, 17, 17, 0.14);
 
     /* 浮起面板 */
@@ -136,9 +137,9 @@
     --medal-2: #d1d5db;
     --medal-3: #e0a063;
 
-    --color-bg-primary: #0f1115;
-    --color-bg-secondary: #1b1f27;
-    --color-bg-sidebar: #14171d;
+    --color-bg-primary: #141414;
+    --color-bg-secondary: #141414;
+    --color-bg-sidebar: #1f1f1f;
     --color-text-primary: #e8ecf2;
     --color-text-secondary: #98a2b3;
     --color-text-muted: #6b7789;

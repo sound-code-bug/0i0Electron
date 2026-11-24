@@ -10,6 +10,7 @@ import {
   setWechatConversationTarget,
 } from '@/services/wechat-sync'
 import SettingRow from './SettingRow'
+import SettingSelect from './SettingSelect'
 
 export default function WechatConversationPicker({
   notify,
@@ -64,27 +65,26 @@ export default function WechatConversationPicker({
         {loading && (
           <Loader2 className="size-3 animate-spin text-(--color-text-secondary)" />
         )}
-        <select
+        <SettingSelect
           value={selected}
-          onChange={(event) => handleChange(event.target.value)}
           disabled={loading}
-          className="max-w-56 cursor-pointer rounded-lg border border-(--color-border) bg-(--color-bg-primary) px-2.5 py-1.5 text-xs text-(--color-text-primary) outline-none transition-colors focus:border-(--color-accent) disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          <option value="">自动新建会话</option>
-          {missingSelected && (
-            <option value={selected}>当前会话（可能已删除）</option>
-          )}
-          {conversations.map((conversation) => (
-            <option key={conversation.uuid} value={conversation.uuid}>
-              {conversation.title ||
+          onChange={handleChange}
+          className="max-w-56"
+          options={[
+            { value: '', label: '自动新建会话' },
+            ...(missingSelected
+              ? [{ value: selected, label: '当前会话（可能已删除）' }]
+              : []),
+            ...conversations.map((conversation) => ({
+              value: conversation.uuid,
+              label:
+                conversation.title ||
                 conversation.agent_name ||
-                conversation.uuid.slice(0, 8)}
-              {conversation.last_message_content
-                ? ` · ${conversation.last_message_content.slice(0, 18)}`
-                : ''}
-            </option>
-          ))}
-        </select>
+                conversation.uuid.slice(0, 8),
+              hint: conversation.last_message_content?.slice(0, 28),
+            })),
+          ]}
+        />
       </div>
     </SettingRow>
   )

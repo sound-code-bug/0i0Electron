@@ -57,6 +57,7 @@ import {
   type DialogueConversation,
 } from "./data";
 import { useDialogueChat } from "./hooks/useDialogueChat";
+import { useModelCapabilities } from "./hooks/useModelCapabilities";
 import { getBrowserState, saveBrowserState } from "@/components/chat-panel/browserState";
 import {
   setTerminalApprovalMode,
@@ -146,13 +147,13 @@ export default function Dialogue() {
   }, [thinkingMode]);
   const terminalApprovalMode = useTerminalApprovalMode();
   // 模型可以通过 client_set_theme 改主题，和设置面板共用同一套模式
-  const { mode: themeMode, setMode: setThemeMode } = useTheme();
+  const { setMode: setThemeMode } = useTheme();
   const confirmDialog = useConfirm();
   const [contentMenu, setContentMenu] = useState<ContentMenuState | null>(null);
   const cameraSession = useCameraSession();
   const [browserOpen, setBrowserOpen] = useState(false);
   // 顶栏图标点击后请求侧边栏切到「功能配置」
-  const [configTabNonce, setConfigTabNonce] = useState(0);
+  const [configTabNonce] = useState(0);
   // 虚拟生命开关：每个会话独立，默认关闭
   const [lifeEnabled, setLifeEnabled] = useState(false);
   const [, refreshComputerAwareness] = useState(0);
@@ -277,23 +278,37 @@ export default function Dialogue() {
     [waitForBrowserControl],
   );
 
-  const mergeServerConversations = useCallback((items: Conversation[]) => {
-    setConversations((current) => {
-      const messageCache = new Map(
-        current.map((item) => [item.id, item.messages]),
-      );
-      const serverItems = items.map((item) => {
-        const mapped = toDialogueConversation(item);
-        return {
-          ...mapped,
-          messages: messageCache.get(mapped.id) ?? mapped.messages,
-        };
+  /**
+   * 把服务端会话合并进本地列表。
+   *
+   * 服务端顺序是 `last_message_at desc`，本地可能已经翻了多页；`position` 决定
+   * 这一批服务端数据插在已加载列表的哪一端：
+   * - `head`：第 1 页 / 整体刷新（这批是「最新的一批」）
+   * - `tail`：向上翻页拿到的更早一页（这批比本地已有的都旧）
+   * 否则「只刷新第 1 页」会把最新的 20 条排到几十条旧会话后面。
+   */
+  const mergeServerConversations = useCallback(
+    (items: Conversation[], position: "head" | "tail" = "head") => {
+      setConversations((current) => {
+        const messageCache = new Map(
+          current.map((item) => [item.id, item.messages]),
+        );
+        const serverItems = items.map((item) => {
+          const mapped = toDialogueConversation(item);
+          return {
+            ...mapped,
+            messages: messageCache.get(mapped.id) ?? mapped.messages,
+          };
+        });
+        const serverIds = new Set(serverItems.map((item) => item.id));
+        const localOnly = current.filter((item) => !serverIds.has(item.id));
+        return position === "head"
+          ? [...serverItems, ...localOnly]
+          : [...localOnly, ...serverItems];
       });
-      const serverIds = new Set(serverItems.map((item) => item.id));
-      const localOnly = current.filter((item) => !serverIds.has(item.id));
-      return [...localOnly, ...serverItems];
-    });
-  }, []);
+    },
+    [],
+  );
 
   const loadConversationPage = useCallback(
     async (page: number): Promise<{
@@ -317,7 +332,7 @@ export default function Dialogue() {
         total > 0
           ? page * CONVERSATION_PAGE_SIZE < total
           : items.length >= CONVERSATION_PAGE_SIZE;
-      mergeServerConversations(items);
+      mergeServerConversations(items, page === 1 ? "head" : "tail");
       conversationPageRef.current = page;
       conversationHasMoreRef.current = hasMore;
       setConversationHasMore(hasMore);
@@ -348,8 +363,8 @@ export default function Dialogue() {
   const {
     historyStates,
     activateConversation,
-    loadConversationHistory,
     loadOlderMessages,
+    resetConversationHistory,
   } = useDialogueHistory({
     activeId,
     setActiveId,
@@ -765,6 +780,7 @@ export default function Dialogue() {
       try {
         await deleteConversation(id);
         void clearCachedMessages(id);
+        resetConversationHistory(id);
         // DialogueConversation.id 即后端 uuid，缓存里按 uuid 存
         void removeCachedConversation(id, getClientToken());
         removePin(id);
@@ -790,6 +806,7 @@ export default function Dialogue() {
       conversations,
       navigate,
       removePin,
+      resetConversationHistory,
       setConversations,
     ],
   );
@@ -810,6 +827,7 @@ export default function Dialogue() {
       try {
         await clearConversationMessages(id);
         void clearCachedMessages(id);
+        resetConversationHistory(id);
         setConversations((current) =>
           current.map((item) => {
             if (item.id !== id) return item;
@@ -829,7 +847,7 @@ export default function Dialogue() {
         message.error("清空失败，请稍后重试");
       }
     },
-    [confirmDialog, conversations, setConversations],
+    [confirmDialog, conversations, resetConversationHistory, setConversations],
   );
 
   /** 右键菜单：让该会话开始主动回复（开启心跳主动消息） */
@@ -1257,6 +1275,14 @@ export default function Dialogue() {
     }
   }, [activeId, conversations]);
 
+  /**
+   * 当前角色模型的四项能力开关（后台「能力与提示词」配置）。
+   * 关闭「支持输出思考」时思考模式对这台模型无效，统一按关闭处理：
+   * 界面不显示开关、不请求推理、历史里的思考内容也不渲染。
+   */
+  const modelCapabilities = useModelCapabilities(active?.agentId, activeId);
+  const effectiveThinkingMode = thinkingMode && modelCapabilities.reasoning;
+
   const {
     send,
     editMessage,
@@ -1289,9 +1315,10 @@ export default function Dialogue() {
     speaking,
     agentName: active?.agentName,
     streamMode,
-    thinkingMode,
+    thinkingMode: effectiveThinkingMode,
     lifeEnabled,
     computerAwarenessEnabled,
+    capabilities: modelCapabilities,
   });
   const persona = useDialoguePersona(
     activeId,
@@ -1326,13 +1353,13 @@ export default function Dialogue() {
    */
   const visibleMessages = useMemo(() => {
     const messages = active?.messages ?? [];
-    if (thinkingMode) return messages;
+    if (effectiveThinkingMode) return messages;
     return messages.map((item) =>
       'reasoning' in item && item.reasoning
         ? { ...item, reasoning: undefined }
         : item,
     );
-  }, [active?.messages, thinkingMode]);
+  }, [active?.messages, effectiveThinkingMode]);
 
   const createConversation = () => {
     setCreateGroupOpen(true);
@@ -1380,9 +1407,6 @@ export default function Dialogue() {
       : active?.type === "group"
         ? active.title
         : undefined;
-  const activeTagline =
-    roleplayCharacter?.tagline ||
-    (active && active.type !== "roleplay" ? active.subtitle : undefined);
   // 顶栏与角色速览共用：关系阶段/情绪优先用 agent 自己的反思状态（模型产出），
   // 虚拟生命只补充 availability（睡着了/忙）。只有 agent 还没有反思版本时才回落到生命快照。
   const agentPersona =
@@ -1581,7 +1605,7 @@ export default function Dialogue() {
                           agentId={active?.agentId}
                           thinking={thinking}
                           // 思考模式关闭时实时推理同样不下发，与历史消息的剥离口径一致
-                          thinkingReasoning={thinkingMode ? thinkingReasoning : ""}
+                          thinkingReasoning={effectiveThinkingMode ? thinkingReasoning : ""}
                           thinkingTools={thinkingTools}
                           thinkingStages={thinkingStages}
                           thinkingStartedAt={thinkingStartedAt}
@@ -1707,7 +1731,9 @@ export default function Dialogue() {
                             onStop={stop}
                             proactiveEnabled={proactiveSchedule.enabled}
                             proactiveLoading={proactiveSchedule.loading}
-                            thinkingEnabled={thinkingMode}
+                            thinkingEnabled={effectiveThinkingMode}
+                            thinkingAvailable={modelCapabilities.reasoning}
+                            imageAttachmentsEnabled={modelCapabilities.vision}
                             onToggleThinking={() =>
                               setThinkingMode((current) => !current)
                             }

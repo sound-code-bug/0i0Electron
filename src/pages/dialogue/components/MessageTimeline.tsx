@@ -1,10 +1,12 @@
 import {
   Component,
   Fragment,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type ErrorInfo,
   type ReactNode,
 } from "react";
@@ -32,12 +34,33 @@ import {
 } from "../utils/format";
 import {
   dialogueMessageKey,
+  dialogueMessageText,
   isPunctuationOnlyRepeat,
 } from "../utils/dialogue-data";
 import { useChatScroll } from "../hooks/useChatScroll";
+import MessageRail, { type MessageRailItem } from "./MessageRail";
 
 /** 向上滚动到距离顶部 320px 时发起分页，不等真正到顶。 */
 const HISTORY_LOAD_DISTANCE_FROM_TOP = 320;
+/**
+ * 内容不足一屏时，滚动触发器永远不可能命中（没有可滚动距离），
+ * 打开会话就先自动补页。每次进入会话最多补这么多页，避免一上来把
+ * 上百条历史全部拉下来；用户继续滚动时会重新计数。
+ */
+const HISTORY_AUTO_FILL_MAX_PAGES = 3;
+/** 距离底部这么近就认为「还在看最新消息」，前插历史时不要打断贴底。 */
+const HISTORY_STICK_BOTTOM_DISTANCE = 24;
+/**
+ * 前插历史后维持视口的窗口。
+ *
+ * 只按「前插前后的高度差」校正一次是不够的：新插进来的消息里可能有图片、
+ * 字体、折叠区在下一帧才完成布局，高度会继续涨，而 scrollTop 已经定死，
+ * 用户看到的就是页面往下掉一截。这里在一段时间内反复校准同一个参照行，
+ * 把后续每一次高度变化都抵消掉（Hermes / Telegram 也是这个做法）。
+ */
+const HISTORY_ANCHOR_HOLD_MS = 1200;
+/** 参照行持续长高时不断延期，但最多守这么久，避免用户手动滚动后还被粘住。 */
+const HISTORY_ANCHOR_MAX_MS = 3600;
 
 class MessageErrorBoundary extends Component<
   { children: ReactNode },
@@ -163,6 +186,30 @@ export function mergeAdjacentToolMessages(
   return merged
 }
 
+/** 前插历史后用来「钉住」视口的参照信息。 */
+interface HistoryAnchor {
+  /** 前插前视口里第一条可见消息行的稳定 key；找不到该行时退回整体高度差 */
+  key: string | null;
+  /** 该行顶部相对滚动容器顶部的距离（前插前） */
+  offset: number;
+  /** 前插前的滚动尺寸，参照行被合并/替换时兜底 */
+  height: number;
+  top: number;
+  /** 锚定起始时间与截止时间，用来越期自动交还控制权 */
+  startedAt: number;
+  deadline: number;
+}
+
+/** 按 key 找到消息行；key 可能含冒号等字符，直接遍历比对 dataset，避免选择器转义问题。 */
+function findMessageRow(container: HTMLElement, key: string) {
+  for (const row of container.querySelectorAll<HTMLElement>(
+    "[data-message-row]",
+  )) {
+    if (row.dataset.messageRow === key) return row;
+  }
+  return null;
+}
+
 interface MessageTimelineProps {
   messages: DialogueMessage[];
   conversationId?: string;
@@ -271,6 +318,26 @@ export default function MessageTimeline({
   const loadingOlderRef = useRef(false);
   const historyLoadBlockedRef = useRef(false);
   const lastScrollTopRef = useRef(0);
+  /** 本轮「自动补页」已经补了几页，用户重新滚动或换会话时归零。 */
+  const historyAutoFillPagesRef = useRef(0);
+  /** 上一次分页结束时的滚动位置；用户从这里再往上滚就重新放行。 */
+  const historySettledTopRef = useRef(0);
+  /** 上一次分页结束时的滚动尺寸，用于在新增内容后把视口锚回原位。 */
+  const historyAnchorRef = useRef<HistoryAnchor | null>(null);
+  /**
+   * 工具轮合并后的稳定 key。
+   *
+   * 合并块此前用「这一轮第一条消息」当 key，向上翻页时如果这一轮跨了分页边界，
+   * 首条消息会换成更早的那条，key 一变整块就重新挂载——展开的执行记录被收起、
+   * 气泡重新排版，用户看到的就是一次跳动。这里记住每条消息第一次归入的 run key，
+   * 翻页后继续沿用，节点原地更新。
+   */
+  const runKeyRegistryRef = useRef(new Map<string, string>());
+  /** 分页请求通常 100ms 内就回来，闪现一下的转圈反而更晃眼，延迟一点再出。 */
+  const [showHistorySpinner, setShowHistorySpinner] = useState(false);
+  /** 从导航轨跳过去的那一条，闪一下让人确认「到了」。 */
+  const [flashKey, setFlashKey] = useState<string | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
   const {
     viewportRef: scrollRef,
     showScrollToBottom,
@@ -281,10 +348,92 @@ export default function MessageTimeline({
     resetToBottom,
     stopFollowing,
   } = useChatScroll<HTMLDivElement>();
+
+  /** 结束锚定，把滚动锚定的控制权还给浏览器（可重复调用）。 */
+  const releaseHistoryAnchor = useCallback(() => {
+    historyAnchorRef.current = null;
+    const container = scrollRef.current;
+    if (container) container.style.overflowAnchor = "";
+  }, [scrollRef]);
+
+  /**
+   * 前插历史后的视口校准：把参照行钉回它原来的屏幕位置。
+   *
+   * 每次调用都会重新读一次参照行的位置，所以既能在前插的那一帧校正，也能在
+   * 图片、字体、折叠区晚一帧完成布局时继续把差值抵消掉——不是只算一次高度差。
+   */
+  const applyHistoryAnchor = useCallback(() => {
+    const anchor = historyAnchorRef.current;
+    const container = scrollRef.current;
+    if (!anchor || !container) return;
+    if (performance.now() > anchor.deadline) {
+      releaseHistoryAnchor();
+      return;
+    }
+
+    const row = anchor.key ? findMessageRow(container, anchor.key) : null;
+    if (row) {
+      const offset =
+        row.getBoundingClientRect().top -
+        container.getBoundingClientRect().top;
+      const delta = offset - anchor.offset;
+      // 亚像素级的抖动不动，否则会和浏览器自己的取整来回拉锯
+      if (Math.abs(delta) >= 0.5) {
+        container.scrollTop += delta;
+        anchor.deadline = Math.max(
+          anchor.deadline,
+          Math.min(
+            anchor.startedAt + HISTORY_ANCHOR_MAX_MS,
+            performance.now() + 600,
+          ),
+        );
+      }
+      return;
+    }
+
+    // 参照行被合并或替换掉了（跨页的工具轮）：退回整体高度差，
+    // 并把基线推到当前状态，让后续的增量还能继续校正。
+    const grown = container.scrollHeight - anchor.height;
+    if (grown === 0) return;
+    container.scrollTop = anchor.top + grown;
+    anchor.height = container.scrollHeight;
+    anchor.top = container.scrollTop;
+  }, [releaseHistoryAnchor, scrollRef]);
+
+  /** 记录前插前的参照行，并接管锚定（关闭浏览器原生滚动锚定，避免两边同时修）。 */
+  const beginHistoryAnchor = useCallback(
+    (container: HTMLElement) => {
+      const viewportTop = container.getBoundingClientRect().top;
+      let anchorKey: string | null = null;
+      let offset = 0;
+      for (const row of container.querySelectorAll<HTMLElement>(
+        "[data-message-row]",
+      )) {
+        const rect = row.getBoundingClientRect();
+        if (rect.bottom <= viewportTop) continue;
+        anchorKey = row.dataset.messageRow ?? null;
+        offset = rect.top - viewportTop;
+        break;
+      }
+      const now = performance.now();
+      historyAnchorRef.current = {
+        key: anchorKey,
+        offset,
+        height: container.scrollHeight,
+        top: container.scrollTop,
+        startedAt: now,
+        deadline: now + HISTORY_ANCHOR_HOLD_MS,
+      };
+      container.style.overflowAnchor = "none";
+    },
+    [],
+  );
   const visibleMessages = useMemo(
     () => mergeAdjacentToolMessages(messages),
     [messages],
   );
+  /** 只用来驱动「自动补页」重新评估，不参与渲染。 */
+  const messageCount = messages.length;
   /**
    * 工具轮在实时流里是「每条轮次一个空正文消息 + 工具记录」，
    * 而历史接口会把它们合并到最终那条回复上。两边渲染不一致，
@@ -307,6 +456,32 @@ export default function MessageTimeline({
         claimed.push(tool);
       }
       return claimed;
+    };
+
+    /** 这一轮已经用掉的 key，避免两条不同的 run 撞到同一个 key。 */
+    const usedRunKeys = new Set<string>();
+    /**
+     * 找这一轮可沿用的 key：成员里任意一条已经在 registry 里登记过，就继续用它。
+     * 没有登记过（新的一轮）才按首条消息新建，并登记所有成员。
+     */
+    const resolveRunKey = (): string => {
+      const memberKeys = assistantRun.map(dialogueMessageKey);
+      const inherited = memberKeys
+        .map((key) => runKeyRegistryRef.current.get(key))
+        .find((key): key is string => Boolean(key) && !usedRunKeys.has(key!));
+      const runKey = inherited ?? `run-${memberKeys[0]}`;
+      usedRunKeys.add(runKey);
+      for (const key of memberKeys) {
+        runKeyRegistryRef.current.set(key, runKey);
+      }
+      // 长时间聊天会一直累积；超过阈值就只保留本轮登记，避免无界增长
+      if (runKeyRegistryRef.current.size > 4000) {
+        runKeyRegistryRef.current.clear();
+        for (const key of memberKeys) {
+          runKeyRegistryRef.current.set(key, runKey);
+        }
+      }
+      return runKey;
     };
 
     const flushAssistantRun = () => {
@@ -356,13 +531,15 @@ export default function MessageTimeline({
       result.push({
         ...owner,
         /*
-         * 合并块的身份跟着「这一轮的第一条消息」走。
+         * 合并块的身份必须跨分页保持稳定。
          *
          * owner 取的是最后一条带正文的消息：工具轮每追加一条消息，owner 就会换成
          * 新消息，用它当 key 会让整块在每一轮重新挂载 —— 展开的「执行记录」被收起、
-         * 气泡重新排版，执行过程中看起来一直在跳。固定成 run-<首条 id> 后节点原地更新。
+         * 气泡重新排版，执行过程中看起来一直在跳。改用「首条消息」后流式阶段稳定了，
+         * 但向上翻页时这一轮如果跨了分页边界，首条又会换成更早的那条，同样会重新挂载。
+         * 所以优先沿用 registry 里这一轮成员已经用过的 key，没有再新建。
          */
-        key: `run-${dialogueMessageKey(assistantRun[0])}`,
+        key: resolveRunKey(),
         lines: finalLines,
         tools: tools.length > 0 ? tools : undefined,
         reasoning: latestReasoning?.reasoning ?? owner.reasoning,
@@ -442,6 +619,53 @@ export default function MessageTimeline({
       />
     ) : null;
 
+  /**
+   * 右侧导航轨的条目：一条可见消息一根刻度。
+   * 摘要在渲染层截断，避免把整段正文塞进 DOM。
+   */
+  const railItems = useMemo<MessageRailItem[]>(
+    () =>
+      displayMessages.map((item) => {
+        const speaker =
+          item.role === "user"
+            ? "我"
+            : item.role === "narration"
+              ? "旁白"
+              : item.speakerName?.trim() ||
+                (roleplayCharacter && characterOverrideScope === "conversation"
+                  ? roleplayCharacter.name
+                  : "") ||
+                "角色";
+        const text = dialogueMessageText(item).replace(/\s+/g, " ").trim();
+        return {
+          key: dialogueMessageKey(item),
+          role: item.role,
+          speaker,
+          label: text.slice(0, 120) || "[空消息]",
+          ...(item.timestamp ? { timestamp: item.timestamp } : {}),
+        };
+      }),
+    [characterOverrideScope, displayMessages, roleplayCharacter],
+  );
+
+  const handleRailJump = useCallback((key: string) => {
+    setFlashKey(key);
+    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    flashTimerRef.current = window.setTimeout(() => {
+      flashTimerRef.current = null;
+      setFlashKey(null);
+    }, 1400);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+      }
+    },
+    [],
+  );
+
   useLayoutEffect(() => {
     resetToBottom();
     // 发送是强制跟随：新消息、思考面板、输入区高度变化都可能延后改变滚动高度，
@@ -467,13 +691,19 @@ export default function MessageTimeline({
   useLayoutEffect(() => {
     loadingOlderRef.current = false;
     historyLoadBlockedRef.current = false;
+    historyAutoFillPagesRef.current = 0;
+    // 换会话时必须连「关闭原生锚定」的内联样式一起撤掉，
+    // 否则新会话会一直带着 overflow-anchor: none。
+    releaseHistoryAnchor();
+    runKeyRegistryRef.current.clear();
     lastScrollTopRef.current = Number.MAX_SAFE_INTEGER;
     resetToBottom();
-  }, [conversationId, resetToBottom]);
+  }, [conversationId, releaseHistoryAnchor, resetToBottom]);
 
   useLayoutEffect(() => {
-    // 在浏览器绘制前完成布局锚定。若放到普通 effect 里，新增正文会先绘制在
-    // 旧滚动位置，下一帧才补到底部，用户就会看到一次明显的页面跳动。
+    // 前插历史：先按参照行把视口钉回原位，再判断是否需要贴底。
+    // 必须在浏览器绘制前完成，否则新增内容会先画出来、下一帧才回滚，就是一次跳页。
+    applyHistoryAnchor();
     followIfNeeded("auto");
   }, [
     messages,
@@ -481,6 +711,7 @@ export default function MessageTimeline({
     unrepresentedThinkingTools,
     thinkingStages,
     thinkingReasoning,
+    applyHistoryAnchor,
     followIfNeeded,
   ]);
 
@@ -489,14 +720,16 @@ export default function MessageTimeline({
   useEffect(() => {
     const container = scrollRef.current;
     if (!container || typeof ResizeObserver === "undefined") return;
-    const keepBottom = () => {
+    const keepViewport = () => {
+      // 历史前插后的晚布局（图片、字体、折叠区）在绘制前再校准一次
+      applyHistoryAnchor();
       followIfNeeded("auto");
     };
-    const observer = new ResizeObserver(keepBottom);
+    const observer = new ResizeObserver(keepViewport);
     observer.observe(container);
     if (contentRef.current) observer.observe(contentRef.current);
     return () => observer.disconnect();
-  }, [followIfNeeded, scrollRef]);
+  }, [applyHistoryAnchor, followIfNeeded, scrollRef]);
 
   /*
    * 打字效果和 Markdown 节流会在消息组件内部更新文本节点，父级 messages
@@ -506,14 +739,46 @@ export default function MessageTimeline({
   useEffect(() => {
     const content = contentRef.current;
     if (!content || typeof MutationObserver === "undefined") return;
-    const observer = new MutationObserver(() => followIfNeeded("auto"));
+    const observer = new MutationObserver(() => {
+      applyHistoryAnchor();
+      followIfNeeded("auto");
+    });
     observer.observe(content, {
       childList: true,
       characterData: true,
       subtree: true,
     });
     return () => observer.disconnect();
-  }, [followIfNeeded]);
+  }, [applyHistoryAnchor, followIfNeeded]);
+
+  /*
+   * 用户一动手就把滚动权交还给他：锚定只负责抵消「这次前插带来的位移」，
+   * 不能把用户自己的滚动拽回去。
+   */
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const release = () => releaseHistoryAnchor();
+    container.addEventListener("wheel", release, { passive: true });
+    container.addEventListener("touchstart", release, { passive: true });
+    container.addEventListener("pointerdown", release, { passive: true });
+    window.addEventListener("keydown", release);
+    return () => {
+      container.removeEventListener("wheel", release);
+      container.removeEventListener("touchstart", release);
+      container.removeEventListener("pointerdown", release);
+      window.removeEventListener("keydown", release);
+    };
+  }, [releaseHistoryAnchor, scrollRef]);
+
+  useEffect(() => {
+    if (!historyLoadingOlder) {
+      setShowHistorySpinner(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setShowHistorySpinner(true), 150);
+    return () => window.clearTimeout(timer);
+  }, [historyLoadingOlder]);
 
   const loadOlderMessages = async (allowAutoBurst = false) => {
     const container = scrollRef.current;
@@ -530,14 +795,70 @@ export default function MessageTimeline({
 
     loadingOlderRef.current = true;
     historyLoadBlockedRef.current = true;
-    stopFollowing();
+    /*
+     * 已经在底部时（首屏内容不足一屏的自动补页）不要打断贴底：前插的内容在
+     * 视口上方，长度还会随图片/字体继续涨，只要跟随状态还在，ResizeObserver
+     * 会把它一直补到底部。打断贴底反而会先停在半路再被补一次，那才是跳页。
+     *
+     * 不在底部时记下「用户正在读的第一行」，前插后把这一行钉回原来的屏幕位置。
+     */
+    const atBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight <=
+      HISTORY_STICK_BOTTOM_DISTANCE;
+    if (atBottom) {
+      releaseHistoryAnchor();
+    } else {
+      beginHistoryAnchor(container);
+      stopFollowing();
+    }
 
     try {
-      await onLoadOlder();
+      const loaded = await onLoadOlder();
+      // 没取到东西时清掉锚点，别让下一次普通重渲染替一段并不存在的新内容调滚动位置
+      if (!loaded) releaseHistoryAnchor();
+      // 这一页几乎没长高（原始记录大多被后端过滤成工具轮，可见气泡没变多），
+      // 内容仍然不足一屏。此时必须解除拦截，否则用户既滚不动、也再触发不了加载。
+      if (loaded) {
+        requestAnimationFrame(() => {
+          const current = scrollRef.current;
+          if (!current) return;
+          applyHistoryAnchor();
+          historySettledTopRef.current = current.scrollTop;
+          if (
+            current.scrollHeight - current.clientHeight <=
+            HISTORY_LOAD_DISTANCE_FROM_TOP
+          ) {
+            historyLoadBlockedRef.current = false;
+          }
+        });
+      }
     } finally {
       loadingOlderRef.current = false;
     }
   };
+
+  /*
+   * 内容不足一屏时自动补页。
+   *
+   * 一页分页按「50 条原始记录」取，工具调用密集的会话里这些记录会被后端
+   * 合并成工具轮，最终可能只多出两三个气泡，甚至还不够铺满视口。容器一旦
+   * 不可滚动，用户就永远滚不到「距顶部 320px」的触发位置，历史从此卡住 ——
+   * 表现就是「数据太少，而且再也翻不出更早的对话」。
+   */
+  useEffect(() => {
+    if (!historyHasMore || historyLoadingOlder) return;
+    const container = scrollRef.current;
+    if (!container) return;
+    if (container.scrollHeight - container.clientHeight > 160) return;
+    if (historyAutoFillPagesRef.current >= HISTORY_AUTO_FILL_MAX_PAGES) return;
+    historyAutoFillPagesRef.current += 1;
+    void loadOlderMessages(true);
+    // messageCount 变化后重新评估：补完一页仍然不满一屏就继续补
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [historyHasMore, historyLoadingOlder, messageCount]);
+
+  // 前插历史的视口校准已合并进上面的 messages 布局 effect（applyHistoryAnchor），
+  // 不再在这里按高度差一次性回滚：那样只能抵消「这一帧」的长高，晚布局仍会跳。
 
   return (
     <>
@@ -551,6 +872,14 @@ export default function MessageTimeline({
           lastScrollTopRef.current = nextTop;
           const scrollingUp = nextTop < previousTop - 1;
           if (nextTop > HISTORY_LOAD_DISTANCE_FROM_TOP + 120) {
+            historyLoadBlockedRef.current = false;
+            // 用户已经离开顶部区域，下一次「内容不足一屏」可以重新自动补页
+            historyAutoFillPagesRef.current = 0;
+          }
+          // 上一次分页结束后，用户又主动往上滚了，就重新放行。
+          // 不能只靠「滚动量超过 440px」解锁：内容只比视口高一点点时，
+          // scrollTop 根本涨不到那个值，历史会永远卡住翻不出来。
+          if (scrollingUp && nextTop < historySettledTopRef.current - 8) {
             historyLoadBlockedRef.current = false;
           }
           if (
@@ -600,7 +929,16 @@ export default function MessageTimeline({
                   : undefined
             return (
               <Fragment key={dialogueMessageKey(item)}>
-                <div data-message-row>
+                {/* data-message-row 的值是这条消息的稳定 key：前插历史后靠它找回
+                    「用户正在读的那一行」，把视口钉在原位；导航轨跳转也按它定位。 */}
+                <div
+                  data-message-row={dialogueMessageKey(item)}
+                  className={
+                    flashKey === dialogueMessageKey(item)
+                      ? "dialogue-row-flash"
+                      : undefined
+                  }
+                >
                   {showTime && item.timestamp ? (
                     <TimeSeparator time={formatTimeSeparator(item.timestamp)} />
                   ) : null}
@@ -639,6 +977,34 @@ export default function MessageTimeline({
           {thinkingNode}
         </div>
       </div>
+
+      {/*
+        右侧消息导航轨：默认只是一列刻度（当前那条加长加深），悬停展开摘要列表，
+        点任意一条跳到对应消息。绝对定位，不参与文档流，不会挤动消息区。
+        内容不足一屏时没有「跳转」的意义，直接不渲染。
+      */}
+      {isScrollable && messages.length > 2 && (
+        <MessageRail
+          items={railItems}
+          viewportRef={scrollRef}
+          onJump={handleRailJump}
+        />
+      )}
+
+      {/*
+        顶部加载提示：绝对定位的浮层，不占文档流。放进行内会在出现/消失时
+        把整段消息顶上顶下，正好是「翻历史时页面跳一下」的来源之一。
+      */}
+      {historyLoadingOlder && showHistorySpinner && !isAtBottom && (
+        <div
+          className="pointer-events-none absolute left-1/2 top-2 z-40 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-(--dlg-border) bg-(--dlg-panel) px-2.5 py-1 text-[11px] text-(--dlg-text-muted) shadow-sm backdrop-blur-md"
+          role="status"
+          aria-live="polite"
+        >
+          <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />
+          正在加载更早的消息
+        </div>
+      )}
 
       {showScrollToBottom && (
         <DialogueIconButton

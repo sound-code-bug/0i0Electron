@@ -66,6 +66,7 @@ import {
   executeTaskRunnerTool,
 } from '@/services/task-runner-tools'
 import { IMAGE_TOOL_NAMES, executeImageTool } from '@/services/image-tools'
+import { WARDROBE_TOOL_NAMES, executeWardrobeTool } from '@/services/wardrobe-tools'
 import { API_TOOL_NAMES, executeApiTool } from '@/services/api-tool'
 import { SELF_TOOL_NAMES, executeSelfTool } from '@/services/self-tools'
 import { SOUL_TOOL_NAMES, executeSoulTool } from '@/services/soul-tools'
@@ -522,6 +523,10 @@ async function dispatchAgentTool(
 
   if (IMAGE_TOOL_NAMES.has(call.name)) {
     return executeImageTool(call, context)
+  }
+
+  if (WARDROBE_TOOL_NAMES.has(call.name)) {
+    return executeWardrobeTool(call, context)
   }
 
   if (API_TOOL_NAMES.has(call.name)) {

@@ -1,7 +1,18 @@
-import { useEffect, useRef, type KeyboardEvent } from 'react'
-import { ImagePlus, Loader2, PencilLine, Sparkles, Wand2, X } from 'lucide-react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  ChevronDown,
+  ChevronUp,
+  ImagePlus,
+  Images,
+  Loader2,
+  PencilLine,
+  Sparkles,
+  Wand2,
+  X,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { RATIOS, REF_TYPES, STYLES } from './constants'
+import ReferencePickerDialog from './ReferencePickerDialog'
 import type { ImageGenerationController } from './useImageGeneration'
 
 interface Props {
@@ -10,7 +21,8 @@ interface Props {
 
 export default function PromptPanel({ generation }: Props) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const refInputs = useRef<Partial<Record<string, HTMLInputElement | null>>>({})
+  /** 参考图默认只露前三个核心维度，其余收进「更多」 */
+  const [showAllRefs, setShowAllRefs] = useState(false)
 
   const {
     prompt,
@@ -35,9 +47,14 @@ export default function PromptPanel({ generation }: Props) {
     refs,
     generate,
     removeEditSource,
-    changeReference,
     removeReference,
     updateReferenceWeight,
+    refPickerKey,
+    refPicking,
+    openReferencePicker,
+    closeReferencePicker,
+    pickReferenceFromLibrary,
+    pickReferenceLocal,
   } = generation
 
   useEffect(() => {
@@ -46,6 +63,21 @@ export default function PromptPanel({ generation }: Props) {
     el.style.height = 'auto'
     el.style.height = Math.min(el.scrollHeight, 160) + 'px'
   }, [prompt])
+
+  /*
+   * 参考图默认只显示三个核心维度（面部 / 人物 / 动作）。
+   *
+   * 但只要有维度已经传了图或写了描述，就必须露出来 —— 否则用户上传完
+   * 折叠起来就找不到入口，也无法确认这次到底带了哪些参考。
+   */
+  const coreRefKeys = ['face', 'character', 'action'] as const
+  const visibleRefTypes = REF_TYPES.filter(
+    (ref) =>
+      showAllRefs ||
+      (coreRefKeys as readonly string[]).includes(ref.key) ||
+      Boolean(refs[ref.key].url),
+  )
+  const hiddenRefCount = REF_TYPES.length - visibleRefTypes.length
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -133,15 +165,25 @@ export default function PromptPanel({ generation }: Props) {
         </div>
 
         <div>
-          <div className="mb-2 flex items-baseline justify-between">
-            <label className="text-[12.5px] font-medium">参考图</label>
-            <span className="text-[10.5px] text-(--color-text-secondary)">
-              可选 · 强度 0 ~ 1
-            </span>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <label className="text-[12.5px] font-medium">
+              参考图
+              <span className="ml-1 text-[10.5px] font-normal text-(--color-text-secondary)">
+                可选 · 强度 0 ~ 1
+              </span>
+            </label>
+            <button
+              type="button"
+              onClick={() => openReferencePicker('face')}
+              className="flex shrink-0 items-center gap-1 rounded-md border border-(--color-border) px-1.5 py-0.5 text-[10.5px] text-(--color-text-secondary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
+            >
+              <Images className="size-3" />
+              从素材库选择
+            </button>
           </div>
 
           <div className="space-y-2.5">
-            {REF_TYPES.map(({ key, label, icon: Icon }) => {
+            {visibleRefTypes.map(({ key, label, icon: Icon }) => {
               const slot = refs[key]
               const hasImage = Boolean(slot.url)
               return (
@@ -152,8 +194,8 @@ export default function PromptPanel({ generation }: Props) {
                   <div className="flex items-center gap-3">
                     <button
                       type="button"
-                      onClick={() => refInputs.current[key]?.click()}
-                      title={hasImage ? '更换图片' : '上传图片'}
+                      onClick={() => openReferencePicker(key)}
+                      title={hasImage ? '更换图片' : '选择图片'}
                       className="group relative size-12 shrink-0 overflow-hidden rounded-lg border border-dashed border-(--color-border) bg-(--color-surface-muted) transition-colors hover:border-(--color-accent)/50"
                     >
                       {hasImage ? (
@@ -218,23 +260,41 @@ export default function PromptPanel({ generation }: Props) {
                     </div>
                   </div>
 
-                  <input
-                    ref={(element) => {
-                      refInputs.current[key] = element
-                    }}
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(event) => {
-                      void changeReference(key, event.target.files?.[0])
-                      event.target.value = ''
-                    }}
-                  />
                 </div>
               )
             })}
           </div>
+          <button
+            type="button"
+            onClick={() => setShowAllRefs((value) => !value)}
+            className="mt-2 flex w-full items-center justify-center gap-1 rounded-lg border border-dashed border-(--color-border) py-1.5 text-[11px] text-(--color-text-secondary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
+          >
+            {showAllRefs ? (
+              <>
+                <ChevronUp className="size-3" />
+                收起更多维度
+              </>
+            ) : (
+              <>
+                <ChevronDown className="size-3" />
+                展开更多维度
+                {hiddenRefCount > 0 && (
+                  <span className="tabular-nums">（{hiddenRefCount}）</span>
+                )}
+              </>
+            )}
+          </button>
         </div>
+
+        {/* 选择参考图弹窗：上方维度 tags，下方素材卡片，第一张为本地添加 */}
+        <ReferencePickerDialog
+          open={refPickerKey !== null}
+          initialType={refPickerKey ?? 'face'}
+          picking={refPicking}
+          onClose={closeReferencePicker}
+          onPickLibrary={(key, asset) => void pickReferenceFromLibrary(key, asset)}
+          onPickLocal={(key, file) => void pickReferenceLocal(key, file)}
+        />
 
         <div>
           <label className="mb-2 block text-[12.5px] font-medium">画面比例</label>

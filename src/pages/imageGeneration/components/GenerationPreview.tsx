@@ -1,78 +1,25 @@
-import { useEffect, useRef } from "react";
-import { Trash2 } from "lucide-react";
-import { animate, remove, stagger } from "animejs";
-import CurrentImagePreview from "./CurrentImagePreview";
-import EmptyState from "./EmptyState";
-import GeneratingState from "./GeneratingState";
-import HistoryItem from "./HistoryItem";
-import type { ImageGenerationController } from "./useImageGeneration";
+import { Trash2 } from 'lucide-react'
+import CurrentImagePreview from './CurrentImagePreview'
+import EmptyState from './EmptyState'
+import GeneratingState from './GeneratingState'
+import HistoryStrip from './HistoryStrip'
+import PreviewSkeleton from './PreviewSkeleton'
+import type { ImageGenerationController } from './useImageGeneration'
 
 interface Props {
-  generation: ImageGenerationController;
+  generation: ImageGenerationController
 }
 
-
-function useGridTransition(deps: unknown[] = []) {
-  const gridRef = useRef<HTMLDivElement>(null);
-  const lastCols = useRef<number>(0);
-
-  useEffect(() => {
-    const grid = gridRef.current;
-    if (!grid) return;
-
-    const getCols = () => {
-      const cols = getComputedStyle(grid).gridTemplateColumns;
-      return cols.split(" ").filter(Boolean).length;
-    };
-
-    const play = () => {
-      const items = Array.from(grid.children) as HTMLElement[];
-      if (!items.length) return;
-
-      remove(items);
-      animate(items, {
-        opacity: [0, 1],
-        scale: [0.92, 1],
-        translateY: [8, 0],
-        duration: 420,
-        delay: stagger(35),
-        easing: "easeOutCubic",
-      });
-    };
-
-    // 首次进入：记录初始列数并播放
-    lastCols.current = getCols();
-    play();
-
-    // Tailwind 默认断点：md=768, lg=1024, 2xl=1536
-    const queries = [
-      window.matchMedia("(min-width: 768px)"),
-      window.matchMedia("(min-width: 1024px)"),
-      window.matchMedia("(min-width: 1536px)"),
-    ];
-
-    const handler = () => {
-      const cols = getCols();
-      if (cols !== lastCols.current) {
-        lastCols.current = cols;
-        play();
-      }
-    };
-
-    queries.forEach((q) => q.addEventListener("change", handler));
-    return () => {
-      queries.forEach((q) => q.removeEventListener("change", handler));
-      // anime.remove(grid.children);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-
-  return gridRef;
-}
-
+/**
+ * 右侧创作区：上部是固定的预览舞台，下部是横向历史缩略图带。
+ *
+ * 舞台按可用空间撑满，不再整页滚动 —— 出图后画面尺寸不会因为历史记录
+ * 变多而上下抖动；历史改成一条横带后，同一屏里既能看大图也能换图。
+ */
 export default function GenerationPreview({ generation }: Props) {
   const {
     history,
+    loadingHistory,
     current,
     setCurrent,
     generating,
@@ -85,21 +32,25 @@ export default function GenerationPreview({ generation }: Props) {
     deleteImage,
     clearHistory,
     setPrompt,
-  } = generation;
+  } = generation
 
-  const gridRef = useGridTransition([history.length]);
+  const hasHistory = history.length > 0
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col">
-      <div className="flex h-14 shrink-0 items-center justify-between border-b border-(--color-border) px-4 sm:px-6">
-        <div className="text-[12.5px] text-(--color-text-secondary)">
-          {history.length > 0 ? `${history.length} 张历史记录` : "暂无生成记录"}
+    <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-(--color-bg-primary)">
+      <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-(--color-border) px-4 sm:px-6">
+        <div className="min-w-0 truncate text-[12.5px] text-(--color-text-secondary)">
+          {loadingHistory
+            ? '正在读取生成记录…'
+            : hasHistory
+              ? `共 ${history.length} 张 · 点缩略图切换`
+              : '还没有生成记录'}
         </div>
-        {history.length > 0 && (
+        {!loadingHistory && hasHistory && (
           <button
             type="button"
-            onClick={clearHistory}
-            className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
+            onClick={() => void clearHistory()}
+            className="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
           >
             <Trash2 className="size-3.5" />
             清空
@@ -107,9 +58,11 @@ export default function GenerationPreview({ generation }: Props) {
         )}
       </div>
 
-      <div className="flex-1 p-4 sm:p-6 md:overflow-y-auto">
+      <div className="flex min-h-0 flex-1 flex-col px-4 py-4 sm:px-6 sm:py-5">
         {generating ? (
           <GeneratingState ratio={ratio} count={count} />
+        ) : loadingHistory ? (
+          <PreviewSkeleton ratio={ratio} />
         ) : current ? (
           <CurrentImagePreview
             image={current}
@@ -119,40 +72,24 @@ export default function GenerationPreview({ generation }: Props) {
             onRegenerate={() => void generate()}
           />
         ) : (
-          <EmptyState onSelectPrompt={setPrompt} />
-        )}
-
-        {history.length > 1 && (
-          <div className="mt-10">
-            <div className="mb-4 flex items-center gap-3">
-              <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.14em] text-(--color-text-secondary)">
-                历史记录
-              </h2>
-              <div className="h-px flex-1 bg-(--color-border)" />
-            </div>
-
-            {/* ref 挂上动画 hook，类名保持原样 */}
-            <div
-              ref={gridRef}
-              className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-6 2xl:grid-cols-8"
-            >
-              {history.slice(1).map((image) => (
-                <HistoryItem
-                  key={image.id}
-                  image={image}
-                  onSelect={() => {
-                    setCurrent(image)
-                    setPreviewOpen(true)
-                  }}
-                  onDownload={() => void downloadImage(image)}
-                  onEdit={() => editImage(image)}
-                  onDelete={() => void deleteImage(image.id)}
-                />
-              ))}
-            </div>
-          </div>
+          <EmptyState
+            onSelectPrompt={setPrompt}
+            hasHistory={hasHistory}
+          />
         )}
       </div>
+
+      {(loadingHistory || hasHistory) && (
+        <HistoryStrip
+          images={history}
+          currentId={current?.id}
+          loading={loadingHistory}
+          onSelect={setCurrent}
+          onDownload={(image) => void downloadImage(image)}
+          onEdit={editImage}
+          onDelete={(image) => void deleteImage(image.id)}
+        />
+      )}
     </main>
-  );
+  )
 }

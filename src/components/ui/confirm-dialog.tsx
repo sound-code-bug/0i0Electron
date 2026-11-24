@@ -1,3 +1,4 @@
+import { AlertTriangle, CheckCircle2, Info, XCircle } from 'lucide-react'
 import { useEffect } from 'react'
 
 export type ConfirmStatus = 'info' | 'success' | 'warning' | 'error'
@@ -26,10 +27,35 @@ const STATUS_BUTTON_CLASS: Record<ConfirmStatus, string> = {
   error: 'bg-red-600 text-white hover:bg-red-500',
 }
 
+/** 标题左侧的状态徽标：同一色系浅底 + 深色图标 */
+const STATUS_META: Record<
+  ConfirmStatus,
+  { icon: typeof Info; badge: string }
+> = {
+  info: {
+    icon: Info,
+    badge: 'bg-(--color-accent)/10 text-(--color-accent)',
+  },
+  success: {
+    icon: CheckCircle2,
+    badge: 'bg-green-500/10 text-green-600 dark:text-green-400',
+  },
+  warning: {
+    icon: AlertTriangle,
+    badge: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+  },
+  error: {
+    icon: XCircle,
+    badge: 'bg-red-500/10 text-red-600 dark:text-red-400',
+  },
+}
+
 /**
  * 通用确认弹窗，支持 info / success / warning / error 四种状态。
  *
- * 版式：标题与说明在左上，按钮组靠右下；不放置状态图标。
+ * 版式：状态徽标 + 标题 / 说明在上，按钮组放在底部工具栏里靠右。
+ * 蒙层只负责接收点击，不把页面压暗——桌面端整屏变暗太重，
+ * 弹窗靠自身描边和投影从界面上浮出来。
  * 关闭方式：点蒙层、按 Esc、点取消（均视为取消，不触发确认）。
  */
 export default function ConfirmDialog({
@@ -55,9 +81,12 @@ export default function ConfirmDialog({
 
   if (!open) return null
 
+  const meta = STATUS_META[status]
+  const StatusIcon = meta.icon
+
   return (
     <div
-      className="app-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="app-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
@@ -65,27 +94,35 @@ export default function ConfirmDialog({
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
-        className="animate-page-enter w-full max-w-[420px] rounded-xl border border-(--color-border) bg-(--color-bg-secondary) shadow-2xl"
+        className="animate-page-enter w-full max-w-[400px] overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) shadow-[0_24px_70px_-20px_rgba(0,0,0,0.45)]"
       >
-        <div className="px-5 pt-5">
-          <h3 className="text-[15px] font-semibold leading-6 text-(--color-text-primary)">
-            {title}
-          </h3>
-          {description && (
-            <p className="mt-1.5 text-[13px] leading-relaxed text-(--color-text-secondary)">
-              {description}
-            </p>
-          )}
+        <div className="flex items-start gap-3 px-5 pb-4 pt-5">
+          <span
+            className={`mt-px grid size-8 shrink-0 place-items-center rounded-full ${meta.badge}`}
+            aria-hidden="true"
+          >
+            <StatusIcon className="size-4" strokeWidth={1.9} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h3 className="text-[15px] font-semibold leading-6 text-(--color-text-primary)">
+              {title}
+            </h3>
+            {description && (
+              <p className="mt-1 text-[13px] leading-relaxed text-(--color-text-secondary)">
+                {description}
+              </p>
+            )}
+          </div>
         </div>
 
-        {/* 右下：取消 / 确认 */}
-        <div className="flex items-center justify-end gap-2 px-5 pb-4 pt-5">
+        {/* 底部工具栏：取消 / 确认 */}
+        <div className="flex items-center justify-end gap-2 border-t border-(--color-border) bg-(--color-surface-muted)/40 px-4 py-3">
           <button
             type="button"
             onClick={onClose}
             disabled={loading}
             autoFocus
-            className="h-8 cursor-pointer rounded-lg border border-(--color-border) px-3 text-xs text-(--color-text-secondary) transition-colors outline-none hover:bg-(--color-surface-muted) hover:text-(--color-text-primary) focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 disabled:opacity-50"
+            className="h-8 cursor-pointer rounded-lg px-3 text-xs text-(--color-text-secondary) transition-colors outline-none hover:bg-(--color-surface-muted) hover:text-(--color-text-primary) focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 disabled:opacity-50"
           >
             {cancelText}
           </button>

@@ -24,6 +24,7 @@ import { getActiveConversationUuid } from '@/components/ProactivePollPump'
 import { createStreamReducer } from '../utils/sse-reducer'
 import { formatTime, nowTime, parseTime } from '../utils/format'
 import { getClientRuntimeContext } from '@/services/client-context'
+import { useModelCapabilities } from './useModelCapabilities'
 import { loadLocalMemoryContext } from '@/services/local-memory-context'
 import { isObviousFastChat } from '@/services/fast-chat'
 import type { ChatOptions, MessageView, MessageVersion } from '../types'
@@ -77,6 +78,13 @@ export function useChatStream({
   clientSoulRef,
   onAgentInfo,
 }: UseChatStreamOptions) {
+  /**
+   * 当前角色模型的能力开关：关闭工具调用后不再构建/上报工具，
+   * 关闭联网查询后剔除检索类工具。服务端 chat 里还会再收一次。
+   */
+  const capabilities = useModelCapabilities(agentId, conversationUuid)
+  const capabilitiesRef = useRef(capabilities)
+  capabilitiesRef.current = capabilities
   const [messages, setMessages] = useState<MessageView[]>([])
   const [isReplying, setIsReplying] = useState(false)
   const [error, setError] = useState('')
@@ -246,6 +254,10 @@ export function useChatStream({
   const runTurn = useCallback(
     async (opts: { message?: string; uuid?: string; toolResults?: ToolResultPayload[] }) => {
       const { streamMode, segmentedMode, skillAutoMatch, thinkingMode } = options
+      // 后台关掉「支持输出思考」的模型一律按 disabled 发送：
+      // 界面也不再提供开关，这里兜住旧版本/旧设置留下的 enabled。
+      const effectiveThinkingMode =
+        capabilitiesRef.current.reasoning === false ? 'disabled' : thinkingMode
 
       // 取消上一次未完成的请求，防止并发重复调用
       abortRef.current?.abort()
@@ -263,7 +275,10 @@ export function useChatStream({
       let sawErrorEvent = false
       let lastReply = ''
       /** 客户端上报完整可用工具目录，由后端插件路由裁剪给主模型。 */
-      const agentToolDefsEnabled = hasAgentTools()
+      const agentToolDefsEnabled =
+        hasAgentTools() && capabilitiesRef.current.functionCall !== false
+      /** 后台关闭「联网查询」后，检索类工具一个都不上报 */
+      const webSearchEnabled = capabilitiesRef.current.webSearch !== false
       /** 自主工具轮次：允许「搜索 → 读页 → 再搜」这类多步研究，不设轮次上限 */
       let toolRound = 0
       let forceFinal = false
@@ -281,7 +296,10 @@ export function useChatStream({
             ? appendSelfBuiltTools(
                 await buildRoutedTools(
                   conversationIdRef.current || opts.uuid || 'unknown',
-                  getDialogueToolDefs(agentId, conversationIdRef.current),
+                  getDialogueToolDefs(agentId, conversationIdRef.current, {
+                    functionCallEnabled: agentToolDefsEnabled,
+                    webSearchEnabled,
+                  }),
                   pendingMessage,
                   toolRound > 0,
                 ),
@@ -298,7 +316,7 @@ export function useChatStream({
               stream: streamMode,
               splitReply: segmentedMode,
               skillAutoMatch,
-              thinkingMode,
+              thinkingMode: effectiveThinkingMode,
               skillIds: skillIds && skillIds.length ? skillIds : undefined,
               // 技能实时查询值：把用户消息原文传给后端，由后端技能解析器提取卡号/单号等参数
               queryValue: pendingMessage,

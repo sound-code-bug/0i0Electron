@@ -12,10 +12,7 @@ import {
 } from '@/services/desktop-control-tools'
 import { DESKTOP_VISION_TOOL } from '@/services/desktop-vision'
 import { COMPUTER_USE_TOOL } from '@/services/computer-use-tool'
-import {
-  INTERACTION_TOOL_NAMES,
-  INTERACTION_TOOLS,
-} from '@/services/interaction-tools'
+import { INTERACTION_TOOLS } from '@/services/interaction-tools'
 import { getTerminalToolDefs } from '@/services/terminal-tools'
 import { getWechatGatewayToolDefs } from '@/services/wechat-tools'
 import { getVoiceToolDefs } from '@/services/voice-tools'
@@ -27,6 +24,7 @@ import { SKILL_SCRIPT_TOOL } from '@/services/skill-runtime'
 import { LOCAL_SKILL_TOOL } from '@/services/local-skill-router'
 import { getTaskRunnerToolDefs } from '@/services/task-runner-tools'
 import { getImageToolDefs } from '@/services/image-tools'
+import { getWardrobeToolDefs } from '@/services/wardrobe-tools'
 import { getApiToolDefs } from '@/services/api-tool'
 import { getSoulToolDefs } from '@/services/soul-tools'
 import { getVisitToolDefs } from '@/services/visit-tools'
@@ -125,14 +123,32 @@ function toolName(tool: unknown): string {
   return fn ? String(fn.name ?? '') : ''
 }
 
+/** 属于「联网检索」的工具：模型关闭「联网查询」后一个都不能下发。 */
+const WEB_RETRIEVAL_TOOL_NAMES = new Set([
+  'web_search',
+  'web_fetch',
+  'browser_search',
+  'browser_read',
+])
+
 export function getDialogueToolDefs(
   agentId?: number,
   conversationId?: string | null,
   options?: {
     virtualLifeEnabled?: boolean
     computerAwarenessEnabled?: boolean
+    /**
+     * 后台该模型是否支持工具调用。false 时整份工具目录为空：
+     * 客户端不请求路由、不上报 schema，模型手里没有任何工具。
+     */
+    functionCallEnabled?: boolean
+    /** 后台该模型是否开启联网查询。false 时剔除检索类工具。 */
+    webSearchEnabled?: boolean
   },
 ): unknown[] {
+  // 关闭工具调用：连能力选择器、能力目录都不给，模型不会“先选能力再发现没有工具”。
+  if (options?.functionCallEnabled === false) return []
+  const webSearchEnabled = options?.webSearchEnabled !== false
   const computerAwarenessEnabled =
     Boolean(options?.virtualLifeEnabled) &&
     Boolean(options?.computerAwarenessEnabled) &&
@@ -171,6 +187,8 @@ export function getDialogueToolDefs(
     ...(getTaskRunnerToolDefs() as unknown[]),
     // 出图：通用图片创作 + 角色本人照片。
     ...(getImageToolDefs() as unknown[]),
+    // 素材库浏览：模型的衣柜，查看和选择素材库中的图片名称
+    ...(getWardrobeToolDefs() as unknown[]),
     // 资料查询：用户档案 / 系统信息，按需调接口
     ...(getApiToolDefs() as unknown[]),
     // 本地设定修改：只写这台机器的 SOUL.md，不动服务器上的角色设定
@@ -183,10 +201,16 @@ export function getDialogueToolDefs(
     ...getCustomToolDefinitions(),
   ]
 
+  // 联网查询关闭时先剔掉检索类工具，再做权限过滤；
+  // 服务端 chat 里还会按同一个开关再裁一次，两边口径一致。
+  const available = webSearchEnabled
+    ? tools
+    : tools.filter((tool) => !WEB_RETRIEVAL_TOOL_NAMES.has(toolName(tool)))
+
   // 插件是否可用由服务端注册表和 Agent 权限决定。
-  if (!agentId) return tools
+  if (!agentId) return available
   const permissions = getAgentSystemPermissions(agentId, conversationId)
-  return tools.filter((tool) => {
+  return available.filter((tool) => {
     const permission = permissionForTool(toolName(tool))
     return !permission || permissions[permission]
   })

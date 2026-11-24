@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   Brain,
   Check,
@@ -51,6 +58,9 @@ import {
 } from "@/services/interaction-tools";
 import { extractFallbackChoices } from "../utils/fallback-choice";
 import "../style/index.scss";
+
+/** 用户消息默认折叠时保留的高度，约四行半正文；超出部分点击展开 */
+const USER_TEXT_COLLAPSED_HEIGHT = 120;
 
 /**
  * 从正文里拆出 Markdown 图片。
@@ -250,6 +260,12 @@ export default function Message({
   const [copyFailed, setCopyFailed] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
+  /** 用户消息过长时默认折叠，点「展开」看全文 */
+  const [textExpanded, setTextExpanded] = useState(false);
+  /** 折叠内容是否真的超过了显示上限；只有超高才给展开按钮 */
+  const [textOverflowing, setTextOverflowing] = useState(false);
+  /** 用户消息正文的真正高度（不受折叠裁剪影响），用来判断要不要给展开按钮 */
+  const userTextRef = useRef<HTMLParagraphElement>(null);
   // 思考过程默认折叠：需要时用户点开「思考过程」即可，避免回复被推理文本撑长
   const [reasoningExpanded, setReasoningExpanded] = useState(false);
   const [narrationExpanded, setNarrationExpanded] = useState(false);
@@ -313,6 +329,27 @@ export default function Message({
       }
     };
   }, []);
+
+  /*
+   * 用户消息过长时折叠：只折叠内容，不折叠附件与编辑态。
+   * 测的是正文段落本身的高度 —— 外层折叠容器只是把它裁掉，
+   * 段落自己仍按完整内容排版，所以收起状态下也能判断要不要给展开按钮。
+   */
+  useLayoutEffect(() => {
+    const node = userTextRef.current;
+    if (!node || editing) {
+      setTextOverflowing(false);
+      return;
+    }
+    const measure = () => {
+      setTextOverflowing(node.offsetHeight > USER_TEXT_COLLAPSED_HEIGHT + 8);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [editing, item.role === "user" ? item.text : ""]);
 
   if (item.role === "narration") {
     const canCollapse = item.text.length > 220;
@@ -533,8 +570,15 @@ export default function Message({
             </div>
           ) : (
             item.text && (
-              <div className="dlg-user-bubble rounded-2xl border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-bubble-user-fg) shadow-[var(--dlg-bubble-user-shadow)]">
-                <p className="whitespace-pre-wrap">
+              <div
+                className="dlg-user-bubble relative overflow-hidden rounded-2xl border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-bubble-user-fg) shadow-[var(--dlg-bubble-user-shadow)]"
+                style={
+                  textOverflowing && !textExpanded
+                    ? { maxHeight: USER_TEXT_COLLAPSED_HEIGHT }
+                    : undefined
+                }
+              >
+                <p ref={userTextRef} className="whitespace-pre-wrap">
                   {splitActionSegments(item.text).map((segment, index) =>
                     segment.type === "action" ? (
                       <span key={index} className="rp-action">{segment.content}</span>
@@ -543,8 +587,31 @@ export default function Message({
                     ),
                   )}
                 </p>
+                {textOverflowing && !textExpanded && (
+                  // 只留一层淡淡的下缘渐隐，暗示下面还有内容；不写字，交给下面的展开按钮
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-(--dlg-bubble-user-bg) via-(--dlg-bubble-user-bg)/80 to-transparent" />
+                )}
               </div>
             )
+          )}
+          {!editing && textOverflowing && (
+            <button
+              type="button"
+              onClick={() => setTextExpanded((value) => !value)}
+              className="mt-1 flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-(--dlg-text-faint) transition-colors hover:text-(--dlg-text)"
+            >
+              {textExpanded ? (
+                <>
+                  <ChevronUp className="size-3" />
+                  收起
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="size-3" />
+                  展开全部
+                </>
+              )}
+            </button>
           )}
           {!editing && (
             // 时间与操作按钮组成一个紧凑组，整体贴齐气泡右侧。

@@ -557,6 +557,13 @@ export function buildMenuTree(ctx: MenuContext): TopMenu[] {
       mnemonic: "w",
       items: [
         {
+          id: "window.restore",
+          label: "还原",
+          icon: Copy,
+          disabled: !isElectron || !ctx.windowMaximized,
+          onSelect: () => void runWindowControl("restore"),
+        },
+        {
           id: "window.minimize",
           label: "最小化",
           icon: Minus,
@@ -565,9 +572,9 @@ export function buildMenuTree(ctx: MenuContext): TopMenu[] {
         },
         {
           id: "window.maximize",
-          label: "最大化 / 还原",
+          label: "最大化",
           icon: Square,
-          disabled: !isElectron,
+          disabled: !isElectron || ctx.windowMaximized,
           onSelect: () => void runWindowControl("maximize"),
         },
         {
@@ -1330,7 +1337,7 @@ export function AppPageShell({
     <div
       ref={rootRef}
       className={cn(
-        "flex h-full min-h-0 min-w-0 flex-col bg-(--color-bg-primary) text-(--color-text-primary)",
+        "flex h-full min-h-0 min-w-0 flex-col bg-(--color-bg-secondary) text-(--color-text-primary)",
         className,
       )}
     >
@@ -1473,19 +1480,56 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
   // 程序菜单（全局导航栏）可以完全隐藏，只留顶部菜单栏与内容区。
   const [navHidden, setNavHidden] = useState(false);
 
+  // 最大化 / 还原时给外壳挂一段短过渡（窗口尺寸是系统瞬间改的，只能补内容侧的位移）
+  const [windowTransition, setWindowTransition] = useState<
+    "expand" | "shrink" | null
+  >(null);
+  // null 表示还没收到过主进程的状态，首次同步不播动画
+  const windowMaximizedRef = useRef<boolean | null>(null);
+  const windowTransitionTimerRef = useRef<number | null>(null);
+
   // 主进程在最大化 / 全屏状态变化时通知渲染层，用来决定外壳是否保留圆角
   useEffect(() => {
     const ipc = window.ipcRenderer;
     if (!ipc) return;
-    const handler = (_event: unknown, maximized: unknown) => {
+    const handler = (
+      _event: unknown,
+      maximized: unknown,
+      animate: unknown = true,
+    ) => {
       const next = Boolean(maximized);
+      const prev = windowMaximizedRef.current;
+      windowMaximizedRef.current = next;
       setWindowMaximized(next);
       // 同步到 html：弹窗遮罩（Portal 到 body）据此收平圆角，避免最大化时四角留缝
       document.documentElement.classList.toggle("window-maximized", next);
+      // 启动时窗口本来就可能是最大化，这种首次对齐不该抖一下
+      if (prev === null || prev === next) return;
+      // 拖边缘 / Aero Snap 拉下来时用户正在连续拖动，补间会和拖动打架
+      if (animate === false) {
+        if (windowTransitionTimerRef.current !== null) {
+          window.clearTimeout(windowTransitionTimerRef.current);
+          windowTransitionTimerRef.current = null;
+        }
+        setWindowTransition(null);
+        return;
+      }
+      setWindowTransition(next ? "expand" : "shrink");
+      if (windowTransitionTimerRef.current !== null) {
+        window.clearTimeout(windowTransitionTimerRef.current);
+      }
+      // 比动画本身晚一点收尾，避免最后一帧被提前摘掉
+      windowTransitionTimerRef.current = window.setTimeout(
+        () => setWindowTransition(null),
+        next ? 220 : 190,
+      );
     };
     ipc.on("window:maximized", handler);
     return () => {
       ipc.off("window:maximized", handler);
+      if (windowTransitionTimerRef.current !== null) {
+        window.clearTimeout(windowTransitionTimerRef.current);
+      }
     };
   }, []);
 
@@ -1626,6 +1670,7 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
         openSettings,
         isLoggedIn,
         logout: handleLogout,
+        windowMaximized,
         navItems,
       }),
     [
@@ -1639,6 +1684,7 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
       openSettings,
       handleLogout,
       isLoggedIn,
+      windowMaximized,
       navItems,
     ],
   );
@@ -1663,6 +1709,8 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
       className={cn(
         "app-window flex h-screen min-w-0 flex-col overflow-hidden bg-(--color-bg-primary) text-(--color-text-primary)",
         windowMaximized && "app-window-maximized",
+        windowTransition === "expand" && "app-window-expand",
+        windowTransition === "shrink" && "app-window-shrink",
       )}
       data-with-menubar={showMenuBar ? "true" : "false"}
       data-nav-hidden={navHidden ? "true" : "false"}
@@ -1676,6 +1724,7 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
           navHidden={navHidden}
           narrow={isNarrow}
           narrowNavOpen={mobileNavOpen}
+          maximized={windowMaximized}
           onToggleSidebar={
             hideSidebar || (isNarrow && !hideMobileSection)
               ? undefined
@@ -1754,9 +1803,9 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
               >
                 <PanelLeft className="size-4" />
               </button>
-              <strong className="overflow-hidden text-[11px] text-ellipsis whitespace-nowrap">
+              {/* <strong className="overflow-hidden text-[11px] text-ellipsis whitespace-nowrap">
                 {mobileTitle}
-              </strong>
+              </strong> */}
               <span
                 className={cn(
                   "inline-flex h-6 items-center gap-1.5 rounded-full border border-(--color-border) bg-(--color-bg-secondary) px-2 text-[9px] text-(--color-text-secondary)",

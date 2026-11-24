@@ -3,13 +3,13 @@ import { Sparkles } from "lucide-react";
 export default function HomeIntro() {
   return (
     <div className="flex flex-col w-full">
-      <div
+      {/* <div
         className="mb-5 flex size-12 items-center justify-center rounded-[16px] bg-[color-mix(in_srgb,var(--color-accent)_14%,transparent)] text-(--color-accent) ring-1 ring-[color-mix(in_srgb,var(--color-accent)_22%,transparent)] shadow-[0_6px_18px_-10px_color-mix(in_srgb,var(--color-accent)_45%,transparent)] [&_svg]:size-5"
         data-home-mark
         aria-hidden
       >
         <Sparkles />
-      </div>
+      </div> */}
       <h2
         className="m-0 text-left text-[30px] font-light leading-[1.24] tracking-[-0.015em] text-(--color-text-primary)"
         data-home-hello

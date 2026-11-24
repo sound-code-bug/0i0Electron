@@ -6,7 +6,6 @@ import {
   ChevronRight,
   Copy,
   Download,
-  Loader2,
   Pencil,
   RotateCcw,
   Timer,

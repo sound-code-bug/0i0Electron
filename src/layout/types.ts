@@ -43,6 +43,8 @@ export interface MenuContext {
   /** 程序菜单（全局导航栏）是否被完全隐藏 */
   navHidden: boolean;
   toggleNavHidden: () => void;
+  /** 窗口是否已最大化 / 全屏：决定「窗口」菜单里还原与最大化哪一项可用 */
+  windowMaximized: boolean;
   openSettings: (key?: SettingsKey) => void;
   isLoggedIn: boolean;
   logout: () => void;

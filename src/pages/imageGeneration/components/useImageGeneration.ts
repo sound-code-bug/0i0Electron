@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { message } from '@/components/ui/message'
+import { useConfirm } from '@/components/ui/use-confirm'
 import {
   deleteClientImageLog,
   generateClientImage,
@@ -8,6 +9,7 @@ import {
   type ClientImageOptions,
   type ImageQuality,
 } from '@/services/api/client-chat'
+import type { ClientImageReferenceAsset } from '@/services/api/client-image-reference'
 import { attachUrl } from '@/utils/attach'
 import {
   createEmptyRefs,
@@ -19,7 +21,7 @@ import {
   type ImageStyle,
 } from './constants'
 import type { GeneratedImage, RefKey, RefSlot } from './types'
-import { downloadImageFile, fileToDataUrl } from './utils'
+import { downloadImageFile, fileToDataUrl, imageUrlToDataUrl } from './utils'
 
 function ratioFromSize(size: string | null | undefined): ImageRatio {
   if (!size) return '4:3'
@@ -51,10 +53,18 @@ export function useImageGeneration() {
 
   const [current, setCurrent] = useState<GeneratedImage | null>(null)
   const [history, setHistory] = useState<GeneratedImage[]>([])
+  /** 历史记录首次读取中：用于显示骨架屏，避免空状态先闪一下再跳成列表 */
+  const [loadingHistory, setLoadingHistory] = useState(true)
   const [previewOpen, setPreviewOpen] = useState(false)
   const [editSource, setEditSource] = useState<GeneratedImage | null>(null)
 
   const [refs, setRefs] = useState<Record<RefKey, RefSlot>>(createEmptyRefs)
+  /** 选择参考图弹窗：null = 关闭，RefKey = 当前定位的维度 */
+  const [refPickerKey, setRefPickerKey] = useState<RefKey | null>(null)
+  /** 素材转 dataURL 过程中禁用弹窗内重复点击 */
+  const [refPicking, setRefPicking] = useState(false)
+  /** 统一确认弹窗：清空历史这类破坏性操作不再用浏览器原生 confirm */
+  const confirmDialog = useConfirm()
 
   const loadImageOptions = async () => {
     try {
@@ -76,29 +86,52 @@ export function useImageGeneration() {
     void loadImageOptions()
   }, [])
 
+  // 独立选择器窗口选中后通过主进程回传结果：写进对应维度槽位。
+  useEffect(() => {
+    const api = window.referencePickerWindow
+    if (!api) return
+    return api.onSelected((payload) => {
+      if (!payload?.type || !payload.dataUrl) return
+      if (!REF_TYPES.some((item) => item.key === payload.type)) return
+      const key = payload.type as RefKey
+      setRefs((prev) => ({
+        ...prev,
+        [key]: {
+          ...prev[key],
+          url: payload.dataUrl,
+          dataUrl: payload.dataUrl,
+          name: payload.name || '参考图',
+        },
+      }))
+    })
+  }, [])
+
   useEffect(() => {
     void getClientImageLogs(20)
       .then((response) => {
         const rows = response.data?.list ?? []
-        setHistory(
-          rows
-            .filter((item) => item.image_url)
-            .map((item) => ({
-              id: String(item.id),
-              logId: item.id,
-              url: attachUrl(item.image_url ?? ''),
-              prompt: item.prompt,
-              ratio: ratioFromSize(item.size),
-              style: 'none',
-              createdAt: item.created_at
-                ? new Date(item.created_at).getTime()
-                : Date.now(),
-            })),
-        )
+        const records = rows
+          .filter((item) => item.image_url)
+          .map((item) => ({
+            id: String(item.id),
+            logId: item.id,
+            url: attachUrl(item.image_url ?? ''),
+            prompt: item.prompt,
+            ratio: ratioFromSize(item.size),
+            style: 'none',
+            createdAt: item.created_at
+              ? new Date(item.created_at).getTime()
+              : Date.now(),
+          }))
+        setHistory(records)
+        // 进页面就把最近一张铺在舞台上，否则右边只剩一句「选一张看看」，
+        // 明明有历史却像空的
+        setCurrent((prev) => prev ?? records[0] ?? null)
       })
       .catch(() => {
         // 图片记录加载失败不阻塞页面。
       })
+      .finally(() => setLoadingHistory(false))
   }, [])
 
   const generate = async () => {
@@ -108,8 +141,9 @@ export function useImageGeneration() {
     try {
       const size = RATIOS.find((item) => item.value === ratio)
       const scale = QUALITY_SCALE[quality]
+      const finalPrompt = prompt.trim()
       const response = await generateClientImage({
-        prompt: prompt.trim(),
+        prompt: finalPrompt,
         source: 'image_generation',
         negative_prompt: negative.trim() || undefined,
         size: size ? `${size.w * scale}x${size.h * scale}` : undefined,
@@ -137,7 +171,8 @@ export function useImageGeneration() {
                 ]
               : []
           }),
-        ],
+        // 后端上限 6 张；保留原图底图在最前，其余按维度顺序取前几张
+        ].slice(0, 6),
       })
       const imageUrls =
         response.data?.image_urls?.filter(Boolean) ??
@@ -150,7 +185,7 @@ export function useImageGeneration() {
           id: `img-${createdAt}-${index}`,
           logId: index === 0 ? response.data.log_id : undefined,
           url: attachUrl(imageUrl),
-          prompt: prompt.trim(),
+          prompt: finalPrompt,
           ratio,
           style,
           createdAt,
@@ -186,12 +221,22 @@ export function useImageGeneration() {
     }
 
     setHistory((items) => items.filter((item) => item.id !== id))
-    if (current?.id === id) setCurrent(null)
+    // 删掉正在看的那张时顺手落到相邻一张，别让舞台空回「选一张看看」
+    if (current?.id === id) {
+      const next = history.find((item) => item.id !== id) ?? null
+      setCurrent(next)
+    }
   }
 
-  const clearHistory = () => {
+  const clearHistory = async () => {
     if (!history.length) return
-    if (!confirm('确定清空所有历史记录吗？')) return
+    const ok = await confirmDialog.confirm({
+      title: '清空全部生成记录',
+      description: `当前共 ${history.length} 张图片，清空后无法恢复。`,
+      status: 'warning',
+      confirmText: '清空',
+    })
+    if (!ok) return
     setHistory([])
     setCurrent(null)
   }
@@ -221,11 +266,11 @@ export function useImageGeneration() {
 
   const removeEditSource = () => setEditSource(null)
 
-  const changeReference = async (key: RefKey, file?: File) => {
-    if (!file) return
+  const changeReference = async (key: RefKey, file?: File): Promise<boolean> => {
+    if (!file) return false
     if (!file.type.startsWith('image/')) {
       message.error('请选择图片文件')
-      return
+      return false
     }
 
     try {
@@ -234,9 +279,54 @@ export function useImageGeneration() {
         ...prev,
         [key]: { ...prev[key], url: dataUrl, dataUrl, name: file.name },
       }))
+      return true
     } catch (error) {
       message.error(error instanceof Error ? error.message : '读取图片失败')
+      return false
     }
+  }
+
+  const openReferencePicker = (key: RefKey = 'face') => {
+    // 桌面端打开独立的参考图选择窗口；浏览器开发环境回退到应用内弹窗。
+    if (window.referencePickerWindow) {
+      void window.referencePickerWindow.open(key)
+      return
+    }
+    setRefPickerKey(key)
+  }
+
+  const closeReferencePicker = () => setRefPickerKey(null)
+
+  /** 弹窗内选择素材库图片：转 dataURL 后写入对应维度槽位 */
+  const pickReferenceFromLibrary = async (
+    key: RefKey,
+    asset: ClientImageReferenceAsset,
+  ) => {
+    if (refPicking) return
+    setRefPicking(true)
+    try {
+      const dataUrl = await imageUrlToDataUrl(attachUrl(asset.image))
+      setRefs((prev) => ({
+        ...prev,
+        [key]: {
+          ...prev[key],
+          url: dataUrl,
+          dataUrl,
+          name: asset.title || '素材库图片',
+        },
+      }))
+      setRefPickerKey(null)
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '素材图片加载失败')
+    } finally {
+      setRefPicking(false)
+    }
+  }
+
+  /** 弹窗内选择本地图片：只填入槽位，不上传到素材库 */
+  const pickReferenceLocal = async (key: RefKey, file?: File) => {
+    const ok = await changeReference(key, file)
+    if (ok) setRefPickerKey(null)
   }
 
   const removeReference = (key: RefKey) => {
@@ -281,6 +371,7 @@ export function useImageGeneration() {
     current,
     setCurrent,
     history,
+    loadingHistory,
     previewOpen,
     setPreviewOpen,
     editSource,
@@ -294,6 +385,13 @@ export function useImageGeneration() {
     changeReference,
     removeReference,
     updateReferenceWeight,
+    refPickerKey,
+    refPicking,
+    openReferencePicker,
+    closeReferencePicker,
+    pickReferenceFromLibrary,
+    pickReferenceLocal,
+    confirmDialog,
   }
 }
 

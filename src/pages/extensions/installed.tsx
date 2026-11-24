@@ -210,12 +210,41 @@ export default function InstalledSkills() {
         )}
 
         {loading ? (
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
-            {Array.from({ length: 5 }).map((_, index) => (
+          <div
+            className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4"
+            aria-busy="true"
+            aria-label="加载中"
+          >
+            {Array.from({ length: 8 }).map((_, index) => (
               <div
                 key={index}
-                className="h-[236px] animate-pulse rounded-2xl border border-(--color-border) bg-(--color-bg-secondary)"
-              />
+                className="flex flex-col rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-5"
+                aria-hidden="true"
+              >
+                {/* 图标 + 标题 */}
+                <div className="flex items-start gap-3.5">
+                  <span className="size-11 shrink-0 animate-pulse rounded-xl bg-(--color-surface-muted)" />
+                  <div className="min-w-0 flex-1 space-y-2 pt-0.5">
+                    <div className="h-4 w-3/5 animate-pulse rounded bg-(--color-border)" />
+                    <div className="h-3 w-2/5 animate-pulse rounded bg-(--color-border)/60" />
+                  </div>
+                </div>
+                {/* 描述 */}
+                <div className="mt-3 space-y-1.5">
+                  <div className="h-3 w-full animate-pulse rounded bg-(--color-border)/40" />
+                  <div className="h-3 w-4/5 animate-pulse rounded bg-(--color-border)/30" />
+                </div>
+                {/* 标签 */}
+                <div className="mt-3 flex items-center gap-1.5">
+                  <span className="h-5 w-12 animate-pulse rounded-md bg-(--color-surface-muted)" />
+                  <span className="h-5 w-10 animate-pulse rounded-md bg-(--color-surface-muted)" />
+                </div>
+                {/* 底栏 */}
+                <div className="mt-auto flex items-center justify-between pt-4">
+                  <div className="h-3 w-20 animate-pulse rounded bg-(--color-border)/40" />
+                  <div className="h-5 w-9 animate-pulse rounded-full bg-(--color-surface-muted)" />
+                </div>
+              </div>
             ))}
           </div>
         ) : loadError && installedExtensions.length === 0 ? (

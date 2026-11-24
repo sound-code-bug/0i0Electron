@@ -1,14 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   getConversations,
-  getConversationMessages,
   deleteConversation,
   type Conversation,
-  type ChatMessage,
 } from '@/services/api/client-chat'
-import { formatTime, parseTime } from '../utils/format'
-import type { MessageView } from '../types'
-import { describeToolCall } from '@/services/agent-tools'
 
 /**
  * 会话列表与消息历史管理 Hook。
@@ -38,11 +33,12 @@ export function useConversations(loggedIn: boolean) {
       // 仅首次加载显示 loading；已有数据的刷新静默更新
       if (!loadedRef.current) setLoadingConvs(true)
       const res = await getConversations(1, 20, keywordRef.current)
-      const items = res.data.data
+      // 接口异常时 data 可能为空，不能让列表渲染崩掉
+      const items = res.data?.data ?? []
       loadedRef.current = true
       setConversations(items)
       setActiveId((prev) => (items.length > 0 && !prev ? items[0].uuid : prev))
-      return items ?? []
+      return items
     } catch {
       // 未登录或网络错误时不阻塞渲染
       return []
@@ -103,68 +99,6 @@ export function useConversations(loggedIn: boolean) {
     window.addEventListener('conversations-cleared', handleCleared)
     return () => window.removeEventListener('conversations-cleared', handleCleared)
   }, [loadConversations])
-
-  /** 后端历史消息 → 本地视图 */
-  const toMessageViews = useCallback((list: ChatMessage[]): MessageView[] => {
-    return (list ?? []).flatMap((m, index) => {
-      const base = {
-        time: formatTime(m.created_at),
-        timestamp: typeof m.ts === 'number' ? m.ts : parseTime(m.created_at),
-        reasoning: m.reasoning_content ?? undefined,
-        totalTokens: m.total_tokens ?? undefined,
-        pointsConsumed: m.points_consumed ?? undefined,
-        tools: (m.tools ?? []).map((tool) => ({
-          id: tool.id,
-          name: tool.name,
-          args: tool.arguments,
-          label: describeToolCall(tool.name, tool.arguments),
-          status: tool.status === 'error' ? ('error' as const) : ('done' as const),
-          result: tool.result,
-        })),
-        messageIndex: index,
-      }
-
-      if (m.msg_type === 'story' && m.metadata) {
-        const items: MessageView[] = []
-        const narration = String(m.metadata.narration ?? '').trim()
-        if (narration) {
-          items.push({
-            id: `${m.id}-narration`,
-            role: 'narration',
-            content: narration,
-            ...base,
-          })
-        }
-        ;(m.metadata.dialogue ?? []).forEach((dialogue, dialogueIndex) => {
-          const speaker = String(dialogue.speaker ?? '').trim()
-          const content = String(dialogue.content ?? '').trim()
-          if (!content) return
-          items.push({
-            id: `${m.id}-dialogue-${dialogueIndex}`,
-            role: 'assistant',
-            content,
-            speakerName: speaker || '角色',
-            ...base,
-          })
-        })
-        if (items.length > 0) return items
-      }
-
-      return [{
-        id: String(m.id),
-        role:
-          m.msg_type === 'narration'
-            ? ('narration' as const)
-            : m.role === 'user'
-              ? ('user' as const)
-              : ('assistant' as const),
-        content: m.content,
-        ...base,
-      }]
-    })
-  }, [])
-
-
 
   /** 删除会话；若删除的是当前选中会话则清空选中 */
   const removeConversation = useCallback(

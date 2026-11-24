@@ -1,4 +1,16 @@
-import { PersonStanding, ScanFace, UserRound } from 'lucide-react'
+import {
+  Armchair,
+  Clapperboard,
+  Lamp,
+  Palette,
+  PersonStanding,
+  ScanFace,
+  Scissors,
+  Shirt,
+  Smile,
+  Sparkles,
+  UserRound,
+} from 'lucide-react'
 import type { RefKey, RefSlot } from './types'
 
 export const RATIOS = [
@@ -19,10 +31,91 @@ export const STYLES = [
   { label: '3D', value: '3d' },
 ] as const
 
+/**
+ * 参考图槽位：九个画面维度，每一项都能上传一张参考图。
+ *
+ * 后端 ImageGenerationService 为每种类型写了独立的提取规则：
+ * 面部只取五官、动作只取骨骼姿势、场景只取环境……所以上传多张也不会串味。
+ * 单次请求最多 6 张，超出部分由界面提示先移除。
+ */
 export const REF_TYPES = [
-  { key: 'face', label: '面部参考', icon: ScanFace },
-  { key: 'character', label: '人物参考', icon: UserRound },
-  { key: 'action', label: '动作参考', icon: PersonStanding },
+  {
+    key: 'face',
+    label: '面部参考',
+    icon: ScanFace,
+    hint: '只取脸型、五官与气质',
+    group: 'person',
+  },
+  {
+    key: 'character',
+    label: '人物参考',
+    icon: UserRound,
+    hint: '沿用外貌、发型与体型',
+    group: 'person',
+  },
+  {
+    key: 'action',
+    label: '动作参考',
+    icon: PersonStanding,
+    hint: '只迁移姿势与朝向',
+    group: 'person',
+  },
+  {
+    key: 'expression',
+    label: '表情参考',
+    icon: Smile,
+    hint: '只取表情与情绪',
+    group: 'person',
+  },
+  {
+    key: 'hair',
+    label: '发型参考',
+    icon: Scissors,
+    hint: '只取长度、刘海与卷直',
+    group: 'person',
+  },
+  {
+    key: 'garment',
+    label: '服装参考',
+    icon: Shirt,
+    hint: '只取款式、颜色与材质',
+    group: 'person',
+  },
+  {
+    key: 'body',
+    label: '身材参考',
+    icon: PersonStanding,
+    hint: '只对齐身高与比例',
+    group: 'person',
+  },
+  {
+    key: 'scene',
+    label: '场景参考',
+    icon: Clapperboard,
+    hint: '只取地点、季节与陈设',
+    group: 'world',
+  },
+  {
+    key: 'lighting',
+    label: '光影参考',
+    icon: Lamp,
+    hint: '只取光源方向与色温',
+    group: 'world',
+  },
+  {
+    key: 'props',
+    label: '道具参考',
+    icon: Sparkles,
+    hint: '只取道具外形与材质',
+    group: 'world',
+  },
+  {
+    key: 'furniture',
+    label: '家具参考',
+    icon: Armchair,
+    hint: '只取家具款式与摆放',
+    group: 'world',
+  },
 ] as const
 
 export type ImageRatio = (typeof RATIOS)[number]['value']
@@ -39,4 +132,13 @@ export const createEmptyRefs = (): Record<RefKey, RefSlot> => ({
   face: { weight: 0.9 },
   character: { weight: 0.8 },
   action: { weight: 0.9 },
+  expression: { weight: 0.8 },
+  hair: { weight: 0.8 },
+  garment: { weight: 0.8 },
+  scene: { weight: 0.7 },
+  lighting: { weight: 0.7 },
+  props: { weight: 0.7 },
+  furniture: { weight: 0.7 },
+  body: { weight: 0.7 },
 })
+

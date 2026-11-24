@@ -1,6 +1,7 @@
 import { AlignLeft, Check, Cpu, Thermometer } from 'lucide-react'
 import SettingsPanel from './SettingsPanel'
 import SettingGroup from './SettingGroup'
+import SettingSlider from './SettingSlider'
 import { MAX_TOKENS_OPTIONS, MODEL_OPTIONS } from '../data'
 import type { SettingsPanelProps } from '../useSettings'
 
@@ -60,16 +61,14 @@ export default function ModelPanel({ settings, update, notify }: SettingsPanelPr
                 <div className="mt-0.5 text-[11px] text-(--color-text-secondary)">数值越高，回答越有创意</div>
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <input
-                type="range"
+            <div className="flex shrink-0 items-center gap-3">
+              <SettingSlider
+                value={Number(settings.temperature)}
                 min={0}
                 max={1}
                 step={0.1}
-                value={settings.temperature}
-                onChange={(e) => update({ temperature: Number(e.target.value) })}
-                className="w-32 cursor-pointer"
-                style={{ accentColor: 'var(--color-accent)' }}
+                ariaLabel="温度"
+                onChange={(next) => update({ temperature: next })}
               />
               <span className="w-8 text-right text-xs font-medium text-(--color-text-primary)">
                 {Number(settings.temperature).toFixed(1)}

@@ -397,6 +397,11 @@ interface UseDialogueChatOptions {
   lifeEnabled: boolean;
   /** 是否允许虚拟生命只读看一眼当前电脑屏幕（按会话独立） */
   computerAwarenessEnabled: boolean;
+  /** 当前角色模型的能力开关：决定本轮是否上报工具、是否剔除联网检索工具 */
+  capabilities?: {
+    functionCall?: boolean;
+    webSearch?: boolean;
+  };
 }
 
 export function useDialogueChat({
@@ -413,6 +418,7 @@ export function useDialogueChat({
   thinkingMode,
   lifeEnabled,
   computerAwarenessEnabled,
+  capabilities,
 }: UseDialogueChatOptions) {
   // 活跃生成状态按 conversationId 隔离。两个对话并行时，切换界面不会
   // 用后一个对话的思考状态覆盖前一个对话的运行状态。
@@ -532,6 +538,17 @@ export function useDialogueChat({
   /** 电脑感知开关同样在发送时读取最新值，避免切换会话后沿用旧授权。 */
   const computerAwarenessEnabledRef = useRef(computerAwarenessEnabled);
   computerAwarenessEnabledRef.current = computerAwarenessEnabled;
+  /**
+   * 当前角色模型的能力开关（后台配置）。发送时读最新值：
+   * 关闭工具调用后不再构建/上报工具，关闭联网查询后剔除检索类工具。
+   * 未拿到能力结果（capabilities 为空）时按全部可用处理。
+   */
+  const capabilitiesRef = useRef(capabilities);
+  capabilitiesRef.current = capabilities;
+  const toolOptionFlags = () => ({
+    functionCallEnabled: capabilitiesRef.current?.functionCall !== false,
+    webSearchEnabled: capabilitiesRef.current?.webSearch !== false,
+  });
   /** 睡着时先不请求模型；等她醒来再发。 */
   const sleepingRef = useRef(false);
   sleepingRef.current =
@@ -1457,6 +1474,7 @@ export function useDialogueChat({
                 virtualLifeEnabled: lifeEnabledRef.current,
                 computerAwarenessEnabled:
                   computerAwarenessEnabledRef.current,
+                ...toolOptionFlags(),
               }),
               text,
               initialToolResults.length > 0,
@@ -2482,6 +2500,7 @@ export function useDialogueChat({
               virtualLifeEnabled: lifeEnabledRef.current,
               computerAwarenessEnabled:
                 computerAwarenessEnabledRef.current,
+              ...toolOptionFlags(),
             }),
           );
           if (expandedTools) {

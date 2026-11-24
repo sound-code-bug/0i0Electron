@@ -13,6 +13,7 @@ import type {
 import type { SettingsStorageApi } from '../../src/types/settings-storage'
 import type { PaymentWindowApi } from '../../src/types/payment-window'
 import type { SettingsWindowApi } from '../../src/types/settings-window'
+import type { ReferencePickerWindowApi } from '../../src/types/reference-picker-window'
 import type { DataExportApi } from '../../src/types/data-export'
 import type { TaskRunnerApi } from '../../src/types/task-runner'
 import type { SoulToolsApi } from '../../src/types/soul-tools'
@@ -47,6 +48,7 @@ const ALLOWED_INVOKE = new Set<string>([
   'desktop:tool',
   'external-browser:execute',
   'image:download',
+  'image:read-data-url',
   'memory-notes:context',
   'memory-notes:clear',
   'memory-notes:list',
@@ -66,6 +68,9 @@ const ALLOWED_INVOKE = new Set<string>([
   'notify:show',
   'payment:close',
   'payment:open',
+  'reference-picker-window:close',
+  'reference-picker-window:open',
+  'reference-picker-window:select',
   'settings-storage:load-memories',
   'settings-storage:load-settings',
   'settings-storage:save-memories',
@@ -122,6 +127,8 @@ const ALLOWED_EVENT_CHANNELS = new Set<string>([
   'browser:open-tab',
   'main-process-message',
   'notification:clicked',
+  'reference-picker-window:initial-type',
+  'reference-picker-window:selected',
   'skill-registry:changed',
   'settings-window:changed',
   'settings-window:initial-key',
@@ -267,6 +274,19 @@ const settingsWindowApi: SettingsWindowApi = {
     invokeChannel('settings-window:changed', payload),
 }
 contextBridge.exposeInMainWorld('settingsWindow', settingsWindowApi)
+
+const referencePickerWindowApi: ReferencePickerWindowApi = {
+  open: (type?: string) => invokeChannel('reference-picker-window:open', type),
+  close: () => invokeChannel('reference-picker-window:close'),
+  select: (payload) => invokeChannel('reference-picker-window:select', payload),
+  onSelected: (callback) => {
+    const listener = (_event: unknown, payload: unknown) =>
+      callback(payload as Parameters<typeof callback>[0])
+    onChannel('reference-picker-window:selected', listener)
+    return () => offChannel('reference-picker-window:selected', listener)
+  },
+}
+contextBridge.exposeInMainWorld('referencePickerWindow', referencePickerWindowApi)
 
 const externalBrowserApi: ExternalBrowserApi = {
   execute: (action, args = {}) =>
@@ -524,7 +544,12 @@ function useLoading() {
       // 独立系统设置窗口不是「应用启动」，不该闪启动画面。
       // 每个 BrowserWindow 有独立的 sessionStorage，光靠标记拦不住。
       try {
-        if (window.location.hash.startsWith('#/settings-window')) return
+        if (
+          window.location.hash.startsWith('#/settings-window') ||
+          window.location.hash.startsWith('#/reference-picker-window')
+        ) {
+          return
+        }
       } catch {
         // location 异常时继续走下面的常规判定
       }
