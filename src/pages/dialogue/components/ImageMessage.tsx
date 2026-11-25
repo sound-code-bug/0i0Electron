@@ -59,7 +59,10 @@ export default function ImageMessage({ imageUrl, plain = false, fileName }: Imag
               onError={() => setFailed(true)}
               className={
                 plain
-                  ? "max-h-[360px] w-auto max-w-full rounded-xl object-contain"
+                  ? // 纯图：尽量按原比例铺满可用宽度，只在超出视口高度时才收一档。
+                    // 固定 360px 会把竖版自拍压成一条窄图，右侧留出一大片空白，
+                    // 看起来像内容被折进去了。
+                    "max-h-[min(58vh,560px)] w-auto max-w-full rounded-xl object-contain"
                   : "max-h-[520px] w-full object-contain"
               }
             />

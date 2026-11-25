@@ -102,18 +102,18 @@ export default function Thinking({
     .find((tool) => tool.status === "running" && !isInteractionTool(tool.name));
   const waitingAction = pendingTool?.name === "ask_user_choice" ? "选择" : "确认";
   const waitingLabel = reasoning
-    ? `思考完成，等待你的${waitingAction}…`
-    : `等待你的${waitingAction}…`;
+    ? `想好了，等你的${waitingAction}…`
+    : `等你的${waitingAction}…`;
   // 没有时间线数据时的兜底文案：保持旧行为，供测试和其他调用方使用。
   const fallbackLabel = waitingForUser
     ? waitingLabel
     : runningTool
       ? describeToolActivity(runningTool.name)
       : uniqueTools.length > 0
-        ? "工具已完成，正在继续…"
+        ? "让我继续…"
         : reasoning
-          ? "正在思考…"
-          : "正在生成…";
+          ? "让我想想…"
+          : "正在打字…";
 
   const rows = useMemo<ProcessStage[]>(() => {
     if (stages.length === 0) {

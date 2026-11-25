@@ -242,14 +242,14 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
     { key: "latest", label: "最新" },
   ];
 
-  // 扩展中心只有两个分类：技能、工具。专家/角色是独立的页面，不在这里。
+  // 扩展中心只有两个分类：工具、技能。专家/角色是独立的页面，不在这里。
   const typeTabs: {
     key: ExtensionFilter;
     label: string;
     icon: LucideIcon;
   }[] = [
+    { key: "tool", label: "工具", icon: Link2 },
     { key: "skill", label: "技能", icon: Wrench },
-    { key: "tool", label: "连接器", icon: Link2 },
   ];
 
   const shelves = categories.slice(0, 6).map((entry) => ({
@@ -510,7 +510,7 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {visible.map((skill) => (
             <CatalogCard
               key={skill.id}
@@ -550,7 +550,11 @@ function CatalogCard({
   const tone = toneFor(skill.category?.trim() || String(skill.id));
 
   return (
-    <article className="group relative flex h-full flex-col rounded-2xl bg-(--color-bg-secondary) p-4 transition-colors hover:bg-(--color-surface-raised)">
+    <article
+      className={`flex h-full flex-col rounded-2xl border bg-(--color-bg-secondary) p-4 transition-colors hover:bg-(--color-surface-raised) ${
+        installed ? "border-(--color-accent)/30" : "border-transparent"
+      }`}
+    >
       <div className="flex items-start gap-3.5">
         <span
           className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-2xl"
@@ -569,9 +573,16 @@ function CatalogCard({
         </span>
 
         <div className="min-w-0 flex-1 pt-0.5">
-          <h3 className="truncate text-[16px] leading-6 font-semibold text-(--color-text-primary)">
-            {skillLabel(skill)}
-          </h3>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h3 className="truncate text-[16px] leading-6 font-semibold text-(--color-text-primary)">
+              {skillLabel(skill)}
+            </h3>
+            {installed && (
+              <span className="shrink-0 rounded-full bg-(--color-accent)/12 px-1.5 py-0.5 text-[10px] font-bold text-(--color-accent-text)">
+                已安装
+              </span>
+            )}
+          </div>
           <p className="mt-1 truncate text-[13px] text-(--color-text-secondary)">
             {description || "这个扩展还没有填写描述"}
           </p>
@@ -593,7 +604,7 @@ function CatalogCard({
         <Zap className="size-3.5" />
         <span className="tabular-nums">{formatCount(skill.installed_count ?? 0)}</span>
 
-        <span className="ml-auto flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+        <span className="ml-auto flex items-center gap-1.5">
           {onEdit && (
             <button
               type="button"
@@ -607,7 +618,11 @@ function CatalogCard({
           <button
             type="button"
             onClick={onToggleInstall}
-            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-(--color-border) px-2.5 text-[11.5px] font-medium text-(--color-text-secondary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
+            className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium transition-colors ${
+              installed
+                ? "border border-(--color-border) text-(--color-text-secondary) hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
+                : "bg-(--color-accent-strong) text-(--color-accent-fg) hover:bg-(--color-accent-hover)"
+            }`}
           >
             {installed ? <Trash2 className="size-3" /> : <Download className="size-3" />}
             {installed ? "卸载" : "安装"}

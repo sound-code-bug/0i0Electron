@@ -69,9 +69,19 @@ function MetricBar({
   const pct = Math.max(0, Math.min(100, (value / max) * 100));
   return (
     <div className="h-1 w-full overflow-hidden rounded-full bg-(--dlg-hover)">
-      <div className={cn("h-full rounded-full transition-all duration-500", tone)} style={{ width: `${pct}%` }} />
+      <div
+        className={cn("h-full rounded-full transition-all duration-500", tone)}
+        // 早期增量只有零点几，按比例画出来等于看不见，非零给最小可见宽度。
+        style={{ width: `${pct > 0 ? Math.max(3, pct) : 0}%` }}
+      />
     </div>
   );
+}
+
+/** 关系数值早期增量只有零点几，取整后永远显示 0，低于 10 时保留一位小数。 */
+function formatMetric(value: unknown): string {
+  const n = Number(value) || 0;
+  return n > 0 && n < 10 ? n.toFixed(1) : String(Math.round(n));
 }
 
 function MemberStateCard({ member }: { member: GroupMemberState }) {
@@ -170,14 +180,14 @@ function MemberStateCard({ member }: { member: GroupMemberState }) {
         <div>
           <div className="flex items-center justify-between text-[9.5px] text-(--dlg-text-muted)">
             <span>熟悉度</span>
-            <span>{Math.round(relationship.familiarity ?? 0)}</span>
+            <span>{formatMetric(relationship.familiarity)}</span>
           </div>
           <MetricBar value={relationship.familiarity ?? 0} tone="bg-sky-400/70" />
         </div>
         <div>
           <div className="flex items-center justify-between text-[9.5px] text-(--dlg-text-muted)">
             <span>信任度</span>
-            <span>{Math.round(relationship.trust ?? 0)}</span>
+            <span>{formatMetric(relationship.trust)}</span>
           </div>
           <MetricBar value={relationship.trust ?? 0} tone="bg-emerald-400/70" />
         </div>
@@ -185,7 +195,7 @@ function MemberStateCard({ member }: { member: GroupMemberState }) {
           <div>
             <div className="flex items-center justify-between text-[9.5px] text-(--dlg-text-muted)">
               <span>好感</span>
-              <span>{Math.round(relationship.affection)}</span>
+              <span>{formatMetric(relationship.affection)}</span>
             </div>
             <MetricBar value={relationship.affection} tone="bg-rose-400/70" />
           </div>
@@ -194,7 +204,7 @@ function MemberStateCard({ member }: { member: GroupMemberState }) {
           <div>
             <div className="flex items-center justify-between text-[9.5px] text-(--dlg-text-muted)">
               <span>别扭</span>
-              <span>{Math.round(relationship.conflict)}</span>
+              <span>{formatMetric(relationship.conflict)}</span>
             </div>
             <MetricBar value={relationship.conflict} tone="bg-amber-400/70" />
           </div>

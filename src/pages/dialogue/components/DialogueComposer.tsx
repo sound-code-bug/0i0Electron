@@ -8,6 +8,7 @@ import {
   Mic,
   Paperclip,
   Check,
+  Puzzle,
   ShieldAlert,
   ShieldCheck,
   Square,
@@ -17,6 +18,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
@@ -27,6 +29,7 @@ import { message } from "@/components/ui/message";
 import ComposerAttachments from "@/components/composer/ComposerAttachments";
 import {
   createComposerAttachments,
+  dataUrlToBlob,
   isImageFile,
   releaseComposerAttachment,
   uploadComposerAttachment,
@@ -36,6 +39,10 @@ import { useSpeechInput } from "@/hooks/useSpeechInput";
 import { appendInputText, getComposerPlaceholder } from "../utils/composer";
 import { useDialogueIdentity } from "../contexts/DialogueIdentityContext";
 import DialogueIconButton from "./DialogueIconButton";
+import WardrobeDrawer from "./WardrobeDrawer";
+import ExtensionPickerDialog from "./ExtensionPickerDialog";
+import { attachUrl } from "@/utils/attach";
+import type { ClientImageReferenceAsset } from "@/services/api/client-image-reference";
 import {
   TERMINAL_APPROVAL_MODE_OPTIONS,
   type TerminalApprovalMode,
@@ -95,12 +102,17 @@ interface DialogueComposerProps {
   /** The current tool is paused until the user answers an interaction card. */
   waitingForInteraction?: boolean;
   onShowHintsChange: (visible: boolean) => void;
-  onSend: (text: string, attachments: ComposerAttachment[]) => void;
+  onSend: (
+    text: string,
+    attachments: ComposerAttachment[],
+    skillIds?: number[],
+  ) => void;
   /** 当前轮仍在执行时，把新消息追加到队列。 */
   onBusySend?: (
     mode: "insert" | "wait",
     text: string,
     attachments: ComposerAttachment[],
+    skillIds?: number[],
   ) => void;
   onStop: () => void;
   proactiveEnabled?: boolean;
@@ -156,11 +168,26 @@ export default function DialogueComposer({
   onToggleCameraSession,
   onTerminalApprovalModeChange,
 }: DialogueComposerProps) {
-  const [input, setInput] = useState("");
+  // 输入框草稿按会话保存：切到别的页面/对话再回来、甚至刷新页面，文字都还在。
+  const draftKey = conversationId ? `dialogue-draft:${conversationId}` : "";
+  const [input, setInput] = useState(() => {
+    if (!draftKey || typeof window === "undefined") return "";
+    try {
+      return window.localStorage.getItem(draftKey) ?? "";
+    } catch {
+      return "";
+    }
+  });
   const [focused, setFocused] = useState(false);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
   const [approvalOpen, setApprovalOpen] = useState(false);
+  /** 素材库选择器 */
+  const [wardrobeOpen, setWardrobeOpen] = useState(false);
+  /** 已安装扩展选择器 */
+  const [extensionOpen, setExtensionOpen] = useState(false);
+  /** 本轮指定要加载的技能 id（空数组交给模型自动匹配） */
+  const [selectedSkillIds, setSelectedSkillIds] = useState<number[]>([]);
   const approvalRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -174,9 +201,41 @@ export default function DialogueComposer({
   const busy = sending || waitingForInteraction;
 
   /*
-   * 生成中的状态（「正在生成 + 计时」）改由输入框上方的固定高度状态位
-   * （DialogueLiveStatus）承载：放在输入框内部会把它顶高一行，一发送/一结束
-   * 消息区就重新排版一次。输入框这里只保留边框高亮和顶部扫光线（不占布局）。
+   * 草稿读写合并成一个 effect：切换会话时只「载入新草稿」，不把旧会话的
+   * 输入写进新 key（两个 effect 分开写会出现：载入 B 的同时把 A 的内容
+   * 存成 B 的草稿，导致串台）。
+   */
+  const draftKeyRef = useRef(draftKey);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (draftKeyRef.current !== draftKey) {
+      // 会话切换：先把旧的收好（上面的写入已经在 input 变化时完成），
+      // 再载入新会话自己的草稿。
+      draftKeyRef.current = draftKey;
+      if (!draftKey) {
+        setInput("");
+        return;
+      }
+      try {
+        setInput(window.localStorage.getItem(draftKey) ?? "");
+      } catch {
+        setInput("");
+      }
+      return;
+    }
+    if (!draftKey) return;
+    try {
+      if (input) window.localStorage.setItem(draftKey, input);
+      else window.localStorage.removeItem(draftKey);
+    } catch {
+      // 存储不可用（隐私模式/配额满）时只是没有草稿，不影响发送。
+    }
+  }, [draftKey, input]);
+
+  /*
+   * 生成中的状态（「思考中」占位）由消息时间线末尾承载：放在输入框内部会把它
+   * 顶高一行，一发送/一结束消息区就重新排版一次。输入框这里只保留边框高亮和
+   * 顶部扫光线（不占布局）。
    */
   useEffect(() => {
     attachmentsRef.current = attachments;
@@ -410,18 +469,21 @@ export default function DialogueComposer({
       return;
     }
     if (busy && onBusySend) {
-      onBusySend("wait", text, attachments);
+      onBusySend("wait", text, attachments, selectedSkillIds);
       sentAttachmentsRef.current.push(...attachments);
       setInput("");
       setAttachments([]);
+      setSelectedSkillIds([]);
       requestAnimationFrame(() => textareaRef.current?.focus());
       return;
     }
-    onSend(text, attachments);
+    onSend(text, attachments, selectedSkillIds);
     sentAttachmentsRef.current.push(...attachments);
     setInput("");
     // 已发送的附件仍被乐观消息引用，这里只清空列表，预览地址随页面卸载回收。
     setAttachments([]);
+    // 技能选择是「本轮」的，发出去就清空，下一轮回到自动匹配。
+    setSelectedSkillIds([]);
     requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
@@ -432,6 +494,113 @@ export default function DialogueComposer({
     }
     if (event.key === "Escape") clearInput();
   };
+
+  /**
+   * 把素材插成图片附件：同一维度只保留一张，再选会替换旧的。
+   * 支持传素材直链（浏览器弹窗）或 data URL（独立窗口选完回传）。
+   */
+  const insertWardrobeAttachment = useCallback(
+    async (type: string, source: string, name: string, assetId?: number) => {
+      try {
+        const isDataUrl = source.startsWith("data:");
+        // data URL 不能用 fetch：页面 CSP 的 connect-src 不放行 data:，
+        // 独立素材库窗口回传的正是 data URL，走 fetch 会直接失败。
+        const blob = isDataUrl
+          ? dataUrlToBlob(source)
+          : await (async () => {
+              const response = await fetch(source);
+              if (!response.ok) throw new Error(`HTTP ${response.status}`);
+              return response.blob();
+            })();
+        const ext =
+          /\.(webp|png|jpe?g|gif)$/i.exec(source)?.[1] ??
+          /^data:image\/([a-z0-9+.-]+)/i.exec(source)?.[1] ??
+          "webp";
+        const safeName =
+          String(name || "素材")
+            .replace(/[\\/:*?"<>|]+/g, " ")
+            .trim() || "素材";
+        const file = new File([blob], `${safeName}.${ext}`, {
+          type: blob.type || "image/webp",
+        });
+        const [created] = createComposerAttachments([file]);
+        if (!created) return;
+        created.wardrobeType = type;
+        created.wardrobeAssetId = assetId;
+
+        // 同维度替换：先去掉该维度的旧图，再加新的
+        const withoutSameType = attachmentsRef.current.filter(
+          (item) => item.wardrobeType !== type,
+        );
+        if (withoutSameType.length >= MAX_ATTACHMENTS) {
+          message.warning(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
+          return;
+        }
+        setAttachments([...withoutSameType, created]);
+      } catch {
+        message.error("素材图片加载失败，换一张试试");
+      }
+    },
+    [],
+  );
+
+  /** 素材库弹窗里点选一张（浏览器回退用；每维度一张，可继续选别的维度） */
+  const handlePickWardrobeAsset = (asset: ClientImageReferenceAsset) => {
+    void insertWardrobeAttachment(
+      asset.type,
+      attachUrl(asset.image),
+      asset.title || "素材",
+      asset.id,
+    );
+  };
+
+
+  // 顶栏（侧边浏览器按钮左侧）的素材库入口通过事件打开抽屉：
+  // 抽屉状态和素材转附件的逻辑都在输入框这边，避免状态跨组件提升。
+  // 素材库和右侧角色面板共用同一个位置，只能开一个，所以两边都留了事件。
+  useEffect(() => {
+    const openWardrobe = () => setWardrobeOpen(true);
+    const closeWardrobe = () => setWardrobeOpen(false);
+    window.addEventListener("dialogue:open-wardrobe", openWardrobe);
+    window.addEventListener("dialogue:close-wardrobe", closeWardrobe);
+    return () => {
+      window.removeEventListener("dialogue:open-wardrobe", openWardrobe);
+      window.removeEventListener("dialogue:close-wardrobe", closeWardrobe);
+    };
+  }, []);
+
+  /**
+   * 把开关状态同步给对话页：右侧面板是靠「消息区左边距」让位的，
+   * 素材库要表现一致，页面得知道它现在是开还是关。
+   */
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent<boolean>("dialogue:wardrobe-state", {
+        detail: wardrobeOpen,
+      }),
+    );
+  }, [wardrobeOpen]);
+
+  /** 已选素材按维度整理给抽屉用；预览地址取附件的本地 blob 地址 */
+  const wardrobeSelected = useMemo(
+    () =>
+      attachments
+        .filter((item) => item.wardrobeType)
+        .map((item) => ({
+          type: item.wardrobeType as string,
+          preview: item.previewUrl ?? "",
+          name: item.name,
+          assetId: item.wardrobeAssetId,
+        })),
+    [attachments],
+  );
+
+  /** 抽屉底部托盘移除某个维度：同步删掉输入框里的附件 */
+  const handleRemoveWardrobeType = useCallback((type: string) => {
+    setAttachments((current) =>
+      current.filter((item) => item.wardrobeType !== type),
+    );
+  }, []);
 
   const canSubmit =
     !submitBlocked &&
@@ -494,22 +663,12 @@ export default function DialogueComposer({
         className="relative w-full"
       >
         <div
-          className={`relative rounded-2xl border bg-(--dlg-panel) backdrop-blur-xl transition-colors duration-300 ${sending
-              ? "border-(--color-accent)/55 shadow-[0_0_0_1px_color-mix(in_srgb,var(--color-accent)_14%,transparent)]"
-              : focused || dragging
-                ? "border-(--color-accent)/60"
-                : "border-(--dlg-border)"
-            }`}
+          className={`relative rounded-2xl border bg-(--dlg-panel) backdrop-blur-xl transition-colors duration-300 ${
+            focused || dragging
+              ? "border-(--color-accent)/60"
+              : "border-(--dlg-border)"
+          }`}
         >
-          {sending && (
-            // 顶部扫光线：绝对定位、不占布局，只在生成时出现
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[2px] overflow-hidden rounded-t-2xl"
-            >
-              <span className="dialogue-image-progress block h-full w-1/3 bg-gradient-to-r from-transparent via-(--color-accent) to-transparent" />
-            </span>
-          )}
           {attachments.length > 0 && (
             <ComposerAttachments
               items={attachments}
@@ -531,8 +690,6 @@ export default function DialogueComposer({
                     "该会话来自微信 ClawBot，请直接在微信中发送消息")
                 : waitingForInteraction
                   ? "等待你完成上方选择…"
-                  : sending
-                  ? "生成中，发送后会加入队列…"
                   : getComposerPlaceholder({
                     isGroup,
                     isStory,
@@ -604,6 +761,16 @@ export default function DialogueComposer({
                   onClick={() => onShowHintsChange(!showHints)}
                 />
               )}
+              <ModeChip
+                icon={Puzzle}
+                label={
+                  selectedSkillIds.length > 0
+                    ? `扩展 ${selectedSkillIds.length}`
+                    : "扩展"
+                }
+                active={selectedSkillIds.length > 0}
+                onClick={() => setExtensionOpen(true)}
+              />
             </div>
 
             <div className="flex shrink-0 items-center gap-2 pl-1 sm:pl-2">
@@ -789,6 +956,23 @@ export default function DialogueComposer({
             </div>
           </div>
         </div>
+
+        {/* 素材库：右侧抽屉，tags 切维度 + 两列素材，点选即作为图片附件插入 */}
+        <WardrobeDrawer
+          open={wardrobeOpen}
+          onClose={() => setWardrobeOpen(false)}
+          onPick={(asset) => void handlePickWardrobeAsset(asset)}
+          selected={wardrobeSelected}
+          onRemove={handleRemoveWardrobeType}
+        />
+
+        {/* 扩展选择：勾选本轮要加载的技能 */}
+        <ExtensionPickerDialog
+          open={extensionOpen}
+          onClose={() => setExtensionOpen(false)}
+          selectedSkillIds={selectedSkillIds}
+          onChange={setSelectedSkillIds}
+        />
       </div>
     </div>
   );

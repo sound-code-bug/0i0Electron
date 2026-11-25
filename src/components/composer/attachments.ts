@@ -27,6 +27,33 @@ export interface ComposerAttachment {
   serverId?: number;
   /** 上传失败原因 */
   uploadError?: string;
+  /**
+   * 来自素材库时记录维度（garment/action/scene…）。
+   * 同一维度只保留一张，再选会替换掉旧的。
+   */
+  wardrobeType?: string;
+  /** 来源素材的 id：抽屉靠它回显勾选状态，附件清空后勾选自动消失 */
+  wardrobeAssetId?: number;
+}
+
+/** 素材维度的中文名：附件缩略图下方要标出来源类型 */
+export const WARDROBE_TYPE_LABELS: Record<string, string> = {
+  garment: "服装",
+  action: "动作",
+  scene: "场景",
+  hair: "发型",
+  expression: "表情",
+  props: "道具",
+  lighting: "光影",
+  furniture: "家具",
+  face: "面部",
+  character: "人物",
+  body: "身材",
+};
+
+export function wardrobeTypeLabel(type: string | undefined): string {
+  if (!type) return "";
+  return WARDROBE_TYPE_LABELS[type] ?? "素材";
 }
 
 let sequence = 0;
@@ -38,6 +65,28 @@ function createId(): string {
 
 export function isImageFile(file: File): boolean {
   return /^image\//i.test(file.type);
+}
+
+/**
+ * data URL → Blob（不经过 fetch）。
+ *
+ * 页面 CSP 的 connect-src 只放行 'self' 和 https:，fetch('data:...') 会被
+ * 拦截；独立素材库窗口回传的正是 data URL，走 fetch 就会报
+ * 「素材图片加载失败」。这里自己解码 base64。
+ */
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const commaIndex = dataUrl.indexOf(",");
+  if (commaIndex < 0) throw new Error("无效的 data URL");
+  const meta = dataUrl.slice(0, commaIndex);
+  const payload = dataUrl.slice(commaIndex + 1);
+  const mime = /data:([^;,]+)/i.exec(meta)?.[1] ?? "image/webp";
+  const isBase64 = /;base64/i.test(meta);
+  const binary = isBase64 ? atob(payload) : decodeURIComponent(payload);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
 }
 
 export function createComposerAttachments(files: File[]): ComposerAttachment[] {

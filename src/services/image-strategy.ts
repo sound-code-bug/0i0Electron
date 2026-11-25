@@ -49,9 +49,41 @@ const RETOUCH_RE =
 const OUTFIT_RE =
   /换衣|换装|换一件|换一套|换条|换身|换一身|试穿|这身|这件|这条|这套|上衣|裤子|裙子|外套|毛衣|t恤|T恤|衬衫|穿搭|搭配|上身|服装|衣服/i
 const FULL_BODY_RE = /全身|全身照|身高|站姿|腿长|长腿|整体比例/i
+/**
+ * 姿势类关键词：坐、蹲、跪、趴、躺这些姿势必须全身入镜。
+ *
+ * 半身取景（default upper_body）只画到腰部以上，坐姿/蹲姿的腿部动作整个
+ * 被裁掉，用户看到的就只是"坐着的样子"甚至完全看不出姿势——「鸭子坐」
+ * 之所以出不来，根因就在取景被默认成了 upper_body。
+ */
+export const POSE_FULL_BODY_RE =
+  /鸭子坐|w字坐|W字坐|盘腿|盘坐|坐姿|坐着|坐在地|坐在地板上|坐在地上|坐在椅|跪坐|跪姿|跪着|蹲姿|蹲着|蹲下|蹲在地|半蹲|趴着|趴姿|趴在地|躺姿|躺着|躺在床上|躺在沙发|抱膝|屈膝|翘腿|二郎腿|抱着膝盖/i
 const SELFIE_RE =
   /自拍|自拍照|爆照|爆个照|爆张照|爆一张照|全身照|半身照|拍张(?:照|照片)?|拍一张(?:照|照片)?|发张(?:你的)?(?:照|照片)|发一张(?:你的)?(?:照|照片)|再发一张|再来一张(?:你的)?(?:照|照片)|再拍一张|你的(?:照片|样子|长相)|看看你|你长什么样|让我看看你|(?:脸部|面部).{0,4}(?:近景|特写)|头肩照/i
 const CLOSE_UP_RE = /特写|近景|脸部|脸|头肩/i
+
+/**
+ * 用户要领素材库里的「现成图片」。
+ *
+ * 「挑一个发我」「选一个喜欢的发给我」「衣柜里的那件发我」这类请求，
+ * 要的是素材库那张参考图本身，不是重新生成一张照片。识别出来后：
+ * - 策略层不再下发图片策略（服务端就不会强推 generate_selfie）
+ * - 工具执行层拒绝生成，引导模型改用 browse_wardrobe 取图
+ */
+const WANTS_LIBRARY_IMAGE_RE =
+  /(?:选|挑|找|拿)(?:一个|一件|一套|一条|个|件|套|条)?(?:你)?(?:自己)?(?:喜欢|中意|合适)?的?[^。！？\n]{0,12}?(?:发给|发我|给我|发一下|发过来|传给我)|(?:素材库|衣柜)[^。！？\n]{0,16}?(?:发|给|挑|选)|把?[^。！？\n]{0,10}(?:那件|这件|一套)[^。！？\n]{0,8}?(?:发我|发给我|给我看看)/i
+/** 明确要「穿上/看效果/拍照片」时不算要素材库现成图。 */
+const WANTS_WEARING_RE =
+  /自拍|拍张|拍一张|拍个|照片|穿上|换装|试穿|上身效果|看看这身|换上|穿它|穿这件|穿着给我看|效果/i
+
+/** 这一轮是不是在「要素材库里的现成图片」 */
+export function wantsLibraryImage(text: string): boolean {
+  const value = String(text ?? '').trim()
+  if (!value) return false
+  if (WANTS_WEARING_RE.test(value)) return false
+  return WANTS_LIBRARY_IMAGE_RE.test(value)
+}
+
 const GENERIC_IMAGE_RE =
   /(?:画|绘制|描画)(?:一|个|张|幅|只|位)[^，。！？\n]{0,80}|(?:生成|制作|设计|做|来|输出)(?:一|个|张|幅|套)?[^，。！？\n]{0,40}(?:图片|图像|照片|摄影|插画|原画|海报|壁纸|封面|图标|logo|角色图|场景图|产品图|视觉图|漫画|分镜)|(?:图片|图像|插画|海报|壁纸|封面|图标|logo)生成|文生图|合照|合影|合拍|集体照/i
 
@@ -151,7 +183,7 @@ function makeStrategy(
       bodyStrict: false,
       useUserImage: hasUserImage,
       style,
-      sizeHint: sizeHint ?? '1024x768',
+      sizeHint: sizeHint ?? '768x1024',
       tool: 'generate_image',
       directive:
         '本轮是通用图片生成：严格按用户要画的主体、场景、构图、文字和风格生成，不要自动把主体替换成角色本人，也不要强制套用自拍或人物照片模板。',
@@ -167,7 +199,7 @@ function makeStrategy(
       bodyStrict: outfitFraming === 'full_body',
       useUserImage: hasUserImage,
       style,
-      sizeHint: sizeHint ?? '1024x768',
+      sizeHint: sizeHint ?? '768x1024',
       tool: 'generate_selfie',
       directive:
         '本轮是换装：服装优先，用户图只作服装参考；默认半身展示上身，用户明确说全身时才用全身构图；保持同一张脸、发型和体型。',
@@ -182,7 +214,7 @@ function makeStrategy(
       bodyStrict: true,
       useUserImage: false,
       style,
-      sizeHint: sizeHint ?? '1024x768',
+      sizeHint: sizeHint ?? '768x1024',
       tool: 'generate_selfie',
       directive:
         '本轮是全身照：全身完整入镜，人物占画面约75-80%，头顶和脚下留自然留白；严格按体型模板，脚要完整，禁止九头身和夸张长腿。',
@@ -196,7 +228,7 @@ function makeStrategy(
     bodyStrict: false,
     useUserImage: false,
     style,
-    sizeHint: sizeHint ?? '1024x768',
+    sizeHint: sizeHint ?? '768x1024',
     tool: 'generate_selfie',
     directive:
       '本轮是自拍：近景/半身优先，脸部优先，保持头部与五官比例自然；全身比例在这里不强制，不要为了头身比拉长身体或缩小头。',
@@ -213,6 +245,8 @@ export function resolveImageStrategy(
 ): ImageStrategy | null {
   const raw = String(text ?? '').trim()
   if (!raw) return null
+  // 要素材库里的现成图：本轮不出图，交给素材库工具取图发出去。
+  if (wantsLibraryImage(raw)) return null
   const intentText = stripNegatedImageTerms(raw)
   const style = detectStyle(intentText)
   const sizeHint = parseSizeHint(intentText)
@@ -223,13 +257,15 @@ export function resolveImageStrategy(
 
   const wantsSelfie = SELFIE_RE.test(intentText)
   const wantsFull = FULL_BODY_RE.test(intentText)
+  // 坐/蹲/跪/趴等姿势必须全身入镜，否则取景会把姿势整个裁掉
+  const wantsPoseFull = POSE_FULL_BODY_RE.test(intentText)
 
   if (OUTFIT_RE.test(intentText)) {
     return makeStrategy(
       'outfit',
       style,
       hasUserImage,
-      wantsFull ? 'full_body' : 'upper_body',
+      wantsFull || wantsPoseFull ? 'full_body' : 'upper_body',
       sizeHint,
     )
   }
@@ -239,11 +275,13 @@ export function resolveImageStrategy(
   }
 
   if (wantsSelfie) {
+    // 姿势优先：鸭子坐/盘腿/蹲这类姿势直接走全身策略，
+    // makeStrategy('selfie') 会把 framing 收敛成 upper_body。
     return makeStrategy(
-      'selfie',
+      wantsPoseFull ? 'full_body' : 'selfie',
       style,
       hasUserImage,
-        detectSelfieFraming(intentText),
+      wantsPoseFull ? 'full_body' : detectSelfieFraming(intentText),
       sizeHint,
     )
   }
@@ -340,6 +378,17 @@ export function refineImageStrategy(
     )
   }
   if (intent === 'selfie') {
+    // 本地已因姿势（坐/蹲/跪/趴）判成全身时，决策模型说 selfie 也不能把
+    // 取景收敛回 upper_body，否则姿势又被裁掉一半。
+    if (local?.framing === 'full_body') {
+      return makeStrategy(
+        'full_body',
+        style,
+        hasUserImage,
+        undefined,
+        local?.sizeHint,
+      )
+    }
     return makeStrategy(
       'selfie',
       style,

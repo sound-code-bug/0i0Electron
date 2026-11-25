@@ -34,6 +34,7 @@ import FallbackChoiceCard from "./FallbackChoiceCard";
 import WebSearchSources from "./WebSearchSources";
 import ReasoningBlock from "./ReasoningBlock";
 import { ToolChips } from "./MessageBubble";
+import MessageCostMeta from "./MessageCostMeta";
 import type { InteractionResult } from "@/services/interaction-tools";
 import { splitToolProcess } from "../utils/split-tool-process";
 import { dialogueMessageKey } from "../utils/dialogue-data";
@@ -483,23 +484,40 @@ export default function Message({
       setEditing(false);
     };
 
+    /*
+     * 附图尺寸随数量收缩，保证永远排成一行。
+     *
+     * 原来固定 size-24 + flex-wrap：右侧面板展开后消息区只剩两百来像素，
+     * 三张 96px 的图放不下，第三张就被折到第二行，看起来像是拆成了两块。
+     * 改成 flex 平分 + 正方形后，图随可用宽度等比缩小，几张都不会换行；
+     * 单张或两张时仍有 max-w 上限，不会被拉成一整块大图。
+     */
+    const attachmentImageCount = (item.attachments ?? []).filter(
+      (attachment) => attachment.isImage && attachment.url,
+    ).length;
+    const attachmentMaxWidth =
+      attachmentImageCount <= 2 ? "max-w-32" : "max-w-24";
+
     return (
-      <div className="group flex justify-end">
+      <>
+        <div className="group flex justify-end">
         <div className="relative max-w-[80%] text-left">
           {item.attachments && item.attachments.length > 0 && (
-            <div className="mb-2 flex flex-wrap justify-end gap-2">
+            <div className="mb-2 flex justify-end gap-2">
               {item.attachments.map((attachment, index) =>
                 attachment.isImage && attachment.url ? (
                   <img
                     key={`${attachment.name}-${index}`}
                     src={attachUrl(attachment.url)}
                     alt={attachment.name}
-                    className="size-24 rounded-xl object-cover"
+                    title="点击查看大图"
+                    onClick={() => setPreviewImage(attachUrl(attachment.url ?? ""))}
+                    className={`min-w-0 flex-1 ${attachmentMaxWidth} aspect-square cursor-zoom-in rounded-xl object-cover`}
                   />
                 ) : (
                   <span
                     key={`${attachment.name}-${index}`}
-                    className="inline-flex max-w-[200px] items-center gap-1 rounded-lg border border-(--dlg-border) bg-(--dlg-surface) px-2 py-1 text-[11px] text-(--dlg-text-muted)"
+                    className="inline-flex max-w-[200px] shrink-0 items-center gap-1 rounded-lg border border-(--dlg-border) bg-(--dlg-surface) px-2 py-1 text-[11px] text-(--dlg-text-muted)"
                   >
                     <FileText
                       className="size-3 shrink-0 text-emerald-600"
@@ -569,9 +587,11 @@ export default function Message({
               </div>
             </div>
           ) : (
+            // 气泡按正文宽度收缩并贴右：block 元素默认会被上方的附件行撑到
+            // 同一宽度，短句就会出现「右边空一大块」的观感。
             item.text && (
               <div
-                className="dlg-user-bubble relative overflow-hidden rounded-2xl border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-bubble-user-fg) shadow-[var(--dlg-bubble-user-shadow)]"
+                className="dlg-user-bubble relative ml-auto w-fit max-w-full overflow-hidden rounded-2xl border border-(--dlg-bubble-user-border) bg-(--dlg-bubble-user-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-bubble-user-fg) shadow-[var(--dlg-bubble-user-shadow)]"
                 style={
                   textOverflowing && !textExpanded
                     ? { maxHeight: USER_TEXT_COLLAPSED_HEIGHT }
@@ -644,6 +664,15 @@ export default function Message({
           )}
         </div>
       </div>
+      {/* 用户消息里的附图也要能点开看大图（原来只有助手生成的图支持） */}
+      {previewImage && (
+        <ImagePreviewDialog
+          src={previewImage}
+          alt="图片预览"
+          onClose={() => setPreviewImage(null)}
+        />
+      )}
+      </>
     );
   }
 
@@ -706,6 +735,9 @@ export default function Message({
     (tool) =>
       !isInteractionTool(tool.name) &&
       !isSilentDesktopVisionTool(tool.name) &&
+      // 图片工具在跑的时候由「正在生成图片…」占位负责表达，再叠一条执行记录
+      // 就是同一件事说两遍，看着像在反复重新生成。
+      !(IMAGE_TOOL_NAMES.has(tool.name) && tool.status === "running") &&
       !(
         item.webSearch &&
         (tool.name === "web_search" || tool.name === "web_fetch")
@@ -736,6 +768,10 @@ export default function Message({
   const waitingForUser = toolList.find(
     (tool) => tool.name === "browser_wait_for" && tool.status === "running",
   );
+  /** 图片正在生成：由下方占位槽表达，不要再出一个空光标气泡。 */
+  const hasRunningImageTool = toolList.some(
+    (tool) => IMAGE_TOOL_NAMES.has(tool.name) && tool.status === "running",
+  );
   const visibleLines = isToolHistoryEcho
     ? messageText
         .split(/\n+/)
@@ -762,7 +798,14 @@ export default function Message({
     const { text: reply, images: replyImages } = extractMarkdownImages(replyText);
     const showBubble =
       reply.length > 0 ||
-      (item.streaming && index === visibleLines.length - 1 && replyImages.length === 0);
+      (item.streaming &&
+        index === visibleLines.length - 1 &&
+        replyImages.length === 0 &&
+        // 这一轮只跑工具、正文还没到：气泡里没有任何内容，只有一个光标。
+        // 上方已经有「执行记录」，再留一个空气泡就是名字和「思考中」之间
+        // 那段莫名其妙的空隙。
+        chipTools.length === 0 &&
+        !hasRunningImageTool);
     return { index, processLines, reply, replyImages, showBubble };
   });
   const inlineImageSources = new Set(
@@ -785,13 +828,27 @@ export default function Message({
   );
   const showImagePlaceholder =
     Boolean(pendingImageTool) && !item.imageUrl && !imagesAlreadyShown;
+  /*
+   * 图片占位延迟消失：工具状态在「running → done → 下一轮开始」之间会短暂跳变，
+   * 条件直接跟随会让「正在生成图片…」一闪一闪。这里保持一段时间，
+   * 真正的图片到达后由 ImageMessage 顶替，中间不再闪。
+   */
+  const [imagePlaceholderVisible, setImagePlaceholderVisible] = useState(false);
+  useEffect(() => {
+    if (showImagePlaceholder) {
+      setImagePlaceholderVisible(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setImagePlaceholderVisible(false), 600);
+    return () => window.clearTimeout(timer);
+  }, [showImagePlaceholder]);
   const imagePlaceholderHint = (pendingImageTool?.label ?? "").replace(
     /^生成(?:图片|自拍)[：:]\s*/,
     "",
   );
   /** 从工具参数里取尺寸，让占位槽和成品同比例，出图时不跳动 */
   const imagePlaceholderAspect = (() => {
-    if (!pendingImageTool) return 4 / 3;
+    if (!pendingImageTool) return 3 / 4;
     try {
       const parsed = JSON.parse(pendingImageTool.args || "{}") as {
         size?: unknown;
@@ -807,8 +864,39 @@ export default function Message({
       // 参数不是合法 JSON 时退回默认比例
     }
 
-    return pendingImageTool.name === "generate_selfie" ? 3 / 4 : 4 / 3;
+    // 两个生图工具的默认尺寸都是 3:4 竖图
+    return 3 / 4;
   })();
+
+  /*
+   * 刷新页面后，正在跑的图片生成会被历史转换标成「已中断」。
+   * 这时候如果什么都不画，用户看到的就是一条没有图的空白消息，很像出错了。
+   * 这里补一个中断占位，明确告诉用户「图没出来，可以重试」。
+   */
+  const interruptedImageTool =
+    !pendingImageTool && !item.imageUrl && !imagesAlreadyShown
+      ? toolList.find(
+          (tool) =>
+            IMAGE_TOOL_NAMES.has(tool.name) &&
+            tool.status === "error" &&
+            /interrupted|中断/i.test(String(tool.result ?? "")),
+        )
+      : undefined;
+
+  /*
+   * 空壳消息：既没有正文、图片、推理，也没有可展示的工具记录。
+   * 发送时预建的空流式气泡、工具轮提交的空正文消息都属于这一类，
+   * 渲染出来只是一个「头像 + 角色名」的空行，正文区留一段空白。
+   * 首字到达前的等待反馈交给时间线末尾的「思考中」占位。
+   */
+  const isEmptyAiShell =
+    item.role === "ai" &&
+    rawMessageText.trim() === "" &&
+    toolList.length === 0 &&
+    !item.imageUrl &&
+    !item.reasoning &&
+    !item.webSearch;
+  if (isEmptyAiShell) return null;
 
   return (
     <>
@@ -876,11 +964,22 @@ export default function Message({
                 ))}
               </div>
             ))}
-            {showImagePlaceholder && (
+            {(showImagePlaceholder ||
+              (imagePlaceholderVisible && !item.imageUrl)) && (
               <ImageGenerationPlaceholder
                 hint={imagePlaceholderHint}
                 aspect={imagePlaceholderAspect}
               />
+            )}
+            {interruptedImageTool && (
+              <div className="flex w-fit max-w-full flex-col gap-1 rounded-2xl border border-dashed border-(--dlg-border) bg-(--dlg-surface)/60 px-3.5 py-2.5">
+                <span className="text-[12.5px] font-medium text-(--dlg-text)">
+                  图片生成已中断
+                </span>
+                <span className="text-[11px] leading-snug text-(--dlg-text-muted)">
+                  页面刷新后这张图没能拍完。想继续的话，让我再拍一张就好。
+                </span>
+              </div>
             )}
             {/* 等待用户操作时给一条明确的对话气泡，避免只剩一个转圈的工具卡片 */}
             {waitingForUser && (
@@ -922,6 +1021,15 @@ export default function Message({
                 onSelect={onSelectChoice}
               />
             )}
+            {/* 耗时与积分：生成中显示实时估算，结束后换成真实扣费 */}
+            <MessageCostMeta
+              streaming={item.streaming}
+              timestamp={item.timestamp}
+              livePoints={item.livePoints}
+              pointsConsumed={item.pointsConsumed}
+              remainingPoints={item.remainingPoints}
+              elapsedMs={item.elapsedMs}
+            />
           </div>
         </div>
       </div>

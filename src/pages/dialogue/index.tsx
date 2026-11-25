@@ -43,7 +43,6 @@ import DialogueHeader from "./components/DialogueHeader";
 import DialogueWelcome from "./components/DialogueWelcome";
 import AmbientDecor from "./components/AmbientDecor";
 import DynamicBackground from "./components/DynamicBackground";
-import DialogueLiveStatus from "./components/DialogueLiveStatus";
 import MessageTimeline from "./components/MessageTimeline";
 import QueuedMessages from "./components/QueuedMessages";
 import StoryChoices from "./components/StoryChoices";
@@ -195,6 +194,30 @@ export default function Dialogue() {
     () => typeof window === "undefined" || window.innerWidth >= 1280,
   );
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
+
+  /*
+   * 右侧只有一个位置：角色面板（关系/记忆/功能配置）和素材库互斥。
+   * 不管角色面板从哪个入口打开（顶栏按钮、配置页签跳转…），都把素材库收起来，
+   * 避免两个右栏重叠、或者素材库把刚打开的角色面板压在下面。
+   */
+  useEffect(() => {
+    if (rightOpen) {
+      window.dispatchEvent(new Event("dialogue:close-wardrobe"));
+    }
+  }, [rightOpen]);
+
+  /*
+   * 素材库和角色面板同宽同位，打开时消息区要让出同样的宽度，
+   * 否则它会盖住消息右侧，和角色面板的表现不一致。
+   */
+  const [wardrobeOpen, setWardrobeOpen] = useState(false);
+  useEffect(() => {
+    const sync = (event: Event) => {
+      setWardrobeOpen(Boolean((event as CustomEvent<boolean>).detail));
+    };
+    window.addEventListener("dialogue:wardrobe-state", sync);
+    return () => window.removeEventListener("dialogue:wardrobe-state", sync);
+  }, []);
 
   useEffect(() => {
     let lastWidth = window.innerWidth;
@@ -1548,7 +1571,7 @@ export default function Dialogue() {
           */}
           <div
             className={`relative z-10 flex min-h-0 min-w-0 flex-1 overflow-hidden transition-[margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${leftOpen ? "min-[1024px]:ml-(--dlg-left-w)" : ""
-              } ${rightOpen && active ? "min-[1280px]:mr-(--dlg-right-w)" : ""}`}
+              } ${(rightOpen && active) || wardrobeOpen ? "min-[1280px]:mr-(--dlg-right-w)" : ""}`}
           >
             <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               {active ? (
@@ -1609,6 +1632,7 @@ export default function Dialogue() {
                           thinkingTools={thinkingTools}
                           thinkingStages={thinkingStages}
                           thinkingStartedAt={thinkingStartedAt}
+                          sending={isSending}
                           streamMode={streamMode}
                           followSignal={followSignal}
                           roleplayCharacter={roleplayCharacter}
@@ -1636,14 +1660,6 @@ export default function Dialogue() {
                             onEdit={updateQueuedMessage}
                             onRemove={removeQueuedMessage}
                             onSendNow={sendQueuedMessageNow}
-                          />
-                          {/* 固定高度的执行状态位：生成 / 工具执行 / 等待选择在同一行切换，消息区不再被顶来顶去 */}
-                          <DialogueLiveStatus
-                            sending={isSending}
-                            waitingForInteraction={waitingForInteraction}
-                            tools={thinkingTools}
-                            startedAt={thinkingStartedAt ?? null}
-                            label={liveProcessLabel}
                           />
                           {latestRemainingPoints !== null &&
                             latestRemainingPoints > 0 &&
@@ -1723,8 +1739,8 @@ export default function Dialogue() {
                             waitingForInteraction={waitingForInteraction}
                             onShowHintsChange={setShowHints}
                             onSend={send}
-                            onBusySend={(mode, text, busyAttachments) => {
-                              void send(text, busyAttachments, [], [], {
+                            onBusySend={(mode, text, busyAttachments, skillIds) => {
+                              void send(text, busyAttachments, skillIds ?? [], [], {
                                 queueMode: mode,
                               });
                             }}

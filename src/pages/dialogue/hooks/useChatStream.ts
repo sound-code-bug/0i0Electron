@@ -159,7 +159,7 @@ export function useChatStream({
 
   /**
    * 流式事件节流：SSE 高频事件（chunk / reasoning）先累积到 ref，
-   * 每 60ms 批量写一次 state，避免「每个 token 触发一次全列表重渲染」。
+   * 每 30ms 批量写一次 state，避免「每个 token 触发一次全列表重渲染」。
    * 关键事件（error / 流结束 / 工具执行前）通过 flushPendingEvents 强制落盘。
    */
   const pendingEventsRef = useRef<Array<{ event: string; payload: SSEPayload }>>([])
@@ -177,7 +177,7 @@ export function useChatStream({
     const reducer = reducerRef.current
 
     // 同一批次内合并连续 chunk / reasoning，避免每个 SSE 事件都全量跑一次 reducer。
-    // 流式对话改用小步长下发后事件量明显增加，这里必须合并，否则 60ms 批次会反复
+    // 流式对话改用小步长下发后事件量明显增加，这里必须合并，否则 30ms 批次会反复
     // 遍历整份消息列表，消息一多就把渲染主线程占满。
     const merged: Array<{ event: string; payload: SSEPayload }> = []
     for (const e of events) {
@@ -210,12 +210,12 @@ export function useChatStream({
     setMessages((prev) => merged.reduce((acc, e) => reducer.reduce(acc, e.event, e.payload), prev))
   }, [])
 
-  /** 入队一个流式事件；队列为空时启动 60ms 批量落盘定时器 */
+  /** 入队一个流式事件；队列为空时启动 30ms 批量落盘定时器 */
   const queueStreamEvent = useCallback(
     (event: string, payload: SSEPayload) => {
       pendingEventsRef.current.push({ event, payload })
       if (flushTimerRef.current) return
-      flushTimerRef.current = setTimeout(flushPendingEvents, 60)
+      flushTimerRef.current = setTimeout(flushPendingEvents, 30)
     },
     [flushPendingEvents],
   )

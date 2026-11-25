@@ -155,6 +155,10 @@ export interface AiMessage {
   memoryUsed?: number;
   /** 本轮消耗的积分（后端按 token 计费后回填） */
   pointsConsumed?: number;
+  /** 生成中的实时估算积分（按输入成本 + 已输出字数累加，done 后由 pointsConsumed 接管） */
+  livePoints?: number;
+  /** 本轮真实耗时（毫秒）：取后端 done.timing.total_ms，工具轮累加，与日志同口径 */
+  elapsedMs?: number;
   /** 扣费后的剩余积分 */
   remainingPoints?: number;
   /** 本条回复所属的 Agent */

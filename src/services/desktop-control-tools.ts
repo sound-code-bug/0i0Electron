@@ -39,7 +39,10 @@ export const DESKTOP_CONTROL_TOOLS = [
         '用户要求操作原生应用、点击桌面、移动鼠标或输入文字时使用；' +
         '用户已确认任务后，不能只说明计划或回复“准备好了”，必须继续 observe/act 直到真正完成；' +
         '任务推进期间不要提前 stop。' +
-        '网页任务请优先使用 browser_* 工具。',
+        '网页任务请优先使用 browser_* 工具。' +
+        '边界：这个工具只用于操作用户的真实屏幕和原生应用窗口。' +
+        '应用内部的数据（素材库/衣柜、会话记录、记忆、设置、积分等）都不在屏幕里，' +
+        '不要用桌面控制去“翻素材库”“找聊天记录”或查看应用数据；那些必须用对应的应用内工具查询。',
       parameters: {
         type: 'object',
         properties: {
@@ -78,8 +81,12 @@ export const DESKTOP_CONTROL_TOOLS = [
     function: {
       name: 'desktop_windows',
       description:
-        '列出当前可见的顶层窗口（应用名、标题、pid、bounds）。' +
-        '要操作一个不在前台的应用时，先用本工具找到它，再调用 desktop_focus。',
+        '列出当前可见的顶层窗口（app 进程名、title 窗口标题、hwnd、pid、bounds）。' +
+        'title 通常是用户口中的应用名或文档名，用户说的中文名（如“微信”“记事本”）' +
+        '优先拿它去匹配，匹配不到再按 app 进程名判断。' +
+        '找到目标窗口后立刻用 desktop_focus(hwnd) 切过去并 observe，再 act；不要反复列窗口。' +
+        '若窗口不存在，直接用 desktop_act(action=launch, app=应用名或路径) 打开，' +
+        '文件用 desktop_open_path；连续两次列窗口都找不到就停下，把找到的窗口名如实告诉用户并请他确认。',
       parameters: {
         type: 'object',
         properties: {},
@@ -133,7 +140,11 @@ export const DESKTOP_CONTROL_TOOLS = [
       description:
         '观察当前桌面：返回屏幕尺寸、前台窗口、UIA 可交互元素和可选截图。' +
         '做任何桌面操作前必须先调用本工具；每次 act 后默认会自动返回新的 observation。' +
-        'element_id 只在本次 observation 内有效。',
+        'element_id 只在本次 observation 内有效。' +
+        '观察只是准备动作：拿到结果后应当紧接着用 desktop_act 执行一步（launch 打开任意应用或路径 / focus 切窗口 / click 点元素）。' +
+        '桌面上的任何窗口、文件、按钮都可以操作；目标不在前台就先 desktop_focus，不存在就 action=launch 按名称或路径打开。' +
+        '如果连续两次观察仍找不到可操作目标，不要继续观察——要么按名称/路径直接打开，' +
+        '要么把「找不到哪个窗口或文件」如实告诉用户并请他确认。反复观察不动作会耗尽本轮工具预算。',
       parameters: {
         type: 'object',
         properties: {
@@ -354,6 +365,35 @@ function toResult(
  */
 let latestObservationId = ''
 
+/**
+ * 通用防卡死：连续「只看不动」（observe / screenshot / windows / wait）而不调用
+ * act / focus / launch 时，工具结果里会注入越来越强的提示，逼模型下一步必须动手
+ * 或停下来问用户。不针对任何具体应用，覆盖所有「反复观察耗尽工具预算」的场景。
+ */
+let passiveProbeStreak = 0
+const PASSIVE_PROBE_LIMIT = 3
+
+function markToolActivity(name: string): void {
+  const passive =
+    name === 'desktop_observe' ||
+    name === 'desktop_screenshot' ||
+    name === 'desktop_windows' ||
+    name === 'desktop_wait'
+  passiveProbeStreak = passive ? passiveProbeStreak + 1 : 0
+}
+
+function passiveProbeWarning(): string | null {
+  if (passiveProbeStreak < PASSIVE_PROBE_LIMIT) return null
+  return (
+    `\n\n[操作提示] 你已经连续 ${passiveProbeStreak} 次观察/列窗口但没有执行任何操作。` +
+    '请立刻停止观察，下一步必须三选一：' +
+    '(1) 用 desktop_act 做一步实际操作（launch 按名称或路径打开任意应用/文件、focus 切窗口、click 点元素）；' +
+    '(2) 若确实找不到目标，把已看到的窗口标题如实告诉用户并请他确认；' +
+    '(3) 任务已完成则用一句话回复用户。' +
+    '继续观察会耗尽本轮工具预算并导致任务失败。'
+  )
+}
+
 function rememberObservationId(payload: unknown): void {
   if (!payload || typeof payload !== 'object') return
   const row = payload as {
@@ -426,11 +466,13 @@ export async function executeDesktopControlTool(call: {
 
   const args = parseArgs(call.arguments)
   let result: unknown
+  markToolActivity(call.name)
 
   try {
     switch (call.name) {
       case 'desktop_control_start':
         latestObservationId = ''
+        passiveProbeStreak = 0
         result = await api.start({
           duration_minutes: Number(args.duration_minutes) || undefined,
           note: typeof args.note === 'string' ? args.note : undefined,
@@ -654,6 +696,11 @@ export async function executeDesktopControlTool(call: {
   }
 
   const toolResult = toResult(call, result)
+  // 反复只观察不动作时，把强制提示塞进工具结果，让模型在下一轮必须动手。
+  const warning = passiveProbeWarning()
+  if (warning && typeof toolResult.content === 'string') {
+    toolResult.content += warning
+  }
   // 成功用到桌面能力就续期；显式 stop 成功则彻底关掉看门狗。
   // 失败（例如 STALE_OBSERVATION）不算活动，避免会话被错误续命。
   const failed =

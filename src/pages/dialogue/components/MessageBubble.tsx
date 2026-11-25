@@ -178,7 +178,7 @@ function effectiveToolStatus(tool: ToolRecord): 'running' | 'error' | 'done' {
  * 发送新消息会主动结束上一轮还在执行的工具。这不是工具故障，
  * 不应把整轮 superseded 记录当作错误展示给用户。
  */
-function isSupersededTool(tool: ToolRecord): boolean {
+export function isSupersededTool(tool: ToolRecord): boolean {
   const raw = tool.result ?? ''
   if (
     raw.includes('你开始了新一轮对话') ||
@@ -198,7 +198,7 @@ function isSupersededTool(tool: ToolRecord): boolean {
 }
 
 /** 只展示用户能理解的动作，过滤内部编排步骤并压缩参数。 */
-function isInternalTool(tool: ToolRecord): boolean {
+export function isInternalTool(tool: ToolRecord): boolean {
   return (
     tool.name === 'select_capability' ||
     tool.name === 'list_capabilities'
@@ -226,16 +226,24 @@ function shortToolLabel(tool: ToolRecord): string {
 export const ToolChips = memo(function ToolChips({
   tools,
   live = false,
+  defaultExpanded = false,
   extraLines,
 }: {
   tools?: ToolRecord[]
   /** 当前这一轮是否仍在生成，用于运行态动画。 */
   live?: boolean
+  /**
+   * 首次挂载就展开明细。
+   *
+   * 已落库的消息里默认折叠成一行，避免历史消息太长；但「正在执行」的等待
+   * 占位是临时状态，用户此刻就想知道到底跑了哪些操作，折叠等于没说。
+   */
+  defaultExpanded?: boolean
   /** 服务端塞进正文的工具日志行，与工具记录共用同一套折叠样式。 */
   extraLines?: string[]
   onOpenToolLink?: (tool: ToolRecord) => void
 }) {
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useState(defaultExpanded)
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({})
   const items = (tools ?? []).filter(
     (tool) =>
@@ -286,12 +294,31 @@ export const ToolChips = memo(function ToolChips({
         <ul className="max-h-64 w-full max-w-[560px] space-y-0.5 overflow-y-auto scrollbar-hide pl-1">
           {groups.map((group) => {
             const detailOpen = expandedTools[group.key] === true
+            /*
+             * 一行里要能回答「用了哪个工具、成没成」：
+             * 左侧圆点按状态上色，右侧补工具技术名。
+             * 之前只有一句中文描述 + 一个灰点，展开前完全看不出调的是
+             * generate_selfie 还是 web_search，也看不出成功还是失败。
+             */
+            const groupStatus = group.tools.some((tool) => tool.status === 'error')
+              ? 'error'
+              : group.tools.some((tool) => tool.status === 'running')
+                ? 'running'
+                : 'done'
+            const statusDot =
+              groupStatus === 'error'
+                ? 'bg-red-500'
+                : groupStatus === 'running'
+                  ? 'animate-pulse bg-(--color-accent)'
+                  : 'bg-emerald-500/70'
+            const statusText =
+              groupStatus === 'error' ? '失败' : groupStatus === 'running' ? '执行中' : '完成'
             return (
               <li key={group.key}>
                 <button
                   type="button"
                   aria-expanded={detailOpen}
-                  title={detailOpen ? '收起详情' : '查看详情'}
+                  title={`${group.tools.map((tool) => tool.name).join(', ')}（${statusText}）`}
                   onClick={() =>
                     setExpandedTools((current) => ({
                       ...current,
@@ -300,7 +327,7 @@ export const ToolChips = memo(function ToolChips({
                   }
                   className="flex w-full items-start gap-2 rounded-md px-1.5 py-1 text-left text-[11px] leading-[1.6] text-(--dlg-text-muted) transition-colors hover:text-(--dlg-text)"
                 >
-                  <span className="mt-[7px] size-1 shrink-0 rounded-full bg-(--dlg-text-muted)/40" />
+                  <span className={`mt-[7px] size-1 shrink-0 rounded-full ${statusDot}`} />
                   <span className="min-w-0 flex-1 truncate">
                     {group.label}
                     {group.tools.length > 1 && (
@@ -308,6 +335,9 @@ export const ToolChips = memo(function ToolChips({
                         ×{group.tools.length}
                       </span>
                     )}
+                  </span>
+                  <span className="mt-[1px] ml-1 max-w-[45%] shrink-0 truncate font-mono text-[10px] leading-[1.6] text-(--dlg-text-faint)">
+                    {group.tools[0].name}
                   </span>
                 </button>
                 {detailOpen && (

@@ -536,6 +536,75 @@
   }
 }
 
+/* 首字到达前的等待状态：无背景无边框，单行产品绿色短句 + 三点波浪 */
+.thinking-placeholder-bubble {
+  width: fit-content;
+  max-width: min(20rem, 100%);
+  padding: 1px 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.thinking-placeholder-label {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 2px;
+  overflow: hidden;
+  color: color-mix(in srgb, var(--color-accent-text) 38%, var(--dlg-text-mid));
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.6;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.thinking-placeholder-wave {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+}
+
+.thinking-placeholder-wave i {
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--color-accent-text);
+  animation: dialogue-text-wave 1.15s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes dialogue-text-wave {
+  0%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.35;
+  }
+  50% {
+    transform: translateY(-2px);
+    opacity: 1;
+  }
+}
+
+.thinking-placeholder-elapsed {
+  flex-shrink: 0;
+  margin-left: 8px;
+  color: var(--dlg-text-faint);
+  font-size: 10px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thinking-placeholder-wave i {
+    animation: none;
+    opacity: 0.8;
+  }
+}
+
 /* 窄窗口下导轨会压到气泡，直接收起 */
 @media (max-width: 760px) {
   .dialogue-rail {

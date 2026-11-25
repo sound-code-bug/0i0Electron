@@ -311,12 +311,23 @@ export default function CharacterIdentitySidebar({
                     <div key={String(label)}>
                       <div className="mb-1 flex items-center justify-between text-[9px] text-(--dlg-text-muted)">
                         <span>{label}</span>
-                        <span>{value}%</span>
+                        <span>
+                          {Number(value) > 0 && Number(value) < 10
+                            ? Number(value).toFixed(1)
+                            : Math.round(Number(value))}
+                          %
+                        </span>
                       </div>
                       <div className="h-1 overflow-hidden rounded-full bg-(--dlg-surface-strong)">
                         <div
                           className="h-full rounded-full bg-(--color-accent)"
-                          style={{ width: `${Math.max(0, Math.min(100, Number(value)))}%` }}
+                          style={{
+                            // 0.8% 这种早期增量按比例画出来等于看不见，
+                            // 非零一律给 3% 的最小可见宽度。
+                            width: `${Number(value) > 0
+                              ? Math.max(3, Math.min(100, Number(value)))
+                              : 0}%`,
+                          }}
                         />
                       </div>
                     </div>

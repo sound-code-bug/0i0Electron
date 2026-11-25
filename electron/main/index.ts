@@ -26,6 +26,7 @@ import {
 } from './update'
 import { registerWechatGatewayHandlers } from './wechat-gateway'
 import { readCurrentMedia } from './current-media'
+import { loadWindowIcon } from './window-icon'
 import {
   assertResolvedDesktopPathAllowed,
   availableDesktopDrives,
@@ -275,10 +276,7 @@ function applicationExecutableIconPath() {
 }
 
 function applicationWindowIcon() {
-  const icon = nativeImage.createFromPath(applicationIconPath())
-  return icon.isEmpty()
-    ? icon
-    : icon.resize({ width: 256, height: 256, quality: 'best' })
+  return loadWindowIcon()
 }
 
 function rebuildTrayMenu() {
@@ -397,9 +395,19 @@ async function createWindow() {
     },
   })
 
+  if (process.platform === 'darwin' && app.dock) {
+    // Dock 在应用启动早期可能还没注册好 AUMID，此时 setIcon 会被忽略。
+    // 窗口创建时再设一次，确保图标落地。
+    const dockIcon = loadWindowIcon()
+    if (dockIcon && !dockIcon.isEmpty()) app.dock.setIcon(dockIcon)
+  }
+
   if (process.platform === 'win32') {
     const taskbarIcon = applicationWindowIcon()
-    if (!taskbarIcon.isEmpty()) win.setIcon(taskbarIcon)
+    // 图标文件缺失时 loadWindowIcon 返回 undefined，不能直接调 isEmpty()。
+    // 这里必须判空，否则抛错会中断后面的 setAppDetails，
+    // Windows 任务栏就回退到 electron.exe 的默认图标。
+    if (taskbarIcon && !taskbarIcon.isEmpty()) win.setIcon(taskbarIcon)
     win.setAppDetails({
       appId: APP_USER_MODEL_ID,
       appIconPath: applicationExecutableIconPath(),
@@ -640,6 +648,13 @@ async function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // macOS 开发态下 Dock 图标默认取 electron 可执行文件的原子图标，
+  // 不会跟随 BrowserWindow 的 icon。必须显式设置才会显示应用 logo。
+  // 打包版 .app 的 Info.plist 已指向新 icns，这里重复设置也无害。
+  if (process.platform === 'darwin' && app.dock) {
+    const dockIcon = loadWindowIcon()
+    if (dockIcon && !dockIcon.isEmpty()) app.dock.setIcon(dockIcon)
+  }
   registerWechatGatewayHandlers()
   registerMemoryNoteHandlers()
   registerSettingsStorageHandlers()
@@ -753,6 +768,16 @@ ipcMain.handle('window:control', (event, action: 'minimize' | 'maximize' | 'rest
     return true
   }
   return false
+})
+
+/**
+ * 真正退出应用：关闭确认弹窗的「直接退出」用。
+ * close 事件里 isQuitting 为 false 时会拦截到托盘，所以退出必须先置位。
+ */
+ipcMain.handle('app:quit', () => {
+  isQuitting = true
+  app.quit()
+  return true
 })
 
 /** 「关于」页展示的应用版本：开发态读项目 package.json，安装包读打包时写入的 version */

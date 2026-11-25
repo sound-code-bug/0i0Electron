@@ -361,6 +361,9 @@ export interface InstalledClientTool {
   tool_id: number
   is_enabled: boolean
   created_at?: string
+  /** 展示名（后端 installed 接口返回 display_name 或 name） */
+  name?: string
+  icon?: string
 }
 
 export function getInstalledClientTools(): Promise<

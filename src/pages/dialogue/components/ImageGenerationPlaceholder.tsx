@@ -22,10 +22,10 @@ const MAX_WIDTH = 480;
  */
 export default function ImageGenerationPlaceholder({
   hint,
-  aspect = 4 / 3,
+  aspect = 3 / 4,
   className = "",
 }: ImageGenerationPlaceholderProps) {
-  const ratio = Number.isFinite(aspect) && aspect > 0 ? aspect : 4 / 3;
+  const ratio = Number.isFinite(aspect) && aspect > 0 ? aspect : 3 / 4;
   // 先按高度上限算宽度，再受宽度上限约束：竖图不会被拉成横条
   const width = Math.round(Math.min(MAX_WIDTH, MAX_HEIGHT * ratio));
 

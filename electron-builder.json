@@ -22,6 +22,7 @@
     }
   ],
   "mac": {
+    "icon": "build/icon.icns",
     "artifactName": "0i0_${version}.${ext}",
     "target": [
       "dmg",

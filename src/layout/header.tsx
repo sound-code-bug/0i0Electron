@@ -23,8 +23,10 @@ import {
 import { selectIsLoggedIn, useAuthStore } from "@/stores/authStore";
 import { shouldReduceMotion } from "@/utils/motion";
 import type { WindowControl } from "@/types/window-actions";
+import { DEFAULT_SETTINGS, useSettings, type CloseBehavior } from "@/components/settings/useSettings";
 import { cn } from "@/lib/utils";
 import type { MenuNode, TopMenu } from "./types";
+import CloseConfirmDialog from "./CloseConfirmDialog";
 
 const MORE_BUTTON_WIDTH = 64;
 const SUBMENU_MIN_WIDTH = 224;
@@ -356,6 +358,14 @@ export function Header({
     left: number;
     top: number;
   } | null>(null);
+  // 关闭确认弹窗：closeBehavior 为 ask 时点关闭先弹窗询问
+  const { settings, update: updateSettings } = useSettings();
+  const [closeDialogOpen, setCloseDialogOpen] = useState(false);
+  const closeBehaviorRef = useRef<CloseBehavior>(
+    settings.closeBehavior ?? DEFAULT_SETTINGS.closeBehavior,
+  );
+  closeBehaviorRef.current =
+    settings.closeBehavior ?? DEFAULT_SETTINGS.closeBehavior;
   const barRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const overflowAnchorRef = useRef<HTMLDivElement>(null);
@@ -450,9 +460,48 @@ export function Header({
       label: maximized ? "向下还原" : "最大化",
       icon: maximized ? RestoreIcon : Square,
     },
-    { action: "close", label: "关闭到托盘", icon: X },
+    { action: "close", label: "关闭", icon: X },
   ];
   const isElectron = Boolean(window.windowActions?.control);
+
+  /** 关闭按钮统一入口：每次询问先弹窗，已记住的行为直接执行 */
+  const handleRequestClose = useCallback(() => {
+    const behavior = closeBehaviorRef.current;
+    if (behavior === "minimize") {
+      void window.windowActions?.control("close");
+      return;
+    }
+    if (behavior === "quit") {
+      void window.windowActions?.quit();
+      return;
+    }
+    setCloseDialogOpen(true);
+  }, []);
+
+  /** 关闭弹窗：仅关闭，不执行任何行为 */
+  const handleCloseDialog = useCallback(() => {
+    setCloseDialogOpen(false);
+  }, []);
+
+  /** 最小化到托盘：复用窗口 close 的托盘语义 */
+  const handleMinimizeToTray = useCallback(() => {
+    setCloseDialogOpen(false);
+    void window.windowActions?.control("close");
+  }, []);
+
+  /** 真正退出：主进程置位 isQuitting 后 app.quit() */
+  const handleQuitApp = useCallback(() => {
+    setCloseDialogOpen(false);
+    void window.windowActions?.quit();
+  }, []);
+
+  /** 记住选择：写入设置，之后点关闭直接执行 */
+  const handleRememberClose = useCallback(
+    (behavior: "minimize" | "quit") => {
+      updateSettings({ closeBehavior: behavior });
+    },
+    [updateSettings],
+  );
 
   const overflowItems = useMemo<MenuNode[]>(
     () =>
@@ -658,7 +707,10 @@ export function Header({
                 key={action}
                 type="button"
                 title={label}
-                onClick={() => void window.windowActions?.control(action)}
+                onClick={() => {
+                  if (action === "close") handleRequestClose();
+                  else void window.windowActions?.control(action);
+                }}
                 className={cn(
                   "[-webkit-app-region:no-drag] flex h-7 w-12 cursor-pointer items-center justify-center text-(--color-text-secondary) transition",
                   action === "close"
@@ -672,6 +724,16 @@ export function Header({
           </>
         )}
       </div>
+
+      {isElectron && (
+        <CloseConfirmDialog
+          open={closeDialogOpen}
+          onClose={handleCloseDialog}
+          onMinimize={handleMinimizeToTray}
+          onQuit={handleQuitApp}
+          onRemember={handleRememberClose}
+        />
+      )}
     </div>
   );
 }

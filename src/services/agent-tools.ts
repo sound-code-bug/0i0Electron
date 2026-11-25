@@ -158,6 +158,18 @@ export interface AgentToolContext {
   userText?: string
   /** 用户最近发送的图片（data URL），换装/参考图生成时作为服装参考 */
   userImages?: string[]
+  /**
+   * 同一批用户附图，但带着各自用途（素材库维度或按画面粗判出的维度）。
+   * `generate_selfie` 靠它把「姿势线稿」当 action、「衣服单品图」当 garment
+   * 分别发给图片模型，而不是把所有附图都当成服装参考。
+   */
+  userImageRefs?: Array<{ type: string; image: string }>
+  /**
+   * 对话历史里出现过的参考图（素材库姿势/服装、之前生成的图等）。
+   * 用户说「穿那个衣服、摆这个姿势」时，模型只写文字是不够的——
+   * 这些图要作为 action / garment 参考图一起发给图片模型。
+   */
+  historyImages?: Array<{ type: string; url: string }>
   /** 策略层本轮判定的图片策略：决定取景/模板/约束，Agent 只负责执行 */
   imageStrategy?: ImageStrategy
   /** 中止信号：对话停止时让挂起的审批/选择立即结束 */
@@ -578,6 +590,21 @@ async function dispatchAgentTool(
   return executeDesktopTool(call)
 }
 
+/** 素材库维度 → 中文，用于执行记录里的「浏览素材：服装」这类说明 */
+const WARDROBE_TYPE_LABEL: Record<string, string> = {
+  garment: '服装',
+  action: '动作',
+  scene: '场景',
+  hair: '发型',
+  expression: '表情',
+  props: '道具',
+  lighting: '光影',
+  furniture: '家具',
+  face: '面部',
+  character: '人物',
+  body: '身材',
+}
+
 /** 工具执行中展示给用户的中文说明（对应 Codex 里「正在搜索…」的进度感） */
 export function describeToolCall(name: string, rawArgs: string): string {
   const args = parseArgs(rawArgs)
@@ -730,6 +757,18 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return `查看串门留言：角色 ${String(args.agent_id ?? '')}`
     case 'read_agent_info':
       return `串门档案：角色 ${String(args.agent_id ?? '')}`
+    case 'browse_wardrobe': {
+      // 同一个工具兼「浏览」和「按 id 取图」两种用法，标签要分开写，
+      // 否则执行记录里只会出现 browse_wardrobe 这个英文名，等于没说明。
+      const wardrobeId = Number(args.id)
+      const keyword = String(args.keyword ?? '').trim()
+      const type = String(args.type ?? '').trim()
+      const typeLabel = WARDROBE_TYPE_LABEL[type] ?? type
+      if (wardrobeId > 0) return `取素材：编号 ${wardrobeId}`
+      if (keyword) return `搜索素材：${keyword}`
+      if (typeLabel) return `浏览素材：${typeLabel}`
+      return '浏览素材库'
+    }
     case 'ask_user_choice':
       return '等待选择：' + String(args.title ?? args.question ?? '')
     case 'request_user_approval':

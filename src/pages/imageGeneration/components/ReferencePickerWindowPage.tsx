@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { ImageOff, Images, Loader2, Minus, Plus, X } from 'lucide-react'
+import { ImageOff, Images, Loader2, Minus, Plus, X, Check } from 'lucide-react'
 import {
   getClientImageReferenceCounts,
   getClientImageReferences,
@@ -42,6 +42,13 @@ export default function ReferencePickerWindowPage() {
   const [failed, setFailed] = useState(false)
   /** 正在把图片转成 data URL：数字 = 素材 id，'local' = 本地文件 */
   const [busyId, setBusyId] = useState<number | 'local' | null>(null)
+  /**
+   * 每个维度已经选中的那一张（维度 → 素材 id 与标题）。
+   * 多选模式下窗口不关，用它把「选过的」标出来；同维度再选会替换。
+   */
+  const [selectedByType, setSelectedByType] = useState<
+    Partial<Record<RefKey, { id: number; name: string; preview: string }>>
+  >({})
   const fileRef = useRef<HTMLInputElement>(null)
 
   // 窗口最大化 / 全屏时收平外框留白与圆角（与主窗口同一套变量）。
@@ -164,6 +171,14 @@ export default function ReferencePickerWindowPage() {
     try {
       const dataUrl = await fileToDataUrl(file)
       await sendSelection(type, dataUrl, file.name)
+      setSelectedByType((current) => ({
+        ...current,
+        [type]: {
+          id: -1,
+          name: file.name || '本地图片',
+          preview: dataUrl,
+        },
+      }))
     } catch (error) {
       message.error(error instanceof Error ? error.message : '读取图片失败')
     } finally {
@@ -177,6 +192,15 @@ export default function ReferencePickerWindowPage() {
     try {
       const dataUrl = await imageUrlToDataUrl(attachUrl(item.image))
       await sendSelection(type, dataUrl, item.title || undefined)
+      // 同维度只保留一张：记录这次的选择，卡片上打勾
+      setSelectedByType((current) => ({
+        ...current,
+        [type]: {
+          id: item.id,
+          name: item.title || '素材',
+          preview: attachUrl(item.thumb || item.image),
+        },
+      }))
     } catch (error) {
       message.error(error instanceof Error ? error.message : '素材图片加载失败')
     } finally {
@@ -187,6 +211,17 @@ export default function ReferencePickerWindowPage() {
   const activeMeta = REF_TYPES.find((item) => item.key === activeType) ?? REF_TYPES[0]
   const activeLabel = (activeMeta.label ?? '参考图').replace('参考', '')
   const picking = busyId !== null
+  const selectedCount = Object.keys(selectedByType).length
+
+  /** 从底部托盘移除某个维度：同时通知主窗口删掉对应附件 */
+  const removeSelected = (type: RefKey) => {
+    setSelectedByType((current) => {
+      const next = { ...current }
+      delete next[type]
+      return next
+    })
+    void window.referencePickerWindow?.remove(type)
+  }
 
   const renderNav = () => (
     <nav className="flex flex-col gap-0.5 px-2.5">
@@ -232,7 +267,7 @@ export default function ReferencePickerWindowPage() {
     >
       {/* 自绘顶栏：可拖动区 + 窗口控制按钮 */}
       <div className="settings-titlebar [-webkit-app-region:drag] relative z-30 flex h-10 shrink-0 items-center justify-between pl-4 pr-2">
-        <span className="text-[12px] font-medium text-(--color-text-secondary)">选择参考图</span>
+        <span className="text-[12px] font-medium text-(--color-text-secondary)">素材库</span>
         <div className="[-webkit-app-region:no-drag] flex items-center gap-0.5">
           <button
             type="button"
@@ -279,13 +314,18 @@ export default function ReferencePickerWindowPage() {
               <h3 className="text-[14px] font-semibold text-(--color-text-primary)">
                 {activeLabel}
                 <span className="ml-1.5 text-[10.5px] font-normal text-(--color-text-secondary)">
-                  选中后填入主窗口该维度
+                  每个维度只能选一张，再点会替换
                 </span>
               </h3>
               <p className="mt-0.5 truncate text-[11px] text-(--color-text-secondary)">
                 {activeMeta.hint}
               </p>
             </div>
+            {selectedCount > 0 && (
+              <span className="shrink-0 rounded-full bg-(--color-accent)/12 px-2.5 py-1 text-[11px] font-medium text-(--color-accent-text)">
+                已选 {selectedCount} 项
+              </span>
+            )}
           </div>
 
           {/* 小屏：维度导航退化为横向滚动标签 */}
@@ -332,6 +372,8 @@ export default function ReferencePickerWindowPage() {
 
               {items.map((item) => {
                 const busy = busyId === item.id
+                // 每个维度只高亮当前选中的那一张；再点别的会替换掉它
+                const selected = selectedByType[activeType]?.id === item.id
                 return (
                   <button
                     key={item.id}
@@ -339,7 +381,11 @@ export default function ReferencePickerWindowPage() {
                     onClick={() => void pickLibrary(item)}
                     disabled={picking}
                     title={item.title || '参考图'}
-                    className="group relative aspect-[3/4] overflow-hidden rounded-[14px] border border-(--color-border) bg-(--color-surface-muted) transition-colors hover:border-(--color-accent)/60 disabled:cursor-not-allowed disabled:opacity-60"
+                    className={`group relative aspect-[3/4] overflow-hidden rounded-[14px] border bg-(--color-surface-muted) transition-colors hover:border-(--color-accent)/60 disabled:cursor-not-allowed disabled:opacity-60 ${
+                      selected
+                        ? 'border-(--color-accent) ring-2 ring-(--color-accent)/35'
+                        : 'border-(--color-border)'
+                    }`}
                   >
                     <img
                       src={attachUrl(item.thumb || item.image)}
@@ -350,6 +396,11 @@ export default function ReferencePickerWindowPage() {
                     {busy && (
                       <span className="absolute inset-0 flex items-center justify-center bg-black/45">
                         <Loader2 className="size-5 animate-spin text-white" />
+                      </span>
+                    )}
+                    {selected && (
+                      <span className="absolute left-1.5 top-1.5 grid size-5 place-items-center rounded-full bg-(--color-accent) text-(--color-accent-fg) shadow-[0_2px_8px_rgba(0,0,0,0.3)]">
+                        <Check className="size-3" strokeWidth={3} />
                       </span>
                     )}
                     <span className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/70 to-transparent px-2 pb-1.5 pt-4 text-left text-[10px] text-white/90">
@@ -378,6 +429,51 @@ export default function ReferencePickerWindowPage() {
               <div className="flex flex-col items-center justify-center gap-2 py-12 text-[12px] text-(--color-text-secondary)">
                 <ImageOff className="size-6 opacity-60" />
                 这个维度还没有素材，先添加本地图片试试
+              </div>
+            )}
+          </div>
+
+          {/* 底部「已选」托盘：窗口下方显示每个维度选中的那一张 */}
+          <div className="shrink-0 border-t border-(--color-border)/60 bg-(--color-bg-secondary)/60 px-6 py-2.5">
+            {selectedCount === 0 ? (
+              <p className="text-[11px] text-(--color-text-muted)">
+                点素材卡片选择，每个维度一张，选中的素材会显示在这里
+              </p>
+            ) : (
+              <div className="flex items-center gap-3">
+                <span className="shrink-0 text-[11px] font-medium text-(--color-text-secondary)">
+                  已选 {selectedCount} 项
+                </span>
+                <div className="scrollbar-none flex min-w-0 flex-1 gap-2 overflow-x-auto">
+                  {(
+                    Object.entries(selectedByType) as Array<
+                      [RefKey, { id: number; name: string; preview: string }]
+                    >
+                  ).map(([type, selected]) => (
+                    <div
+                      key={type}
+                      className="relative size-14 shrink-0 overflow-hidden rounded-lg border border-(--color-border) bg-(--color-surface-muted)"
+                    >
+                      <img
+                        src={selected.preview}
+                        alt={selected.name}
+                        className="size-full object-cover"
+                      />
+                      <span className="absolute inset-x-0 bottom-0 truncate bg-black/60 px-1 py-0.5 text-[9px] text-white/90">
+                        {REF_TYPES.find((option) => option.key === type)?.label?.replace('参考', '') ?? type}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeSelected(type)}
+                        aria-label={`移除 ${selected.name}`}
+                        title="移除"
+                        className="absolute right-0.5 top-0.5 grid size-4 cursor-pointer place-items-center rounded-full bg-black/60 text-white transition-colors hover:bg-red-500"
+                      >
+                        <X className="size-2.5" strokeWidth={2.5} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>

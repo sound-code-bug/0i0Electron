@@ -111,6 +111,8 @@ export interface ChatMessage {
       size?: number;
       truncated?: boolean;
     }>;
+    /** 本轮耗时（毫秒）：后端落库时写入，与 llm_logs 的 total_ms 同源 */
+    elapsed_ms?: number;
   };
 }
 
@@ -923,15 +925,6 @@ export function getConversationMessages(
     },
     { repeatable: true, skipErrorToast: true },
   );
-}
-
-/** 会话类型探测：1=单聊(角色对话) 2=群聊（避免用群聊消息接口探测产生 404） */
-export function getConversationType(
-  uuid: string,
-): Promise<ApiResp<{ conv_type: 1 | 2; uuid: string }>> {
-  return get(`/client/conversations/${uuid}/type`, undefined, {
-    skipErrorToast: true,
-  });
 }
 
 /** 文生图 / 图改图：调用后台默认文生图模型生成图片 */

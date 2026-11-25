@@ -1,4 +1,5 @@
 import { BrowserWindow, ipcMain } from 'electron'
+import { loadWindowIcon } from './window-icon'
 
 let paymentWindow: BrowserWindow | null = null
 
@@ -30,6 +31,7 @@ export function openInAppPayment(url: string): void {
     minWidth: 380,
     minHeight: 560,
     parent,
+    icon: loadWindowIcon(),
     title: '支付宝支付',
     autoHideMenuBar: true,
     backgroundColor: '#ffffff',

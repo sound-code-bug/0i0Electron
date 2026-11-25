@@ -22,4 +22,6 @@ export interface WindowActionsApi {
   view(action: ViewAction): Promise<boolean>
   /** 窗口控制：最小化 / 最大化切换 / 关闭 */
   control(action: WindowControl): Promise<boolean>
+  /** 真正退出应用（关闭确认弹窗的「直接退出」） */
+  quit(): Promise<boolean>
 }

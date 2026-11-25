@@ -698,6 +698,11 @@ export function toDialogueMessages(
           typeof message.points_consumed === "number"
             ? message.points_consumed
             : 0,
+        // 后端落库时写进 metadata 的本轮耗时（与 llm_logs 的 total_ms 同源）
+        elapsedMs:
+          typeof message.metadata?.elapsed_ms === "number"
+            ? message.metadata.elapsed_ms
+            : undefined,
       },
     ];
   });

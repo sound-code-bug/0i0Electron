@@ -10,6 +10,8 @@ export type Language = 'zh-CN' | 'en-US'
 export type FontSize = 'small' | 'medium' | 'large'
 export type ModelId = 'fast' | 'balanced' | 'premium'
 export type AccentColor = 'default' | 'violet' | 'rose' | 'amber' | 'cyan'
+/** 点关闭按钮的行为：每次询问 / 直接最小化到托盘 / 直接退出 */
+export type CloseBehavior = 'ask' | 'minimize' | 'quit'
 
 /** 全部可持久化设置项 */
 export interface AppSettings {
@@ -18,6 +20,8 @@ export interface AppSettings {
   fontSize: FontSize
   reduceMotion: boolean
   autoSave: boolean
+  /** 点窗口关闭按钮的行为（弹窗里勾选「记住选择」时写入） */
+  closeBehavior: CloseBehavior
   // 通知
   notifications: boolean
   storyPush: boolean
@@ -61,6 +65,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fontSize: 'medium',
   reduceMotion: false,
   autoSave: true,
+  closeBehavior: 'ask',
   notifications: true,
   storyPush: true,
   sound: false,

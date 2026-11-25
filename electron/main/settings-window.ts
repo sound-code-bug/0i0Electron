@@ -1,5 +1,6 @@
-import { BrowserWindow, ipcMain, nativeImage } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
 import path from 'node:path'
+import { loadWindowIcon } from './window-icon'
 import { fileURLToPath } from 'node:url'
 
 /**
@@ -76,6 +77,7 @@ export function openSettingsWindow(
   }
 
   settingsWindow = new BrowserWindow({
+    icon: loadWindowIcon(),
     title: WINDOW_TITLE,
     width: 1040,
     height: 720,
@@ -101,17 +103,6 @@ export function openSettingsWindow(
       backgroundThrottling: false,
     },
   })
-
-  if (process.platform === 'win32') {
-    const iconPath = VITE_DEV_SERVER_URL
-      ? path.join(process.env.APP_ROOT ?? '', 'build', 'icon.png')
-      : path.join(process.resourcesPath, 'icon.png')
-    const loadedIcon = nativeImage.createFromPath(iconPath)
-    const icon = loadedIcon.isEmpty()
-      ? loadedIcon
-      : loadedIcon.resize({ width: 256, height: 256, quality: 'best' })
-    if (!icon.isEmpty()) settingsWindow.setIcon(icon)
-  }
 
   settingsWindow.on('page-title-updated', (event) => {
     event.preventDefault()

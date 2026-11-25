@@ -1,6 +1,6 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
-import type { ImageStrategy } from '@/services/image-strategy'
-import { generateClientImage, getAgentInfo } from '@/services/api/client-chat'
+import { POSE_FULL_BODY_RE, wantsLibraryImage, type ImageStrategy } from '@/services/image-strategy'
+import { generateClientImage, getAgentInfo, type ImageReference } from '@/services/api/client-chat'
 import { getGroupMemberStates } from '@/services/api/client-groups'
 import { getAgents } from '@/services/api/client-characters'
 import { saveGeneratedImageLocally } from '@/services/generated-image-store'
@@ -16,8 +16,10 @@ import {
 } from '@/services/image-scene'
 import {
   clampImageForModel,
+  classifyReferenceImage,
   prepareBodyReference,
   prepareIconReference,
+  urlToDataUrl,
 } from '@/utils/image-reference'
 
 /**
@@ -143,7 +145,9 @@ export const IMAGE_TOOLS = [
             type: 'string',
             enum: ['upper_body', 'full_body', 'close_up'],
             description:
-              '取景。用户说「上身效果」「半身」「看看这身」时用 upper_body；「全身」用 full_body；脸部特写用 close_up。不传则自动',
+              '取景。用户说「上身效果」「半身」「看看这身」时用 upper_body；「全身」用 full_body；脸部特写用 close_up。' +
+              '重要：姿势涉及坐姿、蹲、跪、趴、躺（例如「鸭子坐」「盘腿坐」「蹲着」）时必须用 full_body，' +
+              '因为这些姿势的腿和身体动作要完整入镜，半身取景会把姿势裁掉，用户看不到。不传则自动判断',
           },
           style: {
             type: 'string',
@@ -165,7 +169,7 @@ export const IMAGE_TOOLS = [
             type: 'string',
             enum: ['1024x1024', '1024x768', '768x1024', '1344x768'],
             description:
-              '默认使用 4:3 横图 1024x768；只有用户明确要求 1:1、3:4 竖图或 16:9 时才改。不要擅自使用 1:1',
+              '默认 3:4 竖图 768x1024。只有画面主体明显更适合方形或横图时才改：1:1 用 1024x1024、4:3 用 1024x768、16:9 用 1344x768；用户明确指定比例时以用户为准。',
           },
           companions: {
             type: 'array',
@@ -193,6 +197,8 @@ export const IMAGE_TOOLS = [
         '你只负责把 prompt 写清楚：谁在哪个位置、穿什么、做什么，不要另编长相描述。' +
         '用户提供参考图并要求基于参考图创作时，设置 use_user_image=true。' +
         '生成成功后必须把返回的 markdown 原样写进回复正文。' +
+        '如果画面里有坐姿、蹲、跪、趴、躺这类姿势，prompt 里必须写明「全身完整入镜」，' +
+        '否则模型容易只画上半身，姿势动作看不出来。' +
         '生成的图片会另存到客户端安装目录 images/YYYYMMDD/，结果里的 local_path 是本地文件路径；' +
         '之后需要再看这张图（例如用户让你基于它继续改、或确认画成了什么样），用 desktop_read_file 读 local_path 即可看到图片本身。',
       parameters: {
@@ -216,7 +222,8 @@ export const IMAGE_TOOLS = [
           size: {
             type: 'string',
             enum: ['1024x1024', '1024x768', '768x1024', '1344x768'],
-            description: '默认 4:3 横图 1024x768；用户明确指定比例时再改。',
+            description:
+              '默认 3:4 竖图 768x1024。画面主体明显更适合方形或横图时可自行选 1024x1024（1:1）、1024x768（4:3）、1344x768（16:9）；用户明确指定比例时以用户为准。',
           },
           use_user_image: {
             type: 'boolean',
@@ -314,6 +321,53 @@ async function resolveAgentAvatar(context?: {
   }
 }
 
+/**
+ * 给本轮用户附图定用途。
+ *
+ * - 素材库挑的图带 wardrobeType，直接从对应维度透传；
+ * - 直接粘贴的图带 `other`，按画面特征粗判（线稿=姿势，白底单品=服装）；
+ * - source（修图底图）不参与参考图列表，由调用方单独处理。
+ */
+async function resolveUserImageRoles(
+  refs?: Array<{ type: string; image: string }>,
+): Promise<Array<{ type: string; image: string }>> {
+  /*
+   * 素材库的维度全部透传。之前 face / character / body 在这里被直接丢掉，
+   * 用户在素材库里挑了「面部 / 人物 / 身材」，界面上有缩略图，出图时却无声消失。
+   * 现在只忽略 source（修图底图，不能当参考图），这三类由调用方决定优先级：
+   * 自拍里 face 会顶替头像参考，character / body 按维度参与参考图列表。
+   */
+  const ignored = new Set(['source'])
+  const supported = new Set([
+    'action',
+    'garment',
+    'scene',
+    'hair',
+    'expression',
+    'props',
+    'lighting',
+    'furniture',
+    'face',
+    'character',
+    'body',
+  ])
+  const result: Array<{ type: string; image: string }> = []
+  const seen = new Set<string>()
+  for (const ref of refs ?? []) {
+    const image = String(ref?.image ?? '').trim()
+    if (!image) continue
+    let type = String(ref?.type ?? '').toLowerCase()
+    if (!supported.has(type)) {
+      if (ignored.has(type)) continue
+      type = await classifyReferenceImage(image)
+    }
+    if (!supported.has(type) || seen.has(type)) continue
+    seen.add(type)
+    result.push({ type, image })
+  }
+  return result
+}
+
 export interface ImageToolContext {
   agentId?: number
   conversationId?: string
@@ -325,6 +379,10 @@ export interface ImageToolContext {
   /** 本轮用户原文：模型误发空参数时用于恢复图片描述 */
   userText?: string
   userImages?: string[]
+  /** 同一批用户附图 + 各自用途：姿势(action)/服装(garment)/其它 */
+  userImageRefs?: Array<{ type: string; image: string }>
+  /** 对话历史里出现过的素材库参考图（姿势/服装/场景等），按维度归类 */
+  historyImages?: Array<{ type: string; url: string }>
   imageStrategy?: ImageStrategy
 }
 
@@ -336,6 +394,15 @@ interface CastMember {
 /** 「合照 / 我们 / 大家」这类必须逐个还原角色的请求 */
 const CAST_REQUEST_RE =
   /合照|合影|合拍|集体照|全家福|你们[三四两]?个|我们[三四两二]?个|咱们|大家一起|一起拍|一起照|几个人|所有人/
+
+/**
+ * 用户本轮是否在指代对话里出现过的图（素材库的姿势/衣服等）。
+ *
+ * 只有明确指代（「这个姿势」「那件衣服」「你挑的那套」）时才把历史素材图
+ * 作为参考图，否则普通自拍会被历史姿势/服装污染。
+ */
+const REFERS_HISTORY_RE =
+  /这个?姿势|那个?姿势|这姿势|那姿势|摆这个|摆那个|这个?动作|那个?动作|这身|那身|那件|这件|那套|这套|这条|穿这|穿那|刚才那张|上面那张|这张图|那张图|素材库里那|素材库那件|你选的|你挑的|挑的那/
 
 /**
  * 本轮画面里应该出现哪些角色、各自长什么样。
@@ -480,6 +547,24 @@ export async function executeImageTool(
   })
 
   const args = parseArgs(call.arguments)
+  /*
+   * 用户要领素材库里的现成图片（「挑一个发我」「选你喜欢的发给我」）时，
+   * 直接拒绝重新生成：模型手里有 browse_wardrobe，取素材图才是对的做法。
+   * 这里返回明确指引而不是静默失败，模型下一步会改用正确的工具。
+   */
+  if (
+    (call.name === 'generate_selfie' || call.name === 'generate_image') &&
+    wantsLibraryImage(String(context?.userText ?? ''))
+  ) {
+    return fail({
+      ok: false,
+      error:
+        '用户这一轮要的是素材库里那件东西的现成图片，不是新生成的照片。' +
+        '请调用 browse_wardrobe（可传 keyword 搜索、type 限定维度、offset 翻页）找到对应素材，' +
+        '再把它的 id 传给 browse_wardrobe 取图，并把返回的 markdown 原样写进回复正文。' +
+        '不要生成新图。',
+    })
+  }
   if (call.name === 'generate_image') {
     if (
       context?.imageStrategy &&
@@ -501,16 +586,21 @@ export async function executeImageTool(
       .trim()
       .toLowerCase()
       .replace('×', 'x')
+    /*
+     * 模型填了 size 就听模型的：它看过用户原话和画面主体，比策略层的默认值更清楚
+     * 该用方形还是横图。只有模型没填时才落到策略建议，最后兜底 3:4 竖图。
+     */
     let size =
-      context?.imageStrategy?.sizeHint &&
+      requestedSize ||
+      (context?.imageStrategy?.sizeHint &&
       ALLOWED_SIZES.has(context.imageStrategy.sizeHint)
         ? context.imageStrategy.sizeHint
-        : requestedSize || '1024x768'
+        : '768x1024')
     if (!ALLOWED_SIZES.has(size)) {
       return fail({
         ok: false,
         error:
-          '默认使用 4:3 横图 1024x768；只有用户明确指定时才使用 1:1、3:4 或 16:9',
+          '默认使用 3:4 竖图 768x1024；只有画面更适合方形/横图，或用户明确指定时才使用 1024x1024、1024x768、1344x768',
       })
     }
     let sourceImage = isRetouch
@@ -547,8 +637,27 @@ export async function executeImageTool(
       (context?.imageStrategy?.useUserImage === true ||
         args.use_user_image === true ||
         args.use_user_image === 'true')
+    /*
+     * 通用创作也吃素材库的维度：用户选了「动作/场景/道具」再让画一张图，
+     * 这些参考之前被整个丢掉，只剩一张没有说明的裸图。
+     * 这里把维度转成 references（后端按类型拼专用约束），
+     * 并从裸图里剔除已带维度的图，避免同一张图发两遍。
+     */
+    const typedRefs = isRetouch
+      ? []
+      : await resolveUserImageRoles(context?.userImageRefs)
+    const dimensionRefs = typedRefs
+      .filter((ref) => ref.type !== 'source')
+      .map((ref) => ({
+        type: ref.type as ImageReference['type'],
+        image: ref.image,
+        weight: 0.75,
+      }))
+    const dimensionImages = new Set(dimensionRefs.map((ref) => ref.image))
     const images = useUserImage
-      ? (context?.userImages ?? []).filter(Boolean).slice(0, 4)
+      ? (context?.userImages ?? [])
+          .filter((image) => image && !dimensionImages.has(image))
+          .slice(0, 4)
       : []
 
     /*
@@ -617,7 +726,7 @@ export async function executeImageTool(
     // 修图时参考图只有原图一张；其余情况才是角色/同框人物
     const references = isRetouch
       ? [{ type: 'source' as const, image: sourceImage, weight: 0.95 }]
-      : castReferences
+      : [...castReferences, ...dimensionRefs].slice(0, 6)
 
     try {
       const response = await generateClientImage({
@@ -681,12 +790,13 @@ export async function executeImageTool(
     strategy?.sizeHint && ALLOWED_SIZES.has(strategy.sizeHint)
       ? strategy.sizeHint
       : ''
-  const effectiveSize = strategySizeHint || requestedSize || '1024x768'
+  // 模型显式指定的尺寸优先，其次策略建议，最后兜底 3:4 竖图
+  const effectiveSize = requestedSize || strategySizeHint || '768x1024'
   if (!ALLOWED_SIZES.has(effectiveSize)) {
     return fail({
       ok: false,
       error:
-        '默认使用 4:3 横图 1024x768；只有用户明确指定时才使用 1:1 1024x1024、3:4 竖图 768x1024 或 16:9 1344x768',
+        '默认使用 3:4 竖图 768x1024；只有画面更适合方形/横图，或用户明确指定时才使用 1024x1024、1024x768、1344x768',
     })
   }
   const scene =
@@ -703,8 +813,18 @@ export async function executeImageTool(
       : /特写|近景|脸部|面部/.test(`${scene} ${customPrompt}`)
         ? 'close_up'
         : '')
+  /*
+   * 姿势兜底：scene 里明确写了坐/蹲/跪/趴这类姿势时，必须全身入镜。
+   * 策略层和模型都可能把它判成上级取景（半身只画到腰部以上），
+   * 姿势的腿部动作会被整个裁掉——这是「鸭子坐」出不来姿势的直接原因。
+   */
+  const poseNeedsFullBody = POSE_FULL_BODY_RE.test(`${scene} ${customPrompt}`)
   // 取景由策略层决定；Agent 传的 framing 只在没有策略时兜底。
-  const framing = strategy ? strategy.framing : modelFraming
+  const framing = poseNeedsFullBody
+    ? 'full_body'
+    : strategy
+      ? strategy.framing
+      : modelFraming
   if (!scene && !customPrompt) {
     return fail({
       ok: false,
@@ -720,10 +840,40 @@ export async function executeImageTool(
     strategy?.useUserImage === true ||
     args.use_user_image === true ||
     args.use_user_image === "true"
-  const userImage = useUserImage
-    ? String(context?.userImages?.[0] ?? '').trim()
-    : ''
-  if (useUserImage && !userImage) {
+  /*
+   * 本轮附图按用途拆开。用户常常一次发好几张：本人的样子、衣服单品、
+   * 姿势线稿、取景照片。旧逻辑只取第一张当「服装参考」，姿势图根本没进
+   * 参考图列表，动作只能靠文字描述 → 出来的姿势和参考图对不上。
+   *
+   * 维度来源：素材库挑的图自带 wardrobeType；直接粘贴的由画面特征粗判
+   * （白底线稿 → action，白底单品 → garment）。判不出来的不参与，
+   * 宁可不用，也不要把一张人脸当成衣服发过去。
+   */
+  const typedRefs = await resolveUserImageRoles(context?.userImageRefs)
+  const actionRef = typedRefs.find((ref) => ref.type === "action")
+  const garmentRef = typedRefs.find((ref) => ref.type === "garment")
+  const sceneRef = typedRefs.find((ref) => ref.type === "scene")
+  // 素材库里的面部 / 人物 / 身材：用户主动选的优先于头像与默认身材参考
+  const faceRef = typedRefs.find((ref) => ref.type === "face")
+  const characterRef = typedRefs.find((ref) => ref.type === "character")
+  const bodyRef = typedRefs.find((ref) => ref.type === "body")
+  const actionImage = actionRef?.image ?? ""
+  /*
+   * 有明确服装图就用它；没有时退回「策略层判定要用用户图」的老路径。
+   * 但唯一那张不能是任何已经识别出维度的图（姿势线稿、场景、发型……）：
+   * 把线稿或场景图当衣服发过去，模型会把白色背景或环境带进画面。
+   */
+  const recognizedImages = new Set(typedRefs.map((ref) => ref.image))
+  const firstUserImage = String(context?.userImages?.[0] ?? "").trim()
+  const userImage =
+    garmentRef?.image ??
+    (useUserImage &&
+    firstUserImage !== "" &&
+    !recognizedImages.has(firstUserImage) &&
+    firstUserImage !== actionImage
+      ? firstUserImage
+      : "")
+  if (useUserImage && !userImage && !(context?.userImages ?? []).length) {
     return fail({
       ok: false,
       error:
@@ -736,11 +886,51 @@ export async function executeImageTool(
     return fail({ ok: false, error: '角色还没有头像，无法保证自拍和本人一致' })
   }
 
+  /*
+   * 历史参考图：用户说「穿那件衣服、摆这个姿势」时，衣服图和姿势图是之前
+   * 通过素材库发在对话里的，不在本轮 userImages 里。这里取出来转成参考图，
+   * 否则模型只能凭文字描述，鸭子坐会画成站姿、衣服颜色款式也会跑偏。
+   *
+   * 但只在用户本轮明确指代时才用：否则只要历史里出现过姿势图，
+   * 之后每张普通自拍都会被套上那个姿势，反而画错。
+   */
+  const refersHistory = REFERS_HISTORY_RE.test(String(context?.userText ?? ''))
+  const historyRefs = refersHistory ? context?.historyImages ?? [] : []
+  const actionHistoryUrl = historyRefs.find((ref) => ref.type === 'action')?.url ?? ''
+  const garmentHistoryUrl = historyRefs.find((ref) => ref.type === 'garment')?.url ?? ''
+  // 本轮附了姿势图就以本轮为准，历史姿势图不再覆盖
+  let actionHistoryImage = ''
+  if (actionHistoryUrl && !actionImage) {
+    try {
+      actionHistoryImage = await urlToDataUrl(attachUrl(actionHistoryUrl))
+    } catch {
+      actionHistoryImage = ''
+    }
+  }
+  // 本轮用户自己发了服装参考图时优先用用户的，不再叠加历史服装图
+  let garmentHistoryImage = ''
+  if (garmentHistoryUrl && !userImage) {
+    try {
+      garmentHistoryImage = await urlToDataUrl(attachUrl(garmentHistoryUrl))
+    } catch {
+      garmentHistoryImage = ''
+    }
+  }
+  const poseImage = actionImage || actionHistoryImage
+
+  /*
+   * 面部参考：素材库里挑了「面部」就用它，用户主动指定的长相优先于角色头像。
+   * 没挑时才回到头像，保证默认情况下面部和人设一致。
+   */
   let reference = ''
-  try {
-    reference = await prepareIconReference(attachUrl(avatar))
-  } catch {
-    reference = ''
+  if (faceRef?.image) {
+    reference = faceRef.image
+  } else {
+    try {
+      reference = await prepareIconReference(attachUrl(avatar))
+    } catch {
+      reference = ''
+    }
   }
   // 用用户图做服装参考时必须有头像参考，否则参考图序号会和提示词对不上。
   if (userImage && !reference) {
@@ -780,7 +970,8 @@ export async function executeImageTool(
   const savedBodyReference = loadBodyReference(context?.agentId)
   let bodyReference = ''
   if (reference && (framing === 'full_body' || framing === 'upper_body')) {
-    bodyReference = savedBodyReference
+    // 素材库选了「身材」时优先用它，其次才是本地保存的体型参考
+    bodyReference = bodyRef?.image ?? savedBodyReference
     if (!bodyReference) {
       try {
         bodyReference = await prepareBodyReference(attachUrl(avatar))
@@ -799,10 +990,24 @@ export async function executeImageTool(
   const companionNames = readCompanionNames(args.companions)
   const selfCast = await resolveCast(context)
   const knownCompanions = await resolveNamedCast(companionNames, selfCast)
-  // 参考图最多 4 张：本人脸 1 张，身材/服装各占 1 张时，其他人最多 2 位
+  // 参考图上限按后端 MAX_REFERENCE_IMAGES = 6 算（原来按 4 算，同框的人少分到两个名额）。
+  // 本人脸固定 1 张，人物设定/身材/服装/姿势/场景/其它维度各占位，剩下才给同框的人。
+  const otherDimensionCount = typedRefs.filter(
+    (ref) =>
+      !['action', 'garment', 'scene', 'face', 'body', 'character'].includes(
+        ref.type,
+      ),
+  ).length
   const companionSlots = Math.max(
     0,
-    4 - 1 - (bodyReference ? 1 : 0) - (userImage ? 1 : 0),
+    6 -
+      1 -
+      (characterRef ? 1 : 0) -
+      (bodyReference ? 1 : 0) -
+      (userImage ? 1 : 0) -
+      (poseImage ? 1 : 0) -
+      (sceneRef ? 1 : 0) -
+      otherDimensionCount,
   )
   const companionRefs: Array<{ name: string; image: string }> = []
   for (const member of knownCompanions.slice(0, companionSlots)) {
@@ -821,10 +1026,28 @@ export async function executeImageTool(
     2,
   )
 
+  /*
+   * 有姿势参考图时，取景要服从姿势，而不是把动作裁掉。
+   * 旧写法在 poseImage 下仍套用「画面到腰部以上」的模板：参考图是全身前倾、
+   * 叉腿、双臂前伸时，腿和前倾幅度全被裁出画面，姿势自然「不像」。
+   * 现在改为按姿势需要选景，close_up 的「只留头肩」也不再适用。
+   */
+  let framingPrompt = ''
+  if (poseImage) {
+    framingPrompt =
+      framing === 'full_body'
+        ? FRAMING_PROMPTS.full_body
+        : '取景以完整呈现参考图的动作为准：动作只涉及上半身时用半身（画面到腰部以上）；' +
+          '动作涉及腿部、重心或前倾幅度时改用全身，保证动作的关键部位都在画面里。' +
+          '重点展示上身服装、版型和整体搭配，保持头像里的头肩比例，脖子不过长，人物穿着完整，不裸露。'
+  } else if (framing) {
+    framingPrompt = FRAMING_PROMPTS[framing]
+  }
+
   const prompt = [
     customPrompt || scene,
     backgroundPrompt,
-    framing ? FRAMING_PROMPTS[framing] : '',
+    framingPrompt,
     // 策略指令和身体模板都在讲取景/比例：非全身时留一条就够，
     // 否则会出现「本轮是自拍：近景/半身优先…」+「自拍策略：近景/半身优先…」两段重复。
     framing === 'full_body' ? bodyPrompt : (strategy?.directive || bodyPrompt),
@@ -843,6 +1066,19 @@ export async function executeImageTool(
           ? '这张脸只属于当前角色，画面中的其他人不得使用同一张脸。'
           : '')
       : '保持角色本身的外貌稳定：发色、瞳色、发型、五官、肤色和性别不改变，只改变场景、姿势、服装和光线。',
+    poseImage
+      ? '如果有姿势参考图：必须逐点复现参考图的人体姿势——手臂抬起的高度与张开方向、手掌与手指姿势、头部倾角、上身朝向、腿部位置和重心。' +
+        '不要改成比耶、剪刀手、叉腰、站直等其它动作，也不要只保留「手在脸旁」这类近似姿势。' +
+        '取景必须能完整展示这个姿势（必要时用腰部以上或全身），不要把动作的关键部位裁出画面。' +
+        '文字描述里的动作如果和参考图不一致，以参考图为准（除非用户明确说要换动作）。' +
+        '参考图如果是线稿，只取姿势骨架，不要把线稿画风、白色背景带进画面。'
+      : '',
+    sceneRef
+      ? '如果有场景参考图：只提取地点类型、建筑/环境结构、天色与季节感，让画面发生在同一场景；不要复制参考图里的人物、构图和文字。'
+      : '',
+    garmentHistoryImage
+      ? '如果有服装参考图：只提取这套衣服的款式、颜色、材质、图案和版型，让角色穿上它；不要复制参考图里的人物长相、发型和背景。'
+      : '',
     companionBlock,
   ]
     .filter(Boolean)
@@ -860,6 +1096,9 @@ export async function executeImageTool(
       : '',
     companionRefs.length > 0
       ? '多人共用同一张脸、所有人的脸完全相同、身份混淆'
+      : '',
+    poseImage
+      ? '姿势偏离参考图、动作被简化、手臂放下、改成比耶、改成剪刀手、改成叉腰、站直、动作被裁切'
       : '',
     plainBackground ? '' : BACKGROUND_NEGATIVE_PROMPT,
   ]
@@ -879,13 +1118,44 @@ export async function executeImageTool(
         weight: 0.92,
         label: member.name,
       })),
+      // 素材库里选的人物设定图：用户主动指定了另一个形象
+      ...(characterRef
+        ? [{ type: 'character' as const, image: characterRef.image, weight: 0.85 }]
+        : []),
       ...(bodyReference
         ? [{ type: 'body' as const, image: bodyReference, weight: 0.7 }]
         : []),
       ...(userImage
-        ? [{ type: 'garment' as const, image: userImage, weight: 0.72 }]
+        ? [{ type: 'garment' as const, image: userImage, weight: 0.78 }]
         : []),
-    ]
+      // 本轮附的姿势图（或历史姿势图）：锁住身体动作，不参与换脸/换衣服。
+      // 权重给得比服装高：姿势一旦被模型「意会」成别的动作，用户一眼就看出来。
+      ...(poseImage
+        ? [{ type: 'action' as const, image: poseImage, weight: 0.9 }]
+        : []),
+      ...(sceneRef
+        ? [{ type: 'scene' as const, image: sceneRef.image, weight: 0.6 }]
+        : []),
+      // 素材库里的其它维度（发型/表情/道具/光影/家具）按各自类型发出去：
+      // 后端为每种类型都写了独立约束，比塞进通用参考图准确得多。
+      // face / body / character 已经单独处理过，这里排除，避免同一张图发两遍。
+      ...typedRefs
+        .filter(
+          (ref) =>
+            !['action', 'garment', 'scene', 'face', 'body', 'character'].includes(
+              ref.type,
+            ),
+        )
+        .map((ref) => ({
+          type: ref.type as ImageReference['type'],
+          image: ref.image,
+          weight: 0.7,
+        })),
+      // 对话历史里的服装素材图（本轮没有用户服装图时才用）
+      ...(garmentHistoryImage
+        ? [{ type: 'garment' as const, image: garmentHistoryImage, weight: 0.75 }]
+        : []),
+    ].slice(0, 6)
     const res = await generateClientImage({
       prompt,
       source: 'conversation',

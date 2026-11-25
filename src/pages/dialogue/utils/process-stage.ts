@@ -1,4 +1,4 @@
-import type { ProcessStage, ProcessStageStatus } from "../types";
+import type { ProcessStage, ProcessStageStatus, ToolRecord } from "../types";
 
 /**
  * 生成过程阶段的纯函数工具。
@@ -50,13 +50,108 @@ export function createPreviewStages(now = Date.now()): ProcessStage[] {
   return [
     {
       key: "understand",
-      label: "正在理解你的消息…",
+      label: "我先看看你说的…",
       status: "active",
       startedAt: now,
     },
-    { key: "context", label: "整理上下文", status: "pending" },
-    { key: "reply", label: "组织回复", status: "pending" },
+    { key: "context", label: "把前面的话理一理…", status: "pending" },
+    { key: "reply", label: "正在组织回复…", status: "pending" },
   ];
+}
+
+/** 等待占位要显示的内容：当前动作、补充说明和已完成步骤。 */
+export interface PlaceholderActivity {
+  /** 当前正在执行的动作，如「正在组织回复…」「联网搜索：东京天气」 */
+  label: string
+  /** 当前动作的简短解释，和主文案放在同一行 */
+  detail: string
+  /** 已完成步骤的走向，如「看了你的消息 · 理了理前因」；没有则为空串 */
+  trail: string
+  /** 当前阶段是否以失败收尾（文案标红） */
+  errored: boolean
+}
+
+/** 等待气泡的阶段文案：比时间线里的步骤名更口语，但不改变阶段本身的含义。 */
+const PLACEHOLDER_LABELS: Record<string, string> = {
+  understand: "我先看看你说的…",
+  memory: "翻翻之前的事…",
+  context: "把前因理一理…",
+  think: "想好了，正在组织回复…",
+  reply: "正在认真打字…",
+  review: "最后核对一下…",
+}
+
+const PLACEHOLDER_DETAILS: Record<string, string> = {
+  understand: "先抓住重点，再看看上下文",
+  memory: "把相关的旧事找出来",
+  context: "把消息和记忆串起来",
+  think: "挑最合适的话回你",
+  reply: "马上就好，别急",
+  review: "确认没有说错再发给你",
+}
+
+function placeholderCopy(stage?: ProcessStage, tool?: ToolRecord) {
+  if (tool) {
+    return {
+      label: tool.label?.trim() || describeToolActivity(tool.name),
+      detail: "结果一回来我就接着说",
+    }
+  }
+  if (!stage) {
+    return { label: "让我想想…", detail: "我正在把要说的话理顺" }
+  }
+  if (stage.status === "error") {
+    return {
+      label: stage.label?.trim() || "这一步不太顺…",
+      detail: "正在换个方式继续，不会一直卡在这里",
+    }
+  }
+  const key = stage.key.split(":")[0] ?? stage.key
+  return {
+    label: PLACEHOLDER_LABELS[key] ?? stage.label?.trim() ?? "让我继续处理…",
+    detail:
+      stage.detail?.trim() || PLACEHOLDER_DETAILS[key] || "马上就好",
+  }
+}
+
+/**
+ * 描述「现在在执行什么」，供首字到达前的等待气泡使用。
+ *
+ * 顺序：正在执行的工具 → 当前活动阶段 → 「让我想想…」。
+ * 不直接沿用最后一个已完成阶段的文案：工具轮之间有一段「上一轮回复已完成、
+ * 下一轮还没开始」的间隙，那时显示「说完了」会让人以为本轮已经结束。
+ * 工具阶段（`tool:*`）的明细由气泡上方的「执行记录」承载，这里只取引擎阶段，
+ * 否则同一件事会在两处各显示一遍。
+ */
+export function describePlaceholderActivity(
+  stages: readonly ProcessStage[],
+  runningTools: readonly ToolRecord[] = [],
+): PlaceholderActivity {
+  const liveStages = stages.filter(
+    (stage) => stage.status !== "pending" && !stage.key.startsWith("tool:"),
+  )
+  const activeStage = [...liveStages]
+    .reverse()
+    .find((stage) => stage.status === "active" || stage.status === "error")
+  const runningTool = runningTools[runningTools.length - 1]
+  const { label, detail } = placeholderCopy(activeStage, runningTool)
+  const trail = runningTool
+    ? ""
+    : liveStages
+        .filter(
+          (stage) =>
+            stage.key !== activeStage?.key && stage.status === "done",
+        )
+        .slice(-3)
+        .map((stage) => stage.label.replace(/[…\s]+$/, "").trim())
+        .filter(Boolean)
+        .join(" · ")
+  return {
+    label,
+    detail,
+    trail,
+    errored: activeStage?.status === "error",
+  }
 }
 
 function normalizeStatus(value: unknown): ProcessStageStatus {
@@ -65,13 +160,14 @@ function normalizeStatus(value: unknown): ProcessStageStatus {
     : "active";
 }
 
-/** 阶段收尾后的文案：进行中的「正在思考…」不能原样留成一个已完成的步骤。 */
+/** 阶段收尾后的文案：进行中的「让我想想…」不能原样留成一个已完成的步骤。 */
 const COMPLETED_LABELS: Record<string, string> = {
-  understand: "理解消息",
-  context: "整理上下文",
-  think: "思考完成",
-  reply: "回复完成",
-  review: "检查完成",
+  understand: "看了你的消息",
+  memory: "想起了几件事",
+  context: "理了理前因",
+  think: "想好了",
+  reply: "说完了",
+  review: "核对过了",
 };
 
 /** 每轮只出现一次的阶段（think/reply/review 用轮次后缀区分）。 */
@@ -94,7 +190,7 @@ function completedLabel(stage: ProcessStage): string {
 /**
  * 合并 `start` 事件：
  * - 首轮把占位计划里的「理解 / 整理」收尾为已完成，保留本地计时，避免时间倒退；
- * - 后续工具轮不再重复插入「理解消息 / 整理上下文」，只追加本轮思考行；
+ * - 后续工具轮不再重复插入「看了你的消息 / 理了理前因」，只追加本轮思考行；
  * - 同一阶段只保留第一次出现的记录，时间线向下累积。
  */
 export function stagesFromStart(
@@ -109,7 +205,7 @@ export function stagesFromStart(
         return {
           ...stage,
           status: "done" as const,
-          label: "理解消息",
+          label: "看了你的消息",
           durationMs:
             stage.durationMs ??
             (stage.startedAt !== undefined
@@ -121,7 +217,7 @@ export function stagesFromStart(
         return {
           ...stage,
           status: "done" as const,
-          label: "整理上下文",
+          label: "理了理前因",
         };
       }
       return stage;
@@ -184,7 +280,7 @@ export function stagesFromStart(
   if (!next.some((stage) => stage.key === thinkKey)) {
     next.push({
       key: thinkKey,
-      label: "正在思考…",
+      label: "让我想想…",
       status: "active",
       startedAt: now,
     });
@@ -221,7 +317,7 @@ export function applyStageEvent(
     Number.isFinite(rawMs) && rawMs >= 0 ? rawMs : undefined;
 
   // 占位计划只服务于首包之前：一旦收到真实阶段事件，就丢掉还没发生的占位行，
-  // 否则「○ 组织回复」会卡在「✓ 正在思考…」前面，看起来像执行顺序错乱。
+  // 否则「○ 正在打字」会卡在「✓ 让我想想…」前面，看起来像执行顺序错乱。
   const base = stages.filter(
     (stage) => stage.status !== "pending" || stage.key === key,
   );
@@ -244,7 +340,7 @@ export function applyStageEvent(
         ? COMPLETED_LABELS[baseStageKey(key)]
         : undefined) ??
       existing?.label ??
-      "正在处理…",
+      "让我看看…",
     detail: detail ?? existing?.detail,
     status,
     durationMs: resolvedDuration,

@@ -1,4 +1,4 @@
-import type { DialogueMessage } from "../data";
+import type { AiMessage, DialogueMessage } from "../data";
 
 function messageKey(message: DialogueMessage): string {
   if (message.role === "user") {
@@ -47,7 +47,26 @@ export function mergeLoadedDialogueMessages(
           message.timestamp > latestLoadedTimestamp
         )),
   );
-  const merged = [...loadedMessages];
+  /*
+   * 服务端历史里没有 elapsedMs（本地计时），直接替换会让刚生成完的
+   * 「耗时」在同步那一刻消失。这里按消息内容把本地值迁移到服务端消息上，
+   * 只有刷新页面/重新拉会话才回落到后端 metadata 里的 total_ms。
+   */
+  const localElapsed = new Map<string, number>();
+  for (const message of localMessages) {
+    if (message.role !== "ai") continue;
+    const elapsed = (message as AiMessage).elapsedMs;
+    if (typeof elapsed === "number") {
+      localElapsed.set(messageKey(message), elapsed);
+    }
+  }
+  const merged = loadedMessages.map((message) => {
+    if (message.role !== "ai") return message;
+    const elapsed = localElapsed.get(messageKey(message));
+    return typeof elapsed === "number"
+      ? ({ ...(message as AiMessage), elapsedMs: elapsed } as DialogueMessage)
+      : message;
+  });
   for (const message of pendingMessages) {
     const key = messageKey(message);
     const matchedCount = loadedCounts.get(key) ?? 0;

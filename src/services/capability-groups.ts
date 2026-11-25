@@ -25,6 +25,7 @@ import { getTaskRunnerToolDefs } from '@/services/task-runner-tools'
 import { getTerminalToolDefs } from '@/services/terminal-tools'
 import { getVisitToolDefs } from '@/services/visit-tools'
 import { getVoiceToolDefs } from '@/services/voice-tools'
+import { getWardrobeToolDefs } from '@/services/wardrobe-tools'
 import { getWechatGatewayToolDefs } from '@/services/wechat-tools'
 
 type ToolDefBuilder = () => unknown[]
@@ -53,7 +54,16 @@ const CAPABILITY_TOOL_GROUPS: Record<string, ToolDefBuilder[]> = {
   ],
   api: [() => getApiToolDefs()],
   personal: [() => getSoulToolDefs(), () => getVisitToolDefs()],
-  media: [() => getImageToolDefs(), () => getClientActionToolDefs()],
+  /*
+   * media 必须带素材库：服务端 Plugin 的媒体组里登记了 browse_wardrobe
+   * （「查看素材库（衣柜）里现成的服装、发型、动作…」），客户端这里漏了它，
+   * 模型选完媒体能力后拿到的仍是空列表，只能嘴上说「我翻翻衣柜」而无法真的查。
+   */
+  media: [
+    () => getImageToolDefs(),
+    () => getWardrobeToolDefs(),
+    () => getClientActionToolDefs(),
+  ],
   browser: [() => (BROWSER_TOOLS as unknown as unknown[]), () => getClientUiToolDefs()],
   interaction: [() => (INTERACTION_TOOLS as unknown as unknown[])],
   voice: [() => getVoiceToolDefs()],
@@ -68,6 +78,32 @@ function toolNameOf(tool: unknown): string {
 }
 
 /**
+ * 能力组 key 的别名。
+ *
+ * 模型是照服务端目录里的 key 传参的，但它有时会拿 Skill 名当 key
+ * （实测传过 `image_generation` 想调「角色图片助手」），也偶尔按中文能力名
+ * 意译。这些 key 在本地表里查不到，展开结果就是空数组 —— 模型挑了能力却
+ * 什么也没拿到，只能停在「我翻翻衣柜」这种表态上。
+ */
+const CAPABILITY_KEY_ALIASES: Record<string, string> = {
+  image_generation: 'media',
+  image_generate: 'media',
+  image_assistant: 'media',
+  image_tools: 'media',
+  wardrobe: 'media',
+  file: 'files',
+  web: 'browser',
+  shell: 'terminal',
+  remember: 'memory',
+}
+
+function normalizeCapabilityKey(raw: unknown): string {
+  const key = String(raw ?? '').trim()
+  if (!key) return ''
+  return CAPABILITY_KEY_ALIASES[key.toLowerCase()] ?? key
+}
+
+/**
  * 把能力组 key 还原成本机可执行工具名。
  *
  * @param capabilityKeys 模型通过 select_capability 选中的能力组 key
@@ -75,7 +111,7 @@ function toolNameOf(tool: unknown): string {
 export function capabilityToolNames(capabilityKeys: string[]): string[] {
   const names = new Set<string>()
   for (const raw of capabilityKeys) {
-    const key = String(raw ?? '').trim()
+    const key = normalizeCapabilityKey(raw)
     if (!key) continue
     const builders = CAPABILITY_TOOL_GROUPS[key]
     if (!builders) continue

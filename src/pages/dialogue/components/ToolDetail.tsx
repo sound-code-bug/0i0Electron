@@ -117,6 +117,25 @@ export default function ToolDetail({ tool }: { tool: ToolRecord }) {
 
   return (
     <div className="mt-1 ml-4 space-y-2 rounded-lg border border-(--dlg-border) bg-(--dlg-surface)/40 px-2.5 py-2">
+      {/* 工具技术名与状态：光看中文描述分不清调的是哪个工具 */}
+      <div className="flex items-center gap-2 text-[10.5px] text-(--dlg-text-faint)">
+        <span className="font-mono">{tool.name}</span>
+        <span
+          className={
+            tool.status === "error"
+              ? "text-red-500"
+              : tool.status === "running"
+                ? "text-(--color-accent)"
+                : "text-emerald-600"
+          }
+        >
+          {tool.status === "error"
+            ? "失败"
+            : tool.status === "running"
+              ? "执行中"
+              : "完成"}
+        </span>
+      </div>
       {command ? (
         <Section title="命令" copyValue={command}>
           <pre className={PRE_CLASS}>{command}</pre>

@@ -7,7 +7,10 @@ import {
   X,
 } from "lucide-react";
 import { useState } from "react";
-import type { ComposerAttachment } from "./attachments";
+import {
+  type ComposerAttachment,
+  wardrobeTypeLabel,
+} from "./attachments";
 import ImagePreviewDialog from "./ImagePreviewDialog";
 
 const FILE_ICONS = [
@@ -57,12 +60,15 @@ export default function ComposerAttachments({
       {items.map((item) => {
         const { Icon, tone } = fileIcon(item.name);
         const state = item.uploadStatus ?? "ready";
+        const typeLabel = wardrobeTypeLabel(item.wardrobeType);
         const title =
           state === "error"
             ? `${item.name}（上传失败${item.uploadError ? `：${item.uploadError}` : ""}）`
             : state === "uploading"
               ? `${item.name}（上传中）`
-              : item.name;
+              : typeLabel
+                ? `${item.name}（素材库 · ${typeLabel}）`
+                : item.name;
         return (
           <div key={item.id} className="group relative size-24 shrink-0" title={title}>
             <div
@@ -132,6 +138,15 @@ export default function ComposerAttachments({
                   />
                 )}
                 <span className="truncate">{item.name}</span>
+              </span>
+            )}
+
+            {/* 素材库选来的图：缩略图下方标出类型（服装 / 动作 / 场景…） */}
+            {item.isImage && item.wardrobeType && (
+              <span className="absolute bottom-0 left-1/2 flex w-fit max-w-[calc(100%-4px)] -translate-x-1/2 translate-y-1/3 items-center gap-1 rounded-md bg-white px-1.5 py-1 text-[10px] leading-none text-(--color-accent-text) shadow-[0_1px_3px_rgba(0,0,0,0.18)]">
+                <span className="truncate">
+                  {wardrobeTypeLabel(item.wardrobeType)}
+                </span>
               </span>
             )}
 

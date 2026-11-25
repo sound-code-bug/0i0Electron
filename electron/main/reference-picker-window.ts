@@ -1,5 +1,6 @@
-import { BrowserWindow, ipcMain, nativeImage } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
 import path from 'node:path'
+import { loadWindowIcon } from './window-icon'
 import { fileURLToPath } from 'node:url'
 
 /**
@@ -17,12 +18,17 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const RENDERER_DIST = path.join(process.env.APP_ROOT ?? path.join(__dirname, '../..'), 'dist')
 const indexHtml = path.join(RENDERER_DIST, 'index.html')
 const VITE_DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL
-const WINDOW_TITLE = '选择参考图 - 0i0 Studio'
+const WINDOW_TITLE = '素材库 - 0i0 Studio'
 const DEFAULT_TYPE = 'face'
 
 let referencePickerWindow: BrowserWindow | null = null
 /** 发起选择的窗口：选中结果要回传给它的 webContents */
 let openerWebContentsId: number | null = null
+/**
+ * 多选模式：对话页选素材时要能连续挑多张（每个维度一张），
+ * 选中后不关闭窗口；文生图那边保持「选一张就关」。
+ */
+let multiSelect = false
 
 function pickerHash(initialType?: string): string {
   const query = new URLSearchParams()
@@ -47,10 +53,15 @@ function loadPickerUrl(window: BrowserWindow, initialType?: string): void {
  * @param initialType 触发窗口的维度，窗口据此定位左侧导航与素材列表
  * @param openerId 发起窗口的 webContents id，选中结果回传给它
  */
-export function openReferencePickerWindow(initialType?: string, openerId?: number): void {
+export function openReferencePickerWindow(
+  initialType?: string,
+  openerId?: number,
+  multi = false,
+): void {
   const type =
     typeof initialType === 'string' && initialType ? initialType : DEFAULT_TYPE
   if (typeof openerId === 'number') openerWebContentsId = openerId
+  multiSelect = multi
 
   if (referencePickerWindow && !referencePickerWindow.isDestroyed()) {
     // 已经开着：切到这次请求的维度，把窗口提到前面，不重复创建。
@@ -61,6 +72,7 @@ export function openReferencePickerWindow(initialType?: string, openerId?: numbe
   }
 
   referencePickerWindow = new BrowserWindow({
+    icon: loadWindowIcon(),
     title: WINDOW_TITLE,
     width: 900,
     height: 660,
@@ -83,17 +95,6 @@ export function openReferencePickerWindow(initialType?: string, openerId?: numbe
       backgroundThrottling: false,
     },
   })
-
-  if (process.platform === 'win32') {
-    const iconPath = VITE_DEV_SERVER_URL
-      ? path.join(process.env.APP_ROOT ?? '', 'build', 'icon.png')
-      : path.join(process.resourcesPath, 'icon.png')
-    const loadedIcon = nativeImage.createFromPath(iconPath)
-    const icon = loadedIcon.isEmpty()
-      ? loadedIcon
-      : loadedIcon.resize({ width: 256, height: 256, quality: 'best' })
-    if (!icon.isEmpty()) referencePickerWindow.setIcon(icon)
-  }
 
   referencePickerWindow.on('page-title-updated', (event) => {
     event.preventDefault()
@@ -166,10 +167,11 @@ export function closeReferencePickerWindow(): void {
 export function registerReferencePickerWindowHandlers(): void {
   ipcMain.handle(
     'reference-picker-window:open',
-    async (event, initialType?: unknown) => {
+    async (event, initialType?: unknown, multi?: unknown) => {
       openReferencePickerWindow(
         typeof initialType === 'string' ? initialType : undefined,
         event.sender.id,
+        multi === true,
       )
       return { ok: true }
     },
@@ -187,6 +189,32 @@ export function registerReferencePickerWindowHandlers(): void {
     closeReferencePickerWindow()
     return { ok: true }
   })
+
+  // 窗口底部「已选」托盘里点移除：通知主窗口把该维度的附件删掉。
+  ipcMain.handle(
+    'reference-picker-window:remove',
+    async (event, type?: unknown) => {
+      const caller = BrowserWindow.fromWebContents(event.sender)
+      if (
+        !referencePickerWindow ||
+        referencePickerWindow.isDestroyed() ||
+        caller !== referencePickerWindow
+      ) {
+        return { ok: false }
+      }
+      if (typeof type !== 'string' || !type) return { ok: false }
+      const opener =
+        openerWebContentsId === null
+          ? undefined
+          : BrowserWindow.getAllWindows().find(
+              (window) => window.webContents.id === openerWebContentsId,
+            )
+      if (opener && !opener.isDestroyed()) {
+        opener.webContents.send('reference-picker-window:removed', { type })
+      }
+      return { ok: true }
+    },
+  )
 
   // 选择器窗口选中后把 data URL 回传给发起窗口，然后自己关掉。
   ipcMain.handle('reference-picker-window:select', async (event, payload: unknown) => {
@@ -225,7 +253,8 @@ export function registerReferencePickerWindowHandlers(): void {
       })
     }
 
-    closeReferencePickerWindow()
+    // 多选模式：窗口留着，用户可以接着挑别的维度；单次模式选完就关。
+    if (!multiSelect) closeReferencePickerWindow()
     return { ok: true }
   })
 }

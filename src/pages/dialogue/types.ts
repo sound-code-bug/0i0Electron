@@ -73,8 +73,10 @@ export interface MessageView {
   currentVersionIndex?: number
   /** 本轮 token 消耗 */
   totalTokens?: number
-  /** 本轮消耗积分（done 事件 points_consumed） */
+  /** 本轮消耗积分（done 事件 points_consumed，真实扣费） */
   pointsConsumed?: number
+  /** 生成中的实时估算积分（由 chunk 累加，done 后由 pointsConsumed 接管） */
+  livePoints?: number
   /** 扣费后剩余积分（done 事件 remaining_points） */
   remainingPoints?: number
   /** 生成图片的地址（done 事件 image_url / 历史消息 image_url） */

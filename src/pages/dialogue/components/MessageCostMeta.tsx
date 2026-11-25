@@ -1,0 +1,104 @@
+import { memo, useEffect, useRef, useState } from "react";
+import { Timer } from "lucide-react";
+
+/** 格式化耗时：毫秒起步，超过 1 秒转秒 */
+function formatElapsed(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+/**
+ * 气泡下方的「耗时 + 积分」一行。
+ *
+ * 拆成独立组件的原因：计时器每 100ms 触发一次 setState，若放在 Message 里，
+ * 流式期间每次都会重跑整条消息的 Markdown 解析，消息一多主线程就满。
+ * 这里高频更新只影响这一行文字。
+ *
+ * 两套数字：
+ * - 生成中：耗时在跑，积分是实时估算值（`livePoints`，来自 start 下发的计费参数
+ *   加上已输出字数的累加），前面带「约」，因为网关此时还没返回真实 usage；
+ * - 结束后：卸掉估算值，换成后端 done 里的真实扣费（`pointsConsumed`）。
+ */
+const MessageCostMeta = memo(function MessageCostMeta({
+  streaming,
+  timestamp,
+  livePoints,
+  pointsConsumed,
+  remainingPoints,
+  elapsedMs: settledElapsedMs,
+}: {
+  streaming?: boolean;
+  timestamp?: number;
+  /** 生成中的实时估算积分 */
+  livePoints?: number;
+  /** 真实扣费（done 事件 points_consumed） */
+  pointsConsumed?: number;
+  /** 扣费后余额 */
+  remainingPoints?: number;
+  /** 本轮真实耗时（后端 done.timing.total_ms），生成结束后以此为准 */
+  elapsedMs?: number;
+}) {
+  const [elapsedMs, setElapsedMs] = useState<number | null>(null);
+  const startRef = useRef(0);
+
+  useEffect(() => {
+    if (streaming) {
+      if (!startRef.current) startRef.current = timestamp || Date.now();
+      const tick = () => setElapsedMs(Date.now() - startRef.current);
+      tick();
+      const timer = setInterval(tick, 100);
+      return () => clearInterval(timer);
+    }
+    // 流式结束：定格最终耗时（仅一次，避免后续重渲染持续累加）
+    if (startRef.current) {
+      setElapsedMs(Date.now() - startRef.current);
+      startRef.current = 0;
+    }
+  }, [streaming, timestamp]);
+
+  /*
+   * 优先用本地计时（从点发送开始的真实等待），结束后在原实例上定格，
+   * 这样数字只会往上走，不会在 done 到达瞬间往回掉。
+   * 只有组件重新挂载（刷新页面、切换会话）后本地值才丢，
+   * 那时退回后端 metadata 里的 total_ms —— 也就是日志里的口径。
+   */
+  const shownElapsedMs = elapsedMs ?? settledElapsedMs
+
+  const showLive = streaming === true && typeof livePoints === "number" && livePoints > 0;
+  const showCharged =
+    !showLive && typeof pointsConsumed === "number" && pointsConsumed > 0;
+  const showRemaining =
+    !showLive && typeof remainingPoints === "number" && remainingPoints >= 0;
+
+  if (shownElapsedMs === null && !showLive && !showCharged && !showRemaining) {
+    return null;
+  }
+
+  return (
+    <div className="flex items-center gap-2.5 pl-0.5">
+      {shownElapsedMs !== null && (
+        <span className="flex items-center gap-1 text-[10px] tabular-nums text-(--dlg-text-muted)">
+          <Timer className="size-3" />
+          耗时 {formatElapsed(shownElapsedMs)}
+        </span>
+      )}
+      {showLive && (
+        <span
+          className="flex items-center gap-1 text-[10px] tabular-nums text-(--dlg-text-muted)"
+          title="按已生成的内容和当前模型单价实时估算，结束后以实际扣费为准"
+        >
+          约 {livePoints} 积分
+        </span>
+      )}
+      {(showCharged || showRemaining) && (
+        <span className="text-[10px] tabular-nums text-(--dlg-text-muted)">
+          {showCharged ? `消耗 ${pointsConsumed} 积分` : ""}
+          {showCharged && showRemaining ? " · " : ""}
+          {showRemaining ? `剩余 ${remainingPoints} 积分` : ""}
+        </span>
+      )}
+    </div>
+  );
+});
+
+export default MessageCostMeta;

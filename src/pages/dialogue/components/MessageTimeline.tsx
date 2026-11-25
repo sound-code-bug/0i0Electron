@@ -21,6 +21,11 @@ import {
 import DialogueIconButton from "./DialogueIconButton";
 import Message from "./Message";
 import Thinking from "./Thinking";
+import {
+  ToolChips,
+  isInternalTool,
+  isSupersededTool,
+} from "./MessageBubble";
 import type { ProcessStage, ToolRecord } from "../types";
 import {
   isInteractionTool,
@@ -39,6 +44,12 @@ import {
 } from "../utils/dialogue-data";
 import { useChatScroll } from "../hooks/useChatScroll";
 import MessageRail, { type MessageRailItem } from "./MessageRail";
+import { IMAGE_TOOL_NAMES } from "@/services/image-tools";
+import { isSilentDesktopVisionTool } from "@/services/desktop-vision";
+import {
+  describePlaceholderActivity,
+  formatStageDuration,
+} from "../utils/process-stage";
 
 /** 向上滚动到距离顶部 320px 时发起分页，不等真正到顶。 */
 const HISTORY_LOAD_DISTANCE_FROM_TOP = 320;
@@ -92,6 +103,35 @@ function toolRecordKey(tool: ToolRecord): string {
   // tool_call_id 是执行事实的唯一标识。不同 id 的相同参数可能是合法重复操作
   // （例如连续 desktop_observe），不能仅按参数把它们错误合并。
   return tool.id ? `id:${tool.id}` : `call:${tool.name}:${tool.args}`
+}
+
+/**
+ * 空壳 AI 消息：正文、图片、推理、搜索都没有，工具记录也全都是「不会渲染成卡片」
+ * 的那些。
+ *
+ * 这类消息渲染出来只剩「头像 + 角色名」一行，正文区全空，视觉上就是一段
+ * 莫名其妙的空隙。它的来源有四种：
+ * 1. 发送时预建的空流式气泡（首字到达前一直空着）；
+ * 2. 工具轮结束后提交的空正文消息（工具记录已经挪到下一轮）；
+ * 3. 只有 ask_user_choice 且后面还有消息 —— Message 里会把这类工具从列表里
+ *    滤掉（选择卡只认当轮），于是它同样只剩一个空消息头；
+ * 4. 工具记录全部落在 ToolChips 的过滤条件里（内部编排工具、结果被新消息
+ *    取代的调用），卡片区域同样是空的。
+ * 判定必须和 ToolChips 实际会渲染的「行」一致：只要有一条会渲染成卡片，
+ * 这条消息就要保留，否则会连工具卡一起丢掉。
+ * 首字到达前的等待反馈由时间线末尾的「思考中」占位负责，这里整条不渲染。
+ */
+function isBlankAiShell(item: DialogueMessage, hasLaterMessage: boolean): boolean {
+  if (item.role !== "ai") return false
+  if (item.lines.join("").trim() !== "") return false
+  if (item.imageUrl || item.reasoning || item.webSearch) return false
+  return (item.tools ?? []).every(
+    (tool) =>
+      isSilentDesktopVisionTool(tool.name) ||
+      isInternalTool(tool) ||
+      isSupersededTool(tool) ||
+      (hasLaterMessage && isInteractionTool(tool.name)),
+  )
 }
 
 export function filterThinkingToolsByMessages(
@@ -221,6 +261,8 @@ interface MessageTimelineProps {
   thinkingStages?: ProcessStage[];
   /** 本轮开始时间，用于显示总耗时 */
   thinkingStartedAt?: number | null;
+  /** 是否正在发送/等待回复：即使 thinking 暂时为空，也要有可见的等待占位 */
+  sending?: boolean;
   streamMode: boolean;
   followSignal: number;
   roleplayCharacter?: DialogueCharacter;
@@ -272,6 +314,36 @@ export function shouldShowThinkingPanel(
   )
 }
 
+/**
+ * 等待占位右侧的实时耗时。
+ * 单独成组件：整条时间线挂着全部消息，不能让「秒数」每 500ms 把整棵树重渲染一遍。
+ */
+function PlaceholderElapsed({ startedAt }: { startedAt: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    // 100ms 一跳：文案精度是 0.1s，500ms 的刷新会让秒数像 0.5 一跳，
+    // 看起来像卡住了。组件本身只是个数字，重渲染不牵扯消息列表。
+    const timer = window.setInterval(() => setNow(Date.now()), 100);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+  return (
+    <span className="thinking-placeholder-elapsed">
+      {formatStageDuration(Math.max(0, now - startedAt))}
+    </span>
+  );
+}
+
+/** 短句后面的三点波浪；外层 aria-label 已提供完整可读文本。 */
+function WaveEllipsis() {
+  return (
+    <span className="thinking-placeholder-wave" aria-hidden="true">
+      <i style={{ animationDelay: "0ms" }} />
+      <i style={{ animationDelay: "140ms" }} />
+      <i style={{ animationDelay: "280ms" }} />
+    </span>
+  );
+}
+
 export default function MessageTimeline({
   messages,
   conversationId = "",
@@ -281,6 +353,7 @@ export default function MessageTimeline({
   thinkingTools = [],
   thinkingStages = [],
   thinkingStartedAt = null,
+  sending = false,
   streamMode,
   followSignal,
   roleplayCharacter,
@@ -561,6 +634,18 @@ export default function MessageTimeline({
     flushAssistantRun();
     return result;
   }, [visibleMessages]);
+  /**
+   * 真正会渲染出来的消息。空壳消息整条剔除，前后关系（时间分隔、
+   * 「最后一条是否带工具块」）都按这个序列算，否则会和实际画面错位。
+   */
+  const renderedMessages = useMemo(
+    () =>
+      displayMessages.filter(
+        (item, index) =>
+          !isBlankAiShell(item, index < displayMessages.length - 1),
+      ),
+    [displayMessages],
+  );
   const unrepresentedThinkingTools = useMemo(
     () => filterThinkingToolsByMessages(thinkingTools, visibleMessages),
     [visibleMessages, thinkingTools],
@@ -568,6 +653,36 @@ export default function MessageTimeline({
   const unrepresentedThinkingReasoning = useMemo(
     () => filterThinkingReasoningByMessages(thinkingReasoning, visibleMessages),
     [thinkingReasoning, visibleMessages],
+  );
+  /*
+   * 首字到达前，本轮的工具执行没有别的地方承载：Message 里那套「执行记录」
+   * 只挂在已经落库的消息上，工具跑在空流式气泡上时什么都不显示，用户只能
+   * 看到一个「思考中」。
+   *
+   * 这里收录本轮所有「还没写进消息」的工具，包含已经 done / error 的：
+   * 工具跑完到正文提交之间有一段等待，只留 running 会让执行记录在那一刻
+   * 整条消失，用户看不到刚才到底做了什么。去重由 filterThinkingToolsByMessages
+   * 负责——进了消息的记录不会再出现在这里，不会重播。
+   *
+   * 静默的桌面观察类工具不展示（内部动作）；图片工具有自己的「正在生成图片…」
+   * 槽位，排除掉避免同一件事说两遍。
+   */
+  const placeholderTools = useMemo(
+    () =>
+      unrepresentedThinkingTools.filter(
+        (tool) =>
+          !isSilentDesktopVisionTool(tool.name) &&
+          !IMAGE_TOOL_NAMES.has(tool.name),
+      ),
+    [unrepresentedThinkingTools],
+  );
+  /*
+   * 等待气泡的正文文案只认「正在跑」的那一个，否则会拿一条早就结束的
+   * 记录当当前动作，出现「让我看看…」挂着一个已完成的工具名。
+   */
+  const runningPlaceholderTools = useMemo(
+    () => placeholderTools.filter((tool) => tool.status === "running"),
+    [placeholderTools],
   );
   /*
    * 普通生成过程只放在输入框上方的固定状态位里。若同时挂进消息时间线，
@@ -619,13 +734,79 @@ export default function MessageTimeline({
       />
     ) : null;
 
+  /*
+   * 思考中占位：用户发出消息后、首字（或交互卡）到达前，右侧必须有一个
+   * 「对方正在思考」的气泡。否则这段时间界面完全空白，用户会以为消息没发出去
+   * 或者出错了。首字一到就隐藏，由正文气泡接管，不改变消息区布局节奏。
+   */
+  const lastDisplayMessage = renderedMessages[renderedMessages.length - 1];
+  const hasStreamingText =
+    lastDisplayMessage?.role === "ai" &&
+    lastDisplayMessage.streaming === true &&
+    lastDisplayMessage.lines.join("").trim() !== "";
+  /*
+   * 最后一条可渲染的 AI 消息已经带了「头像 + 名称」，占位不能再重复一遍，
+   * 否则视觉上会出现两个角色名。这里只看角色、不看有没有工具卡：只要这条
+   * 消息实际渲染出了消息头，占位就只出缩进气泡。空壳消息已在 renderedMessages
+   * 里剔除，所以「是 ai」等价于「画面上已经有头像和名字」。
+   */
+  const lastMessageHasToolBlock = lastDisplayMessage?.role === "ai";
+  const placeholderCharacter =
+    roleplayCharacter ??
+    (thinking ? dialogueCharacters.byId[thinking] : undefined) ??
+    fallbackCharacter;
+  /*
+   * 占位气泡要回答的是「现在在执行什么」，只写一个「思考中」等于什么都没说：
+   * 用户等十几秒，看不出是在读记忆、在调用工具，还是模型已经在出字。
+   * 具体文案由 describePlaceholderActivity 决定，这里只负责取数据。
+   */
+  const placeholderActivity = useMemo(
+    () => describePlaceholderActivity(thinkingStages, runningPlaceholderTools),
+    [thinkingStages, runningPlaceholderTools],
+  );
+  const thinkingPlaceholderLabel = placeholderActivity.label;
+  const thinkingPlaceholderHeadline = thinkingPlaceholderLabel.replace(
+    /[…\s]+$/,
+    "",
+  );
+  const thinkingPlaceholderDetail = placeholderActivity.detail;
+  const thinkingPlaceholderTrail = placeholderActivity.trail;
+  /*
+   * 图片生成工具正在跑时，消息里已经有「正在生成图片…」占位；
+   * 这时再显示「思考中」会和它来回抢位置，表现就是两个占位反复闪现。
+   */
+  const hasRunningImageTool =
+    lastDisplayMessage?.role === "ai" &&
+    (lastDisplayMessage.tools ?? []).some(
+      (tool) => IMAGE_TOOL_NAMES.has(tool.name) && tool.status === "running",
+    );
+  const showThinkingPlaceholder =
+    (Boolean(thinking) || sending) &&
+    !hasStreamingText &&
+    !showThinking &&
+    !hasUnrepresentedInteraction &&
+    !hasRunningImageTool;
+  /*
+   * 占位延迟出现：工具轮里 stream 结束/下一轮开始之间状态会短暂跳变，
+   * 直接跟随会闪一下。停 300ms 再显示，条件一不满足立刻收起。
+   */
+  const [placeholderVisible, setPlaceholderVisible] = useState(false);
+  useEffect(() => {
+    if (!showThinkingPlaceholder) {
+      setPlaceholderVisible(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setPlaceholderVisible(true), 300);
+    return () => window.clearTimeout(timer);
+  }, [showThinkingPlaceholder]);
+
   /**
    * 右侧导航轨的条目：一条可见消息一根刻度。
    * 摘要在渲染层截断，避免把整段正文塞进 DOM。
    */
   const railItems = useMemo<MessageRailItem[]>(
     () =>
-      displayMessages.map((item) => {
+      renderedMessages.map((item) => {
         const speaker =
           item.role === "user"
             ? "我"
@@ -645,7 +826,7 @@ export default function MessageTimeline({
           ...(item.timestamp ? { timestamp: item.timestamp } : {}),
         };
       }),
-    [characterOverrideScope, displayMessages, roleplayCharacter],
+    [characterOverrideScope, renderedMessages, roleplayCharacter],
   );
 
   const handleRailJump = useCallback((key: string) => {
@@ -860,6 +1041,13 @@ export default function MessageTimeline({
   // 前插历史的视口校准已合并进上面的 messages 布局 effect（applyHistoryAnchor），
   // 不再在这里按高度差一次性回滚：那样只能抵消「这一帧」的长高，晚布局仍会跳。
 
+  /*
+   * 右侧刻度尺只在「内容能滚动且消息够多」时出现。它绝对定位在滚动容器
+   * 右边缘，不参与文档流，所以内容必须主动让出一条右侧留白，否则窄窗口下
+   * 图片（max-w-85%）会正好顶到刻度上，两者贴在一起甚至重叠。
+   */
+  const showRail = isScrollable && messages.length > 2;
+
   return (
     <>
       <div
@@ -896,14 +1084,25 @@ export default function MessageTimeline({
       >
         <div
           ref={contentRef}
-          className="mx-auto max-w-195 space-y-5 px-5 pb-6 pt-2"
+          className={`mx-auto max-w-195 space-y-4 pb-6 pt-2 ${
+            showRail ? "pl-5 pr-12" : "px-5"
+          }`}
           role="log"
           aria-label="对话消息"
         >
-          {displayMessages.map((item, index) => {
-            // 必须取自 displayMessages：合并工具轮后它比 visibleMessages 短，
+          {renderedMessages.map((item, index) => {
+            /*
+             * 空壳消息在上面的 renderedMessages 里已经整条剔除：外层
+             * data-message-row 的 div 即使内容为空，仍会被 space-y-5 分到
+             * 一份间距，表现就是「角色名」和下方思考中之间多出一段空白。
+             * 这里再兜一次底，防止 renderOverride 之类绕过过滤。
+             */
+            if (isBlankAiShell(item, index < renderedMessages.length - 1)) {
+              return null
+            }
+            // 必须取自 renderedMessages：合并工具轮后它比 visibleMessages 短，
             // 用同一个 index 去索引 visibleMessages 会错位到别的消息上。
-            const previous = displayMessages[index - 1]
+            const previous = renderedMessages[index - 1]
             const showTime = shouldShowMessageTimeSeparator(
               previous?.timestamp,
               item.timestamp,
@@ -947,8 +1146,8 @@ export default function MessageTimeline({
                       <Message
                         item={item}
                         agentId={item.role === "ai" ? item.agentId ?? agentId : undefined}
-                        isLatest={index === displayMessages.length - 1}
-                        hasLaterMessage={index < displayMessages.length - 1}
+                        isLatest={index === renderedMessages.length - 1}
+                        hasLaterMessage={index < renderedMessages.length - 1}
                         streamMode={streamMode}
                         characterOverride={characterOverride}
                         storyMode={storyMode}
@@ -974,6 +1173,79 @@ export default function MessageTimeline({
             </div>
           ))}
           {footer}
+          {placeholderVisible && (
+            <div
+              data-message-row="thinking-placeholder"
+              className={
+                lastMessageHasToolBlock
+                  ? "pl-11"
+                  : "flex items-start gap-3"
+              }
+              role="status"
+              aria-live="polite"
+              aria-label={`${thinkingPlaceholderLabel}，${thinkingPlaceholderDetail}${
+                thinkingPlaceholderTrail ? `，已完成：${thinkingPlaceholderTrail}` : ""
+              }`}
+            >
+              {/* 头像与 AI 消息保持一致；已有执行记录块时不再重复头像和名称 */}
+              {!lastMessageHasToolBlock &&
+                !storyMode &&
+                (placeholderCharacter?.avatarUrl ? (
+                  <img
+                    src={placeholderCharacter.avatarUrl}
+                    alt={placeholderCharacter.name}
+                    className="size-8 max-w-none shrink-0 rounded-md border border-(--dlg-border) object-cover"
+                  />
+                ) : (
+                  <span
+                    className="flex size-8 shrink-0 items-center justify-center rounded-md border border-(--dlg-border) text-[11px] font-medium text-white"
+                    style={{
+                      background: placeholderCharacter?.color || "#64748B",
+                    }}
+                    aria-hidden="true"
+                  >
+                    {(
+                      placeholderCharacter?.avatar ||
+                      placeholderCharacter?.name ||
+                      "角"
+                    ).slice(0, 1)}
+                  </span>
+                ))}
+              <div className={lastMessageHasToolBlock ? "" : "min-w-0 flex-1"}>
+                {!lastMessageHasToolBlock && (
+                  <div className="text-[11px] font-medium text-(--dlg-text-muted)">
+                    {placeholderCharacter?.name ?? "角色"}
+                  </div>
+                )}
+                {placeholderTools.length > 0 ? (
+                  <div className={lastMessageHasToolBlock ? "" : "mt-1"}>
+                    {/* 与消息里的执行记录用同一个组件，但默认展开：
+                        等待期间用户要看的就是「刚才跑了哪些操作」。 */}
+                    <ToolChips
+                      tools={placeholderTools}
+                      live
+                      defaultExpanded
+                    />
+                  </div>
+                ) : null}
+                <div
+                  className={`thinking-placeholder-bubble ${
+                    lastMessageHasToolBlock ? "" : "mt-1.5"
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="thinking-placeholder-label">
+                      {thinkingPlaceholderHeadline}
+                      <WaveEllipsis />
+                    </span>
+                    {thinkingStartedAt !== null && (
+                      <PlaceholderElapsed startedAt={thinkingStartedAt} />
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
           {thinkingNode}
         </div>
       </div>
@@ -983,7 +1255,7 @@ export default function MessageTimeline({
         点任意一条跳到对应消息。绝对定位，不参与文档流，不会挤动消息区。
         内容不足一屏时没有「跳转」的意义，直接不渲染。
       */}
-      {isScrollable && messages.length > 2 && (
+      {showRail && (
         <MessageRail
           items={railItems}
           viewportRef={scrollRef}

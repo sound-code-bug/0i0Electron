@@ -1,4 +1,4 @@
-import { MoreHorizontal, PanelLeft, PanelRightOpen } from "lucide-react";
+import { Library, MoreHorizontal, PanelLeft, PanelRightOpen } from "lucide-react";
 import DialogueIconButton from "./DialogueIconButton";
 import ConversationQuickMenu from "./ConversationQuickMenu";
 import type { DialogueConversation } from "../data";
@@ -134,6 +134,16 @@ export default function DialogueHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
+        {/* 素材库：和角色面板同一个位置，打开时先收起角色面板，避免两个右栏叠在一起 */}
+        <DialogueIconButton
+          icon={Library}
+          label="素材库"
+          onClick={() => {
+            if (rightOpen) onToggleRight();
+            window.dispatchEvent(new Event("dialogue:open-wardrobe"));
+          }}
+          size="md"
+        />
         <DialogueIconButton
           icon={PanelRightOpen}
           label={browserOpen ? "收起侧边浏览器" : "展开侧边浏览器"}
@@ -145,7 +155,13 @@ export default function DialogueHeader({
           icon={MoreHorizontal}
           label={rightOpen ? "收起角色信息" : "角色信息"}
           active={rightOpen}
-          onClick={onToggleRight}
+          onClick={() => {
+            // 角色信息与素材库同占右栏，打开这个就把那个收起
+            if (!rightOpen) {
+              window.dispatchEvent(new Event("dialogue:close-wardrobe"));
+            }
+            onToggleRight();
+          }}
           size="md"
         />
       </div>

@@ -87,6 +87,12 @@ import {
 } from "../utils/process-stage";
 import type { ProcessStage, ToolRecord } from "../types";
 import {
+  estimateLivePoints,
+  estimateTokens,
+  readLiveBilling,
+  type LiveBilling,
+} from "../utils/live-billing";
+import {
   compactToolResultContent,
   completePendingToolResults,
   toolCallSignature,
@@ -118,6 +124,14 @@ import { effectiveBodyProfile } from "@/utils/body-profile";
  * 后续「照着这件衣服再生成」时，输入框里已经没有附件了，需要从这里取参考图。
  */
 const lastUserImagesByConversation = new Map<string, string[]>();
+/**
+ * 同一批附图 + 各自用途。素材库选的图自带维度（garment/action/scene…），
+ * 直接粘贴的图记成 `other`，由出图工具按画面特征再判一次。
+ */
+const lastUserImageRefsByConversation = new Map<
+  string,
+  Array<{ type: string; image: string }>
+>();
 
 /** 参考图缓存上限：只保留最近 20 个会话，避免长聊无限占用内存 */
 const MAX_CONVERSATION_IMAGE_CACHE = 20;
@@ -125,15 +139,25 @@ const MAX_CONVERSATION_IMAGE_CACHE = 20;
 function rememberConversationImages(
   conversationId: string,
   images: string[],
+  refs: Array<{ type: string; image: string }> = [],
 ): void {
   if (!conversationId) return;
+  const keptImages = images.slice(0, 4);
+  const keptRefs = (
+    refs.length > 0
+      ? refs
+      : keptImages.map((image) => ({ type: "other", image }))
+  ).slice(0, 4);
   // LRU：先删后插，把刚用到的会话移到末尾
   lastUserImagesByConversation.delete(conversationId);
-  lastUserImagesByConversation.set(conversationId, images.slice(0, 4));
+  lastUserImagesByConversation.set(conversationId, keptImages);
+  lastUserImageRefsByConversation.delete(conversationId);
+  lastUserImageRefsByConversation.set(conversationId, keptRefs);
   while (lastUserImagesByConversation.size > MAX_CONVERSATION_IMAGE_CACHE) {
     const oldest = lastUserImagesByConversation.keys().next().value;
     if (oldest === undefined) break;
     lastUserImagesByConversation.delete(oldest);
+    lastUserImageRefsByConversation.delete(oldest);
   }
 }
 
@@ -145,13 +169,61 @@ function getLastUserImages(conversationId: string): string[] {
   return images;
 }
 
+function getLastUserImageRefs(
+  conversationId: string,
+): Array<{ type: string; image: string }> {
+  const refs = lastUserImageRefsByConversation.get(conversationId);
+  if (!refs) return [];
+  lastUserImageRefsByConversation.delete(conversationId);
+  lastUserImageRefsByConversation.set(conversationId, refs);
+  return refs;
+}
+
 /** 清理参考图缓存：传会话 id 只清该会话，不传清空全部（会话删除 / 登出时调用） */
 export function clearLastUserImages(conversationId?: string): void {
   if (!conversationId) {
     lastUserImagesByConversation.clear();
+    lastUserImageRefsByConversation.clear();
     return;
   }
   lastUserImagesByConversation.delete(conversationId);
+  lastUserImageRefsByConversation.delete(conversationId);
+}
+
+/**
+ * 从对话历史里收集最近出现过的素材库参考图（姿势/服装/场景等）。
+ *
+ * 用户说「穿那个衣服、摆这个姿势」时，那些图是之前 AI 通过素材库发出来的，
+ * 不在本轮 userImages 里。这里按素材路径里的维度归类，供出图时作为
+ * action / garment 参考图一起发给图片模型。
+ */
+export function collectHistoryReferenceImages(
+  messages: DialogueMessage[],
+): Array<{ type: string; url: string }> {
+  const found: Array<{ type: string; url: string }> = []
+  const seen = new Set<string>()
+  for (let i = messages.length - 1; i >= 0 && found.length < 4; i -= 1) {
+    const message = messages[i]
+    const lines =
+      message.role === "ai"
+        ? message.lines
+        : message.role === "narration"
+          ? [message.text]
+          : [];
+    for (const line of lines) {
+      for (const match of line.matchAll(/!\[[^\]]*\]\(([^)\s]+)[^)]*\)/g)) {
+        const url = match[1];
+        // 素材库路径自带维度：attach/reference/<type>/xxx.webp
+        const type = (/\/reference\/([a-z]+)\//i.exec(url)?.[1] ?? "").toLowerCase();
+        if (!type || seen.has(type)) continue;
+        seen.add(type);
+        found.push({ type, url });
+        if (found.length >= 4) break;
+      }
+      if (found.length >= 4) break;
+    }
+  }
+  return found;
 }
 
 const DESKTOP_CONTINUATION_PATTERN =
@@ -453,6 +525,11 @@ export function useDialogueChat({
   }, []);
   const [sendingIds, setSendingIds] = useState<Set<string>>(() => new Set());
   const [initialDesktopTasks] = useState(loadDesktopTasks);
+  // 同一句话刚刚出过图：跨「重发的同一轮」也拦住重复生成。
+  // 只靠单次 send 内部的标志位不够——客户端把同一句当成新轮重发时会重置。
+  const generatedImageTurnRef = useRef<{ key: string; at: number } | null>(
+    null,
+  );
   const desktopTasksRef = useRef<Map<string, DesktopTaskState>>(
     initialDesktopTasks,
   );
@@ -923,9 +1000,25 @@ export function useDialogueChat({
       mode: "insert" | "wait" = "wait",
       insertedMessageId?: number,
     ) => {
+      const conversationKey = activeIdRef.current;
+      const pendingText = (textArg ?? "").trim();
+      // 去重：同一会话、同一句话已经在队列里就不再重复入队。
+      // 否则每轮结束 drainQueue 都会把同一句再发一次，模型看到「用户又说了一遍」，
+      // 于是重新执行同一批工具（典型表现：一直重复生成图片）。
+      if (
+        pendingText !== "" &&
+        attachments.length === 0 &&
+        queuedRef.current.some(
+          (entry) =>
+            entry.conversationId === conversationKey &&
+            entry.text.trim() === pendingText,
+        )
+      ) {
+        return;
+      }
       const entry: QueuedDialogueMessage = {
         id: `queued-${Date.now()}-${queuedRef.current.length}`,
-        conversationId: activeIdRef.current,
+        conversationId: conversationKey,
         text: textArg ?? "",
         attachments,
         skillIds,
@@ -1110,6 +1203,20 @@ export function useDialogueChat({
     }
     reportClientTiming('images_ready', { imageCount: images.length })
 
+    /*
+     * 附图用途：素材库挑出来的图自带维度；直接粘贴的记成 other，交给出图
+     * 工具按画面特征判断（线稿=姿势、白底单品=服装）。不带维度的话，
+     * 姿势图和服装图都会被当成「服装参考」，模型只能照着文字编动作。
+     */
+    const imageRefs: Array<{ type: string; image: string }> = []
+    for (const item of attachments) {
+      if (imageRefs.length >= 4) break;
+      if (!item.isImage) continue;
+      const dataUrl = item.dataUrl;
+      if (!dataUrl) continue;
+      imageRefs.push({ type: item.wardrobeType || "other", image: dataUrl });
+    }
+
     const [cameraFrame, soul, preparedConversation] = await Promise.all([
       cameraPromise,
       soulPromise,
@@ -1195,12 +1302,17 @@ export function useDialogueChat({
     // 本轮带图就更新缓存；没带图时沿用该会话最近一次用户图，
     // 这样「这和我发你的衣服不像」这种追问也能把原图交给生成工具。
     if (images.length > 0) {
-      rememberConversationImages(conversationId, images);
+      rememberConversationImages(conversationId, images, imageRefs);
     }
     const userImagesForTools =
       images.length > 0
         ? images
         : getLastUserImages(conversationId);
+    // 带用途的那一份：本轮没图时同样回落到上一次的附图（含各自的维度）
+    const userImageRefsForTools =
+      images.length > 0
+        ? imageRefs
+        : getLastUserImageRefs(conversationId);
 
     // 策略层只做判断：本轮是不是图片请求、该用哪套取景/模板。
     // 判 null 时下面不会给 Agent 下发 generate_selfie。
@@ -1466,6 +1578,12 @@ export function useDialogueChat({
           });
         }
         persistDesktopTasks(desktopTasksRef.current);
+        /*
+         * 预路由是发送前的串行等待：它同样打到决策模型，慢的时候能把
+         * 「点击到首字」拉长好几秒，而后端的 first_chunk_ms 完全看不到它。
+         * 单独记一段，诊断时才能分清是预路由还是聊天请求慢。
+         */
+        const routeStartedAt = performance.now();
         const requestTools = storyMode
           ? []
           : await buildRoutedTools(
@@ -1479,6 +1597,10 @@ export function useDialogueChat({
               text,
               initialToolResults.length > 0,
             );
+        reportClientTiming('capability_route', {
+          routeMs: Math.round(performance.now() - routeStartedAt),
+          toolCount: requestTools.length,
+        });
         /** 工具循环里可能要补进「刚造出来的工具」，因此必须是可变的 */
         let toolsForRequest = requestTools;
         let toolResults: ToolResultPayload[] = [...initialToolResults];
@@ -1493,6 +1615,24 @@ export function useDialogueChat({
         // 本轮自拍工具成功出图后记下 markdown：模型偶尔会忘记把它写进正文，
         // 收尾时兜底补上，保证「让我看效果」一定能看到图。
         let generatedSelfie: { markdown: string; fileName: string } | null = null;
+        /**
+         * 待并入下一条消息的成品图 markdown。
+         *
+         * 出图后不能等到整个回合结束才补：中间的续轮里图片占位已经消失、正文
+         * 又还没到，界面就退回「思考中」，看起来像白等一场，甚至像在重复生成。
+         * 这里在工具结果落库的那次提交里就把它并进气泡，图片立刻顶替占位槽。
+         * 用「消费一次」而不是常驻变量，避免每一轮都往新消息里再贴一张。
+         */
+        let pendingSelfieMarkdown = "";
+        // 同一用户回合内是否已经成功出过图。出图后的续轮里模型容易因为
+        // 「本轮图片策略」仍在提示词里、或被回注的成品图触发，反复再调一次
+        // generate_selfie，表现为「一直在生成图片」。这里做一次性闸门。
+        let imageGeneratedThisTurn = false;
+        /**
+         * 工具轮安全阀：多步任务（联网研究 / 桌面控制）需要较多轮次，
+         * 但任何情况都不该无限循环。超过上限后强制模型给最终答复。
+         */
+        const MAX_TOOL_ROUNDS = 12;
         // 本地记忆、身份、SOUL、摄像头和会话准备在收件阶段已并行启动，
         // 这里只汇集结果，避免首包前串行叠加多个本地 I/O。
         const [clientMemoryContext, identityContext] = await Promise.all([
@@ -1504,9 +1644,25 @@ export function useDialogueChat({
           memoryChars: clientMemoryContext.length,
           identityChars: identityContext.length,
         })
-        // 工具轮次不设上限：多步任务（联网研究 / 桌面控制）可以一直推进，
-        // 直到模型主动给出最终答复。
+        // 工具轮次默认不设上限：多步任务（联网研究 / 桌面控制）可以一直推进，
+        // 直到模型主动给出最终答复。但保留 MAX_TOOL_ROUNDS 作为兜底，
+        // 避免「模型反复调同一个工具」这类死循环把一轮对话拖成无限生成。
+        /*
+         * 工具轮的实时积分要跨请求累加：一轮对话可能包含「决策 → 搜索 → 回复」
+         * 三次模型调用，每次 start 都会重新下发计费参数，若每轮从零算，
+         * 气泡上的数字会在工具轮之间往回跳。
+         */
+        let livePointsCarry = 0;
+        /*
+         * 本轮耗时按「点发送到现在」算，就是用户真实等待的时间。
+         * 不再用后端的 timing.total_ms 覆盖：那个值从请求进入开始算，
+         * 比用户看到的少一截，done 到达时数字会往回掉。
+         * 核对口径以 llm_logs 的 total_ms 为准，界面只负责如实反映等待感。
+         */
+        const turnStartedAt = Date.now();
+        let turnElapsedMs = 0;
         for (let round = 0; ; round += 1) {
+          if (round >= MAX_TOOL_ROUNDS) forceFinal = true;
           // 上一轮里模型可能刚造了一个工具。注册表已刷新，这里把新工具补进
           // 本轮请求，否则模型看得到结果、却看不到对应的 schema，只能凭记忆
           // 手写参数去调，失败率很高。
@@ -1524,6 +1680,14 @@ export function useDialogueChat({
           let remainingPoints: number | undefined;
           let pendingAssistantText = "";
           let streamTimer: number | null = null;
+          /*
+           * 实时积分：start 事件下发本轮计费参数（输入成本 + 输出单价），
+           * 之后按已流出的字符数累加输出成本。done 里的 points_consumed
+           * 才是真实扣费，到达后气泡改显示真实值。
+           */
+          let liveBilling: LiveBilling | null = null;
+          let liveOutputTokens = 0;
+          let livePoints = 0;
           // 流式落盘节流：避免每 16ms 全量重渲染消息列表
           let lastStreamCommitAt = 0;
           let streamError = "";
@@ -1545,7 +1709,7 @@ export function useDialogueChat({
           setThinkingReasoning("");
           setThinkingTools([]);
           // 只有本轮的第一轮才显示占位计划；工具续轮沿用上一轮的过程行等 start 替换，
-          // 否则每一轮都会先闪一下「理解消息 / 整理上下文 / 组织回复」。
+          // 否则每一轮都会先闪一下「让我看看 / 让我理一理 / 正在打字」。
           if (round === 0) {
             setThinkingStages(createPreviewStages());
             setThinkingStartedAt(Date.now());
@@ -1561,10 +1725,18 @@ export function useDialogueChat({
             const text = extractToolHistoryReply(
               visibleAssistantText || assistantText,
             );
+            // 刚出好的图片：这一次提交就把成品并进气泡，不等回合收尾。
+            // 模型偶尔已经自己把同一张图的 markdown 写进正文了，那就不要重复贴。
+            const selfieMarkdown = pendingSelfieMarkdown.trim();
+            const composed =
+              selfieMarkdown && !text.includes(selfieMarkdown)
+                ? [text, selfieMarkdown].filter(Boolean).join("\n\n")
+                : text;
             // 不再因为「只有推理文本」就创建气泡（推理过程不展示）
-            if (!text && roundTools.length === 0) {
+            if (!composed && roundTools.length === 0) {
               return;
             }
+            if (pendingSelfieMarkdown) pendingSelfieMarkdown = "";
             // 思考过程：推理始终记录到消息上（是否展示由页面按思考模式决定），
             // 流式期间交给实时面板展示，收尾时才挂到气泡上，
             // 避免同一段推理在面板和气泡里各出现一次。
@@ -1583,7 +1755,7 @@ export function useDialogueChat({
                   charId: speaking,
                   timestamp: roundTimestamp,
                   // 每一轮只显示本轮文字，避免工具续传时把旧回复再次并入下一轮。
-                  lines: toDialogueReplyLines(text),
+                  lines: toDialogueReplyLines(composed),
                   reasoning: messageReasoning,
                   tools: roundTools.length
                     ? roundTools.map((tool) => ({ ...tool }))
@@ -1592,6 +1764,14 @@ export function useDialogueChat({
                   memoryUsed: memoryUsed > 0 ? memoryUsed : undefined,
                   pointsConsumed: pointsSettled ? chargedPoints : undefined,
                   remainingPoints,
+                  // 生成中显示「约 N 积分」；done 后由 pointsConsumed 接管
+                  livePoints:
+                    streaming && livePoints > 0 ? livePoints : undefined,
+                  // 结束后的耗时取后端 timing.total_ms，与日志里的 total_ms 一致
+                  elapsedMs:
+                    !streaming && turnElapsedMs > 0
+                      ? turnElapsedMs
+                      : undefined,
                 };
                 const last = messages[messages.length - 1];
                 if (last?.role === "ai" && last.id === aiMessage.id) {
@@ -1698,6 +1878,14 @@ export function useDialogueChat({
             // 工具选择由后端决策模型完成，客户端不强制指定插件或工具。
             toolChoice: "decision-model",
           })
+          /*
+           * sse_open：从发出请求到拿到响应头。
+           *
+           * 后端 first_chunk_ms 只统计「服务端算出的首字时间」，客户端实际等待
+           * 常常比它长好几秒。差值落在哪一段（建连、响应头、还是 SSE 被缓冲）
+           * 只能靠这个时间点区分，否则只能靠猜。
+           */
+          const sseOpenStartedAt = performance.now()
           const { stream, response } = await streamChat(
             {
               conversationUuid: conversationId,
@@ -1762,10 +1950,22 @@ export function useDialogueChat({
             abortController.signal,
           );
 
+          reportClientTiming('sse_open', {
+            round,
+            openMs: Math.round(performance.now() - sseOpenStartedAt),
+            status: (response as { status?: number } | undefined)?.status ?? 0,
+            hasStream: Boolean(stream),
+          })
+
+          let firstFrameReported = false
           if (streamMode) {
             await parseSSEStream(
               stream,
               (event, payload) => {
+                if (!firstFrameReported) {
+                  firstFrameReported = true
+                  reportClientTiming('first_sse_frame', { round })
+                }
                 if (event === "start") {
                   reportClientTiming('sse_start', { round })
                   // 决策模型 的图片辅助判断随首包回来：本地判出图片意图时才校正，
@@ -1780,13 +1980,34 @@ export function useDialogueChat({
                       String(analysis.image_style ?? ""),
                       userImagesForTools.length > 0,
                     );
-                    if (refined) effectiveImageStrategy = refined;
+                    // 本轮已出图就不要再把策略补回来，否则续轮又会照策略重画。
+                    if (refined && !imageGeneratedThisTurn) {
+                      effectiveImageStrategy = refined;
+                    }
                   }
                   // 首包到达：把后端的准备阶段合并进已有时间线。
                   // 首轮会把占位计划收尾；工具轮只追加本轮「思考」行，不重置整条列表。
                   setThinkingStages((current) =>
                     stagesFromStart(payload, Date.now(), round, current),
                   );
+                  /*
+                   * 这里不要再改计时起点。
+                   * 之前用 preflight_ms 反推起点去想对齐后端日志，代价是
+                   * 首包到达瞬间秒数会往回跳（甚至接近 0，看起来像重新计时）。
+                   * 实时阶段就用「点发送到现在」的真实等待，收尾时 done 里的
+                   * timing.total_ms 会把数字校正成后端口径，只跳一次。
+                   */
+                  // 实时计费参数：输入部分的首包前成本 + 输出单价
+                  const billing = readLiveBilling(payload);
+                  if (billing) {
+                    liveBilling = billing;
+                    liveOutputTokens = 0;
+                    livePoints = estimateLivePoints(
+                      billing,
+                      0,
+                      livePointsCarry,
+                    );
+                  }
                 }
                 if (event === "stage") {
                   const rawKey = String(payload.key ?? "");
@@ -1923,6 +2144,10 @@ export function useDialogueChat({
                   );
                 }
                 if (event === "done") {
+                  // 后端这次模型往返的真实耗时（含准备阶段），直接作为展示口径：
+                  // 客户端自己的计时器受上传/构建工具等前置影响，与日志对不上。
+                  // 收尾时定格本地耗时，和生成中显示的数字连续，不会回跳
+                  turnElapsedMs = Math.max(0, Date.now() - turnStartedAt);
                   // 输出侧审查改写了正文：必须整体替换已经流出的文本，不能比长度。
                   // 暗场改写通常比原文更短，走长度判断会把未审查的原文留在气泡里。
                   const replaceContent = payload.replace_content === true;
@@ -2062,6 +2287,15 @@ export function useDialogueChat({
                   if (visibleChunk !== "") {
                     reportFirstContent(round)
                     assistantText += visibleChunk;
+                    // 实时积分只对新增片段算 token，不重新扫全文
+                    if (liveBilling) {
+                      liveOutputTokens += estimateTokens(visibleChunk);
+                      livePoints = estimateLivePoints(
+                        liveBilling,
+                        liveOutputTokens,
+                        livePointsCarry,
+                      );
+                    }
                     queueAssistantText(visibleChunk);
                     // 兜底：老版本后端没有 stage 事件时，第一段正文也应当把时间线切到「组织回复」。
                     const replyKey = stageKeyForRound("reply", round);
@@ -2073,7 +2307,7 @@ export function useDialogueChat({
                         ? current
                         : applyStageEvent(current, {
                             key: replyKey,
-                            label: "正在组织回复…",
+                            label: "正在打字…",
                             status: "active",
                           }),
                     );
@@ -2287,6 +2521,8 @@ export function useDialogueChat({
           }
 
           await flushAssistantText();
+          // 本轮结束：估算值留给下一轮当基数，工具轮之间数字才不会往回跳
+          if (livePoints > 0) livePointsCarry = livePoints;
           if (streamError) {
             throw new Error(streamError);
           }
@@ -2309,6 +2545,15 @@ export function useDialogueChat({
           }
           if (forceFinal) {
             finalReplyText = extractToolHistoryReply(assistantText).trim();
+            /*
+             * 轮数耗尽时模型经常已经没有任何正文（最后几次全在调工具），
+             * 直接 commit 会留下一个只有「执行记录」、没有一个字的空气泡，
+             * 看起来就是「操作失败了但什么都不说」。
+             */
+            if (!finalReplyText) {
+              finalReplyText =
+                "这一轮我没能把操作做完——在桌面上一直没找到可以下手的地方。\n你说一下具体是哪个窗口或哪个应用，我再试一次。";
+            }
             commitAssistantText(false);
             break;
           }
@@ -2326,6 +2571,17 @@ export function useDialogueChat({
             if (call.name === "desktop_peek" && !desktopPeekUsed) {
               desktopPeekUsed = true;
             }
+            // 本轮已经出过图，模型还要再生成一次：直接拒绝并让它复用成品，
+            // 否则每一续轮都重新画一张，看起来就是「一直在生成图片」。
+            // 同一句话在 3 分钟内刚出过图时也拦（覆盖客户端把同一句当新轮重发）。
+            const sameSentenceRecentImage =
+              generatedImageTurnRef.current?.key ===
+                `${conversationId}::${text.trim()}` &&
+              Date.now() - (generatedImageTurnRef.current?.at ?? 0) < 180_000;
+            const repeatedImageGeneration =
+              (call.name === "generate_selfie" ||
+                call.name === "generate_image") &&
+              (imageGeneratedThisTurn || sameSentenceRecentImage);
             const taskBeforeStop = getActiveDesktopTask(conversationId);
             const blockedPrematureStop =
               call.name === "desktop_control_stop" &&
@@ -2365,6 +2621,21 @@ export function useDialogueChat({
                     "本轮已经看过一次屏幕。请直接根据刚才的截图继续回答，不要重复截图。",
                 }),
               };
+            } else if (repeatedImageGeneration) {
+              result = {
+                tool_call_id: call.tool_call_id,
+                name: call.name,
+                arguments: call.arguments,
+                content: JSON.stringify({
+                  ok: false,
+                  error:
+                    (generatedSelfie?.markdown
+                      ? `本轮已经生成过图片，成品是：${generatedSelfie.markdown}\n`
+                      : "本轮已经生成过图片。\n") +
+                    "不要再重新生成或换个参数重画。现在直接把这句 markdown 原样写进正文回复用户，" +
+                    "并补一句自然的说明即可。",
+                }),
+              };
             } else {
               try {
                 result = await executeAgentTool(call, {
@@ -2381,6 +2652,10 @@ export function useDialogueChat({
                   isGroup: active?.type === "group",
                   userText: text,
                   userImages: userImagesForTools,
+                  userImageRefs: userImageRefsForTools,
+                  historyImages: collectHistoryReferenceImages(
+                    active?.messages ?? [],
+                  ),
                   imageStrategy: effectiveImageStrategy ?? undefined,
                   signal: abortController.signal,
                   supportsInteraction: true,
@@ -2440,6 +2715,20 @@ export function useDialogueChat({
                     markdown: parsed.markdown,
                     fileName: parsed.image_url.split("/").pop() || "",
                   };
+                  // 立刻并进本轮气泡：图片占位槽由成品图顶替，不用等回合收尾。
+                  pendingSelfieMarkdown = parsed.markdown;
+                  imageGeneratedThisTurn = true;
+                  // 记到 hook 级别的 ref 上：即使客户端把同一句当成新轮重发，
+                  // 也不会再画第二张。
+                  generatedImageTurnRef.current = {
+                    key: `${conversationId}::${text.trim()}`,
+                    at: Date.now(),
+                  };
+                  // 关键：出图成功后立刻摘掉「本轮图片策略」。这条策略会随
+                  // 每一续轮重新写进系统提示（含 tool=generate_selfie 和
+                  // 「策略层已决定，Agent 只执行」），模型会照着再画一张，
+                  // 于是每轮都生成图片、永远收不了尾。
+                  effectiveImageStrategy = null;
                 }
               } catch {
                 // 工具结果不是 JSON 时忽略兜底，不影响正常流程。

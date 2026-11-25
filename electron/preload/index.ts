@@ -70,6 +70,7 @@ const ALLOWED_INVOKE = new Set<string>([
   'payment:open',
   'reference-picker-window:close',
   'reference-picker-window:open',
+  'reference-picker-window:remove',
   'reference-picker-window:select',
   'settings-storage:load-memories',
   'settings-storage:load-settings',
@@ -113,6 +114,7 @@ const ALLOWED_INVOKE = new Set<string>([
   'window:control',
   'window:edit',
   'window:view',
+  'app:quit',
 ])
 
 /** 渲染进程 → 主进程的单向消息通道。 */
@@ -129,6 +131,7 @@ const ALLOWED_EVENT_CHANNELS = new Set<string>([
   'notification:clicked',
   'reference-picker-window:initial-type',
   'reference-picker-window:selected',
+  'reference-picker-window:removed',
   'skill-registry:changed',
   'settings-window:changed',
   'settings-window:initial-key',
@@ -216,6 +219,8 @@ contextBridge.exposeInMainWorld('windowActions', {
   edit: (action: string) => invokeChannel('window:edit', action),
   view: (action: string) => invokeChannel('window:view', action),
   control: (action: string) => invokeChannel('window:control', action),
+  /** 真正退出应用（关闭确认弹窗的「直接退出」）；置位 isQuitting 后 app.quit() */
+  quit: () => invokeChannel('app:quit'),
 })
 
 contextBridge.exposeInMainWorld('desktopTools', {
@@ -276,7 +281,8 @@ const settingsWindowApi: SettingsWindowApi = {
 contextBridge.exposeInMainWorld('settingsWindow', settingsWindowApi)
 
 const referencePickerWindowApi: ReferencePickerWindowApi = {
-  open: (type?: string) => invokeChannel('reference-picker-window:open', type),
+  open: (type?: string, multi?: boolean) =>
+    invokeChannel('reference-picker-window:open', type, multi === true),
   close: () => invokeChannel('reference-picker-window:close'),
   select: (payload) => invokeChannel('reference-picker-window:select', payload),
   onSelected: (callback) => {
@@ -284,6 +290,13 @@ const referencePickerWindowApi: ReferencePickerWindowApi = {
       callback(payload as Parameters<typeof callback>[0])
     onChannel('reference-picker-window:selected', listener)
     return () => offChannel('reference-picker-window:selected', listener)
+  },
+  remove: (type: string) => invokeChannel('reference-picker-window:remove', type),
+  onRemoved: (callback) => {
+    const listener = (_event: unknown, payload: unknown) =>
+      callback(payload as Parameters<typeof callback>[0])
+    onChannel('reference-picker-window:removed', listener)
+    return () => offChannel('reference-picker-window:removed', listener)
   },
 }
 contextBridge.exposeInMainWorld('referencePickerWindow', referencePickerWindowApi)
