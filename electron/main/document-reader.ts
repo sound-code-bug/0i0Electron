@@ -17,6 +17,9 @@ const TEXT_EXTENSIONS = new Set([
   '.xml',
   '.yaml',
   '.yml',
+  '.toml',
+  '.properties',
+  '.lock',
   '.css',
   '.scss',
   '.js',
@@ -31,6 +34,21 @@ const TEXT_EXTENSIONS = new Set([
   '.sql',
   '.ini',
   '.conf',
+  '.sh',
+  '.bash',
+  '.zsh',
+  '.ps1',
+  '.bat',
+  '.cmd',
+])
+const TEXT_FILENAMES = new Set([
+  '.env',
+  '.gitignore',
+  '.gitattributes',
+  '.npmrc',
+  '.editorconfig',
+  'dockerfile',
+  'makefile',
 ])
 
 export interface LocalDocumentContent {
@@ -42,6 +60,7 @@ export async function readLocalDocument(
   filePath: string,
 ): Promise<LocalDocumentContent> {
   const extension = path.extname(filePath).toLowerCase()
+  const baseName = path.basename(filePath).toLowerCase()
   const stat = await fs.stat(filePath)
   if (!stat.isFile()) throw new Error('目标不是文件')
 
@@ -75,7 +94,11 @@ export async function readLocalDocument(
     )
   }
 
-  if (!TEXT_EXTENSIONS.has(extension)) {
+  if (
+    !TEXT_EXTENSIONS.has(extension) &&
+    !TEXT_FILENAMES.has(baseName) &&
+    !baseName.startsWith('.env.')
+  ) {
     throw new Error(`暂不支持读取 ${extension || '该'} 格式`)
   }
   if (stat.size > MAX_TEXT_BYTES) {
@@ -83,6 +106,11 @@ export async function readLocalDocument(
   }
   return {
     content: await fs.readFile(filePath, 'utf8'),
-    format: extension.replace(/^\./, ''),
+    format:
+      baseName === '.env' || baseName.startsWith('.env.')
+        ? 'env'
+        : extension
+          ? extension.replace(/^\./, '')
+          : baseName.replace(/^\./, '') || 'text',
   }
 }

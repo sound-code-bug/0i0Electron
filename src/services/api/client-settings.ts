@@ -194,8 +194,65 @@ export function getAgentMemories(params?: {
   return get('/client/agent-memories', params, requestConfig)
 }
 
-/** 12 个脑区 + 统一生命状态中心的总览 */
-export function getMemoryOverview(
+/**
+ * 显式写入一条角色长期记忆。
+ *
+ * 和本机 Obsidian 笔记是两套存储：这里写进后端 agent_memories，
+ * 立刻出现在记忆面板，也会参与后续对话的提示词注入。
+ */
+export function createAgentMemory(payload: {
+  agentId: number
+  content: string
+  subject?: string
+  predicate?: string
+  value?: string
+  occurredAt?: string
+  category?: string
+  importance?: number
+  conversationId?: string
+}): Promise<
+  ClientApiResult<{ id: string; content: string; predicate: string; value: string }>
+> {
+  return post(
+    '/client/agent-memories',
+    {
+      agentId: payload.agentId,
+      content: payload.content,
+      subject: payload.subject,
+      predicate: payload.predicate,
+      value: payload.value,
+      occurred_at: payload.occurredAt,
+      category: payload.category,
+      importance: payload.importance,
+      conversationId: payload.conversationId,
+    },
+    requestConfig,
+  )
+}
+
+/**
+ * 按条件遗忘：对话里模型拿不到记忆 id，只能按关键词 / 属性定位。
+ * 一条都没匹配到时后端返回 deleted=0，模型应该直说没记过，而不是假装忘了。
+ */
+export function forgetAgentMemory(payload: {
+  agentId: number
+  keyword?: string
+  predicate?: string
+  subject?: string
+}): Promise<ClientApiResult<{ deleted: number; items: string[] }>> {
+  return post(
+    '/client/agent-memories/forget',
+    {
+      agentId: payload.agentId,
+      keyword: payload.keyword,
+      predicate: payload.predicate,
+      subject: payload.subject,
+    },
+    requestConfig,
+  )
+}
+
+/** 12 个脑区 + 统一生命状态中心的总览 */export function getMemoryOverview(
   agentId?: number,
 ): Promise<ClientApiResult<MemoryOverviewResponse>> {
   return get(

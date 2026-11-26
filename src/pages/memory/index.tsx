@@ -1012,7 +1012,7 @@ export default function MemoryPage() {
         </div>
       </aside>
 
-      <main className="relative min-w-0 flex-1">
+      <main className="relative flex min-w-0 flex-1 flex-col">
         {showCore && (
           <div className="absolute inset-0 z-30 overflow-y-auto bg-(--color-bg-primary) p-5">
             <div className="mb-4">
@@ -1171,7 +1171,7 @@ export default function MemoryPage() {
           </div>
         )}
 
-        <div className="absolute inset-x-0 top-0 z-20 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-(--color-border) bg-(--color-bg-secondary)/90 px-4 py-2.5 backdrop-blur-xl">
+        <div className="z-20 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-(--color-border) bg-(--color-bg-secondary)/90 px-4 py-2.5 backdrop-blur-xl">
           <div className="min-w-[200px] flex-1">
             <div className="flex items-center gap-2">
               <h1 className="truncate text-[15px] font-semibold">
@@ -1432,7 +1432,8 @@ export default function MemoryPage() {
           </div>
         )}
 
-        <div className="absolute inset-x-0 bottom-0 top-[92px]">
+        <div className="relative min-h-0 flex-1">
+        <div className="absolute inset-0">
           <MemoryNebula
           stars={stars}
           mode={nebulaViewMode}
@@ -1454,8 +1455,8 @@ export default function MemoryPage() {
         </div>
 
         {layoutMode === 'list' && (
-          <div className="absolute inset-x-0 bottom-0 top-[92px] z-10 overflow-y-auto bg-(--color-bg-primary) p-4">
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="absolute inset-0 z-10 overflow-y-auto bg-(--color-bg-primary) p-4">
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
               {activeMemories.map((memory) => (
                 <button
                   key={memory.id}
@@ -1464,35 +1465,37 @@ export default function MemoryPage() {
                     setSelectedConnection(null)
                     setSelectedId(memory.id)
                   }}
-                  className={`flex cursor-pointer flex-col rounded-2xl border p-3.5 text-left transition-colors ${
+                  className={`relative flex cursor-pointer flex-col overflow-hidden rounded-xl border px-3 py-2.5 text-left transition-colors ${
                     selectedId === memory.id
                       ? 'border-(--color-accent)/50 bg-(--color-accent)/8'
-                      : 'border-(--color-border) bg-(--color-bg-secondary)/70 hover:border-(--color-accent)/30'
+                      : 'border-(--color-border) bg-(--color-bg-secondary)/70 hover:border-(--color-accent)/30 hover:bg-(--color-bg-secondary)'
                   }`}
                 >
-                  <div className="mb-2 flex items-center gap-1.5">
-                    <span
-                      className="size-1.5 rounded-full"
-                      style={{ background: importanceColor(memory.importance) }}
-                    />
-                    <span className="text-[10px] text-(--color-text-secondary)">
+                  {/* 重要度用左侧竖条表达：比一个小圆点更容易在一片卡片里扫到 */}
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-y-2 left-0 w-[2px] rounded-r-full"
+                    style={{ background: importanceColor(memory.importance) }}
+                  />
+                  <div className="mb-1.5 flex items-center gap-1.5 pl-1">
+                    <span className="text-[9.5px] text-(--color-text-secondary)">
                       {categoryLabel(memory.category)}
                     </span>
                     {memory.source === 'local' && (
-                      <span className="rounded-full bg-emerald-500/12 px-1.5 py-0.5 text-[9px] text-emerald-500">
+                      <span className="rounded-full bg-emerald-500/12 px-1.5 py-px text-[8.5px] text-emerald-500">
                         本地
                       </span>
                     )}
                     {memory.scope === 'conversation' && (
-                      <span className="rounded-full bg-amber-500/12 px-1.5 py-0.5 text-[9px] text-amber-500">
-                        剧情
+                      <span className="rounded-full bg-amber-500/12 px-1.5 py-px text-[8.5px] text-amber-500">
+                        会话
                       </span>
                     )}
-                    <span className="ml-auto text-[10px] tabular-nums text-(--color-text-secondary)">
+                    <span className="ml-auto text-[9px] tabular-nums text-(--color-text-secondary)">
                       {memory.updatedAt?.slice(0, 10) ?? ''}
                     </span>
                   </div>
-                  <p className="line-clamp-4 text-[12px] leading-relaxed text-(--color-text-primary)">
+                  <p className="line-clamp-3 pl-1 text-[11px] leading-[1.6] text-(--color-text-primary)">
                     {memory.content}
                   </p>
                 </button>
@@ -1505,6 +1508,7 @@ export default function MemoryPage() {
             )}
           </div>
         )}
+        </div>
 
         {loading && (
           <div className="absolute inset-0 flex items-center justify-center bg-(--color-bg-primary)/40">
@@ -1555,7 +1559,7 @@ export default function MemoryPage() {
                 </span>
                 {selected.source === 'cloud' && selected.scope === 'conversation' && (
                   <span className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[10px] text-amber-500">
-                    剧情 · 仅本窗口
+                    会话 · 仅本窗口
                   </span>
                 )}
               </div>
@@ -1657,7 +1661,7 @@ export default function MemoryPage() {
               </div>
             )}
 
-            <p className="text-[13px] leading-relaxed text-(--color-text-primary)">
+            <p className="text-[12px] leading-[1.7] text-(--color-text-primary)">
               {selected.content}
             </p>
             <div className="mt-3 flex items-center justify-between gap-3 text-[11px] text-(--color-text-secondary)">

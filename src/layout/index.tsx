@@ -1733,7 +1733,7 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
         />
       )}
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden bg-(--color-bg-sidebar)">
         {!hideSidebar && !navHidden && (
           <>
             <div
@@ -1792,7 +1792,7 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
           </>
         )}
 
-        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md">
           {!hideSidebar && !navHidden && !hideMobileSection && (
             <div className="hidden max-[900px]:flex max-[900px]:min-h-12 max-[900px]:flex-none max-[900px]:items-center max-[900px]:justify-between max-[900px]:gap-3 max-[900px]:border-b max-[900px]:border-(--color-border) max-[900px]:bg-(--color-bg-secondary) max-[900px]:px-3 max-[900px]:py-[7px]">
               <button

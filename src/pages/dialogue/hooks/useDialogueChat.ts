@@ -117,6 +117,7 @@ import {
 } from "@/services/interaction-tools";
 import { loadLocalMemoryContext } from "@/services/local-memory-context";
 import { loadIdentityContext } from "@/services/skill-runtime";
+import { urlToDataUrl } from "@/utils/image-reference";
 import { effectiveBodyProfile } from "@/utils/body-profile";
 
 /**
@@ -226,6 +227,44 @@ export function collectHistoryReferenceImages(
   return found;
 }
 
+/**
+ * 从会话历史里取回用户最近一次发的图，转成 dataURL。
+ *
+ * 出图工具（generate_selfie / generate_image）在 use_user_image 或需要
+ * 服装参考时必须拿到像素，而这份缓存是模块级 Map，刷新页面就清空。
+ * 用户说「穿昨天那件再拍一张」时本轮没有新图，缓存又空了，工具只能
+ * 回一句「请重新发送参考图」——所以这里退到历史消息里找。
+ *
+ * 只取最近一条带图的用户消息，最多 4 张；单张加载失败不影响其余。
+ */
+async function recoverRecentUserImages(
+  messages: DialogueMessage[] | undefined,
+): Promise<string[]> {
+  if (!messages?.length) return [];
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const item = messages[index];
+    if (item.role !== "user") continue;
+    const urls: string[] = [];
+    for (const attachment of item.attachments ?? []) {
+      if (!attachment.isImage || !attachment.url) continue;
+      urls.push(attachment.url);
+      if (urls.length >= 4) break;
+    }
+    if (urls.length === 0) continue;
+    const dataUrls: string[] = [];
+    for (const url of urls) {
+      try {
+        const dataUrl = await urlToDataUrl(url);
+        if (dataUrl.startsWith("data:image/")) dataUrls.push(dataUrl);
+      } catch {
+        // 单张加载失败（文件被清理、代理不可达）不影响其余
+      }
+    }
+    return dataUrls;
+  }
+  return [];
+}
+
 const DESKTOP_CONTINUATION_PATTERN =
   /^(?:(?:那|你|再|帮我|麻烦)\s*)*(?:可以|行|好|嗯|对(?:的|呀|啊)?|是(?:的|啊)?|没错|继续|再来|再试(?:一次|一下|试)?|试试(?:看)?|重试(?:一次|一下)?|重新(?:打开|试)(?:一次|一下)?|打开|弄一下|修一下|按这个|照这个|就这样)(?:来|做|吧|呀|啊|呢|哦|看看|试试|一次|一下|的|[。！？!?，,\s])*$/i;
 
@@ -280,6 +319,16 @@ function toolResultSucceeded(content: string): boolean {
   try {
     const payload = JSON.parse(content) as { ok?: unknown };
     return payload?.ok !== false;
+  } catch {
+    return false;
+  }
+}
+
+/** 只有明确声明 ok:false 才算失败，兼容返回纯文本的工具。 */
+function toolResultFailed(content: string): boolean {
+  try {
+    const payload = JSON.parse(content) as { ok?: unknown };
+    return payload?.ok === false;
   } catch {
     return false;
   }
@@ -920,6 +969,37 @@ export function useDialogueChat({
     return () => window.removeEventListener("proactive-message", handleProactive);
   }, [activeAgentId, setConversations, speaking]);
 
+  /**
+   * 标记/清除「这条发言没送达」。
+   *
+   * 请求失败时用户消息已经乐观插入（后端也落了库），但界面上没有任何反馈，
+   * 用户只能把同一句再发一遍——看起来像「发了三次没人理」。
+   * 这里只动最后一条同文用户消息，避免误伤更早的历史。
+   */
+  const markUserMessageFailed = (
+    conversationId: string,
+    text: string,
+    failed: boolean,
+  ) => {
+    const target = text.trim()
+    if (!conversationId || !target) return
+    setConversations((current) =>
+      current.map((conversation) => {
+        if (conversation.id !== conversationId) return conversation
+        const messages = [...conversation.messages]
+        for (let index = messages.length - 1; index >= 0; index -= 1) {
+          const message = messages[index]
+          if (message.role !== "user") continue
+          if (message.text.trim() !== target) break
+          if (Boolean(message.failed) === failed) return conversation
+          messages[index] = { ...message, failed }
+          return { ...conversation, messages }
+        }
+        return conversation
+      }),
+    )
+  }
+
   const send = async (
     textArg?: string,
     attachments: ComposerAttachment[] = [],
@@ -1304,15 +1384,31 @@ export function useDialogueChat({
     if (images.length > 0) {
       rememberConversationImages(conversationId, images, imageRefs);
     }
+    const cachedUserImages =
+      images.length > 0 ? [] : getLastUserImages(conversationId);
+    const cachedUserImageRefs =
+      images.length > 0 ? [] : getLastUserImageRefs(conversationId);
+    // 缓存是进程内的，刷新页面就没了；但历史消息里还留着用户之前发的图。
+    // 出图工具在 use_user_image 时必须有参考图，否则只能回一句「重发一遍」，
+    // 所以缓存空时从最近一条带图的用户消息里把图捞回来。
+    const recoveredUserImages =
+      images.length === 0 && cachedUserImages.length === 0
+        ? await recoverRecentUserImages(active?.messages)
+        : [];
     const userImagesForTools =
       images.length > 0
         ? images
-        : getLastUserImages(conversationId);
-    // 带用途的那一份：本轮没图时同样回落到上一次的附图（含各自的维度）
+        : cachedUserImages.length > 0
+          ? cachedUserImages
+          : recoveredUserImages;
+    // 带用途的那一份：本轮没图时同样回落到上一次的附图（含各自的维度）；
+    // 从历史捞回来的图用途未知，交给 classifyReferenceImage 现判。
     const userImageRefsForTools =
       images.length > 0
         ? imageRefs
-        : getLastUserImageRefs(conversationId);
+        : cachedUserImageRefs.length > 0
+          ? cachedUserImageRefs
+          : recoveredUserImages.map((image) => ({ type: "other", image }));
 
     // 策略层只做判断：本轮是不是图片请求、该用哪套取景/模板。
     // 判 null 时下面不会给 Agent 下发 generate_selfie。
@@ -1610,6 +1706,14 @@ export function useDialogueChat({
         const pendingCameraImages: string[] = [];
         // 电脑感知每次用户回合最多截一张；即使模型重复请求，也不再读取屏幕。
         let desktopPeekUsed = false;
+        /*
+         * 同一轮里连续出现完全相同的工具调用并失败时，再调一次结果不会变。
+         * 只拦「紧挨着的上一次调用」而不是整轮所有失败：模型可能在中间用
+         * 写文件/建目录改变了状态，之后重新读同一个路径是合理的。
+         */
+        let lastToolCallSignature = "";
+        let lastToolCallFailed = false;
+        let lastToolCallFailure = "";
 
         let finalReplyText = "";
         // 本轮自拍工具成功出图后记下 markdown：模型偶尔会忘记把它写进正文，
@@ -1629,10 +1733,11 @@ export function useDialogueChat({
         // generate_selfie，表现为「一直在生成图片」。这里做一次性闸门。
         let imageGeneratedThisTurn = false;
         /**
-         * 工具轮安全阀：多步任务（联网研究 / 桌面控制）需要较多轮次，
-         * 但任何情况都不该无限循环。超过上限后强制模型给最终答复。
+         * 工具轮安全阀：多步任务（联网研究 / 桌面控制 / 改代码）需要较多轮次，
+         * 但任何情况都不该无限循环。12 轮在多仓库代码任务里只够做侦察，
+         * 很容易在「还没动手」时被强制收尾；24 轮留出实现和验证的空间。
          */
-        const MAX_TOOL_ROUNDS = 12;
+        const MAX_TOOL_ROUNDS = 24;
         // 本地记忆、身份、SOUL、摄像头和会话准备在收件阶段已并行启动，
         // 这里只汇集结果，避免首包前串行叠加多个本地 I/O。
         const [clientMemoryContext, identityContext] = await Promise.all([
@@ -1644,9 +1749,8 @@ export function useDialogueChat({
           memoryChars: clientMemoryContext.length,
           identityChars: identityContext.length,
         })
-        // 工具轮次默认不设上限：多步任务（联网研究 / 桌面控制）可以一直推进，
-        // 直到模型主动给出最终答复。但保留 MAX_TOOL_ROUNDS 作为兜底，
-        // 避免「模型反复调同一个工具」这类死循环把一轮对话拖成无限生成。
+        // 工具轮有明确上限：多步任务可以连续推进，但超过 MAX_TOOL_ROUNDS
+        // 必须收尾，避免模型反复调同一个工具把一轮对话拖成无限生成。
         /*
          * 工具轮的实时积分要跨请求累加：一轮对话可能包含「决策 → 搜索 → 回复」
          * 三次模型调用，每次 start 都会重新下发计费参数，若每轮从零算，
@@ -1775,7 +1879,16 @@ export function useDialogueChat({
                 };
                 const last = messages[messages.length - 1];
                 if (last?.role === "ai" && last.id === aiMessage.id) {
-                  messages[messages.length - 1] = aiMessage;
+                  /*
+                   * 流式阶段模型常先吐【工具执行记录】前缀，正文要等「本轮答复：」
+                   * 之后才到。这期间 extractToolHistoryReply 返回空串，若直接把
+                   * 消息覆盖成空 lines，气泡会先塌缩、下一段文字再撑开，整片历史
+                   * 看起来闪了一下。正文为空时保留上一帧文本，只更新工具与状态。
+                   */
+                  messages[messages.length - 1] =
+                    streaming && !composed && last.lines.length > 0
+                      ? { ...aiMessage, lines: last.lines }
+                      : aiMessage;
                 } else {
                   messages.push(aiMessage);
                 }
@@ -1935,6 +2048,9 @@ export function useDialogueChat({
                     computerAwarenessEnabledRef.current,
                 ),
                 body_profile: effectiveBodyProfile(activeAgentId),
+                // 收尾轮已经不下发工具，不能再提示“下一步必须动手”，否则模型只会
+                // 继续写工具调用标记，最后被后端剔除成空回复。
+                ...(forceFinal ? {} : { tool_round: round }),
                 ...(effectiveImageStrategy
                   ? { image_strategy: formatImageStrategy(effectiveImageStrategy) }
                   : {}),
@@ -1968,6 +2084,10 @@ export function useDialogueChat({
                 }
                 if (event === "start") {
                   reportClientTiming('sse_start', { round })
+                  // 请求真正跑起来了：撤掉上一轮失败留下的「没送达」标记。
+                  if (round === 0) {
+                    markUserMessageFailed(conversationId, text, false)
+                  }
                   // 决策模型 的图片辅助判断随首包回来：本地判出图片意图时才校正，
                   // 不改首包已经下发的工具集。
                   const analysis = payload.intent_analysis as
@@ -2527,6 +2647,56 @@ export function useDialogueChat({
             throw new Error(streamError);
           }
 
+          /*
+           * 收尾轮必须排在「没有工具调用」之前判断：forceFinal 本来就不再下发
+           * tools，模型正常返回正文时 pendingToolCalls 一定是空的；若先走无工具
+           * 分支，下面的收尾清理和兜底正文永远不会执行，等于白改。
+           */
+          if (forceFinal) {
+            finalReplyText = extractToolHistoryReply(assistantText).trim();
+            /*
+             * 收尾轮不下发工具 schema，但模型偶尔仍按历史写出工具调用。
+             * 这里已经不会再执行它们，必须把记录从 running 收成 error，
+             * 否则「执行记录」会永远挂着一条转圈、看起来像对话被强行掐断。
+             */
+            for (const tool of roundTools) {
+              if (tool.status === "running") {
+                tool.status = "error";
+                tool.result = "已达到本轮工具轮次上限，未执行";
+              }
+            }
+            for (const tool of roundThinkingTools) {
+              if (tool.status === "running") {
+                tool.status = "error";
+                tool.result = "已达到本轮工具轮次上限，未执行";
+              }
+            }
+            setThinkingTools([...roundThinkingTools]);
+            /*
+             * 轮数耗尽时模型经常已经没有任何正文（最后几次全在调工具），
+             * 直接 commit 会留下一个只有「执行记录」、没有一个字的空气泡，
+             * 看起来就是「操作失败了但什么都不说」。把兜底正文写回流式缓冲，
+             * commitAssistantText 才会真的把它渲染出来并同步到微信等下游。
+             */
+            if (!finalReplyText) {
+              finalReplyText =
+                "这一轮的工具调用次数已经用完，我没能把操作做完。\n你可以把要改的文件或目标说得更具体一点，我再继续。";
+              assistantText = finalReplyText;
+              visibleAssistantText = finalReplyText;
+            }
+            commitAssistantText(
+              false,
+              storyMode &&
+                !storyContentRendered &&
+                Boolean(assistantText.trim()),
+            );
+            setThinking(null);
+            // 收尾轮同样要回填这一步的真实扣费，否则工具轮结束后气泡只剩「剩余积分」，
+            // 看不到这一轮最终回复消耗了多少。
+            syncPersistedReplyPoints(streamingMessageId, finalReplyText);
+            break;
+          }
+
           // 只看有没有实际工具调用。即使 awaiting_tools 事件在弱网/代理下丢失，
           // 也不能把已经收到的 tool_call 丢掉——否则服务端会留下永远不完成的工具轮。
           if (pendingToolCalls.length === 0) {
@@ -2543,20 +2713,6 @@ export function useDialogueChat({
             syncPersistedReplyPoints(streamingMessageId, finalReplyText);
             break;
           }
-          if (forceFinal) {
-            finalReplyText = extractToolHistoryReply(assistantText).trim();
-            /*
-             * 轮数耗尽时模型经常已经没有任何正文（最后几次全在调工具），
-             * 直接 commit 会留下一个只有「执行记录」、没有一个字的空气泡，
-             * 看起来就是「操作失败了但什么都不说」。
-             */
-            if (!finalReplyText) {
-              finalReplyText =
-                "这一轮我没能把操作做完——在桌面上一直没找到可以下手的地方。\n你说一下具体是哪个窗口或哪个应用，我再试一次。";
-            }
-            commitAssistantText(false);
-            break;
-          }
 
           // 工具调用轮先固定为独立消息，后续结果只更新这一轮自己的工具卡片。
           commitAssistantText(false);
@@ -2566,6 +2722,14 @@ export function useDialogueChat({
 
           const results: ToolResultPayload[] = [];
           for (const call of pendingToolCalls) {
+            const callSignature = `${call.name}\u0000${call.arguments}`;
+            const repeatedFailedCall =
+              !isInteractionTool(call.name) &&
+              lastToolCallSignature === callSignature &&
+              lastToolCallFailed;
+            const previousFailure = repeatedFailedCall
+              ? lastToolCallFailure
+              : undefined;
             const repeatedDesktopPeek =
               call.name === "desktop_peek" && desktopPeekUsed;
             if (call.name === "desktop_peek" && !desktopPeekUsed) {
@@ -2599,7 +2763,20 @@ export function useDialogueChat({
               });
               persistDesktopTasks(desktopTasksRef.current);
             }
-            if (blockedPrematureStop) {
+            if (repeatedFailedCall) {
+              result = {
+                tool_call_id: call.tool_call_id,
+                name: call.name,
+                arguments: call.arguments,
+                content: JSON.stringify({
+                  ok: false,
+                  repeated: true,
+                  error:
+                    "这次调用和本轮刚失败的那次完全相同，重复执行不会得到不同结果。请换一种方法，或把失败原因如实告诉用户。",
+                  previous_error: (previousFailure ?? "").slice(0, 600),
+                }),
+              };
+            } else if (blockedPrematureStop) {
               result = {
                 tool_call_id: call.tool_call_id,
                 name: call.name,
@@ -2675,6 +2852,9 @@ export function useDialogueChat({
                 };
               }
             }
+            lastToolCallSignature = callSignature;
+            lastToolCallFailed = toolResultFailed(result.content);
+            lastToolCallFailure = lastToolCallFailed ? result.content : "";
             // 回传模型的工具结果做压缩：网页正文/搜索结果只保留前段，
             // 否则下一轮会把几万字的页面重新塞进 prompt。
             results.push({
@@ -2909,6 +3089,7 @@ export function useDialogueChat({
           return;
         }
         message.error(error instanceof Error ? error.message : "消息发送失败");
+        markUserMessageFailed(conversationId, text, true);
         if (editMessageId) {
           // 编辑请求失败时本地已经截断了旧回复；用服务端数据还原到真实状态。
           void getConversations(1, 200)

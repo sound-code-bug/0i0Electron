@@ -103,12 +103,47 @@ export default function ToolDetail({ tool }: { tool: ToolRecord }) {
     );
   }, [args]);
 
-  const stdout = result && typeof result.stdout === "string" ? result.stdout.trim() : "";
-  const stderr = result && typeof result.stderr === "string" ? result.stderr.trim() : "";
+  /*
+   * 桌面工具统一返回 { ok, data: { stdout, stderr, exitCode } }，
+   * 终端失败时 data 仍带着完整输出。只看顶层会把 stdout/stderr 整段丢掉，
+   * 界面上就只剩一句 "Command failed: ..."，看起来像什么都没执行。
+   */
+  const payload =
+    result?.data && typeof result.data === "object"
+      ? (result.data as Record<string, unknown>)
+      : result;
+  const stdout =
+    typeof payload?.stdout === "string" ? payload.stdout.trim() : "";
+  const stderr =
+    typeof payload?.stderr === "string" ? payload.stderr.trim() : "";
   const error = result && typeof result.error === "string" ? result.error : "";
-  const files = Array.isArray(result?.files) ? (result?.files as unknown[]) : [];
-  const exitCode = typeof result?.exit_code === "number" ? result?.exit_code : null;
-  const hasStructuredResult = Boolean(result) && (stdout || stderr || error || files.length > 0 || exitCode !== null);
+  const files = Array.isArray(payload?.files) ? (payload.files as unknown[]) : [];
+  const exitCode =
+    typeof payload?.exitCode === "number"
+      ? payload.exitCode
+      : typeof payload?.exit_code === "number"
+        ? payload.exit_code
+        : null;
+  // 旧记录里，终端命令只要非 0 退出就会存成 "Command failed: <命令>"。
+  // 命令实际已经执行完，这句不是错误内容；这里按完成展示并隐藏这行噪音。
+  const terminalExitOnly =
+    tool.name === "terminal_exec" &&
+    exitCode !== null &&
+    (error === "" ||
+      (error.startsWith("Command failed:") &&
+        (stdout !== "" || stderr !== "")));
+  const displayError = terminalExitOnly ? "" : error;
+  const displayStatus = terminalExitOnly ? "done" : tool.status;
+  const displayStatusText = terminalExitOnly
+    ? exitCode === 0
+      ? "完成"
+      : `已执行（退出码 ${exitCode}）`
+    : displayStatus === "error"
+      ? "失败"
+      : displayStatus === "running"
+        ? "执行中"
+        : "完成";
+  const hasStructuredResult = Boolean(result) && (stdout || stderr || displayError || files.length > 0 || exitCode !== null);
 
   const rawArgs = tool.args && tool.args !== "{}" ? tool.args : "";
   const rawResult = tool.result ?? "";
@@ -122,18 +157,16 @@ export default function ToolDetail({ tool }: { tool: ToolRecord }) {
         <span className="font-mono">{tool.name}</span>
         <span
           className={
-            tool.status === "error"
+            displayStatus === "error"
               ? "text-red-500"
-              : tool.status === "running"
+              : displayStatus === "running"
                 ? "text-(--color-accent)"
-                : "text-emerald-600"
+                : terminalExitOnly && exitCode !== 0
+                  ? "text-amber-600"
+                  : "text-emerald-600"
           }
         >
-          {tool.status === "error"
-            ? "失败"
-            : tool.status === "running"
-              ? "执行中"
-              : "完成"}
+          {displayStatusText}
         </span>
       </div>
       {command ? (
@@ -161,9 +194,9 @@ export default function ToolDetail({ tool }: { tool: ToolRecord }) {
         </Section>
       ) : null}
 
-      {error ? (
-        <Section title="错误" tone="error" copyValue={error}>
-          <pre className={`${PRE_CLASS} text-red-500`}>{error}</pre>
+      {displayError ? (
+        <Section title="错误" tone="error" copyValue={displayError}>
+          <pre className={`${PRE_CLASS} text-red-500`}>{displayError}</pre>
         </Section>
       ) : null}
 

@@ -94,6 +94,8 @@ const CREATE_TOOL_DEF = {
           description:
             '完整可执行的脚本文本。直接读 `__toolArgs.参数名` 拿参数，' +
             '用 console.log / print / Write-Output / echo 输出结果。' +
+            '失败必须让进程以非 0 退出（Node 用 process.exit(1)，Python 用 sys.exit(1)），' +
+            '不要 catch 住异常后仍然 exit 0，否则调用方会把失败当成成功。' +
             '不要写占位符、伪代码或需要人工补充的部分。' +
             '需要临时文件时写到环境变量 TASK_DIR 指向的目录。',
         },

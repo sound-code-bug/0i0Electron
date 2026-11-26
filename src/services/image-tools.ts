@@ -1,3 +1,4 @@
+
 import type { ToolResultPayload } from '@/services/api/client-chat'
 import { POSE_FULL_BODY_RE, wantsLibraryImage, type ImageStrategy } from '@/services/image-strategy'
 import { generateClientImage, getAgentInfo, type ImageReference } from '@/services/api/client-chat'
@@ -29,6 +30,27 @@ import {
  * 只改变场景/姿势/服装/光线。返回 markdown 图片语法，
  * 模型把它写进回复，图片就会出现在对话气泡里。
  */
+
+/**
+ * 出图失败时的文案：内容审核拒绝要把英文原文换成可执行的重试指引。
+ *
+ * grok 这类模型会返回 `imagine:content-moderated`，原文给模型没有任何
+ * 操作价值，它只能原样念给用户（「图片模型请求失败：HTTP 400 …」）。
+ * 这里把「怎么改才能过审」写清楚，模型就会自己换一套服装重试。
+ */
+function imageFailureHint(info: string): string {
+  const text = String(info ?? "").trim()
+  if (/content[-_ ]?moderat|content moderation|审核|违规|inappropriate|sensitive/i.test(text)) {
+    return (
+      "图片被内容审核拒绝（本次未扣积分）。不要原样重试，也不要把英文错误原文或 HTTP 状态码念给用户。" +
+      "改写后再调用一次：把内衣、睡衣、泳装、吊带袜这类描述换成日常外穿的服装" +
+      "（衬衫、针织衫、外套、长裙、裤装），用衣物完整遮住上身和腿部，" +
+      "去掉强调身体曲线、暴露、亲密接触的措辞，场景与取景保持不变。" +
+      "最多重试 2 次；两次都不过审就如实说明「这身过不了图片审核，换个衣服或构图」，不要编造生成成功。"
+    )
+  }
+  return text || "图片生成失败"
+}
 
 export const IMAGE_TOOL_NAMES = new Set(['generate_selfie', 'generate_image'])
 
@@ -745,7 +767,7 @@ export async function executeImageTool(
       })
       const imageUrl = String(response.data?.image_url ?? '').trim()
       if (response.status !== 200 || !imageUrl) {
-        return fail({ ok: false, error: response.info || '图片生成失败' })
+        return fail({ ok: false, error: imageFailureHint(response.info || '') })
       }
       return fail(
         await attachLocalCopy(
@@ -1170,7 +1192,7 @@ export async function executeImageTool(
 
     const imageUrl = String(res.data?.image_url ?? '').trim()
     if (res.status !== 200 || !imageUrl) {
-      return fail({ ok: false, error: res.info || '图片生成失败' })
+      return fail({ ok: false, error: imageFailureHint(res.info || '') })
     }
 
     return fail(

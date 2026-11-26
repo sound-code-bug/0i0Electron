@@ -708,6 +708,8 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '查看定时任务'
     case 'resolve_scheduled_task':
       return '更新定时任务：' + String(args.action ?? '')
+    case 'remember_memory':
+      return '记住：' + String(args.content ?? '').slice(0, 40)
     case 'write_local_memory':
       return '记到本地：' + String(args.title ?? '')
     case 'read_local_memory':

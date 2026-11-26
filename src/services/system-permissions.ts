@@ -320,6 +320,7 @@ export function permissionForTool(
     return 'proactive'
   }
   if (toolName === 'write_local_memory') return 'memory_write'
+  if (toolName === 'remember_memory') return 'memory_write'
   if (toolName === 'read_local_memory') return 'memory_read'
   if (
     toolName === 'save_agent_learning' ||

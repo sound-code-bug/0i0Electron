@@ -16,6 +16,7 @@ import {
   type InteractionRequest,
   type InteractionResult,
 } from '@/services/interaction-tools'
+import { getTerminalApprovalMode } from '@/services/terminal-approval-mode'
 
 const RISK_META = {
   low: { label: '低风险', className: 'text-emerald-600' },
@@ -139,7 +140,13 @@ export default function InteractionCard({
   const request = live?.request ?? fallbackRequest
   const result = live?.result ?? fallbackResult ?? persistedResult
   const resumable = Boolean(!live && !fallbackResult && tool.status === 'running')
-  const pending = Boolean(request && !result && (live ? !live.result : resumable))
+  // 完全访问下审批必然被自动批准，不存在真正的等待态。
+  // 结果回填前的那一瞬间也不该渲染确认卡，否则会误导用户以为卡住了。
+  const autoApprovedMode =
+    request?.kind === 'approval' && getTerminalApprovalMode() === 'full'
+  const pending = Boolean(
+    request && !result && !autoApprovedMode && (live ? !live.result : resumable),
+  )
   const expiredChoice = Boolean(
     request?.kind === 'choice' &&
     !live &&
@@ -306,6 +313,9 @@ export default function InteractionCard({
   // A choice is a one-shot action: once answered, the prompt should disappear.
   // Approvals keep a compact result row so the decision history stays visible.
   if (result) {
+    // 完全访问 / 最大权限下由系统自动批准的审批，不该留下「已确认」的痕迹：
+    // 用户没点过任何按钮，展示出来只会让人以为刚才卡在了等待确认。
+    if (request.kind === 'approval' && result.auto) return null
     return request.kind === 'choice' ? null : (
       <ResultCard request={request} result={result} />
     )

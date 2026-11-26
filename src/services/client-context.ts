@@ -1,7 +1,9 @@
 /** 随聊天请求上报的最小客户端事实，不包含本地文件路径或凭据。 */
 import { isBrowserAvailable } from '@/services/browser-tools'
 import { hasClientUiBridge } from '@/services/client-ui-tools'
+import { isConversationMaxPermission } from '@/services/conversation-max-permission'
 import { getAgentSystemPermissions } from '@/services/system-permissions'
+import { getTerminalApprovalMode } from '@/services/terminal-approval-mode'
 
 export interface ClientRuntimeContext {
   name: '0i0'
@@ -17,6 +19,12 @@ export interface ClientRuntimeContext {
   body_profile?: string
   /** 策略层本轮判定的图片策略摘要（只读决策，Agent 只执行） */
   image_strategy?: string
+  /** 当前是本次用户回合里的第几轮工具续轮（0 表示首轮），用于提示模型别把轮次耗在侦察上 */
+  tool_round?: number
+  /** 终端与本地工具的审批模式：full 表示完全访问，不需要逐项确认 */
+  approval_mode?: 'manual' | 'auto' | 'full'
+  /** 当前对话是否被单独授予了最大权限 */
+  max_permission?: boolean
   capabilities: {
     desktop_tools: boolean
     desktop_control: boolean
@@ -93,6 +101,10 @@ export function getClientRuntimeContext(
   return {
     name: '0i0',
     attach_base_url: attachBaseUrl || undefined,
+    // 审批模式要让后端知道：完全访问下模型不必再调 request_user_approval，
+    // 否则每次都多一轮工具往返，用户还会看到一张莫名其妙的确认卡。
+    approval_mode: getTerminalApprovalMode(),
+    max_permission: isConversationMaxPermission(conversationId),
     kind:
       typeof window !== 'undefined' && window.ipcRenderer ? 'electron' : 'web',
     platform:

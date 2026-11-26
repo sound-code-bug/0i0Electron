@@ -536,14 +536,45 @@
   }
 }
 
-/* 首字到达前的等待状态：无背景无边框，单行产品绿色短句 + 三点波浪 */
-.thinking-placeholder-bubble {
+/* 首字到达前的等待状态：头像 + 名称/总耗时 + 绿点/阶段/阶段耗时 */
+.thinking-placeholder-header {
+  display: flex;
+  min-height: 16px;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.thinking-placeholder-name {
+  color: #4f63d2;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.dark .thinking-placeholder-name {
+  color: #a5b4fc;
+}
+
+.thinking-placeholder-status {
+  display: flex;
   width: fit-content;
-  max-width: min(20rem, 100%);
-  padding: 1px 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 挂在消息头部名称后面时不再独占一行，跟随名字的基线即可 */
+.thinking-placeholder-status-inline {
+  min-height: 16px;
+  margin-left: 2px;
+}
+
+.thinking-placeholder-status-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 999px;
+  background: var(--color-accent-text);
 }
 
 .thinking-placeholder-label {
@@ -552,8 +583,8 @@
   align-items: center;
   gap: 2px;
   overflow: hidden;
-  color: color-mix(in srgb, var(--color-accent-text) 38%, var(--dlg-text-mid));
-  font-size: 12px;
+  color: var(--dlg-text-mid);
+  font-size: 11.5px;
   font-weight: 400;
   line-height: 1.6;
   white-space: nowrap;
@@ -591,7 +622,6 @@
 
 .thinking-placeholder-elapsed {
   flex-shrink: 0;
-  margin-left: 8px;
   color: var(--dlg-text-faint);
   font-size: 10px;
   line-height: 1.6;

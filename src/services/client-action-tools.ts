@@ -10,6 +10,7 @@ import {
   resolveScheduledTask,
 } from '@/services/api/client-scheduled-tasks'
 import { saveAgentLearning } from '@/services/api/client-agent-learning'
+import { createAgentMemory, forgetAgentMemory } from '@/services/api/client-settings'
 import { sendMessageNotification } from '@/services/notification'
 import type { AgentToolContext } from '@/services/agent-tools'
 import { captureCameraFrame } from '@/services/camera-tools'
@@ -22,6 +23,7 @@ export const CLIENT_ACTION_TOOL_NAMES = new Set([
   'send_proactive_message',
   'send_progress_message',
   'create_client_skill',
+  'remember_memory',
   'write_local_memory',
   'read_local_memory',
   'save_agent_learning',
@@ -242,9 +244,59 @@ export const CLIENT_ACTION_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'remember_memory',
+      description:
+        '记住或忘掉关于用户的长期记忆（后端 agent_memories）。action=remember（默认）时写入一条事实；action=forget 时按关键词删掉之前记过的内容。'
+        + '记住：用户说「记住……」「以后都……」或主动透露稳定的个人信息（居住地、工作单位、职位、生日、偏好、关系状态）时用。写入后会进入后续所有对话的记忆上下文，换设备也能看到，并自动覆盖同一属性的旧事实。'
+        + '遗忘：用户说「忘掉…」「别记着这个了」「把这个删了」时，把 action 设为 forget，content 只填要忘掉的那件事的关键词（例如「居住地」「荥阳」「工作」），一次只处理一件事。'
+        + '不要用它记录密码、密钥、身份证号等敏感信息。只是希望存成一份本地笔记时才用 write_local_memory。',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['remember', 'forget'],
+            description:
+              '默认 remember。用户要求忘掉已经记过的事时填 forget，此时 content 当作关键词去匹配已记的内容。',
+          },
+          content: {
+            type: 'string',
+            description:
+              'remember：一句话事实，写清是谁的什么信息，例如「用户在上海居住」；forget：要忘掉的关键词，例如「居住地」「荥阳」。',
+          },
+          subject: {
+            type: 'string',
+            description: '事实主体，默认「用户」；涉及第三人称时可写「用户的父亲」等。',
+          },
+          predicate: {
+            type: 'string',
+            description:
+              '事实属性，只能从这个列表里选：居住地、工作单位、职位、学校、年龄、生日、姓名、感情状态、常用城市、手机号、语言、时区、健康状况、饮食偏好、作息、宠物、家庭成员、爱好、忌讳、其他。无法归入时填「其他」。action=forget 时可不填，只在明确知道属性时用来缩小范围。',
+          },
+          value: {
+            type: 'string',
+            description: '该属性的具体取值，例如「上海」「字节跳动」「程序员」；其他类填空字符串',
+          },
+          occurred_at: {
+            type: 'string',
+            description:
+              '这件事发生或成立的时间，格式 YYYY-MM-DD；说的就是现在可留空。遇到「昨天」「上个月」请换算成绝对日期。',
+          },
+          importance: {
+            type: 'number',
+            description: '重要度 1–5，默认 4。',
+          },
+        },
+        required: ['content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'write_local_memory',
       description:
-        '把值得长期记住的信息写成一条「本地记忆」：以 Markdown 存进本机的 Obsidian 记忆库，按当前角色归档，并自动更新根目录的索引.md。同一角色下使用相同标题会升级原笔记而不是重复创建。只在用户明确要求记住某件事、或信息明显具有长期陪伴价值时使用。不要记录密码、密钥、身份证号、银行卡等敏感信息。',
+        '把内容写成一份本机 Obsidian 记忆笔记（Markdown，存进本机记忆库并按角色归档）。仅在用户明确要求存到本地笔记、或需要一份可以自己编辑的文档时使用；普通的「记住这件事」应当调用 remember_memory 写入云端长期记忆。不要记录密码、密钥、身份证号、银行卡等敏感信息。',
       parameters: {
         type: 'object',
         properties: {
@@ -657,6 +709,93 @@ export async function executeClientActionTool(
     }
   }
 
+  if (call.name === 'remember_memory') {
+    const agentId = Number(context?.agentId ?? 0)
+    if (!agentId) {
+      return result(call, {
+        ok: false,
+        error: '当前对话没有关联角色，无法写入长期记忆',
+      })
+    }
+    const content = String(args.content ?? '').trim()
+    if (!content) {
+      return result(call, { ok: false, error: '记忆内容不能为空' })
+    }
+
+    /*
+     * 遗忘走同一个工具：对话里模型没有记忆 id，只能按关键词定位。
+     * 没匹配到就如实回 0 条，让它说「我没记过这个」，
+     * 而不是顺着话头假装忘了——那会让人以为记忆不可靠。
+     */
+    if (String(args.action ?? '').trim().toLowerCase() === 'forget') {
+      try {
+        const removed = await forgetAgentMemory({
+          agentId,
+          keyword: content,
+          predicate:
+            typeof args.predicate === 'string' && args.predicate.trim()
+              ? args.predicate.trim()
+              : undefined,
+          subject:
+            typeof args.subject === 'string' && args.subject.trim()
+              ? args.subject.trim()
+              : undefined,
+        })
+        const count = Number(removed.data?.deleted ?? 0)
+        if (count <= 0) {
+          return result(call, {
+            ok: true,
+            deleted: 0,
+            content: '没有找到匹配的记忆',
+          })
+        }
+        return result(call, {
+          ok: true,
+          deleted: count,
+          content: `已忘掉 ${count} 条：${(removed.data?.items ?? []).join('；')}`,
+        })
+      } catch (error) {
+        return result(call, {
+          ok: false,
+          error: error instanceof Error ? error.message : '遗忘失败',
+        })
+      }
+    }
+
+    try {
+      const saved = await createAgentMemory({
+        agentId,
+        content,
+        subject: typeof args.subject === 'string' ? args.subject : undefined,
+        predicate: typeof args.predicate === 'string' ? args.predicate : undefined,
+        value: typeof args.value === 'string' ? args.value : undefined,
+        occurredAt:
+          typeof args.occurred_at === 'string' ? args.occurred_at : undefined,
+        importance: Number(args.importance) || 4,
+        conversationId: context?.conversationId,
+      })
+      if (saved.status !== 200) {
+        return result(call, {
+          ok: false,
+          error: saved.info || '写入长期记忆失败',
+        })
+      }
+      return result(call, {
+        ok: true,
+        content: saved.data?.content ?? content,
+        predicate: saved.data?.predicate ?? '',
+        value: saved.data?.value ?? '',
+        scope: '云端长期记忆',
+        note: '已写入角色长期记忆，后续对话会自动带上，同一属性的旧值已失效。',
+      })
+    } catch (error) {
+      return result(call, {
+        ok: false,
+        error: error instanceof Error ? error.message : '写入长期记忆失败',
+      })
+    }
+  }
+
   if (call.name === 'write_local_memory') {
     const title = String(args.title ?? '').trim()
     const content = String(args.content ?? '').trim()
@@ -709,6 +848,9 @@ export async function executeClientActionTool(
       relations: saved.data.relations,
       indexed: true,
       updated: Boolean(existing),
+      // 本地笔记不进云端长期记忆，避免模型误以为用户已经「记住了」
+      cloud: false,
+      note: '这只是本机 Obsidian 笔记，未写入云端长期记忆。用户要求「记住」时应当改用 remember_memory。',
     })
   }
 

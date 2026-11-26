@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -14,6 +15,7 @@ import {
   Copy,
   FileText,
   Pencil,
+  RotateCw,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
@@ -151,8 +153,11 @@ const MARKDOWN_COMPONENTS: Components = {  p: ({ children }) => (
 /**
  * 流式期间与结束后共用同一套 Markdown 渲染。
  * 仅对解析频率做节流，避免长回复每个 chunk 都重排导致卡顿。
+ *
+ * 必须包 memo：时间线里每条历史消息都会随父级重渲染而重跑，
+ * 文本没变时 ReactMarkdown 仍会重新解析一遍，长对话里就会明显掉帧。
  */
-function StreamingMarkdown({
+const StreamingMarkdown = memo(function StreamingMarkdown({
   text,
   streaming,
   components,
@@ -171,7 +176,7 @@ function StreamingMarkdown({
       {normalizeMarkdownSource(rendered)}
     </ReactMarkdown>
   );
-}
+});
 
 interface MessageProps {
   item: DialogueMessage;
@@ -193,6 +198,12 @@ interface MessageProps {
   onEditMessage?: (messageId: number, text: string) => void;
   /** 生成中禁止编辑，避免与当前流式回复并发 */
   editDisabled?: boolean;
+  /** 挂在消息头部的实时状态，如「让我想想…」 */
+  liveStatus?: ReactNode;
+  /** 思考开关：关闭时不展示思考过程（含历史消息） */
+  showReasoning?: boolean;
+  /** 重发一条失败的发言（后端 5 分钟内同句会复用上一轮，不会重复落库） */
+  onRetryMessage?: (text: string) => void;
 }
 
 function MemoryBadge({ count }: { count?: number }) {
@@ -221,6 +232,9 @@ export default function Message({
   onResolveInteraction,
   onEditMessage,
   editDisabled = false,
+  liveStatus,
+  showReasoning = true,
+  onRetryMessage,
 }: MessageProps) {
   const dialogueCharacters = useDialogueCharactersContext();
   const interactionSnapshot = useInteractionSnapshot();
@@ -277,6 +291,14 @@ export default function Message({
   useEffect(() => {
     if (editDisabled) setEditing(false);
   }, [editDisabled]);
+  /*
+   * components 必须长期稳定，否则 StreamingMarkdown 的 memo 形同虚设：
+   * 上层每帧传一个新 onOpenLink，整套 Markdown 组件就会重建、重新解析。
+   * 回调走 ref，依赖数组留空。
+   */
+  const onOpenLinkRef = useRef(onOpenLink);
+  onOpenLinkRef.current = onOpenLink;
+
   const markdownComponents = useMemo<Components>(
     () => ({
       ...MARKDOWN_COMPONENTS,
@@ -289,9 +311,9 @@ export default function Message({
             rel="noopener noreferrer"
             className="text-(--dlg-accent-text) underline underline-offset-2"
             onClick={(event) => {
-              if (!url || !onOpenLink) return;
+              if (!url || !onOpenLinkRef.current) return;
               event.preventDefault();
-              onOpenLink(url);
+              onOpenLinkRef.current(url);
             }}
           >
             {children}
@@ -320,7 +342,8 @@ export default function Message({
         );
       },
     }),
-    [onOpenLink],
+    // 见上：回调已走 ref，这里保持空依赖，避免每帧重建 Markdown 组件表
+    [],
   );
 
   useEffect(() => {
@@ -664,6 +687,20 @@ export default function Message({
           )}
         </div>
       </div>
+      {/* 这一轮没拿到回复：给一条明确的「未送达」入口，否则用户只能把同一句再发一遍 */}
+      {item.failed && (
+        <div className="mt-1 flex justify-end pr-0.5">
+          <button
+            type="button"
+            onClick={() => onRetryMessage?.(item.text)}
+            title="重新发送这句"
+            className="flex cursor-pointer items-center gap-1 text-[10.5px] text-red-400/90 transition-opacity hover:opacity-75"
+          >
+            <RotateCw className="size-3" aria-hidden="true" />
+            没送达，点这里重试
+          </button>
+        </div>
+      )}
       {/* 用户消息里的附图也要能点开看大图（原来只有助手生成的图支持） */}
       {previewImage && (
         <ImagePreviewDialog
@@ -911,15 +948,17 @@ export default function Message({
             >
               {displayName}
             </span>
+            {liveStatus}
             <MemoryBadge count={item.memoryUsed} />
           </div>
 
           <div className="mt-1 space-y-1.5">
-            {item.reasoning && (
+            {showReasoning && item.reasoning && (
               <ReasoningBlock
                 messageId={String(item.id)}
                 reasoning={item.reasoning}
                 expanded={reasoningExpanded}
+                streaming={itemStreaming}
                 onToggle={() => setReasoningExpanded((value) => !value)}
               />
             )}
@@ -964,8 +1003,16 @@ export default function Message({
                 ))}
               </div>
             ))}
+            {/*
+             * 图片一旦在正文里渲染出来，占位必须立刻让位。
+             * 只靠 imagePlaceholderVisible 的 600ms 延迟收尾，会出现
+             * 「图已经出现、下面还挂着一个空槽」的跳动——因为
+             * item.imageUrl 要等工具结果落定才写回，比 markdown 里的图慢半拍。
+             */}
             {(showImagePlaceholder ||
-              (imagePlaceholderVisible && !item.imageUrl)) && (
+              (imagePlaceholderVisible &&
+                !item.imageUrl &&
+                !imagesAlreadyShown)) && (
               <ImageGenerationPlaceholder
                 hint={imagePlaceholderHint}
                 aspect={imagePlaceholderAspect}

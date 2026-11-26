@@ -38,6 +38,16 @@ function fileIcon(name: string) {
   );
 }
 
+/** 附件卡片副标题里的体积，如 9.91KB */
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0KB";
+  if (bytes < 1024) return `${bytes}B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(2)}KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(2)}MB`;
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)}GB`;
+}
+
+
 interface ComposerAttachmentsProps {
   items: ComposerAttachment[];
   onRemove: (id: string) => void;
@@ -56,7 +66,11 @@ export default function ComposerAttachments({
 
   return (
     <>
-    <div className={`flex flex-wrap items-start gap-3 pb-2 ${className}`}>
+    {/* 附件上限放宽到 12 后，一屏能选很多张：限制可视高度，超出滚动，
+        避免输入框被缩略图撑到半屏高。 */}
+    <div
+      className={`grid max-h-[152px] grid-cols-[repeat(auto-fill,minmax(180px,1fr))] items-start gap-2 overflow-y-auto pb-2 ${className}`}
+    >
       {items.map((item) => {
         const { Icon, tone } = fileIcon(item.name);
         const state = item.uploadStatus ?? "ready";
@@ -69,13 +83,26 @@ export default function ComposerAttachments({
               : typeLabel
                 ? `${item.name}（素材库 · ${typeLabel}）`
                 : item.name;
+        // 文件名本身带扩展名，副标题只留体积和素材分类，紧凑卡片里才放得下
+        const metaText =
+          state === "error"
+            ? "上传失败"
+            : state === "uploading"
+              ? "上传中…"
+              : `${formatFileSize(item.size)}${typeLabel ? ` · ${typeLabel}` : ""}`;
         return (
-          <div key={item.id} className="group relative size-24 shrink-0" title={title}>
-            <div
-              data-attachment-state={state}
-              className="size-full overflow-hidden rounded-2xl bg-(--color-surface-muted)"
-            >
-              {item.isImage && item.previewUrl ? (
+          <div
+            key={item.id}
+            title={title}
+            className="group relative flex w-full min-w-0 items-center gap-2 rounded-lg border border-(--color-border) bg-(--color-bg-secondary) py-1 pl-1.5 pr-1"
+          >
+            <span className="grid size-7 shrink-0 place-items-center">
+              {state === "uploading" ? (
+                <span
+                  className="size-3.5 animate-spin rounded-full border-2 border-(--color-border) border-t-(--color-accent)"
+                  aria-hidden="true"
+                />
+              ) : item.isImage && item.previewUrl ? (
                 <button
                   type="button"
                   onClick={() =>
@@ -83,7 +110,7 @@ export default function ComposerAttachments({
                   }
                   aria-label={`放大预览 ${item.name}`}
                   title="点击放大预览"
-                  className="block size-full cursor-zoom-in p-0 outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/50"
+                  className="size-7 cursor-zoom-in overflow-hidden rounded-md border border-(--color-border) p-0 outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/50"
                 >
                   <img
                     src={item.previewUrl}
@@ -92,72 +119,42 @@ export default function ComposerAttachments({
                     className="size-full object-cover"
                   />
                 </button>
-              ) : state === "uploading" ? (
-                <div className="flex size-full items-center justify-center bg-[#8d8d8d]">
-                  <span
-                    className="size-6 animate-spin rounded-full border-2 border-white/40 border-t-white"
-                    aria-hidden="true"
-                  />
-                </div>
+              ) : state === "error" ? (
+                <AlertCircle
+                  className="size-6 text-red-500"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
               ) : (
-                <div className="flex size-full items-center justify-center bg-(--color-surface-muted)">
-                  {state === "error" ? (
-                    <AlertCircle
-                      className="size-8 text-red-500"
-                      strokeWidth={1.8}
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <Icon
-                      className={`size-8 ${tone}`}
-                      strokeWidth={1.8}
-                      aria-hidden="true"
-                    />
-                  )}
-                </div>
+                <Icon
+                  className={`size-6 ${tone}`}
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
               )}
-            </div>
+            </span>
 
-            {!item.isImage && (
-              <span
-                className={`absolute bottom-0 left-1/2 flex w-fit max-w-[calc(100%-4px)] -translate-x-1/2 translate-y-1/3 items-center gap-1 rounded-md bg-white px-1.5 py-1 text-[10px] leading-none shadow-[0_1px_3px_rgba(0,0,0,0.18)] ${
-                  state === "error" ? "text-red-500" : "text-neutral-700"
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs leading-[15px] text-(--color-text-primary)">
+                {item.name}
+              </p>
+              <p
+                className={`truncate text-[10px] leading-[13px] ${
+                  state === "error" ? "text-red-500" : "text-(--color-text-secondary)"
                 }`}
               >
-                {state === "error" ? (
-                  <AlertCircle
-                    className="size-3 shrink-0"
-                    strokeWidth={2}
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <Icon
-                    className={`size-3 shrink-0 ${tone}`}
-                    strokeWidth={2}
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="truncate">{item.name}</span>
-              </span>
-            )}
-
-            {/* 素材库选来的图：缩略图下方标出类型（服装 / 动作 / 场景…） */}
-            {item.isImage && item.wardrobeType && (
-              <span className="absolute bottom-0 left-1/2 flex w-fit max-w-[calc(100%-4px)] -translate-x-1/2 translate-y-1/3 items-center gap-1 rounded-md bg-white px-1.5 py-1 text-[10px] leading-none text-(--color-accent-text) shadow-[0_1px_3px_rgba(0,0,0,0.18)]">
-                <span className="truncate">
-                  {wardrobeTypeLabel(item.wardrobeType)}
-                </span>
-              </span>
-            )}
+                {metaText}
+              </p>
+            </div>
 
             <button
               type="button"
               onClick={() => onRemove(item.id)}
               aria-label={`移除 ${item.name}`}
               title="移除附件"
-              className="absolute -right-1.5 -top-1.5 z-10 flex size-5 cursor-pointer items-center justify-center rounded-full border border-black/5 bg-white text-neutral-600 opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+              className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-(--color-text-secondary) opacity-0 transition-colors hover:bg-red-500/10 hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100"
             >
-              <X className="size-3" strokeWidth={2.2} />
+              <X className="size-3.5" strokeWidth={2.2} />
             </button>
           </div>
         );

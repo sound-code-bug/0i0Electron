@@ -1629,6 +1629,11 @@ export default function Dialogue() {
                           thinking={thinking}
                           // 思考模式关闭时实时推理同样不下发，与历史消息的剥离口径一致
                           thinkingReasoning={effectiveThinkingMode ? thinkingReasoning : ""}
+                          // 气泡里的「思考过程」同样跟开关走：关掉后历史遗留的推理也不展示
+                          showReasoning={effectiveThinkingMode}
+                          onRetryMessage={(text) => {
+                            void send(text)
+                          }}
                           thinkingTools={thinkingTools}
                           thinkingStages={thinkingStages}
                           thinkingStartedAt={thinkingStartedAt}

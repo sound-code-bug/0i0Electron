@@ -125,6 +125,8 @@ export interface UserMessage {
   timestamp?: number;
   /** 用户发送的附件（图片或文件） */
   attachments?: UserMessageAttachment[];
+  /** 这一轮请求失败了（没有拿到回复），用于显示「未送达 · 重试」 */
+  failed?: boolean;
   /** 另一位角色来串门时，留言者的名字与头像 */
   visitFrom?: {
     label: string;

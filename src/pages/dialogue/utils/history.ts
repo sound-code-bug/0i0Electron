@@ -56,7 +56,7 @@ export function mergeLoadedDialogueMessages(
   for (const message of localMessages) {
     if (message.role !== "ai") continue;
     const elapsed = (message as AiMessage).elapsedMs;
-    if (typeof elapsed === "number") {
+    if (typeof elapsed === "number" && Number.isFinite(elapsed)) {
       localElapsed.set(messageKey(message), elapsed);
     }
   }

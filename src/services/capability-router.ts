@@ -161,6 +161,16 @@ export const ROUTE_ALWAYS_KEEP = [
   "ask_user_choice",
   "request_user_approval",
   "send_progress_message",
+  // 「记住这件事」是随时可能发生的指令，被路由裁掉就只能写成本地笔记
+  "remember_memory",
+  // 核心操作能力常驻，理由同后端的 CORE_ACTION_TOOL_NAMES：
+  // 从 Hermes 的分法来的——terminal / read_file / write_file 这类一延迟，
+  // 模型就只能说「我有工具但用不了」，而不是真的去做。
+  "desktop_read_file",
+  "desktop_write_file",
+  "desktop_list_dir",
+  "desktop_search_files",
+  "terminal_exec",
   "web_search",
   "web_fetch",
   // 会话授权后的只读电脑感知由客户端先裁掉未授权项；已存在就常驻，
@@ -232,6 +242,16 @@ export function appendSelfBuiltTools(tools: unknown[]): unknown[] {
  * 请求体只带本机工具名去换一份「本轮下发哪些工具」的答案，
  * 不再把全部 schema 传给后端。路由不可用时原样返回全量工具。
  */
+/**
+ * 是否按路由结果裁剪工具。
+ *
+ * 试过关掉、全量下发 74 个工具，结果输入直接顶到 77663 字符，
+ * 撞上 qwen 的 32768 上限，请求 400。体积必须控制，所以恢复裁剪。
+ * 「模型拿不到工具」真正的原因不在这里，是后端那句
+ * 「本轮不需要工具，不用先选能力组」——已经改掉。
+ */
+const ROUTE_TOOL_CROPPING = true;
+
 export async function buildRoutedTools(
   conversationId: string,
   tools: unknown[],
@@ -239,6 +259,7 @@ export async function buildRoutedTools(
   hasToolResults: boolean,
 ): Promise<unknown[]> {
   if (tools.length === 0) return tools;
+  if (!ROUTE_TOOL_CROPPING) return tools;
 
   const text = String(message ?? "").trim();
   // 新用户消息会重算路由，上一轮 select_capability 的扩展标记随之作废。

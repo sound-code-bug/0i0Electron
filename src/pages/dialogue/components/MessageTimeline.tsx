@@ -256,6 +256,10 @@ interface MessageTimelineProps {
   agentId?: number;
   thinking: DialogueCharacterId | null;
   thinkingReasoning?: string;
+  /** 思考开关：关闭时不展示任何（含历史的）思考过程 */
+  showReasoning?: boolean;
+  /** 重发一条没送达的发言 */
+  onRetryMessage?: (text: string) => void;
   thinkingTools?: ToolRecord[];
   /** 生成过程时间线（准备 / 思考 / 组织回复 / 工具 / 检查内容） */
   thinkingStages?: ProcessStage[];
@@ -350,6 +354,8 @@ export default function MessageTimeline({
   agentId,
   thinking,
   thinkingReasoning = "",
+  showReasoning = true,
+  onRetryMessage,
   thinkingTools = [],
   thinkingStages = [],
   thinkingStartedAt = null,
@@ -800,6 +806,29 @@ export default function MessageTimeline({
     return () => window.clearTimeout(timer);
   }, [showThinkingPlaceholder]);
 
+  /*
+   * 最后一条消息已经有「头像 + 名称」时，等待文案挂到这条消息的头部名称后面，
+   * 不再在列表末尾另起一行。没有消息头时仍走下方独立的占位行。
+   */
+  const placeholderHeaderStatus =
+    placeholderVisible && lastMessageHasToolBlock && !storyMode ? (
+      <span
+        className="thinking-placeholder-status thinking-placeholder-status-inline"
+        role="status"
+        aria-live="polite"
+        aria-label={`${thinkingPlaceholderLabel}，${thinkingPlaceholderDetail}`}
+      >
+        <span
+          className="thinking-placeholder-status-dot"
+          aria-hidden="true"
+        />
+        <span className="thinking-placeholder-label">
+          {thinkingPlaceholderHeadline}
+          <WaveEllipsis />
+        </span>
+      </span>
+    ) : undefined;
+
   /**
    * 右侧导航轨的条目：一条可见消息一根刻度。
    * 摘要在渲染层截断，避免把整段正文塞进 DOM。
@@ -1149,6 +1178,8 @@ export default function MessageTimeline({
                         isLatest={index === renderedMessages.length - 1}
                         hasLaterMessage={index < renderedMessages.length - 1}
                         streamMode={streamMode}
+                        showReasoning={showReasoning}
+                        onRetryMessage={onRetryMessage}
                         characterOverride={characterOverride}
                         storyMode={storyMode}
                         knownSpeakerNames={knownStorySpeakers}
@@ -1157,6 +1188,11 @@ export default function MessageTimeline({
                         onResolveInteraction={onResolveInteraction}
                         onEditMessage={onEditMessage}
                         editDisabled={editDisabled}
+                        liveStatus={
+                          index === renderedMessages.length - 1
+                            ? placeholderHeaderStatus
+                            : undefined
+                        }
                       />
                     )}
                   </MessageErrorBoundary>
@@ -1173,7 +1209,7 @@ export default function MessageTimeline({
             </div>
           ))}
           {footer}
-          {placeholderVisible && (
+          {placeholderVisible && !placeholderHeaderStatus && (
             <div
               data-message-row="thinking-placeholder"
               className={
@@ -1213,8 +1249,13 @@ export default function MessageTimeline({
                 ))}
               <div className={lastMessageHasToolBlock ? "" : "min-w-0 flex-1"}>
                 {!lastMessageHasToolBlock && (
-                  <div className="text-[11px] font-medium text-(--dlg-text-muted)">
-                    {placeholderCharacter?.name ?? "角色"}
+                  <div className="thinking-placeholder-header">
+                    <span className="thinking-placeholder-name">
+                      {placeholderCharacter?.name ?? "角色"}
+                    </span>
+                    {thinkingStartedAt !== null && (
+                      <PlaceholderElapsed startedAt={thinkingStartedAt} />
+                    )}
                   </div>
                 )}
                 {placeholderTools.length > 0 ? (
@@ -1229,19 +1270,18 @@ export default function MessageTimeline({
                   </div>
                 ) : null}
                 <div
-                  className={`thinking-placeholder-bubble ${
-                    lastMessageHasToolBlock ? "" : "mt-1.5"
+                  className={`thinking-placeholder-status ${
+                    lastMessageHasToolBlock ? "" : "mt-1"
                   }`}
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="thinking-placeholder-label">
-                      {thinkingPlaceholderHeadline}
-                      <WaveEllipsis />
-                    </span>
-                    {thinkingStartedAt !== null && (
-                      <PlaceholderElapsed startedAt={thinkingStartedAt} />
-                    )}
-                  </div>
+                  <span
+                    className="thinking-placeholder-status-dot"
+                    aria-hidden="true"
+                  />
+                  <span className="thinking-placeholder-label">
+                    {thinkingPlaceholderHeadline}
+                    <WaveEllipsis />
+                  </span>
                 </div>
               </div>
             </div>

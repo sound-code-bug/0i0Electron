@@ -1683,7 +1683,21 @@ ipcMain.handle(
       if (!spec) return { ok: false, error: `不支持的运行时：${runtime}` }
 
       const scriptPath = path.join(workDir, spec.file)
-      await fs.writeFile(scriptPath, code, 'utf8')
+      if (runtime === 'powershell') {
+        /*
+         * Windows PowerShell 5.1 读取无 BOM 的 .ps1 时按系统 ANSI 代码页解释：
+         * 模型生成的脚本里只要有中文（注释、字符串、路径），就会乱码并在
+         * 解析阶段直接报错，执行记录里表现为一串「????」加语法错误。
+         * 写 UTF-8 BOM 让 PS 按 UTF-8 读；再把控制台输出编码固定为 UTF-8，
+         * 否则 stdout/stderr 的中文回到 Node 侧又是一串乱码。
+         */
+        const prologue =
+          '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n' +
+          '$OutputEncoding = [System.Text.Encoding]::UTF8\n'
+        await fs.writeFile(scriptPath, `\uFEFF${prologue}${code}`, 'utf8')
+      } else {
+        await fs.writeFile(scriptPath, code, 'utf8')
+      }
 
       const args =
         runtime === 'powershell' ? [...spec.args, scriptPath] : [scriptPath]
@@ -2252,14 +2266,65 @@ ipcMain.handle('terminal:tool', async (event, name: string, args: Record<string,
       },
       (error: any, stdout, stderr) => {
         activeTerminalProcesses.delete(child)
+        const stdoutText = String(stdout ?? '')
+        let stderrText = String(stderr ?? '')
+
+        /*
+         * 模型经常把 Linux 习惯带进 cmd：ls / head / grep / cat 全都不是
+         * cmd 内置命令。失败信息本身只有「不是内部或外部命令」，模型下一轮
+         * 往往换个 Unix 命令继续试。这里直接把正确用法贴回去，省掉几轮试错。
+         */
+        if (
+          /is not recognized as an internal or external command|不是内部或外部命令|CommandNotFoundException/i.test(
+            `${stderrText}\n${stdoutText}`,
+          )
+        ) {
+          stderrText +=
+            '\n[0i0] 当前 shell 是 Windows cmd.exe，不支持 ls/cat/head/tail/grep/rm/cp/mv。' +
+            '请改用 dir /b、type、findstr，或改用 powershell -NoProfile -Command "..."。'
+        }
+
         if (error) {
+          const exitCode =
+            typeof error.code === 'number'
+              ? error.code
+              : typeof error.status === 'number'
+                ? error.status
+                : null
+
+          /*
+           * 命令确实跑完、只是退出码非 0，不能算工具「执行失败」。
+           * 模型常用 for 循环批量检查多个目录，其中一个目录不是 git 仓库，
+           * 末尾子命令返回 1，整条 cmd 就变成失败，前面几个仓库的正常输出
+           * 在界面上反而被藏起来。这里把「已执行 + 退出码」原样交给模型判断。
+           */
+          if (exitCode !== null && !error.killed) {
+            resolve({
+              ok: true,
+              data: {
+                stdout: stdoutText,
+                stderr: stderrText,
+                exitCode,
+                commandSucceeded: exitCode === 0,
+                ...(exitCode === 0
+                  ? {}
+                  : {
+                      hint: '命令已经执行，但退出码非 0。检查 stderr 后再判断是否成功，不要把这一步直接当成完成。',
+                    }),
+              },
+            })
+            return
+          }
+
           resolve({
             ok: false,
-            error: error.message,
+            error: error.killed
+              ? '命令执行超时或被取消，已终止'
+              : error.message,
             data: {
-              stdout: String(stdout ?? ''),
-              stderr: String(stderr ?? ''),
-              exitCode: error.code ?? 1,
+              stdout: stdoutText,
+              stderr: stderrText,
+              exitCode: exitCode ?? 1,
             },
           })
           return
@@ -2268,9 +2333,10 @@ ipcMain.handle('terminal:tool', async (event, name: string, args: Record<string,
         resolve({
           ok: true,
           data: {
-            stdout: String(stdout ?? ''),
-            stderr: String(stderr ?? ''),
+            stdout: stdoutText,
+            stderr: stderrText,
             exitCode: 0,
+            commandSucceeded: true,
           },
         })
       },

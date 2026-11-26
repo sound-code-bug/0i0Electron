@@ -1,6 +1,14 @@
 import { fileToDataUrl } from "@/pages/imageGeneration/components/utils";
 import { uploadChatFile } from "@/services/api/client-chat";
 
+/**
+ * 单轮最多携带的附件数。
+ *
+ * 之前写死 4，选第 5 张就被拦；这里放到 12，并与后端
+ * `MAX_INPUT_IMAGES` / `MAX_INPUT_FILES` 保持一致。
+ */
+export const MAX_COMPOSER_ATTACHMENTS = 12;
+
 /** 非图片附件需要先上传到服务端，聊天接口只接收文件 ID */
 export type ComposerAttachmentStatus = "uploading" | "ready" | "error";
 
@@ -174,7 +182,7 @@ export function collectAttachmentLocalFiles(
       size: item.size,
       extension: item.name.split(".").pop()?.toLowerCase() ?? "",
     });
-    if (files.length >= 4) break;
+    if (files.length >= MAX_COMPOSER_ATTACHMENTS) break;
   }
   return files;
 }
@@ -198,13 +206,13 @@ export function releaseComposerAttachment(item: ComposerAttachment): void {
   }
 }
 
-/** 把图片附件转换成后端可识别的 data URL（最多 4 张） */
+/** 把图片附件转换成后端可识别的 data URL（上限与输入框一致） */
 export async function resolveAttachmentImages(
   items: ComposerAttachment[],
 ): Promise<string[]> {
   const result: string[] = [];
   for (const item of items) {
-    if (result.length >= 4) break;
+    if (result.length >= MAX_COMPOSER_ATTACHMENTS) break;
     if (!item.isImage) continue;
     if (item.dataUrl) {
       result.push(item.dataUrl);

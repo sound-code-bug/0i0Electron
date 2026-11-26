@@ -294,6 +294,34 @@ export function applyStoryState(
   };
 }
 
+/**
+ * 终端命令跑完但退出码非 0 时，旧版本会把它记成 error，结果里那句
+ * "Command failed: ..." 只是命令本身，并不是启动失败。历史消息重新载入时
+ * 按「已执行」渲染，让 stdout / exit code 正常展示。
+ */
+function terminalExecExitedWithCode(result?: string): boolean {
+  if (!result) return false;
+  try {
+    const payload = JSON.parse(result) as {
+      error?: unknown;
+      data?: { exitCode?: unknown; stdout?: unknown; stderr?: unknown };
+    };
+    const error = typeof payload.error === "string" ? payload.error : "";
+    const stdout =
+      typeof payload.data?.stdout === "string" ? payload.data.stdout.trim() : "";
+    const stderr =
+      typeof payload.data?.stderr === "string" ? payload.data.stderr.trim() : "";
+    return (
+      typeof payload.data?.exitCode === "number" &&
+      (error === "" ||
+        (error.startsWith("Command failed:") &&
+          (stdout !== "" || stderr !== "")))
+    );
+  } catch {
+    return false;
+  }
+}
+
 function toToolRecords(
   tools: Array<{
     id: string;
@@ -304,6 +332,9 @@ function toToolRecords(
   }> = [],
 ) {
   return tools.map((tool) => {
+    const finishedWithExitCode =
+      tool.name === "terminal_exec" &&
+      terminalExecExitedWithCode(tool.result);
     // 历史消息没有可恢复的客户端 Promise；遗留的 running 不能继续显示成加载中。
     // 但服务端已经写回结果时（result 非空），说明它其实跑完了，只是状态没被更新，
     // 这时按完成渲染，避免出现「明明有结果却标已中断」。
@@ -320,7 +351,7 @@ function toToolRecords(
       label: describeToolCall(tool.name, tool.arguments),
       status: interrupted
         ? ("error" as const)
-        : tool.status === "error"
+        : tool.status === "error" && !finishedWithExitCode
           ? ("error" as const)
           : ("done" as const),
       result: interrupted
@@ -695,12 +726,15 @@ export function toDialogueMessages(
         }),
         memoryUsed: memoryUsed > 0 ? memoryUsed : undefined,
         pointsConsumed:
-          typeof message.points_consumed === "number"
+          typeof message.points_consumed === "number" &&
+          Number.isFinite(message.points_consumed)
             ? message.points_consumed
             : 0,
         // 后端落库时写进 metadata 的本轮耗时（与 llm_logs 的 total_ms 同源）
+        // typeof NaN 也是 "number"，必须再判有限值，否则气泡会渲染「耗时 NaN」。
         elapsedMs:
-          typeof message.metadata?.elapsed_ms === "number"
+          typeof message.metadata?.elapsed_ms === "number" &&
+          Number.isFinite(message.metadata.elapsed_ms)
             ? message.metadata.elapsed_ms
             : undefined,
       },

@@ -63,6 +63,8 @@ export interface InteractionResult {
   approved?: boolean
   cancelled?: boolean
   reason?: string
+  /** 由「完全访问 / 最大权限」自动批准，没有经过用户点击 */
+  auto?: boolean
 }
 
 export interface InteractionSnapshot {
@@ -785,6 +787,8 @@ export async function executeInteractionTool(
       type: 'approval',
       approved: true,
       decision: 'approve',
+      // 自动批准不留审批卡：结果里带标记，前端据此直接隐藏卡片
+      auto: true,
       reason: isConversationMaxPermission(context?.conversationId)
         ? '当前对话已授予最大权限，已自动授权'
         : '客户端处于完全访问模式，已自动授权',
@@ -877,6 +881,7 @@ export function parseInteractionResult(raw?: string): InteractionResult | null {
         kind: 'approval',
         optionId: asString(data.decision) || (data.approved ? 'approve' : 'deny'),
         approved: data.approved,
+        auto: data.auto === true,
         reason: asString(data.reason) || undefined,
       }
     }

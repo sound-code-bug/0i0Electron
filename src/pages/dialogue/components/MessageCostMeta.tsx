@@ -3,6 +3,9 @@ import { Timer } from "lucide-react";
 
 /** 格式化耗时：毫秒起步，超过 1 秒转秒 */
 function formatElapsed(ms: number): string {
+  // 后端没落 elapsed_ms（工具轮、旧会话、异常收尾）时会传进来 undefined，
+  // 直接 toFixed 会渲染成「耗时 NaNs」。这里统一挡掉非有限数值。
+  if (!Number.isFinite(ms) || ms < 0) return "—";
   if (ms < 1000) return `${Math.round(ms)}ms`;
   return `${(ms / 1000).toFixed(1)}s`;
 }
@@ -62,7 +65,10 @@ const MessageCostMeta = memo(function MessageCostMeta({
    * 只有组件重新挂载（刷新页面、切换会话）后本地值才丢，
    * 那时退回后端 metadata 里的 total_ms —— 也就是日志里的口径。
    */
-  const shownElapsedMs = elapsedMs ?? settledElapsedMs
+  const shownElapsedMs = elapsedMs ?? settledElapsedMs;
+  // 只有有限数值才渲染「耗时」；undefined / NaN / Infinity 一律视为没有数据。
+  const hasValidElapsed =
+    typeof shownElapsedMs === "number" && Number.isFinite(shownElapsedMs);
 
   const showLive = streaming === true && typeof livePoints === "number" && livePoints > 0;
   const showCharged =
@@ -70,13 +76,13 @@ const MessageCostMeta = memo(function MessageCostMeta({
   const showRemaining =
     !showLive && typeof remainingPoints === "number" && remainingPoints >= 0;
 
-  if (shownElapsedMs === null && !showLive && !showCharged && !showRemaining) {
+  if (!hasValidElapsed && !showLive && !showCharged && !showRemaining) {
     return null;
   }
 
   return (
     <div className="flex items-center gap-2.5 pl-0.5">
-      {shownElapsedMs !== null && (
+      {hasValidElapsed && (
         <span className="flex items-center gap-1 text-[10px] tabular-nums text-(--dlg-text-muted)">
           <Timer className="size-3" />
           耗时 {formatElapsed(shownElapsedMs)}

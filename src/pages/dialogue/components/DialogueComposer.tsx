@@ -28,6 +28,7 @@ import {
 import { message } from "@/components/ui/message";
 import ComposerAttachments from "@/components/composer/ComposerAttachments";
 import {
+  MAX_COMPOSER_ATTACHMENTS,
   createComposerAttachments,
   dataUrlToBlob,
   isImageFile,
@@ -52,7 +53,7 @@ import {
   useConversationMaxPermission,
 } from "@/services/conversation-max-permission";
 
-const MAX_ATTACHMENTS = 4;
+const MAX_ATTACHMENTS = 12;
 
 /** 输入框内的模式开关：常显，不再收进「更多」菜单 */
 function ModeChip({

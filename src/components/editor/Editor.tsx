@@ -172,7 +172,7 @@ export default function Editor({
 
   return (
     <LexicalComposer initialConfig={initialConfig}>
-      <div className="editor-container">
+      <div className="editor-container bg-[--color-bg-sidebar]!">
         <RichTextPlugin
           contentEditable={
             <ContentEditable

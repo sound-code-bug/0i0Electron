@@ -1,9 +1,8 @@
 @reference "tailwindcss";
 
 .editor-container {
-  @apply relative rounded-lg border;
-  border-color: var(--color-border);
-  background: var(--color-bg-secondary);
+  @apply relative rounded-lg;
+  background: var(--color-bg-sidebar);
 }
 
 .editor-input {
