@@ -1,5 +1,4 @@
 import type { CSSProperties, ComponentType } from 'react'
-import { MessageCircle } from 'lucide-react'
 import GoogleIcon from '@/components/GoogleIcon'
 import type { OAuthProviderId } from '@/services/auth'
 
@@ -22,24 +21,15 @@ export interface OAuthProviderConfig {
   authorizeUrl: (opts: { clientId: string; redirectUri: string; state: string }) => string
   /** 授权码模式响应类型 */
   responseType: 'code'
-  /** Google Identity Services 使用弹窗授权，无需配置 redirectUri */
+  /**
+   * 授权模式：
+   * - redirect：标准授权码跳转
+   * - google-identity：Google Identity Services 弹窗
+   */
   authMode?: 'redirect' | 'google-identity'
 }
 
 export const OAUTH_PROVIDERS: OAuthProviderConfig[] = [
-  // {
-  //   id: 'wechat',
-  //   name: '微信登录',
-  //   icon: MessageCircle,
-  //   color: '#07c160',
-  //   responseType: 'code',
-  //   authorizeUrl: ({ clientId, redirectUri, state }) =>
-  //     `https://open.weixin.qq.com/connect/qrconnect?appid=${encodeURIComponent(
-  //       clientId,
-  //     )}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=snsapi_login&state=${encodeURIComponent(
-  //       state,
-  //     )}#wechat_redirect`,
-  // },
   {
     id: 'google',
     name: 'Google 登录',
@@ -73,6 +63,8 @@ export const OAUTH_CREDENTIALS: Record<OAuthProviderId, { clientId: string; redi
 
 /** 判断某平台是否已配置真实凭证 */
 export function isOAuthConfigured(id: OAuthProviderId): boolean {
+  // 微信扫码凭证在后端配置，前端始终可用（后端未配置时会返回明确错误）
+  if (id === 'wechat') return true
   const c = OAUTH_CREDENTIALS[id]
   if (!c?.clientId) return false
   return id === 'google' ? true : Boolean(c.redirectUri)

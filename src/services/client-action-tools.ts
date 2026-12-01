@@ -1,4 +1,5 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
+import { SKILL_AUTHORING_GUIDELINES } from '@/services/skill-distill'
 import { createSkill } from '@/services/api/client-characters'
 import {
   sendProgressMessage,
@@ -387,7 +388,8 @@ export const CLIENT_ACTION_TOOLS = [
     function: {
       name: 'create_client_skill',
       description:
-        '当任务缺少可复用的工作流、现有已安装 Skill 明显不匹配，但能够借助现有工具完成时，自主创建一份私人 Skill 并立即按它执行。不要为一次性小任务或已有同功能的 Skill 重复创建。创建前会要求用户确认；成功后会在当前用户技能库中启用，并把 SKILL.md 和 skill.json 保存到客户端安装目录下的 skill 文件夹。只有需要公开分享时才进入审核流程。',
+        '当任务缺少可复用的工作流、现有已安装 Skill 明显不匹配，但能够借助现有工具完成时，自主创建一份私人 Skill 并立即按它执行。不要为一次性小任务或已有同功能的 Skill 重复创建。完成多步任务后若流程可复用，也应主动创建技能沉淀经验。创建前会要求用户确认；成功后会在当前用户技能库中启用，并把 SKILL.md 和 skill.json 保存到客户端安装目录下的 skill 文件夹。只有需要公开分享时才进入审核流程。'
+        + '\n\n' + SKILL_AUTHORING_GUIDELINES,
       parameters: {
         type: 'object',
         properties: {

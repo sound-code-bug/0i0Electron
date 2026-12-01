@@ -21,9 +21,11 @@
  */
 
 import { hermesStorage } from './storage'
+import { configureLearnQueue } from './queue'
 
 export { hermesEngine, HermesEngine, isSameFact } from './engine'
 export { hermesStorage } from './storage'
+export { enqueueLearn, learnQueueStats, configureLearnQueue } from './queue'
 export type { HermesFact, FactCategory, ExtractionResult, HermesSnapshot } from './types'
 export { FACT_CATEGORY_META } from './types'
 
@@ -48,3 +50,6 @@ export const hermesMemory = {
   /** 从服务器同步 */
   pullFromServer: () => hermesStorage.pullFromServer(),
 }
+
+// 把队列的实际提炼动作接到存储层：queue.ts 不直接 import storage，避免循环依赖
+configureLearnQueue((job) => hermesStorage.processAndSave(job.text, job.sourceUuid))

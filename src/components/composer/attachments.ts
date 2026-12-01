@@ -210,22 +210,23 @@ export function releaseComposerAttachment(item: ComposerAttachment): void {
 export async function resolveAttachmentImages(
   items: ComposerAttachment[],
 ): Promise<string[]> {
-  const result: string[] = [];
-  for (const item of items) {
-    if (result.length >= MAX_COMPOSER_ATTACHMENTS) break;
-    if (!item.isImage) continue;
-    if (item.dataUrl) {
-      result.push(item.dataUrl);
-      continue;
-    }
-    if (!item.file) continue;
-    try {
-      const dataUrl = await fileToDataUrl(item.file);
-      item.dataUrl = dataUrl;
-      result.push(dataUrl);
-    } catch {
-      // 单张图片读取失败时跳过，不影响其余附件发送。
-    }
-  }
-  return result;
+  const results = await Promise.all(
+    items
+      .filter((item) => item.isImage)
+      .map(async (item) => {
+        if (item.dataUrl) return item.dataUrl;
+        if (!item.file) return null;
+        try {
+          const dataUrl = await fileToDataUrl(item.file);
+          item.dataUrl = dataUrl;
+          return dataUrl;
+        } catch {
+          // 单张图片读取失败时跳过，不影响其余附件发送。
+          return null;
+        }
+      }),
+  );
+  return results
+    .filter((value): value is string => value !== null)
+    .slice(0, MAX_COMPOSER_ATTACHMENTS);
 }

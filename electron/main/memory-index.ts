@@ -22,8 +22,17 @@ const HEADER_READ_BYTES = 64 * 1024
 const MAX_INDEX_ENTRIES = 120
 /** 单条记忆正文最多注入多少字（超出只截断，不改原文件） */
 const MAX_NOTE_CHARS = 1200
-/** 注入模型的记忆上下文总预算：记忆每轮都会重发，别把 prompt 撑大 */
-const MAX_CONTEXT_CHARS = 8000
+/**
+ * 命中与闲聊两档预算。
+ *
+ * 记忆上下文每轮都随请求重发，直接计入后端 input 计费。闲聊轮次
+ * （query 无命中）不需要 3 篇正文和 120 条索引——那是纯浪费的
+ * token 开销。命中时才给完整预算，闲聊只带一小段索引。
+ */
+const HIT_CONTEXT_BUDGET = 6000
+const IDLE_CONTEXT_BUDGET = 1600
+const HIT_INDEX_ENTRIES = 60
+const IDLE_INDEX_ENTRIES = 20
 
 export interface MemoryIndexEntry {
   date: string
@@ -343,6 +352,7 @@ function textMatchesTokens(text: string, tokens: string[]): boolean {
 export function limitMemoryIndex(
   index: string,
   queryTokens: string[] = [],
+  maxEntries: number = MAX_INDEX_ENTRIES,
 ): {
   block: string
   total: number
@@ -365,7 +375,7 @@ export function limitMemoryIndex(
     (left, right) =>
       Number(right.hit) - Number(left.hit) || right.order - left.order,
   )
-  const picked = ranked.slice(0, MAX_INDEX_ENTRIES).map((item) => item.entry)
+  const picked = ranked.slice(0, maxEntries).map((item) => item.entry)
   // 恢复原始顺序（索引按日期升序），模型阅读时更自然
   const shown = entries.filter((entry) => picked.includes(entry))
 
@@ -420,6 +430,10 @@ export async function buildMemoryContext(
     ),
   }))
   const hasHits = scoredNotes.some((item) => item.hit)
+  // 两档注入：命中（本对话与记忆相关）给完整预算；闲聊只带一小段索引，
+  // 正文本轮不注入（模型可按 read_local_memory 规则按需读取）
+  const contextBudget = hasHits ? HIT_CONTEXT_BUDGET : IDLE_CONTEXT_BUDGET
+  const indexEntries = hasHits ? HIT_INDEX_ENTRIES : IDLE_INDEX_ENTRIES
   const recentNotes = (hasHits
     ? scoredNotes.filter((item) => item.hit)
     : scoredNotes
@@ -427,7 +441,7 @@ export async function buildMemoryContext(
     .slice(0, Math.max(0, limit))
     .map((item) => item.note)
 
-  const limited = limitMemoryIndex(index, queryTokens)
+  const limited = limitMemoryIndex(index, queryTokens, indexEntries)
   const omitted = Math.max(0, limited.total - limited.shown)
   const indexNote =
     omitted > 0
@@ -440,10 +454,9 @@ export async function buildMemoryContext(
     indexNote,
     limited.block,
     '',
-    '【最近三条记忆正文】',
-    recentNotes.length
-      ? recentNotes.map(formatRecentNote).join('\n\n')
-      : '（暂无记忆正文）',
+    ...(recentNotes.length
+      ? ['【相关记忆正文】', recentNotes.map(formatRecentNote).join('\n\n')]
+      : ['【记忆正文】', '（本轮无命中，未注入正文；需要时按标题调用 read_local_memory）']),
     '',
     '【本地记忆读取规则】',
     '索引中未列出的正文本轮没有加载。',
@@ -453,8 +466,8 @@ export async function buildMemoryContext(
     .join('\n')
 
   const bounded =
-    prompt.length > MAX_CONTEXT_CHARS
-      ? `${prompt.slice(0, MAX_CONTEXT_CHARS)}\n…（本地记忆上下文过长，已截断）`
+    prompt.length > contextBudget
+      ? `${prompt.slice(0, contextBudget)}\n…（本地记忆上下文过长，已截断）`
       : prompt
 
   return {

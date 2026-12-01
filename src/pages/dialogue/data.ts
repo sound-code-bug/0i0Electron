@@ -161,6 +161,19 @@ export interface AiMessage {
   livePoints?: number;
   /** 本轮真实耗时（毫秒）：取后端 done.timing.total_ms，工具轮累加，与日志同口径 */
   elapsedMs?: number;
+  /**
+   * 本回合点发送的时刻。
+   *
+   * 一个用户回合会被拆成多条消息（每轮工具一次），若计时从「这条消息的
+   * timestamp」起算，工具执行期间没有任何一条消息在流式输出，秒数就会
+   * 定格在某个值上一动不动。带上回合起点后，续轮消息也能接着同一根秒表走。
+   */
+  turnStartedAt?: number;
+  /**
+   * 本条是同一次回复的后续段落（同回合前一屏已经画过头像与名字）。
+   * 执行记录拆成多段后，续段不再重复头像和称呼，避免一屏出现四五个角色名。
+   */
+  continuedFromPrevious?: boolean;
   /** 扣费后的剩余积分 */
   remainingPoints?: number;
   /** 本条回复所属的 Agent */

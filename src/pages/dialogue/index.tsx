@@ -387,12 +387,14 @@ export default function Dialogue() {
     historyStates,
     activateConversation,
     loadOlderMessages,
+    appendNewerMessages,
     resetConversationHistory,
   } = useDialogueHistory({
     activeId,
     setActiveId,
     setConversations,
   });
+
 
   // 本地加密缓存：消息变化（发送/流式/编辑）后防抖落盘，下次打开会话先读缓存
   useEffect(() => {
@@ -1349,6 +1351,44 @@ export default function Dialogue() {
     active?.agentName,
     isSending,
   );
+
+  /*
+   * 刷新后的补拉。
+   *
+   * 页面刷新会拆掉正在跑的 SSE，但服务端的工具循环带 ignore_user_abort，
+   * 会继续把这一轮跑完并落库。刷新后前端只拿到那一刻的快照，之后写入的
+   * 消息再没有任何通道送达，界面就停在「行，我进后端翻翻」这种中间态。
+   *
+   * 这里在「本地没有正在生成」时定期把更新的消息合并进来：只追加 id 更大
+   * 的消息，不覆盖已有气泡，所以重复执行是安全的。开头几轮节奏快一点，
+   * 之后放慢，避免长时间空转把接口打出压力。
+   */
+  useEffect(() => {
+    if (!activeId || typeof window === "undefined") return;
+    if (!historyStates[activeId]?.loaded) return;
+    // 本地正在流式生成：气泡由 SSE 自己维护，轮询会和它抢同一批消息。
+    if (isSending) return;
+
+    let cancelled = false;
+    let timer: number | undefined;
+    let attempt = 0;
+    const tick = async () => {
+      if (cancelled) return;
+      try {
+        await appendNewerMessages(activeId);
+      } catch {
+        // 补拉失败不影响界面，下一轮继续试。
+      }
+      if (cancelled) return;
+      attempt += 1;
+      timer = window.setTimeout(tick, attempt <= 5 ? 4000 : 15000);
+    };
+    timer = window.setTimeout(tick, 3000);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [activeId, isSending, historyStates, appendNewerMessages]);
 
   /**
    * 「数据管理 → 清除历史记录」成功后，后端已删掉全部会话与消息。

@@ -575,56 +575,59 @@ export default function MessageTimeline({
         return;
       }
 
-      const tools = claimTools(
-        assistantRun.flatMap((message) => message.tools ?? []),
+      /*
+       * 一轮工具执行在界面上要像 Codex / Hermes 那样「边做边说」：
+       *   旁白一句 → 这一步的工具记录 → 再旁白 → 再记录 → 最后的答复
+       * 而不是把所有轮次的工具全汇总到最后一个气泡上方的同一个「执行记录」块。
+       *
+       * 所以这里不再把整个 assistantRun 折成一条：旁白消息（有正文）各自独立
+       * 成条，紧跟在它后面的那条无正文工具轮只挂自己这一轮的工具。合并只保留
+       * 一处——用户能看到的对话内容不变，只是工具记录重新分散回它真正发生的
+       * 位置，检索/翻页也能按轮次对照。
+       */
+      const runKey = resolveRunKey();
+      const finalStreaming = assistantRun.some(
+        (message) => message.streaming === true,
       );
-      // 工具轮里的旁白（「稍等，我换个入口试试」）按发生顺序逐条保留，
-      // 每一轮都渲染成一条独立气泡向下追加。
-      // 之前这里只保留「最终正文」，工具轮里说的话因为带 tools 被整段丢弃，
-      // 于是连续工具轮中每次开口都会顶掉上一条，用户看到的是气泡内容被就地替换。
-      const finalLines: string[] = [];
-      for (const message of assistantRun) {
-        const lines = message.lines.map((line) => line.trim()).filter(Boolean);
-        for (const line of lines) {
-          // 只去掉相邻的完全重复：模型连续两轮复述同一句时不重复占位。
-          // 不做跨轮全局去重，否则旁白的先后顺序会被打乱。
-          if (finalLines[finalLines.length - 1] === line) continue;
-          finalLines.push(line);
-        }
-      }
-      const latestWithText = [...assistantRun]
-        .reverse()
-        .find((message) => message.lines.join("").trim() !== "");
-      const owner =
-        latestWithText ?? assistantRun[assistantRun.length - 1];
-      const latestReasoning = [...assistantRun]
-        .reverse()
-        .find((message) => message.reasoning?.trim());
-      const latestImage = [...assistantRun]
-        .reverse()
-        .find((message) => message.imageUrl);
-      const memoryUsed = [...assistantRun]
-        .reverse()
-        .find((message) => (message.memoryUsed ?? 0) > 0)?.memoryUsed;
+      // 逐条接管工具：每条消息只拿到「本轮尚未被认领」的记录，顺序与执行一致。
+      const rows = assistantRun.map((message) => {
+        const tools = claimTools(message.tools);
+        const lines = message.lines
+          .map((line) => line.trim())
+          .filter(Boolean);
+        return { message, tools, lines };
+      });
 
-      result.push({
-        ...owner,
-        /*
-         * 合并块的身份必须跨分页保持稳定。
-         *
-         * owner 取的是最后一条带正文的消息：工具轮每追加一条消息，owner 就会换成
-         * 新消息，用它当 key 会让整块在每一轮重新挂载 —— 展开的「执行记录」被收起、
-         * 气泡重新排版，执行过程中看起来一直在跳。改用「首条消息」后流式阶段稳定了，
-         * 但向上翻页时这一轮如果跨了分页边界，首条又会换成更早的那条，同样会重新挂载。
-         * 所以优先沿用 registry 里这一轮成员已经用过的 key，没有再新建。
-         */
-        key: resolveRunKey(),
-        lines: finalLines,
-        tools: tools.length > 0 ? tools : undefined,
-        reasoning: latestReasoning?.reasoning ?? owner.reasoning,
-        imageUrl: latestImage?.imageUrl ?? owner.imageUrl,
-        memoryUsed: memoryUsed ?? owner.memoryUsed,
-        streaming: assistantRun.some((message) => message.streaming === true),
+      /*
+       * 每一轮各自成段，不再并回上一块。
+       *
+       * 之前这里会把「没有旁白的工具轮」合并到上一段，于是历史里一个回合的
+       * 十几轮调用又被折回同一处，和实时流的表现不一致。现在只丢弃真正空的行
+       * （既没有文字也没有工具），其余按发生顺序各占一段，执行记录因此分散在
+       * 它实际发生的位置。
+       */
+      const narrowed = rows.filter(
+        (row) => row.lines.length > 0 || row.tools.length > 0,
+      );
+
+      narrowed.forEach((row, rowIndex) => {
+        const latestReasoning = row.message.reasoning?.trim()
+          ? row.message.reasoning
+          : undefined;
+        result.push({
+          ...row.message,
+          /*
+           * key 必须跨分页稳定：一轮的消息 ID 会随分页变化，沿用 registry 里
+           * 登记的 runKey 再加轮内序号，展开的执行记录才不会在每轮被收起。
+           */
+          key: `${runKey}-${rowIndex}`,
+          lines: row.lines,
+          tools: row.tools.length > 0 ? row.tools : undefined,
+          reasoning: latestReasoning,
+          streaming: finalStreaming && rowIndex === narrowed.length - 1,
+          /* 同一回合拆出来的后续段落不再重复「头像 + 名字」，只留内容。 */
+          continuedFromPrevious: rowIndex > 0,
+        });
       });
       assistantRun = [];
     };
@@ -810,8 +813,20 @@ export default function MessageTimeline({
    * 最后一条消息已经有「头像 + 名称」时，等待文案挂到这条消息的头部名称后面，
    * 不再在列表末尾另起一行。没有消息头时仍走下方独立的占位行。
    */
+  /*
+   * 头部等待状态只在「这段对话还没有拆成多行」时使用。
+   *
+   * 一个回合被拆成「旁白 → 执行记录 → 答复」多行后，挂到某一行头部会
+   * 落进两组标签之间，变成一段不知道属于谁的状态；这种情况交给列表末尾的
+   * 独立占位行，视觉上始终在整轮内容的下方。
+   */
+  const headerStatusAllowed =
+    placeholderVisible &&
+    lastMessageHasToolBlock &&
+    !storyMode &&
+    lastDisplayMessage?.continuedFromPrevious !== true;
   const placeholderHeaderStatus =
-    placeholderVisible && lastMessageHasToolBlock && !storyMode ? (
+    headerStatusAllowed ? (
       <span
         className="thinking-placeholder-status thinking-placeholder-status-inline"
         role="status"
@@ -1113,7 +1128,7 @@ export default function MessageTimeline({
       >
         <div
           ref={contentRef}
-          className={`mx-auto max-w-195 space-y-4 pb-6 pt-2 ${
+          className={`mx-auto max-w-195 space-y-2 pb-6 pt-1 ${
             showRail ? "pl-5 pr-12" : "px-5"
           }`}
           role="log"
@@ -1132,10 +1147,14 @@ export default function MessageTimeline({
             // 必须取自 renderedMessages：合并工具轮后它比 visibleMessages 短，
             // 用同一个 index 去索引 visibleMessages 会错位到别的消息上。
             const previous = renderedMessages[index - 1]
-            const showTime = shouldShowMessageTimeSeparator(
-              previous?.timestamp,
-              item.timestamp,
-            )
+            // 同一回合拆出的后续段落紧跟上一段，不是新消息：不再插一条时间分隔，
+            // 否则「旁白 → 工具 → 旁白」每一小段都会带一行 09:10。
+            const showTime =
+              !(item.role === "ai" && item.continuedFromPrevious === true) &&
+              shouldShowMessageTimeSeparator(
+                previous?.timestamp,
+                item.timestamp,
+              )
             const override = renderOverride?.(item, index) ?? null
             // speakerName 只存在于 AI 消息上，先收窄再判断，避免联合类型取值报错
             const itemSpeaker =
@@ -1193,6 +1212,15 @@ export default function MessageTimeline({
                             ? placeholderHeaderStatus
                             : undefined
                         }
+                        /* 本回合还没结束（含工具执行期间）：最后一条消息的秒表继续走，
+                           不要因为它在等工具就定格成「耗时 6.2s」不动。 */
+                        turnActive={
+                          index === renderedMessages.length - 1 &&
+                          (Boolean(thinking) || sending)
+                        }
+                        /* 一个回合被拆成「旁白 + 工具 + 答复」多条后，耗时/积分只该在
+                           最后一条上出现，否则每段都挂一行「耗时 6.2s」重复又跳。 */
+                        showCostMeta={index === renderedMessages.length - 1}
                       />
                     )}
                   </MessageErrorBoundary>

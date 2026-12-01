@@ -68,6 +68,7 @@ import {
   openInAppPayment,
   registerPaymentWindowHandlers,
 } from './payment-window'
+import { registerWechatLoginWindowHandlers } from './wechat-login-window'
 import {
   disposeSettingsWindow,
   registerSettingsWindowHandlers,
@@ -659,6 +660,7 @@ app.whenReady().then(async () => {
   registerMemoryNoteHandlers()
   registerSettingsStorageHandlers()
   registerPaymentWindowHandlers()
+  registerWechatLoginWindowHandlers()
   registerSettingsWindowHandlers()
   registerReferencePickerWindowHandlers()
   registerMessageCacheHandlers()
@@ -1916,6 +1918,54 @@ ipcMain.handle('memory:load-agent', async (_, agentName: string) => {
 
 ipcMain.handle('memory:list-agents', async () => {
   return listSouls(localSoulRoot())
+})
+
+/**
+ * 预压缩 checkpoint：SOUL.md 覆写前把原始素材落到 userData/checkpoints/。
+ * 失败静默（checkpoint 是兜底，不能阻塞提炼链路）。
+ */
+ipcMain.handle('checkpoint:save', async (_, key: string, data: unknown) => {
+  try {
+    const safeKey = String(key ?? '')
+      .replace(/[^\p{L}\p{N}:_-]/gu, '_')
+      .slice(0, 120)
+    const dir = path.join(app.getPath('userData'), 'checkpoints')
+    await fs.mkdir(dir, { recursive: true })
+    await fs.writeFile(
+      path.join(dir, `${safeKey}.json`),
+      JSON.stringify(data, null, 2),
+      'utf8',
+    )
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) }
+  }
+})
+
+ipcMain.handle('checkpoint:load', async (_, key: string) => {
+  try {
+    const safeKey = String(key ?? '')
+      .replace(/[^\p{L}\p{N}:_-]/gu, '_')
+      .slice(0, 120)
+    const file = path.join(app.getPath('userData'), 'checkpoints', `${safeKey}.json`)
+    const content = await fs.readFile(file, 'utf8')
+    return { ok: true, content }
+  } catch {
+    return { ok: false, content: null }
+  }
+})
+
+ipcMain.handle('checkpoint:clear', async (_, key: string) => {
+  try {
+    const safeKey = String(key ?? '')
+      .replace(/[^\p{L}\p{N}:_-]/gu, '_')
+      .slice(0, 120)
+    const file = path.join(app.getPath('userData'), 'checkpoints', `${safeKey}.json`)
+    await fs.rm(file, { force: true })
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) }
+  }
 })
 
 ipcMain.handle(

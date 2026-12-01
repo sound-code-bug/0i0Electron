@@ -12,6 +12,7 @@ import type {
 } from '../../src/types/memory-notes'
 import type { SettingsStorageApi } from '../../src/types/settings-storage'
 import type { PaymentWindowApi } from '../../src/types/payment-window'
+import type { WechatLoginWindowApi } from '../../src/types/wechat-login-window'
 import type { SettingsWindowApi } from '../../src/types/settings-window'
 import type { ReferencePickerWindowApi } from '../../src/types/reference-picker-window'
 import type { DataExportApi } from '../../src/types/data-export'
@@ -59,6 +60,9 @@ const ALLOWED_INVOKE = new Set<string>([
   'memory:list-agents',
   'memory:load-agent',
   'memory:save-agent-soul',
+  'checkpoint:save',
+  'checkpoint:load',
+  'checkpoint:clear',
   'conversation-list:load',
   'conversation-list:save',
   'message-cache:clear',
@@ -68,6 +72,8 @@ const ALLOWED_INVOKE = new Set<string>([
   'notify:show',
   'payment:close',
   'payment:open',
+  'wechat-login:open',
+  'wechat-login:close',
   'reference-picker-window:close',
   'reference-picker-window:open',
   'reference-picker-window:remove',
@@ -270,6 +276,12 @@ const paymentWindowApi: PaymentWindowApi = {
   close: () => invokeChannel('payment:close'),
 }
 contextBridge.exposeInMainWorld('paymentWindow', paymentWindowApi)
+
+const wechatLoginWindowApi: WechatLoginWindowApi = {
+  open: (url: string) => invokeChannel('wechat-login:open', url),
+  close: () => invokeChannel('wechat-login:close'),
+}
+contextBridge.exposeInMainWorld('wechatLoginWindow', wechatLoginWindowApi)
 
 const settingsWindowApi: SettingsWindowApi = {
   open: (key?: string, themeMode?: 'light' | 'dark' | 'system') =>

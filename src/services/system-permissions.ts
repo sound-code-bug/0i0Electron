@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 
 import { isConversationMaxPermission } from '@/services/conversation-max-permission'
 import { getTerminalApprovalMode } from '@/services/terminal-approval-mode'
+import { permissionFromCatalog } from '@/services/tool-catalog'
 
 export const SYSTEM_PERMISSION_KEYS = [
   'filesystem_read',
@@ -280,6 +281,14 @@ export function isAgentSystemPermissionEnabled(
 export function permissionForTool(
   toolName: string,
 ): SystemPermissionKey | null {
+  /*
+   * 清单优先：新增工具在 tool-catalog.ts 登记一次即可生效，不用再动这条链。
+   * 未登记的工具仍走下面的原规则——漏登记只会退回旧行为，不会变成无限制，
+   * 所以迁移期是安全的。
+   */
+  const fromCatalog = permissionFromCatalog(toolName)
+  if (fromCatalog !== undefined) return fromCatalog
+
   if (toolName === 'terminal_exec') return 'terminal'
   if (toolName === 'run_as_admin') return 'system_admin'
   if (toolName.startsWith('desktop_control_')) return 'desktop_control'

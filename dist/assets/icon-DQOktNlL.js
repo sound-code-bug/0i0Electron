@@ -1,1 +1,0 @@
-var e=`/assets/icon-CJb-cSM5.png`;export{e as t};

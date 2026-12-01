@@ -276,15 +276,8 @@ export function stagesFromStart(
     });
   }
 
-  const thinkKey = stageKeyForRound("think", round);
-  if (!next.some((stage) => stage.key === thinkKey)) {
-    next.push({
-      key: thinkKey,
-      label: "让我想想…",
-      status: "active",
-      startedAt: now,
-    });
-  }
+  // think 占位行已移除：思考关闭时它只是「等首字」的等待态，不再展示，
+  // 避免「让我想想…/想好了」被误读为模型在长时间思考。
   return next;
 }
 

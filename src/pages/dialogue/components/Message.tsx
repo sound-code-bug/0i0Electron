@@ -200,6 +200,15 @@ interface MessageProps {
   editDisabled?: boolean;
   /** 挂在消息头部的实时状态，如「让我想想…」 */
   liveStatus?: ReactNode;
+  /**
+   * 本回合仍在进行（含工具执行期间）。
+   *
+   * 工具轮里这条消息自身不在流式输出，但用户还在等。底部秒表据此继续走，
+   * 否则每次调工具都会定格在一个数字上，看起来像卡住了。
+   */
+  turnActive?: boolean;
+  /** 是否渲染底部的耗时/积分行；一个回合只在最后一条上显示 */
+  showCostMeta?: boolean;
   /** 思考开关：关闭时不展示思考过程（含历史消息） */
   showReasoning?: boolean;
   /** 重发一条失败的发言（后端 5 分钟内同句会复用上一轮，不会重复落库） */
@@ -233,6 +242,8 @@ export default function Message({
   onEditMessage,
   editDisabled = false,
   liveStatus,
+  turnActive = false,
+  showCostMeta = true,
   showReasoning = true,
   onRetryMessage,
 }: MessageProps) {
@@ -657,12 +668,30 @@ export default function Message({
             </button>
           )}
           {!editing && (
-            // 时间与操作按钮组成一个紧凑组，整体贴齐气泡右侧。
-            <div className="absolute right-0 top-full z-10 mt-1 flex items-center gap-2 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-              <span className="text-[10.5px] tabular-nums text-(--dlg-text-faint)">
+            // 时间、重试入口与操作按钮同处一行，避免「没送达」和时间在气泡下方叠在一起。
+            // 失败时这一行走正常文档流：既常显，又能撑开高度，不会压到下一条气泡。
+            <div
+              className={
+                item.failed
+                  ? "relative mt-1 flex items-center justify-end gap-2"
+                  : "absolute right-0 top-full z-10 mt-1 flex items-center gap-2 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+              }
+            >
+              {item.failed && (
+                <button
+                  type="button"
+                  onClick={() => onRetryMessage?.(item.text)}
+                  title="重新发送这句"
+                  className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap text-[10.5px] text-red-400/90 transition-opacity hover:opacity-75"
+                >
+                  <RotateCw className="size-3" aria-hidden="true" />
+                  没送达，点这里重试
+                </button>
+              )}
+              <span className="shrink-0 text-[10.5px] tabular-nums text-(--dlg-text-faint)">
                 {formatTimeSeconds(item.timestamp).slice(0, 5)}
               </span>
-              <div className="flex gap-0.5">
+              <div className="flex shrink-0 gap-0.5">
                 <DialogueIconButton
                   icon={copied ? Check : Copy}
                   label={
@@ -687,20 +716,6 @@ export default function Message({
           )}
         </div>
       </div>
-      {/* 这一轮没拿到回复：给一条明确的「未送达」入口，否则用户只能把同一句再发一遍 */}
-      {item.failed && (
-        <div className="mt-1 flex justify-end pr-0.5">
-          <button
-            type="button"
-            onClick={() => onRetryMessage?.(item.text)}
-            title="重新发送这句"
-            className="flex cursor-pointer items-center gap-1 text-[10.5px] text-red-400/90 transition-opacity hover:opacity-75"
-          >
-            <RotateCw className="size-3" aria-hidden="true" />
-            没送达，点这里重试
-          </button>
-        </div>
-      )}
       {/* 用户消息里的附图也要能点开看大图（原来只有助手生成的图支持） */}
       {previewImage && (
         <ImagePreviewDialog
@@ -782,17 +797,24 @@ export default function Message({
       !interactionSnapshot.pending[tool.id] &&
       !interactionSnapshot.resolved[tool.id],
   );
+  // 同回合的续段与上一段共用左侧留白，不再重复头像（也不画占位符），
+  // 让「旁白 → 这一步的工具 → 下一句旁白」看起来是一段连续的过程。
+  const continued = item.role === "ai" && item.continuedFromPrevious === true;
   const avatarNode = storyMode ? null : character.avatarUrl && !avatarFailed ? (
       <img
         src={attachUrl(character.avatarUrl)}
         alt={character.name}
         onError={() => setAvatarFailed(true)}
         className="h-8 w-8 max-w-none shrink-0 aspect-square rounded-md border border-(--dlg-border) object-cover"
+        style={continued ? { visibility: "hidden" } : undefined}
       />
     ) : (
       <span
         className="flex size-8 shrink-0 items-center justify-center rounded-md border border-(--dlg-border) text-[11px] font-medium text-white"
-        style={{ background: character.color }}
+        style={{
+          background: character.color,
+          ...(continued ? { visibility: "hidden" as const } : {}),
+        }}
         aria-hidden="true"
       >
         {(character.avatar || character.name).slice(0, 1)}
@@ -937,31 +959,58 @@ export default function Message({
 
   return (
     <>
-      <div className="flex w-full items-start gap-2.5">
+      <div className="flex w-full items-start gap-2">
         {avatarNode}
         <div className="min-w-0 flex-1">
-          {/* 名字、记忆与气泡共用同一条左边缘，头像和标题并排 */}
-          <div className="flex min-h-4 flex-wrap items-center gap-2">
-            <span
-              className="text-[11px] font-medium"
-              style={{ color: character.color }}
-            >
-              {displayName}
-            </span>
-            {liveStatus}
-            <MemoryBadge count={item.memoryUsed} />
-          </div>
+          {/* 名字、记忆与气泡共用同一条左边缘，头像和标题并排。
+              续段把名字藏起来时不能再留一行高度，否则「气泡 → 下一组标签」
+              之间会空出一截，只有 visibility:hidden 是去掉了字却留着坑。 */}
+          {!continued || liveStatus ? (
+            <div className={`flex flex-wrap items-center gap-2 ${continued ? "" : "min-h-3"}`}>
+              {!continued && (
+                <span className="text-[11px] font-medium" style={{ color: character.color }}>
+                  {displayName}
+                </span>
+              )}
+              {liveStatus}
+              {!continued && <MemoryBadge count={item.memoryUsed} />}
+            </div>
+          ) : null}
 
-          <div className="mt-1 space-y-1.5">
-            {showReasoning && item.reasoning && (
-              <ReasoningBlock
-                messageId={String(item.id)}
-                reasoning={item.reasoning}
-                expanded={reasoningExpanded}
-                streaming={itemStreaming}
-                onToggle={() => setReasoningExpanded((value) => !value)}
-              />
-            )}
+          <div className="mt-0.5 space-y-0.5">
+            {/*
+             * 同一回合被拆成「旁白 → 工具 → 答复」多段时，续段不再重复
+             * 思考过程。
+             *
+             * 推理是这一轮整体的（后端按轮下发，不是按段），每段都画一遍
+             * 就会看到上下两组一模一样的「思考过程」夹着一句「让我想想…」，
+             * 视线全被重复标签切碎。续段自己的工具记录仍然保留——那是这一步
+             * 真实发生的事，不能丢。
+             */}
+            {(showReasoning && item.reasoning && !continued) ||
+            chipTools.length > 0 ||
+            processLines.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                {showReasoning && item.reasoning && !continued && (
+                  <ReasoningBlock
+                    messageId={String(item.id)}
+                    reasoning={item.reasoning}
+                    expanded={reasoningExpanded}
+                    streaming={itemStreaming}
+                    inline
+                    onToggle={() => setReasoningExpanded((value) => !value)}
+                  />
+                )}
+                {(chipTools.length > 0 || processLines.length > 0) && (
+                  <ToolChips
+                    tools={chipTools}
+                    extraLines={processLines}
+                    live={item.streaming}
+                    inline
+                  />
+                )}
+              </div>
+            ) : null}
             <WebSearchSources
               summary={item.webSearch}
               onOpenLink={onOpenLink}
@@ -971,15 +1020,7 @@ export default function Message({
               // key 跟着「合并块」的稳定标识走。用 item.id 时，工具轮每追加一条
               // 消息、owner 换成新消息，整段气泡就会重新挂载一次：展开的执行记录
               // 被收起、文字重新排版。改用 dialogueMessageKey 后节点原地更新。
-              <div key={`${dialogueMessageKey(item)}-${index}`} className="space-y-2">
-                {index === 0 &&
-                  (chipTools.length > 0 || processLines.length > 0) && (
-                    <ToolChips
-                      tools={chipTools}
-                      extraLines={processLines}
-                      live={item.streaming}
-                    />
-                  )}
+              <div key={`${dialogueMessageKey(item)}-${index}`} className="space-y-1">
                 {showBubble && (
                   <div className="markdown-body w-fit max-w-[85%] rounded-2xl border border-(--dlg-bubble-assistant-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
                     {reply && (
@@ -1037,15 +1078,6 @@ export default function Message({
                 </p>
               </div>
             )}
-            {visibleLines.length === 0 &&
-              (chipTools.length > 0 || processLines.length > 0) && (
-                <ToolChips
-                  tools={chipTools}
-                  extraLines={processLines}
-                  live={item.streaming}
-                />
-              )}
-
             {item.imageUrl && !inlineImageSources.has(attachIdentity(item.imageUrl)) && (
               <ImageMessage imageUrl={item.imageUrl} plain />
             )}
@@ -1069,14 +1101,18 @@ export default function Message({
               />
             )}
             {/* 耗时与积分：生成中显示实时估算，结束后换成真实扣费 */}
-            <MessageCostMeta
-              streaming={item.streaming}
-              timestamp={item.timestamp}
-              livePoints={item.livePoints}
-              pointsConsumed={item.pointsConsumed}
-              remainingPoints={item.remainingPoints}
-              elapsedMs={item.elapsedMs}
-            />
+            {showCostMeta && (
+              <MessageCostMeta
+                streaming={item.streaming}
+                active={turnActive}
+                timestamp={item.timestamp}
+                turnStartedAt={item.role === "ai" ? item.turnStartedAt : undefined}
+                livePoints={item.livePoints}
+                pointsConsumed={item.pointsConsumed}
+                remainingPoints={item.remainingPoints}
+                elapsedMs={item.elapsedMs}
+              />
+            )}
           </div>
         </div>
       </div>

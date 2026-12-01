@@ -100,7 +100,21 @@ const CAPABILITY_KEY_ALIASES: Record<string, string> = {
 function normalizeCapabilityKey(raw: unknown): string {
   const key = String(raw ?? '').trim()
   if (!key) return ''
-  return CAPABILITY_KEY_ALIASES[key.toLowerCase()] ?? key
+  const lowered = key.toLowerCase()
+  const aliased = CAPABILITY_KEY_ALIASES[lowered]
+  if (aliased) return aliased
+  // 精确 key 和别名都没命中：尝试模糊匹配本地图谱的 key。
+  // 模型偶尔会传 image_generation_tools、browser_tools 这类带后缀的变体；
+  // 只要图谱 key 是它的子串（或反向），就当同一个能力组，避免空展开。
+  const knownKeys = Object.keys(CAPABILITY_TOOL_GROUPS)
+  const contains =
+    lowered.length >= 4
+      ? knownKeys.find(
+          (known) => lowered.includes(known) || known.includes(lowered),
+        )
+      : undefined
+  if (contains) return contains
+  return key
 }
 
 /**

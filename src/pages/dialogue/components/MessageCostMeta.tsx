@@ -24,14 +24,25 @@ function formatElapsed(ms: number): string {
  */
 const MessageCostMeta = memo(function MessageCostMeta({
   streaming,
+  active,
   timestamp,
+  turnStartedAt,
   livePoints,
   pointsConsumed,
   remainingPoints,
   elapsedMs: settledElapsedMs,
 }: {
   streaming?: boolean;
+  /**
+   * 本回合仍在进行（含工具执行期间）。
+   *
+   * 工具轮里这条消息本身不在流式输出，但整个回合没有结束：用户的等待还在继续。
+   * 只按 streaming 计时，秒表会在每次调工具时定格，看起来像卡死。
+   */
+  active?: boolean;
   timestamp?: number;
+  /** 本回合点发送的时刻；同一回合的多轮消息共用同一根秒表 */
+  turnStartedAt?: number;
   /** 生成中的实时估算积分 */
   livePoints?: number;
   /** 真实扣费（done 事件 points_consumed） */
@@ -44,9 +55,13 @@ const MessageCostMeta = memo(function MessageCostMeta({
   const [elapsedMs, setElapsedMs] = useState<number | null>(null);
   const startRef = useRef(0);
 
+  // 回合起点优先：工具轮消息没有自己的 timestamp 时也能接上同一根秒表
+  const startedAt = turnStartedAt || timestamp;
+  const ticking = streaming === true || active === true;
+
   useEffect(() => {
-    if (streaming) {
-      if (!startRef.current) startRef.current = timestamp || Date.now();
+    if (ticking) {
+      if (!startRef.current) startRef.current = startedAt || Date.now();
       const tick = () => setElapsedMs(Date.now() - startRef.current);
       tick();
       const timer = setInterval(tick, 100);
@@ -57,7 +72,7 @@ const MessageCostMeta = memo(function MessageCostMeta({
       setElapsedMs(Date.now() - startRef.current);
       startRef.current = 0;
     }
-  }, [streaming, timestamp]);
+  }, [ticking, startedAt]);
 
   /*
    * 优先用本地计时（从点发送开始的真实等待），结束后在原实例上定格，

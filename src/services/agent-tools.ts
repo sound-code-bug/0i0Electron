@@ -61,6 +61,7 @@ import {
   isAgentSystemPermissionEnabled,
   permissionForTool,
 } from '@/services/system-permissions'
+import { TOOL_NAME_ALIASES as CATALOG_TOOL_ALIASES } from '@/services/tool-catalog'
 import {
   TASK_RUNNER_TOOL_NAMES,
   executeTaskRunnerTool,
@@ -84,16 +85,11 @@ import {
 /** 统一 Agent 工具层：客户端工具 schema 与后端 Skill 定义合并后由此分发执行。 */
 const WEB_TOOL_NAMES = new Set(['web_search', 'web_fetch'])
 const TERMINAL_TOOL_NAMES = new Set(['terminal_exec'])
-const TOOL_NAME_ALIASES: Record<string, string> = {
-  list_dir: 'desktop_list_dir',
-  read_file: 'desktop_read_file',
-  write_file: 'desktop_write_file',
-  search_files: 'desktop_search_files',
-  open_path: 'desktop_open_path',
-  parse_document: 'desktop_parse_document',
-  active_file: 'desktop_active_file',
-  run_command: 'terminal_exec',
-}
+/**
+ * 旧名 → 真实名。清单维护在 tool-catalog.ts 的 aliases 字段，
+ * 这里只别名一份引用，避免新增工具时两处都要改。
+ */
+const TOOL_NAME_ALIASES: Record<string, string> = CATALOG_TOOL_ALIASES
 const RETRYABLE_BROWSER_TOOLS = new Set([
   'open_webpage',
   'browser_search',

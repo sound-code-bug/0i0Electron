@@ -31,7 +31,9 @@ import {
   appendSelfBuiltTools,
   applyPendingCapabilityExpansion,
   buildRoutedTools,
+  takeRoutedSkillIds,
 } from "@/services/capability-router";
+import { toToolIdsPayload } from "@/services/tool-id-map";
 import { DESKTOP_CONTROL_TOOL_NAMES } from "@/services/desktop-control-tools";
 import {
   getRecentAmbientDesktopFrame,
@@ -93,6 +95,7 @@ import {
   type LiveBilling,
 } from "../utils/live-billing";
 import {
+  applyToolRoundBudget,
   compactToolResultContent,
   completePendingToolResults,
   toolCallSignature,
@@ -104,6 +107,8 @@ import {
   loadAgentMemory,
 } from "@/services/agent-memory";
 import { distillSoul, tickTurn } from "@/services/soul-distill";
+import { enqueueLearn } from "@/services/hermes-memory";
+import { shouldDistillSkill } from "@/services/skill-distill";
 import {
   captureCameraSessionFrame,
   getCameraSessionSnapshot,
@@ -115,10 +120,27 @@ import {
   useInteractionSnapshot,
   type InteractionResult,
 } from "@/services/interaction-tools";
-import { loadLocalMemoryContext } from "@/services/local-memory-context";
+
 import { loadIdentityContext } from "@/services/skill-runtime";
 import { urlToDataUrl } from "@/utils/image-reference";
 import { effectiveBodyProfile } from "@/utils/body-profile";
+
+/**
+ * 可以并发执行的只读工具。
+ *
+ * 只放「不产生副作用、也不参与跨调用状态判断」的调用：
+ * - 不包含 desktop_peek：本轮只允许截一次屏，两个并发会互相看不见标记
+ * - 不包含 generate_*：本轮只允许出一张图，判断依赖前一条的执行结果
+ * - 不包含写入 / 终端 / 桌面控制：顺序和副作用都有意义
+ * 这些工具最多只会命中「重复失败」拦截，不涉及出图、桌面任务这些状态。
+ */
+const PARALLEL_SAFE_TOOL_NAMES = new Set([
+  "desktop_read_file",
+  "desktop_list_dir",
+  "desktop_search_files",
+  "web_search",
+  "web_fetch",
+]);
 
 /**
  * 每个会话最近一次用户发送的图片（data URL）。
@@ -251,15 +273,20 @@ async function recoverRecentUserImages(
       if (urls.length >= 4) break;
     }
     if (urls.length === 0) continue;
-    const dataUrls: string[] = [];
-    for (const url of urls) {
-      try {
-        const dataUrl = await urlToDataUrl(url);
-        if (dataUrl.startsWith("data:image/")) dataUrls.push(dataUrl);
-      } catch {
-        // 单张加载失败（文件被清理、代理不可达）不影响其余
-      }
-    }
+    // 并发读取，保持 urls 顺序；单张失败返回 null 后过滤，不影响其余。
+    const dataUrls = (
+      await Promise.all(
+        urls.map(async (url) => {
+          try {
+            const dataUrl = await urlToDataUrl(url);
+            return dataUrl.startsWith("data:image/") ? dataUrl : null;
+          } catch {
+            // 单张加载失败（文件被清理、代理不可达）不影响其余
+            return null;
+          }
+        }),
+      )
+    ).filter((value): value is string => value !== null);
     return dataUrls;
   }
   return [];
@@ -349,15 +376,26 @@ function dialogueMessageSignature(message: DialogueMessage): string {
 function mergeServerHistory(
   localMessages: DialogueMessage[],
   serverMessages: DialogueMessage[],
+  suppressedSignatures?: Set<string>,
 ): DialogueMessage[] {
+  // 失败轮次的旧回复不进时间线：用户已经重发，它夹在两条用户消息中间。
+  const visibleServerMessages = suppressedSignatures?.size
+    ? serverMessages.filter(
+        (m) =>
+          m.role !== "ai" ||
+          !suppressedSignatures.has(dialogueMessageSignature(m)),
+      )
+    : serverMessages;
   // 乐观消息 / streaming 末尾消息的去重与保留复用历史加载的同一套规则
-  const merged = mergeLoadedDialogueMessages(serverMessages, localMessages);
+  const merged = mergeLoadedDialogueMessages(visibleServerMessages, localMessages);
 
-  const serverIds = new Set(serverMessages.map((message) => message.id));
-  const serverSignatures = new Set(
-    serverMessages.map(dialogueMessageSignature),
+  const serverIds = new Set(
+    visibleServerMessages.map((message) => message.id),
   );
-  const serverTimestamps = serverMessages
+  const serverSignatures = new Set(
+    visibleServerMessages.map(dialogueMessageSignature),
+  );
+  const serverTimestamps = visibleServerMessages
     .map((message) => message.timestamp)
     .filter((value): value is number => typeof value === "number" && value > 0);
   if (serverTimestamps.length === 0) return merged;
@@ -687,6 +725,14 @@ export function useDialogueChat({
   const activeIdRef = useRef(activeId);
   const queuedRef = useRef<QueuedDialogueMessage[]>([]);
   const drainingConversationsRef = useRef<Set<string>>(new Set());
+  /**
+   * 失败轮次服务端可能已经落库了回复。用户重发后，这条旧回复若被历史同步
+   * 带回来，会夹在失败消息和重发消息之间（user1 → ai1 → user2），顺序就乱了。
+   * 失败校正时记下它的签名，后续几次历史同步都过滤掉，直到重试完成。
+   */
+  const suppressedFailedRepliesRef = useRef<Map<string, Set<string>>>(
+    new Map(),
+  );
   const sendRef = useRef<
     | ((
         textArg?: string,
@@ -991,7 +1037,9 @@ export function useDialogueChat({
           const message = messages[index]
           if (message.role !== "user") continue
           if (message.text.trim() !== target) break
-          if (Boolean(message.failed) === failed) return conversation
+          // 清除标记时要跳过重试新插入的同文消息，否则会先命中它（本来就
+          // 没有 failed）直接退出，真正失败的那条永远留着「没送达」。
+          if (failed === false && !message.failed) continue
           messages[index] = { ...message, failed }
           return { ...conversation, messages }
         }
@@ -1242,9 +1290,7 @@ export function useDialogueChat({
     const obviousFastChat =
       !resumingInteraction && isObviousFastChat(text);
     const lifeEnabledNow = lifeEnabledRef.current;
-    const clientMemoryPromise = !obviousFastChat && !resumingInteraction
-      ? loadLocalMemoryContext(text).catch(() => "")
-      : Promise.resolve("");
+
     const identityPromise =
       lifeEnabledNow && !obviousFastChat && !resumingInteraction
         ? loadIdentityContext().catch(() => "")
@@ -1539,12 +1585,15 @@ export function useDialogueChat({
         }),
       );
     }
+    // 页面等待秒表和最终气泡耗时共用这个起点；放在这里是为了覆盖用户
+    // 已经看到「思考中」的全部时间，不能等到能力路由/上下文准备好再起算。
+    const turnStartedAt = Date.now();
     setFollowSignal((value) => value + 1);
     setThinking(speaking);
     setThinkingReasoning("");
     setThinkingTools([]);
     setThinkingStages(createPreviewStages());
-    setThinkingStartedAt(Date.now());
+    setThinkingStartedAt(turnStartedAt);
 
     const conversationMessageBaseId = Date.now() + 1;
     let streamingMessageId = conversationMessageBaseId;
@@ -1697,11 +1746,34 @@ export function useDialogueChat({
           routeMs: Math.round(performance.now() - routeStartedAt),
           toolCount: requestTools.length,
         });
+        // 聊天只传 tool_ids：把裁剪后的工具定义映射成 id 列表。
+        // 没有登记 id 的工具回退带完整 schema，链路永远可用。
+        const toolIdsPayload = toToolIdsPayload(requestTools);
         /** 工具循环里可能要补进「刚造出来的工具」，因此必须是可变的 */
         let toolsForRequest = requestTools;
         let toolResults: ToolResultPayload[] = [...initialToolResults];
         let toolRoundReasoning = "";
         let forceFinal = false;
+        /**
+         * 本回合是否属于「任务」执行模式（后端 start 事件回传）。
+         *
+         * 任务轮里模型最容易犯的毛病不是乱调工具，而是只写一句过程旁白
+         * —「我先翻一下目录」「行，我接着看说明文件」— 却漏掉真正的
+         * tool_call。这时前端如果按「没有工具调用 = 说完了」直接收尾，
+         * 用户看到的就是任务干到一半突然没下文。所以要用这个标记区分：
+         * 任务轮把旁白推回去让它动手，闲聊轮照常结束。
+         */
+        let executionMode = "";
+        /** 任务轮里「只说话没动手」的续跑次数，避免模型反复空转时无限循环 */
+        let nudgeRound = 0;
+        const MAX_NUDGE_ROUNDS = 2;
+        /** 下一次请求是否要带推动标记（发出后立即消费掉） */
+        let nudgePending = false;
+        /** 最近一句只说不做的旁白：推动无效时作为兜底正文，避免空气泡 */
+        let lastNarration = "";
+        // 经验沉淀的信号累计（跨工具轮）：本轮跑了多少次工具续轮、用到哪些工具
+        let usedToolRounds = 0;
+        const usedToolNames = new Set<string>();
         // 摄像头等客户端工具产生的图片，在下一次模型请求中作为多模态输入发送。
         const pendingCameraImages: string[] = [];
         // 电脑感知每次用户回合最多截一张；即使模型重复请求，也不再读取屏幕。
@@ -1734,19 +1806,23 @@ export function useDialogueChat({
         let imageGeneratedThisTurn = false;
         /**
          * 工具轮安全阀：多步任务（联网研究 / 桌面控制 / 改代码）需要较多轮次，
-         * 但任何情况都不该无限循环。12 轮在多仓库代码任务里只够做侦察，
-         * 很容易在「还没动手」时被强制收尾；24 轮留出实现和验证的空间。
+         * 但任何情况都不该无限循环。
+         *
+         * 原值 24 在真实任务里远远不够：读四五个文件、翻两层目录、跑几轮
+         * 命令就能把 24 轮正好耗尽，然后被强制收尾——用户看到的就是
+         * 「干到一半自己停了」，和 Codex / Hermes 那种持续推进差很远。
+         * 这里放宽到 200 轮，真正的刹车交给三处：同一调用重复失败拦截、
+         * 单轮结果预算压缩、以及下面的收尾轮。到收尾轮仍然会老老实实
+         * 给用户一段交代，不会静默中断。
          */
-        const MAX_TOOL_ROUNDS = 24;
-        // 本地记忆、身份、SOUL、摄像头和会话准备在收件阶段已并行启动，
+        const MAX_TOOL_ROUNDS = 200;
+        // 身份、SOUL、摄像头和会话准备在收件阶段已并行启动，
         // 这里只汇集结果，避免首包前串行叠加多个本地 I/O。
-        const [clientMemoryContext, identityContext] = await Promise.all([
-          clientMemoryPromise,
-          identityPromise,
-        ]);
+        // 本地记忆上下文不再随聊天上传（服务端长期记忆已覆盖召回，
+        // 模型需要时走 read_local_memory 工具按需读取本地笔记）。
+        const identityContext = await identityPromise;
         reportClientTiming('context_ready', {
           fastChat: obviousFastChat,
-          memoryChars: clientMemoryContext.length,
           identityChars: identityContext.length,
         })
         // 工具轮有明确上限：多步任务可以连续推进，但超过 MAX_TOOL_ROUNDS
@@ -1758,12 +1834,9 @@ export function useDialogueChat({
          */
         let livePointsCarry = 0;
         /*
-         * 本轮耗时按「点发送到现在」算，就是用户真实等待的时间。
-         * 不再用后端的 timing.total_ms 覆盖：那个值从请求进入开始算，
-         * 比用户看到的少一截，done 到达时数字会往回掉。
-         * 核对口径以 llm_logs 的 total_ms 为准，界面只负责如实反映等待感。
+         * 起点已在显示「思考中」时取过，这里不能重新取 Date.now()；
+         * 否则等待阶段已经显示的秒数会在最终气泡里少一截。
          */
-        const turnStartedAt = Date.now();
         let turnElapsedMs = 0;
         for (let round = 0; ; round += 1) {
           if (round >= MAX_TOOL_ROUNDS) forceFinal = true;
@@ -1814,9 +1887,10 @@ export function useDialogueChat({
           setThinkingTools([]);
           // 只有本轮的第一轮才显示占位计划；工具续轮沿用上一轮的过程行等 start 替换，
           // 否则每一轮都会先闪一下「让我看看 / 让我理一理 / 正在打字」。
+          // 注意：计时起点已在点发送时设置，这里不能再重置，
+          // 否则能力路由/建连等待几秒后进入首轮会让秒数归零，看起来像重新计时。
           if (round === 0) {
             setThinkingStages(createPreviewStages());
-            setThinkingStartedAt(Date.now());
           }
           let memoryUsed = 0;
 
@@ -1876,6 +1950,9 @@ export function useDialogueChat({
                     !streaming && turnElapsedMs > 0
                       ? turnElapsedMs
                       : undefined,
+                  // 同一用户回合会被拆成多轮消息（每轮工具一条）。带上回合起点，
+                  // 工具执行期间底部秒表才能继续走，而不是停在上一条正文的数字上。
+                  turnStartedAt,
                 };
                 const last = messages[messages.length - 1];
                 if (last?.role === "ai" && last.id === aiMessage.id) {
@@ -2002,7 +2079,19 @@ export function useDialogueChat({
           const { stream, response } = await streamChat(
             {
               conversationUuid: conversationId,
-              message: text,
+              /*
+               * 续轮不再重发用户原文。
+               *
+               * 以前每一轮工具续跑都把同一句用户消息再发一次，服务端据此
+               * 当成「用户又说了一遍」：重跑决策模型、重跑输入风控、重做
+               * 记忆召回，还按新回合重新算历史窗口。线上日志里每轮固定多花
+               * 两秒准备时间，跑二十轮就是四十多秒纯空转，用户看到的就是
+               * 「一直在想，没有下文」。
+               *
+               * 续轮只用 tool_results 接上文即可；服务端在没有 message 时
+               * 本来就走「同一轮继续」的分支。
+               */
+              message: round === 0 ? text : "",
               ...(round === 0 && editMessageId ? { editMessageId } : {}),
               stream: streamMode,
               splitReply: true,
@@ -2025,7 +2114,9 @@ export function useDialogueChat({
                 localFiles.length ? localFiles : undefined,
               // 只有用户打开「思考模式」才请求推理；只开流式对话时不做思考
               thinkingMode: thinkingMode ? "enabled" : "disabled",
-              skillIds,
+              skillIds: Array.from(
+                new Set([...skillIds, ...takeRoutedSkillIds(conversationId)]),
+              ),
               // 是否加载 Skill 由后端决策模型决定；客户端只转达用户是否
               // 已经显式选择了 Skill，不再按图片/关键词模式提前禁用。
               skillAutoMatch: skillIds.length === 0,
@@ -2034,8 +2125,14 @@ export function useDialogueChat({
                   ? contextBindings
                   : undefined,
               tools:
-                toolsForRequest.length && !forceFinal
-                  ? toolsForRequest
+                forceFinal || toolsForRequest.length === 0
+                  ? undefined
+                  : toolIdsPayload.fallbackDefs.length > 0
+                    ? toolIdsPayload.fallbackDefs
+                    : undefined,
+              toolIds:
+                !forceFinal && toolIdsPayload.toolIds.length > 0
+                  ? toolIdsPayload.toolIds
                   : undefined,
               toolResults: toolResults.length ? toolResults : undefined,
               assistantReasoningContent: toolRoundReasoning || undefined,
@@ -2058,13 +2155,19 @@ export function useDialogueChat({
                   ? { deferred_while_asleep: true }
                   : {}),
               },
-              clientSoul: clientSoul || undefined,
-              clientMemoryContext: clientMemoryContext || undefined,
+              // client_soul 已托管到服务端（提炼后同步），不再随每条消息上传；
+              // 本地记忆上下文也不再传：服务端长期记忆（agent_memories）已经
+              // 覆盖跨会话事实召回，本地笔记仍可经 read_local_memory 工具按需读取。
               identityContext: identityContext || undefined,
               virtualLifeEnabled: lifeEnabledNow,
+              // 推动标记只对紧接着的这一次请求有效，发出去就消费掉。
+              ...(nudgePending ? { taskNudge: true } : {}),
+              // 续轮显式声明：message 为空时服务端据此走「同一轮继续」。
+              ...(round > 0 ? { toolContinuation: true } : {}),
             },
             abortController.signal,
           );
+          if (nudgePending) nudgePending = false;
 
           reportClientTiming('sse_open', {
             round,
@@ -2084,6 +2187,10 @@ export function useDialogueChat({
                 }
                 if (event === "start") {
                   reportClientTiming('sse_start', { round })
+                  // 后端回传本轮执行模式：任务轮需要「只说不做」时推它一把。
+                  if (typeof payload.execution_mode === "string") {
+                    executionMode = payload.execution_mode
+                  }
                   // 请求真正跑起来了：撤掉上一轮失败留下的「没送达」标记。
                   if (round === 0) {
                     markUserMessageFailed(conversationId, text, false)
@@ -2134,6 +2241,9 @@ export function useDialogueChat({
                   const key = rawKey
                     ? stageKeyForRound(rawKey, round)
                     : rawKey;
+                  // think 阶段不再上屏：思考关闭时它只是「等首字」的等待态，
+                  // 显示「让我想想…/想好了」会让用户误以为模型在长时间思考。
+                  if (key.split(":")[0] === "think") return;
                   setThinkingStages((current) =>
                     applyStageEvent(
                       current,
@@ -2680,7 +2790,7 @@ export function useDialogueChat({
              */
             if (!finalReplyText) {
               finalReplyText =
-                "这一轮的工具调用次数已经用完，我没能把操作做完。\n你可以把要改的文件或目标说得更具体一点，我再继续。";
+                "这一步跑得太久了，我先停下来把进度说清楚。\n你说「继续」，我就接着往下做。";
               assistantText = finalReplyText;
               visibleAssistantText = finalReplyText;
             }
@@ -2700,7 +2810,49 @@ export function useDialogueChat({
           // 只看有没有实际工具调用。即使 awaiting_tools 事件在弱网/代理下丢失，
           // 也不能把已经收到的 tool_call 丢掉——否则服务端会留下永远不完成的工具轮。
           if (pendingToolCalls.length === 0) {
+            /*
+             * 任务轮「只说不做」：模型只写了一句过程旁白（「行，我接着看说明文件」），
+             * 却没有任何 tool_call。以前这里直接当成说完了收尾，任务就断在半路，
+             * 用户必须自己再发一句「继续」——这正是「不像 Codex / Hermes 能自己跑完」
+             * 的观感来源。
+             *
+             * 现在任务轮先推它一把：把刚才那句旁白留在气泡里，带上 task_nudge
+             * 重跑一轮，并明确要求直接动手。推两次还不动手，就按它说的收尾，
+             * 不再无限重试；闲聊轮（fast_chat / context_chat）完全不介入。
+             */
+            const isTaskRound =
+              executionMode === "task" || executionMode === "tool_round";
+            const onlyNarration =
+              assistantText.trim() !== "" &&
+              !assistantText.includes("<||DSML||");
+            if (
+              isTaskRound &&
+              !forceFinal &&
+              onlyNarration &&
+              nudgeRound < MAX_NUDGE_ROUNDS
+            ) {
+              nudgeRound += 1;
+              nudgePending = true;
+              /*
+               * 这一句旁白已经上屏，记下来当作「推动失败时的兜底正文」：
+               * 推两次仍然只有旁白，就直接把最后一句当作最终答复收尾，
+               * 否则气泡会被清空，用户看到一条没有内容的回复。
+               */
+              lastNarration = assistantText.trim();
+              assistantText = "";
+              visibleAssistantText = "";
+              pendingAssistantText = "";
+              /*
+               * 这一轮没有新的工具结果：上一批结果已经在上一轮随 tool_call 回传过。
+               * 再原样发一次，服务端会在历史里重复挂一组同样的 tool_calls，
+               * 既浪费 token，也可能被上游判定为协议错误。
+               */
+              toolResults = [];
+              toolRoundReasoning = "";
+              continue;
+            }
             finalReplyText = extractToolHistoryReply(assistantText).trim();
+            if (!finalReplyText) finalReplyText = lastNarration;
             // 剧情模式若整轮没收到任何 story_* 内容（典型是风控拦截只回了普通
             // chunk），强制把正文落成普通气泡，否则用户只会看到一个空气泡。
             commitAssistantText(
@@ -2721,7 +2873,90 @@ export function useDialogueChat({
           setThinkingTools([]);
 
           const results: ToolResultPayload[] = [];
+          /** 执行参数每次现取，避免出图后 effectiveImageStrategy 被置空却仍用旧快照 */
+          const buildToolExecOptions = () => ({
+            conversationId,
+            agentId: activeAgentId,
+            agentName: (active as { agentName?: string } | undefined)?.agentName,
+            agentAvatar:
+              (active as { agentAvatarUrl?: string } | undefined)
+                ?.agentAvatarUrl ||
+              (active as { agentAvatar?: string } | undefined)?.agentAvatar,
+            isGroup: active?.type === "group",
+            userText: text,
+            userImages: userImagesForTools,
+            userImageRefs: userImageRefsForTools,
+            historyImages: collectHistoryReferenceImages(active?.messages ?? []),
+            imageStrategy: effectiveImageStrategy ?? undefined,
+            signal: abortController.signal,
+            supportsInteraction: true,
+          });
+          /*
+           * 只读段预执行：连续两条以上的纯只读调用一次并发发出，结果按
+           * tool_call_id 暂存，下面那个串行循环执行到它时直接取用。
+           *
+           * 不把整个循环改成并发，是因为循环里累积了重复失败签名、本轮只截一次屏、
+           * 只出一张图、桌面任务进度这些跨调用状态，逐条后处理不能乱序。
+           * 把「执行」提前并发、「后处理」仍按原顺序走，语义与原先一致，
+           * 只是「同时读三个文件」这种最常见的轮次不再串行等待。
+           */
+          const precomputedResults = new Map<string, ToolResultPayload>();
+          for (let scan = 0; scan < pendingToolCalls.length; scan += 1) {
+            const head = pendingToolCalls[scan];
+            if (!PARALLEL_SAFE_TOOL_NAMES.has(head.name)) continue;
+            if (precomputedResults.has(head.tool_call_id)) continue;
+            const batch: typeof pendingToolCalls = [];
+            const seenSignatures = new Set<string>();
+            for (
+              let cursor = scan;
+              cursor < pendingToolCalls.length;
+              cursor += 1
+            ) {
+              const candidate = pendingToolCalls[cursor];
+              if (!PARALLEL_SAFE_TOOL_NAMES.has(candidate.name)) break;
+              const signature = `${candidate.name}\u0000${candidate.arguments}`;
+              // 同一批出现完全相同的调用，可能是重复失败重试，留给串行分支去拦
+              if (seenSignatures.has(signature)) break;
+              // 上一轮刚失败过的同签名调用，同样留给串行分支
+              if (
+                !isInteractionTool(candidate.name) &&
+                lastToolCallSignature === signature &&
+                lastToolCallFailed
+              ) {
+                break;
+              }
+              seenSignatures.add(signature);
+              batch.push(candidate);
+            }
+            if (batch.length < 2) {
+              scan += Math.max(0, batch.length - 1);
+              continue;
+            }
+            const batchResults = await Promise.all(
+              batch.map(async (item) => {
+                try {
+                  return await executeAgentTool(item, buildToolExecOptions());
+                } catch (error) {
+                  return {
+                    tool_call_id: item.tool_call_id,
+                    name: item.name,
+                    arguments: item.arguments,
+                    content: JSON.stringify({
+                      ok: false,
+                      error:
+                        error instanceof Error ? error.message : String(error),
+                    }),
+                  };
+                }
+              }),
+            );
+            batch.forEach((item, offset) => {
+              precomputedResults.set(item.tool_call_id, batchResults[offset]);
+            });
+            scan += batch.length - 1;
+          }
           for (const call of pendingToolCalls) {
+            usedToolNames.add(call.name);
             const callSignature = `${call.name}\u0000${call.arguments}`;
             const repeatedFailedCall =
               !isInteractionTool(call.name) &&
@@ -2815,28 +3050,11 @@ export function useDialogueChat({
               };
             } else {
               try {
-                result = await executeAgentTool(call, {
-                  conversationId,
-                  agentId: activeAgentId,
-                  agentName: (active as { agentName?: string } | undefined)
-                    ?.agentName,
-                  agentAvatar:
-                    (
-                      active as { agentAvatarUrl?: string } | undefined
-                    )?.agentAvatarUrl ||
-                    (active as { agentAvatar?: string } | undefined)
-                      ?.agentAvatar,
-                  isGroup: active?.type === "group",
-                  userText: text,
-                  userImages: userImagesForTools,
-                  userImageRefs: userImageRefsForTools,
-                  historyImages: collectHistoryReferenceImages(
-                    active?.messages ?? [],
-                  ),
-                  imageStrategy: effectiveImageStrategy ?? undefined,
-                  signal: abortController.signal,
-                  supportsInteraction: true,
-                });
+                // 只读段已经在上面的预执行里并发跑完，这里直接取；
+                // 写操作、终端、桌面控制等没有预执行结果，照常逐条调用。
+                result =
+                  precomputedResults.get(call.tool_call_id) ??
+                  (await executeAgentTool(call, buildToolExecOptions()));
               } catch (error) {
                 // 工具异常也必须形成一条结果。否则这一轮会一直停在
                 // pending_tool_calls=true，下一条任务也会被误判为“接管旧轮次”。
@@ -2959,6 +3177,11 @@ export function useDialogueChat({
             pendingToolCalls,
             results,
           );
+          // 单条结果压过了，但一轮多条加起来仍可能顶爆上下文（连读几个文件、
+          // 跑几条命令），这里按轮次总和再封一次顶。
+          toolResults = applyToolRoundBudget(toolResults);
+          // 本轮工具调用结束，续轮计数 +1（供 skill-distill 门禁用）
+          usedToolRounds += 1;
 
           // select_capability 刚把新能力组展开成工具名时，续轮必须重新裁剪
           // 工具集：否则模型「选完了」，请求里仍然只有上一轮那批基础工具，
@@ -3024,6 +3247,25 @@ export function useDialogueChat({
 
         if (!storyMode && finalReplyText.trim()) {
           void syncClientReplyToWechat(conversationId, finalReplyText.trim());
+          // Hermes 事实提炼走后台队列：入队即返回，不阻塞对话收尾。
+          // useDialogueChat 是主对话路径，之前只有 soul-distill，没有 Hermes 记忆。
+          enqueueLearn(`用户：${text}\nAI：${finalReplyText.trim()}`, conversationId);
+          // 经验沉淀门禁：多步任务跑完后打标记，给未来 UI 提示或模型自主沉淀用
+          if (
+            shouldDistillSkill({
+              toolRounds: usedToolRounds,
+              toolNames: [...usedToolNames],
+              replyLength: finalReplyText.trim().length,
+              userText: text,
+            })
+          ) {
+            console.log(
+              "[SkillDistill] 本轮任务满足沉淀条件，toolRounds:",
+              usedToolRounds,
+              "tools:",
+              [...usedToolNames].join(","),
+            );
+          }
           if (agentName && !resumingInteraction && tickTurn(soulKey)) {
             void distillSoul(
               soulKey,
@@ -3045,19 +3287,24 @@ export function useDialogueChat({
         // “生成中”状态结束，否则答案已出现但停止按钮仍会持续显示。
         void (async () => {
           try {
-            const response = await getConversations(1, 200);
+            // 列表刷新与当前会话历史校正互不依赖，并发拉取减少后台排队。
+            const [response, synced] = await Promise.all([
+              getConversations(1, 200),
+              getConversationMessages(conversationId, { limit: 60 }),
+            ]);
             mergeServerConversations(response.data?.data ?? []);
 
-            const synced = await getConversationMessages(conversationId, {
-              limit: 60,
-            });
             const serverMessages = synced.data?.messages ?? [];
             if (serverMessages.length > 0) {
               const mappedMessages = toDialogueMessages(
                 serverMessages,
                 activeAgentId,
               );
-              // 增量合并：不整体替换 messages，保留乐观消息与流式末尾消息
+              // 增量合并：不整体替换 messages，保留乐观消息与流式末尾消息。
+              // 重发成功后，失败轮的旧回复会被服务端历史再次带回来，这里按
+              // 失败校正时记下的签名过滤掉，保持「两条用户消息挨着 + 新回复」。
+              const suppressed =
+                suppressedFailedRepliesRef.current.get(conversationId);
               setConversations((current) =>
                 current.map((conversation) =>
                   conversation.id === conversationId
@@ -3066,11 +3313,17 @@ export function useDialogueChat({
                         messages: mergeServerHistory(
                           conversation.messages,
                           mappedMessages,
+                          suppressed,
                         ),
                       }
                     : conversation,
                 ),
               );
+              // 旧回复已处理完：若用户之后刷新/重开，历史里那条 ai 本来就在
+              // user1 之前之外（没有新 user 夹着），可以正常显示。
+              if (suppressed) {
+                suppressedFailedRepliesRef.current.delete(conversationId);
+              }
             }
           } catch {
             // 后台校正失败不能覆盖已经完成的正常回复。
@@ -3090,6 +3343,81 @@ export function useDialogueChat({
         }
         message.error(error instanceof Error ? error.message : "消息发送失败");
         markUserMessageFailed(conversationId, text, true);
+        /*
+         * SSE 断流 / error 帧时服务端可能已把用户消息落库，但这一轮的回复
+         * 不能补显示：用户看到失败标记后大概率会重发，补回的旧回复会夹在
+         * 失败消息和重发消息之间（user1 → ai1 → user2），顺序就乱了。
+         * 这里只确认用户消息的落库状态，回复交给重试重新生成。
+         */
+        void (async () => {
+          try {
+            const synced = await getConversationMessages(conversationId, {
+              limit: 60,
+            });
+            const serverMessages = synced.data?.messages ?? [];
+            if (serverMessages.length === 0) return;
+            const mappedMessages = toDialogueMessages(
+              serverMessages,
+              activeAgentId,
+            );
+            // 找到本轮用户消息在服务端历史里的位置，剔除它之后由失败请求
+            // 落库的回复；更早轮次的回复保留。
+            let lastUserIndex = -1;
+            for (let i = mappedMessages.length - 1; i >= 0; i -= 1) {
+              const m = mappedMessages[i];
+              if (
+                m.role === "user" &&
+                m.text.trim() === text.trim()
+              ) {
+                lastUserIndex = i;
+                break;
+              }
+            }
+            // 记下被剔除的旧回复签名：重发成功后拉历史时它还会回来，
+            // 需要继续过滤，才能保持 user1 → user2 → 新回复的顺序。
+            if (lastUserIndex >= 0) {
+              const staleSignatures = new Set(
+                mappedMessages
+                  .slice(lastUserIndex + 1)
+                  .filter((m) => m.role === "ai")
+                  .map(dialogueMessageSignature),
+              );
+              if (staleSignatures.size > 0) {
+                suppressedFailedRepliesRef.current.set(
+                  conversationId,
+                  staleSignatures,
+                );
+              }
+            }
+            const confirmedMessages =
+              lastUserIndex >= 0
+                ? mappedMessages
+                    .filter(
+                      (m, i) => i <= lastUserIndex || m.role !== "ai",
+                    )
+                    .map((m, i) =>
+                      i === lastUserIndex && m.role === "user"
+                        ? { ...m, failed: true }
+                        : m,
+                    )
+                : mappedMessages;
+            setConversations((current) =>
+              current.map((conversation) =>
+                conversation.id === conversationId
+                  ? {
+                      ...conversation,
+                      messages: mergeServerHistory(
+                        conversation.messages,
+                        confirmedMessages,
+                      ),
+                    }
+                  : conversation,
+              ),
+            );
+          } catch {
+            // 校正失败维持失败标记即可
+          }
+        })();
         if (editMessageId) {
           // 编辑请求失败时本地已经截断了旧回复；用服务端数据还原到真实状态。
           void getConversations(1, 200)

@@ -79,6 +79,10 @@ export interface MessageView {
   livePoints?: number
   /** 扣费后剩余积分（done 事件 remaining_points） */
   remainingPoints?: number
+  /** 本回合点发送的时刻；同一回合的多轮消息共用同一根秒表 */
+  turnStartedAt?: number
+  /** 同一次回复的后续段落：不重复头像与称呼 */
+  continuedFromPrevious?: boolean
   /** 生成图片的地址（done 事件 image_url / 历史消息 image_url） */
   imageUrl?: string
   /** 是否可重试（发送失败时标记） */

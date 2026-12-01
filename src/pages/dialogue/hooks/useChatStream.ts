@@ -49,7 +49,11 @@ export interface UseChatStreamOptions {
   /** 会话列表刷新回调（新对话 / 更新 lastMessage 后调用） */
   onConversationsChanged?: () => void
   /** 一轮对话正常完成后的回调 */
-  onSendComplete?: (userText: string, aiResponse: string) => void
+  onSendComplete?: (
+    userText: string,
+    aiResponse: string,
+    signals?: { toolRounds: number; toolNames: string[] },
+  ) => void
   /** 用户手动选择的技能 ID（意图匹配时始终保留） */
   skillIds?: number[]
   /** 指定 Agent ID（不传取后端默认 Agent） */
@@ -281,6 +285,7 @@ export function useChatStream({
       const webSearchEnabled = capabilitiesRef.current.webSearch !== false
       /** 自主工具轮次：允许「搜索 → 读页 → 再搜」这类多步研究，不设轮次上限 */
       let toolRound = 0
+      const usedToolNames = new Set<string>()
       let forceFinal = false
       let pendingToolImages: string[] = []
       const obviousFastChat = isObviousFastChat(String(opts.message ?? ''))
@@ -291,10 +296,10 @@ export function useChatStream({
         // 工具循环：模型自主调用本地工具（联网研究 / 桌面文件）→ 前端执行 → 回传后端继续
         for (;;) {
           const shouldSendTools = agentToolDefsEnabled && !forceFinal
-          // 先按决策模型的路由结果裁剪：请求体只带名字，不带全部 schema。
-          const routedToolDefs = shouldSendTools
-            ? appendSelfBuiltTools(
-                await buildRoutedTools(
+          // 工具路由与本地记忆上下文互不依赖，并发准备，避免首包前串行叠加。
+          const [routedTools, clientMemoryContext] = await Promise.all([
+            shouldSendTools
+              ? buildRoutedTools(
                   conversationIdRef.current || opts.uuid || 'unknown',
                   getDialogueToolDefs(agentId, conversationIdRef.current, {
                     functionCallEnabled: agentToolDefsEnabled,
@@ -302,13 +307,13 @@ export function useChatStream({
                   }),
                   pendingMessage,
                   toolRound > 0,
-                ),
-              )
-            : []
-          const clientMemoryContext =
+                ).then((defs) => appendSelfBuiltTools(defs))
+              : Promise.resolve([]),
             toolRound === 0 && obviousFastChat
-              ? ''
-              : await loadLocalMemoryContext(pendingMessage)
+              ? Promise.resolve('')
+              : loadLocalMemoryContext(pendingMessage),
+          ])
+          const routedToolDefs = routedTools
           const { stream, response } = await streamChat(
             {
               message: pendingMessage,
@@ -492,6 +497,7 @@ export function useChatStream({
           if (awaitingTools && pendingToolCalls.length > 0) {
             assistantReasoningContent = roundReasoning
             toolRound += 1
+            for (const call of pendingToolCalls) usedToolNames.add(call.name)
 
             const results: ToolResultPayload[] = []
             for (const call of pendingToolCalls) {
@@ -568,7 +574,10 @@ export function useChatStream({
         if (sawErrorEvent) return
         // 智能体记忆：整轮对话完成后记录用户消息 + AI 回复
         console.log('[Hermes] runTurn 完成, 即将调用 onSendComplete, userText:', lastSentTextRef.current?.slice(0, 30), 'reply:', lastReply?.slice(0, 30))
-        onSendComplete?.(lastSentTextRef.current, lastReply)
+        onSendComplete?.(lastSentTextRef.current, lastReply, {
+          toolRounds: toolRound,
+          toolNames: [...usedToolNames],
+        })
         // 回复完成提示：只要不在当前对话框（窗口失焦/最小化/看别的页面会话），有回复即系统提示
         const inCurrent =
           document.hasFocus() && conversationIdRef.current === getActiveConversationUuid()

@@ -204,6 +204,8 @@ export interface ChatRequest {
   agentId?: number;
   /** 工具定义列表（Function Calling，可选） */
   tools?: unknown[];
+  /** 工具 id 列表：聊天只传 id，服务端按注册表还原 schema */
+  toolIds?: number[];
   /** 强制模型进入工具循环；桌面任务未完成时持续要求下一次工具调用 */
   toolChoice?:
     | "auto"
@@ -260,10 +262,29 @@ export interface ChatRequest {
   clientSoul?: string;
   /** 本地记忆索引全文与最近三条正文，由 Electron 主进程按需构建 */
   clientMemoryContext?: string;
+  /** 本地记忆上下文的内容指纹：hash 命中服务端缓存时可不传全文 */
+  clientMemoryHash?: string;
   /** 身份状态（记忆/心情/traits），由客户端调用 identity 技能生成 */
   identityContext?: string;
   /** 对话页的虚拟生命开关；为 false 时后端不注入情绪/关系/自主生活 */
   virtualLifeEnabled?: boolean;
+  /**
+   * 任务轮「只说不做」的推动信号。
+   *
+   * 任务模式里模型有时只写一句过程旁白（「我先翻一下目录」）却不发起
+   * tool_call，客户端如果按「没工具调用 = 说完了」收尾，任务就断在半路。
+   * 置为 true 时服务端不重复落库用户消息、不做闲聊收缩，只在末尾追加
+   * 一段「直接动手，别只描述」的指令，让模型把这一轮继续做完。
+   */
+  taskNudge?: boolean;
+  /**
+   * 本次请求是同一用户回合里的工具续轮。
+   *
+   * 置为 true 时 message 可以为空：服务端据此跳过决策模型、输入风控和
+   * 记忆召回这些「新用户回合」才需要的步骤，直接用历史 + tool_results
+   * 继续推理。不带这个标记时，空 message 仍会被拒绝。
+   */
+  toolContinuation?: boolean;
 }
 
 /** 本地工具调用结果（回传给后端继续工具循环） */
@@ -1304,6 +1325,9 @@ export async function streamChat(
       ...(params.queryValue ? { query_value: params.queryValue } : {}),
       ...(params.agentId ? { agent_id: params.agentId } : {}),
       ...(params.tools && params.tools.length ? { tools: params.tools } : {}),
+      ...(params.toolIds && params.toolIds.length
+        ? { tool_ids: params.toolIds }
+        : {}),
       ...(params.toolChoice ? { tool_choice: params.toolChoice } : {}),
       ...(params.useAgentTools ? { use_db_tools: 1 } : {}),
       ...(params.toolResults && params.toolResults.length
@@ -1336,6 +1360,7 @@ export async function streamChat(
       ...(params.allowAgentSwitch ? { allow_agent_switch: 1 } : {}),
       ...(params.clientContext ? { client_context: params.clientContext } : {}),
       ...(params.clientSoul ? { client_soul: params.clientSoul } : {}),
+      ...(params.clientMemoryHash ? { client_memory_hash: params.clientMemoryHash } : {}),
       ...(params.clientMemoryContext
         ? { client_memory_context: params.clientMemoryContext }
         : {}),
@@ -1345,6 +1370,8 @@ export async function streamChat(
       ...(typeof params.virtualLifeEnabled === "boolean"
         ? { virtual_life_enabled: params.virtualLifeEnabled }
         : {}),
+      ...(params.taskNudge ? { task_nudge: 1 } : {}),
+      ...(params.toolContinuation ? { tool_continuation: 1 } : {}),
     }),
     signal: effectiveSignal,
   });

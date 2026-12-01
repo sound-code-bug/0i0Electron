@@ -1,1 +1,0 @@
-import{t as e}from"./jsx-runtime-By8HlURe.js";import{t}from"./icon-DQOktNlL.js";var n=e();function r(){return(0,n.jsx)(`div`,{className:`absolute inset-0 z-20 grid place-items-center`,children:(0,n.jsx)(`img`,{src:t,alt:`0i0`,draggable:!1,className:`size-24 select-none object-contain opacity-90 drop-shadow-[0_18px_40px_rgba(0,0,0,0.18)]`})})}export{r as default};

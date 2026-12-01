@@ -12,10 +12,15 @@ import { loadAgentMemory, saveAgentMemory } from '@/services/agent-memory'
 import { clientFetch } from '@/services/api/index'
 import { getAgentMemories } from '@/services/api/client-settings'
 import { hermesMemory } from '@/services/hermes-memory'
+import {
+  clearContextCheckpoint,
+  loadContextCheckpoint,
+  saveContextCheckpoint,
+} from '@/services/context-checkpoint'
 import { resolveApiBaseURL } from '@/utils/request'
 
-/** 每多少轮对话触发一次自动提炼 */
-const DISTILL_INTERVAL = 20
+/** 每多少轮对话触发一次自动提炼（20 轮太久，角色的人格记忆长时间空窗） */
+const DISTILL_INTERVAL = 8
 
 /** 每个 agent 的对话轮次计数（内存，重启归零） */
 const turnCounters = new Map<string, number>()
@@ -100,13 +105,25 @@ export async function distillSoul(
     }
   }
 
-  // 没有素材就跳过
-  if (!factsText && !serverFactsText && !latestTurn && !currentSoul) {
+  // 上次提炼失败留下的 checkpoint：把未消化的原始素材拼进本次输入，避免信息丢失
+  const pendingCheckpoint = await loadContextCheckpoint(agentName)
+
+  // 没有素材就跳过（checkpoint 本身也算素材）
+  if (
+    !factsText &&
+    !serverFactsText &&
+    !latestTurn &&
+    !currentSoul &&
+    !pendingCheckpoint?.rawTurn
+  ) {
     console.log('[SoulDistill] 无素材可提炼，跳过')
     return ''
   }
 
   const parts: string[] = []
+  if (pendingCheckpoint?.rawTurn) {
+    parts.push('【上次提炼失败保留的原始对话】\n' + pendingCheckpoint.rawTurn.slice(0, 3000))
+  }
   if (currentSoul) {
     parts.push('【当前人设文档】\n' + currentSoul.slice(0, 5000))
   } else {
@@ -132,6 +149,25 @@ export async function distillSoul(
   )
 
   const userPrompt = parts.join('\n\n')
+
+  // 预压缩 checkpoint：提炼会覆写 SOUL.md，把原始素材先落盘。
+  // 提炼成功就清除，失败/结果太短就保留，下次提炼带上重试。
+  const checkpointFacts = (factsText ? factsText.split('\n') : [])
+    .map((line) => line.trim())
+    .filter(Boolean)
+  // checkpoint 是累积的：上次失败留下的 rawTurn 若被本次覆盖会永久丢失，
+  // 所以拼接保留（截断上限 8000，防止无限膨胀）。
+  const mergedRawTurn = [
+    pendingCheckpoint?.rawTurn ?? '',
+    latestTurn ?? '',
+  ].filter(Boolean).join('\n\n').slice(0, 8000)
+  await saveContextCheckpoint({
+    agentKey: agentName,
+    turn: getTurnCount(agentName),
+    createdAt: new Date().toISOString(),
+    rawTurn: mergedRawTurn,
+    factsSnapshot: checkpointFacts,
+  })
 
   try {
     // 用专门的提炼接口：走 /client/chat 会把这段提示词当成用户消息写进会话，
@@ -161,7 +197,18 @@ export async function distillSoul(
     }
 
     await saveAgentMemory(agentName, newSoul)
+    await clearContextCheckpoint(agentName)
     resetTurnCount(agentName)
+    // 同步到服务端托管：聊天请求不再传 client_soul，服务端组装提示词时自取。
+    // 同步失败不阻塞提炼（本地文件仍是权威副本，下次提炼会重试同步）。
+    if (options.agentId && options.agentId > 0) {
+      try {
+        const { syncAgentSoul } = await import('@/services/api/client-characters')
+        await syncAgentSoul(options.agentId, newSoul)
+      } catch (syncError) {
+        console.warn('[SoulDistill] 服务端 SOUL 同步失败（本地已保存，下次提炼重试）:', syncError)
+      }
+    }
     console.log('[SoulDistill] 已提炼并覆写 soul/' + agentName + '/SOUL.md (' + newSoul.length + ' 字)')
     return newSoul
   } catch (error) {

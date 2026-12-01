@@ -2,8 +2,8 @@
  * 能力预路由（客户端侧）。
  *
  * 发聊天请求之前先问一次后端「这一轮需要哪几组能力」：
- *   - 只上报本机可用工具的**名字**（几十个短字符串）
- *   - 服务端用决策模型判断，返回需要下发的工具名
+ *   - 只传用户本轮消息原文，不传工具 schema，也不传技能清单
+ *   - 服务端用决策模型判断（工具/插件/技能目录由服务端自查）
  *   - 客户端据此裁剪自己的工具定义
  *
  * 这样聊天请求体里不再出现几十个完整 function schema，
@@ -14,11 +14,13 @@
  */
 import { post } from "@/utils/request";
 import { getRuntimeTools } from "@/services/custom-tool-registry";
+import { ALWAYS_KEEP_TOOL_NAMES } from "@/services/tool-catalog";
+import { isObviousFastChat } from "@/services/fast-chat";
 
 export interface CapabilityRouteResult {
   /** 决策模型选中的能力组 key */
   capability_keys: string[];
-  /** 需要下发的工具名（只包含本机确实拥有的） */
+  /** 需要下发的工具名（服务端按目录展开） */
   tool_names: string[];
   /** 需要加载的已启用技能 id */
   skill_ids: number[];
@@ -26,12 +28,6 @@ export interface CapabilityRouteResult {
   degraded: boolean;
   reason: string;
   ms: number;
-}
-
-export interface CapabilityRouteSkill {
-  id: number;
-  name: string;
-  description?: string;
 }
 
 /** 路由请求超时：必须在首包前完成，不能拖住聊天。 */
@@ -77,16 +73,16 @@ function normalize(value: unknown, fallback: CapabilityRouteResult): CapabilityR
  * 请求一次能力预路由。
  *
  * @param message 用户本轮输入原文
- * @param toolNames 本机可用工具名（不要传 schema）
- * @param skills 客户端可用的已启用技能
+ * @param toolNames 本机可用工具名（仍用于去重指纹；不再上报给服务端）
+ * @param conversationUuid 当前会话 uuid；服务端可按会话维度做路由缓存/统计
  */
 export async function routeCapabilities(
   message: string,
-  toolNames: string[],
-  skills: CapabilityRouteSkill[] = [],
+  toolNames: string[] = [],
+  conversationUuid?: string,
 ): Promise<CapabilityRouteResult> {
   const text = String(message ?? "").trim();
-  if (!text || toolNames.length === 0) {
+  if (!text) {
     return { ...FALLBACK, degraded: false, reason: "skipped" };
   }
 
@@ -98,13 +94,13 @@ export async function routeCapabilities(
   const task = (async (): Promise<CapabilityRouteResult> => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
+      const uuid = String(conversationUuid ?? "").trim();
       const response = await Promise.race([
         post<{ status: number; info: string; data: unknown }>(
           "/client/capability/route",
           {
             message: text.slice(0, 4000),
-            tool_names: toolNames,
-            skills: skills.slice(0, 40),
+            ...(uuid ? { uuid } : {}),
           },
         ),
         new Promise<never>((_, reject) => {
@@ -146,59 +142,30 @@ export function filterToolDefsByRoute<T>(
 
 /** 兼容各种 tool 结构取名。 */
 export function toolNameOf(tool: unknown): string {
-  if (!tool || typeof tool !== "object") return "";
-  const fn = (tool as { function?: { name?: unknown } }).function;
-  return fn ? String(fn.name ?? "").trim() : "";
+  if (!tool || typeof tool === "object") {
+    const fn = (tool as { function?: { name?: unknown } }).function;
+    return fn ? String(fn.name ?? "").trim() : "";
+  }
+  return "";
 }
 
 /**
  * 路由后也必须保留的工具：没有它们，模型既看不到能力目录，
- * 也无法向用户请求确认。口径与服务端 ProgressiveToolExposure 一致。
+ * 也无法向用户请求确认。
+ *
+ * 清单维护在 tool-catalog.ts（每条的 alwaysKeep 标记），这里只做派生：
+ * 原来这份手写数组和权限、别名分散在三处，加一个常驻工具要记着改三个地方。
  */
-export const ROUTE_ALWAYS_KEEP = [
-  "select_capability",
-  "list_capabilities",
-  "ask_user_choice",
-  "request_user_approval",
-  "send_progress_message",
-  // 「记住这件事」是随时可能发生的指令，被路由裁掉就只能写成本地笔记
-  "remember_memory",
-  // 核心操作能力常驻，理由同后端的 CORE_ACTION_TOOL_NAMES：
-  // 从 Hermes 的分法来的——terminal / read_file / write_file 这类一延迟，
-  // 模型就只能说「我有工具但用不了」，而不是真的去做。
-  "desktop_read_file",
-  "desktop_write_file",
-  "desktop_list_dir",
-  "desktop_search_files",
-  "terminal_exec",
-  "web_search",
-  "web_fetch",
-  // 会话授权后的只读电脑感知由客户端先裁掉未授权项；已存在就常驻，
-  // 让虚拟生命能自主决定看一眼，而不是等路由模型先选中 desktop 组。
-  "desktop_peek",
-  // 界面操作常驻：用户一句「打开浏览器/换个深色」就该能立刻执行，
-  // 不能因为路由模型没选中而被裁掉。
-  "client_open_browser",
-  "client_close_browser",
-  "client_switch_panel",
-  "client_navigate",
-  "client_set_theme",
-  "client_scroll_messages",
-  "client_highlight",
-  "client_copy_text",
-  "client_dom_snapshot",
-  "client_dom_act",
-  "call_api",
-  // 缺工具时唯一的自救入口。被裁掉的话，模型只能拿不合适的工具硬凑，
-  // 或者干脆伪造调用。
-  "create_client_tool",
-] as const;
+export const ROUTE_ALWAYS_KEEP: readonly string[] = ALWAYS_KEEP_TOOL_NAMES;
 
 /**
  * 会话级路由结果：工具续轮没有新的用户输入，必须沿用首轮算出的集合，
  * 否则第二轮工具会突然消失。新用户消息到达时覆盖。
- */const routedToolNames = new Map<string, { names: Set<string>; at: number }>();
+ */
+const routedToolNames = new Map<string, { names: Set<string>; at: number }>();
 const ROUTE_CACHE_TTL_MS = 5 * 60 * 1000;
+/** 预路由命中的技能 id，按会话缓存；请求体组装时取走 */
+const routedSkillIdsByConversation = new Map<string, { ids: number[]; at: number }>();
 
 /**
  * 本次运行期间刚创建的自建工具。
@@ -237,12 +204,6 @@ export function appendSelfBuiltTools(tools: unknown[]): unknown[] {
 }
 
 /**
- * 按决策模型的路由结果裁剪工具定义。
- *
- * 请求体只带本机工具名去换一份「本轮下发哪些工具」的答案，
- * 不再把全部 schema 传给后端。路由不可用时原样返回全量工具。
- */
-/**
  * 是否按路由结果裁剪工具。
  *
  * 试过关掉、全量下发 74 个工具，结果输入直接顶到 77663 字符，
@@ -275,8 +236,26 @@ export async function buildRoutedTools(
     return tools;
   }
 
+  /*
+   * 续轮（同一回合里又带着工具结果回来）不能因为路由缓存过期就把工具收窄：
+   * 多步任务跑满 5 分钟后 TTL 失效，缓存一没就只剩常驻工具，
+   * 模型手里突然没有文件/终端工具，只能给一句总结收尾——
+   * 表现就是任务做到一半自己停了。这里回退到首轮的全量集合。
+   */
+  if (hasToolResults && !fresh) {
+    return tools;
+  }
+
+  // 纯寒暄（你好/谢谢/嗯）不问决策模型：直接只留常驻工具。
+  // 这类消息不需要任何能力，省一次预路由请求的延迟和决策模型积分。
+  if (isObviousFastChat(text)) {
+    routedToolNames.delete(conversationId);
+    routedSkillIdsByConversation.delete(conversationId);
+    return filterToolDefsByRoute(tools, [], ROUTE_ALWAYS_KEEP);
+  }
+
   const names = tools.map(toolNameOf).filter(Boolean);
-  const route = await routeCapabilities(text, names);
+  const route = await routeCapabilities(text, names, conversationId);
   if (route.degraded) {
     routedToolNames.delete(conversationId);
     return tools;
@@ -286,8 +265,26 @@ export async function buildRoutedTools(
     names: new Set(route.tool_names),
     at: Date.now(),
   });
+  // 决策模型命中的技能 id：下一轮请求体合并进 skill_ids，服务端注入对应 SKILL.md
+  routedSkillIdsByConversation.set(conversationId, {
+    ids: route.skill_ids,
+    at: Date.now(),
+  });
 
   return filterToolDefsByRoute(tools, route.tool_names, ROUTE_ALWAYS_KEEP);
+}
+
+/**
+ * 取走预路由命中的技能 id（取后即清，避免串轮复用）。
+ *
+ * useDialogueChat 在组装请求体时调用，把决策模型选出的技能合并进
+ * 用户手动选择的 skillIds。没有命中返回空数组。
+ */
+export function takeRoutedSkillIds(conversationId: string): number[] {
+  const cached = routedSkillIdsByConversation.get(conversationId);
+  if (!cached) return [];
+  routedSkillIdsByConversation.delete(conversationId);
+  return cached.ids;
 }
 
 /** 会话结束或删除会话时清掉缓存，避免串会话。 */

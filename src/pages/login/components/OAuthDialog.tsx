@@ -52,7 +52,7 @@ export default function OAuthDialog({ provider, onClose, onSuccess, onError }: P
 
   const Icon = provider.icon
 
-  /** 用户点击「同意授权」：获取真实 Google 资料或进入本地模拟授权 */
+  /** 用户点击「同意授权」：真实 Google / 本地模拟授权 */
   const handleApprove = async () => {
     setAuthorizing(true)
     try {
@@ -195,7 +195,11 @@ function ConsentStage({
           style={{ backgroundColor: provider.color }}
         >
           {authorizing && <Loader2 className="size-4 animate-spin" />}
-          {authorizing ? '授权处理中…' : realGoogle ? '使用 Google 账号继续' : '同意授权'}
+          {authorizing
+            ? '授权处理中…'
+            : realGoogle
+              ? '使用 Google 账号继续'
+              : '同意授权'}
         </button>
         <button
           type="button"

@@ -1549,6 +1549,11 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
     void loadCustomToolRegistry().catch((error) => {
       console.warn("[custom-tools] runtime registry load failed", error);
     });
+    // 工具 schema 回传：聊天只传 tool_ids 的链路依赖服务端注册表里的
+    // input_schema，登录启动时同步一次（指纹未变则跳过）。
+    void import("@/services/tool-schema-sync")
+      .then(({ syncToolSchemas }) => syncToolSchemas())
+      .catch(() => undefined);
     if (!window.skillTools) return;
     void syncInstalledSkillsToLocal()
       .then((result) => {

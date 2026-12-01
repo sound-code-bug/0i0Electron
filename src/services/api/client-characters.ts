@@ -349,6 +349,14 @@ export interface RuntimeToolDefinition {
   }
 }
 
+/** 同步客户端提炼的 SOUL.md 到服务端托管（聊天时服务端自取，请求不再传全文） */
+export function syncAgentSoul(
+  agentId: number,
+  content: string,
+): Promise<ApiResp<{ agent_id: number; length: number; synced_at: string }>> {
+  return put(`/client/agents/${agentId}/soul`, { content })
+}
+
 export function getRuntimeToolDefinitions(): Promise<
   ApiResp<{ data: RuntimeToolDefinition[] }>
 > {

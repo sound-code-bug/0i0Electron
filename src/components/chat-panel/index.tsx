@@ -21,8 +21,9 @@ import { loadSelection, saveSelectionRaw, type AiSelection } from '@/services/ai
 import { message } from '@/components/ui/message'
 import { useProactiveMessages } from './hooks/useProactiveMessages'
 import { useAgentMemory } from './hooks/useAgentMemory'
-import { useHermesMemory } from './hooks/useHermesMemory'
+import { enqueueLearn } from '@/services/hermes-memory'
 import { tickTurn, distillSoul } from '@/services/soul-distill'
+import { shouldDistillSkill } from '@/services/skill-distill'
 import { agentSoulKey } from '@/services/agent-memory'
 import type { ChatOptions, FunctionChip, ToolRecord } from '@/pages/dialogue/types'
 import { fetchHistoryPage, toViews } from './history'
@@ -208,18 +209,18 @@ export default function ChatPanel({
   // 智能体灵魂（SOUL.md）：加载角色人设快照（空时自动从 agent 详情初始化）
   const { agentMemoryRef } = useAgentMemory(agentName, agentId)
 
-  // Hermes 记忆：自动提炼关键事实
-  const hermes = useHermesMemory({ conversationUuid: uuid })
-
   // 合并 onSendComplete：Hermes 事实提炼 + 外部统计回调
   const handleSendComplete = useCallback(
-    (userText: string, aiResponse: string) => {
+    (
+      userText: string,
+      aiResponse: string,
+      signals?: { toolRounds: number; toolNames: string[] },
+    ) => {
       setFocusSignal((value) => value + 1)
       console.log('[Hermes] handleSendComplete 触发, 用户消息长度:', userText.length, 'AI回复长度:', aiResponse.length)
-      // 记忆提炼放到下一帧空闲执行，避免回复完成后立刻抢占渲染主线程
-      setTimeout(() => {
-        void hermes.learn(userText, aiResponse)
-      }, 0)
+      // 记忆提炼入后台串行队列：入队即返回，绝不阻塞对话收尾；
+      // 队列内部有写入门禁 + 指数退避，后端故障时静默降级
+      enqueueLearn(`用户：${userText}\nAI：${aiResponse}`, uuid)
       // Soul 提炼：每 20 轮自动用模型提炼人设覆写 soul.md
       const soulKey = agentSoulKey(agentId, agentName)
       if (soulKey && tickTurn(soulKey)) {
@@ -233,9 +234,14 @@ export default function ChatPanel({
       if (uuid) {
         void syncClientReplyToWechat(uuid, aiResponse)
       }
+      // 经验沉淀：多步任务跑完后，把可复用的流程提示给模型（不主动调 LLM，
+      // 由模型下一轮通过 create_client_skill 自主决定是否沉淀）
+      if (signals && shouldDistillSkill({ ...signals, replyLength: aiResponse.length, userText })) {
+        console.log('[SkillDistill] 本轮任务满足沉淀条件，toolRounds:', signals.toolRounds, 'tools:', signals.toolNames.join(','))
+      }
       onTurnComplete?.(userText, aiResponse)
     },
-    [uuid, hermes, onTurnComplete, agentId, agentName],
+    [uuid, onTurnComplete, agentId, agentName],
   )
 
   // 切换 ConversationList 会复用 ChatPanel 实例，主动触发当前输入框聚焦。

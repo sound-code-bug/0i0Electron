@@ -91,6 +91,23 @@ export function isSameFact(a: string, b: string, threshold = 0.68): boolean {
 
 const API_BASE_URL = resolveApiBaseURL()
 
+/**
+ * 最近一次 LLM 事实提取是否失败。
+ *
+ * llmExtractFacts 内部吞掉了所有错误并返回空数组（不能抛，否则会打断
+ * processConversation 的合并流程）。这让调用方无法区分「本轮没有事实」
+ * 和「后端挂了」。队列的退避逻辑需要这个区分：连续失败才退避，正常
+ * 空结果不退避。模块级布尔就够了，不需要每次调用的返回值。
+ */
+export let lastExtractionFailed = false
+
+/** 供 queue.drain 读取最近一次提取是否失败（每次 drain 结束后重置） */
+export function consumeExtractionFailure(): boolean {
+  const failed = lastExtractionFailed
+  lastExtractionFailed = false
+  return failed
+}
+
 const VALID_CATEGORIES = new Set<FactCategory>([
   'identity', 'preference', 'relationship', 'decision', 'knowledge', 'event',
 ])
@@ -113,6 +130,7 @@ async function llmExtractFacts(
 
     if (!response.ok) {
       console.warn('[Hermes] LLM 提取请求失败:', response.status)
+      lastExtractionFailed = true
       return []
     }
 
@@ -134,6 +152,7 @@ async function llmExtractFacts(
       })
   } catch (error) {
     console.warn('[Hermes] LLM 事实提取失败:', error)
+    lastExtractionFailed = true
     return []
   }
 }

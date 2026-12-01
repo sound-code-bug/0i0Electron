@@ -396,6 +396,67 @@ export function useDialogueHistory({
     setHistoryStates(next);
   }, []);
 
+  /**
+   * 只追加「比本地更新的消息」，用于刷新/断流后的补拉。
+   *
+   * 页面刷新会直接拆掉正在跑的 SSE，但服务端的工具循环有
+   * ignore_user_abort，会继续把这一轮跑完并落库。刷新后前端只拿到
+   * 那一刻的历史快照，后续落库的消息再没有任何通道送达，界面就停在
+   * 「行，我进后端翻翻」这种中间态，看起来像断线。
+   *
+   * 这里不做分页、不覆盖已有气泡，只按 id 取出比本地最新一条更新的消息
+   * 追加进去，因此重复调用是幂等的，也不会把已删除/已编辑的旧内容带回。
+   */
+  const appendNewerMessages = useCallback(
+    async (conversationId: string): Promise<boolean> => {
+      if (!conversationId || !getClientToken()) return false;
+      const raw =
+        rawMessagesByConversationRef.current.get(conversationId) ?? [];
+      const newestKnownId = raw.reduce(
+        (max, message) => (message.id > max ? message.id : max),
+        0,
+      );
+      /*
+       * 不复用 50 行的首屏批次：刷新后服务端可能已经又写了十几条工具轮，
+       * 50 行原始记录经常装不下「刷新点之后」的全部内容，中间就会断层。
+       * 这里按接口上限取，保证跨度足够覆盖一整轮长任务。
+       */
+      const response = await getConversationMessages(conversationId, {
+        limit: 100,
+      });
+      if (response.status !== 200) return false;
+      const rows = response.data?.messages ?? [];
+      const newer = rows.filter(
+        (message) => message.id > newestKnownId,
+      );
+      if (newer.length === 0) return false;
+
+      rawMessagesByConversationRef.current.set(
+        conversationId,
+        mergeRawMessages(raw, newer),
+      );
+      setConversations((currentConversations) =>
+        currentConversations.map((conversation) => {
+          if (conversation.id !== conversationId) return conversation;
+          const incoming = toDialogueMessages(newer, conversation.agentId);
+          const existingKeys = new Set(
+            conversation.messages.map(dialogueMessageKey),
+          );
+          const uniqueIncoming = incoming.filter(
+            (item) => !existingKeys.has(dialogueMessageKey(item)),
+          );
+          if (uniqueIncoming.length === 0) return conversation;
+          return {
+            ...conversation,
+            messages: [...conversation.messages, ...uniqueIncoming],
+          };
+        }),
+      );
+      return true;
+    },
+    [fetchHistoryBubbleBatch],
+  );
+
   const activateConversation = useCallback(
     (conversationId: string) => {
       if (!conversationId) return;
@@ -424,6 +485,7 @@ export function useDialogueHistory({
     activateConversation,
     loadConversationHistory,
     loadOlderMessages,
+    appendNewerMessages,
     resetConversationHistory,
   };
 }

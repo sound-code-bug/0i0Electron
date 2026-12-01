@@ -6,7 +6,7 @@ interface Props {
   disabled?: boolean
 }
 
-/** 第三方登录入口（微信 / Google OAuth 2.0） */
+/** 第三方登录入口（Google OAuth 2.0） */
 export default function ThirdPartyLogin({ callbacks, disabled }: Props) {
   return (
     <div className="mt-6">

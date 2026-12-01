@@ -1,16 +1,14 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
-import {
-  routeLocalSkill,
-  type SkillRouterData,
-} from '@/services/api/client-skill-router'
-import type {
-  LoadedLocalSkill,
-  SkillRegistryEntry,
-  SkillRegistrySnapshot,
-} from '@/types/skill-tools'
 import { getActiveSkillUserUid } from '@/services/local-skill-identity'
 
-export const LOCAL_SKILL_CONFIDENCE_THRESHOLD = 0.8
+/**
+ * 本地技能只有一条路径：模型按需调用 load_local_skill 读取完整 SKILL.md。
+ *
+ * 曾经还有一条「发请求前先让小模型预路由技能」的路径（prepareLocalSkillRouting +
+ * /client/skills/route-local），已删除：它要求置信度 0.8 以上才触发，大多数消息
+ * 都不命中，却要在每次发送前多等一次串行路由；真正命中时也和下面的按需加载
+ * 拿到同样的正文。保留它只会让首字延迟多几秒。
+ */
 
 export const LOCAL_SKILL_TOOL = {
   type: 'function',
@@ -31,146 +29,6 @@ export const LOCAL_SKILL_TOOL = {
     },
   },
 } as const
-
-export type LocalSkillRouteAction = 'load' | 'fallback' | 'none'
-
-export interface LocalSkillRoutingResult {
-  action: LocalSkillRouteAction
-  decision?: SkillRouterData
-  selected?: SkillRegistryEntry
-  context?: string
-  catalog?: string
-}
-
-export function gateLocalSkillDecision(
-  decision: SkillRouterData,
-  availableSkillIds: Iterable<string>,
-  confidenceThreshold = LOCAL_SKILL_CONFIDENCE_THRESHOLD,
-): { action: LocalSkillRouteAction; selectedId?: string } {
-  const choice = String(decision.choice ?? '').trim()
-  if (!choice || choice === 'other') return { action: 'none' }
-  if (decision.degraded) return { action: 'fallback' }
-
-  const available = new Set(availableSkillIds)
-  if (!available.has(choice)) return { action: 'fallback' }
-  if (Number(decision.confidence) >= confidenceThreshold) {
-    return { action: 'load', selectedId: choice }
-  }
-  return { action: 'fallback' }
-}
-
-function oneLine(value: string): string {
-  return String(value ?? '').replace(/\s+/g, ' ').trim()
-}
-
-export function buildLocalSkillCatalog(entries: SkillRegistryEntry[]): string {
-  const available = entries.filter((entry) => entry.status === 'available')
-  if (available.length === 0) return ''
-  return [
-    '可用本地能力（plugin 扩展能力，skill 指导任务）：',
-    ...available.map(
-      (entry) =>
-        `- kind=${entry.kind} | id=${entry.id} | 名称=${oneLine(entry.name)} | 说明=${oneLine(entry.desc)}`,
-    ),
-  ].join('\n')
-}
-
-export function buildLocalSkillContext(skill: LoadedLocalSkill): string {
-  return [
-    `能力类型：${skill.kind === 'plugin' ? 'plugin' : 'skill'}`,
-    `能力 ID：${skill.id}`,
-    `能力名称：${skill.name}`,
-    `定义文件：${skill.path}`,
-    `能力目录：${skill.directory}`,
-    skill.resources.length > 0
-      ? `目录内资源：${skill.resources.join('、')}`
-      : '目录内资源：无',
-    '',
-    skill.content,
-  ].join('\n')
-}
-
-async function currentRegistry(): Promise<SkillRegistrySnapshot | null> {
-  const api = typeof window === 'undefined' ? undefined : window.skillTools
-  if (!api?.getRegistry) return null
-  const userUid = getActiveSkillUserUid()
-  if (!userUid) return null
-  const result = await api.getRegistry(userUid)
-  return result.ok && result.data ? result.data : null
-}
-
-export async function prepareLocalSkillRouting(
-  message: string,
-): Promise<LocalSkillRoutingResult> {
-  const snapshot = await currentRegistry().catch(() => null)
-  const availableEntries =
-    snapshot?.entries.filter(
-      (entry) => entry.status === 'available' && entry.kind === 'skill',
-    ) ?? []
-  if (availableEntries.length === 0) return { action: 'none' }
-  const routing = snapshot?.config?.routing
-  if (routing?.skillAutoMatch === false) return { action: 'none' }
-  const fallbackToMainModel = routing?.fallbackToMainModel !== false
-
-  const catalog = buildLocalSkillCatalog(availableEntries)
-  let decision: SkillRouterData
-  try {
-    decision = await routeLocalSkill(
-      message,
-      availableEntries.map((entry) => ({
-        id: entry.id,
-        name: entry.name,
-        description: entry.desc,
-        kind: entry.kind,
-      })),
-      routing?.routerTimeoutMs ?? 3000,
-    )
-  } catch {
-    return fallbackToMainModel
-      ? { action: 'fallback', catalog }
-      : { action: 'none' }
-  }
-
-  const gate = gateLocalSkillDecision(
-    decision,
-    availableEntries.map((entry) => entry.id),
-    routing?.confidenceThreshold ?? LOCAL_SKILL_CONFIDENCE_THRESHOLD,
-  )
-  if (gate.action === 'none') return { action: 'none', decision }
-  if (gate.action !== 'load' || !gate.selectedId) {
-    return fallbackToMainModel
-      ? { action: 'fallback', decision, catalog }
-      : { action: 'none', decision }
-  }
-
-  const selected = availableEntries.find((entry) => entry.id === gate.selectedId)
-  const api = typeof window === 'undefined' ? undefined : window.skillTools
-  const userUid = getActiveSkillUserUid()
-  if (!selected || !api?.loadRegistrySkill || !userUid) {
-    return fallbackToMainModel
-      ? { action: 'fallback', decision, catalog }
-      : { action: 'none', decision }
-  }
-
-  try {
-    const loaded = await api.loadRegistrySkill(selected.id, userUid)
-    if (!loaded.ok || !loaded.data) {
-      return fallbackToMainModel
-        ? { action: 'fallback', decision, catalog }
-        : { action: 'none', decision }
-    }
-    return {
-      action: 'load',
-      decision,
-      selected,
-      context: buildLocalSkillContext(loaded.data),
-    }
-  } catch {
-    return fallbackToMainModel
-      ? { action: 'fallback', decision, catalog }
-      : { action: 'none', decision }
-  }
-}
 
 export async function executeLoadLocalSkillTool(call: {
   tool_call_id: string

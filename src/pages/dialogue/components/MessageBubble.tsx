@@ -229,6 +229,7 @@ export const ToolChips = memo(function ToolChips({
   live = false,
   defaultExpanded = false,
   extraLines,
+  inline = false,
 }: {
   tools?: ToolRecord[]
   /** 当前这一轮是否仍在生成，用于运行态动画。 */
@@ -242,6 +243,8 @@ export const ToolChips = memo(function ToolChips({
   defaultExpanded?: boolean
   /** 服务端塞进正文的工具日志行，与工具记录共用同一套折叠样式。 */
   extraLines?: string[]
+  /** 与「思考过程」标签并排时，让按钮进同一行、展开内容自动换行。 */
+  inline?: boolean
   onOpenToolLink?: (tool: ToolRecord) => void
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded)
@@ -272,7 +275,13 @@ export const ToolChips = memo(function ToolChips({
   }
 
   return (
-    <div className="mb-1.5 flex w-full flex-col items-start gap-1">
+    <div
+      className={
+        inline
+          ? 'contents'
+          : 'mb-0.5 flex w-full flex-col items-start gap-0.5'
+      }
+    >
       <button
         type="button"
         aria-expanded={expanded}
@@ -292,7 +301,7 @@ export const ToolChips = memo(function ToolChips({
       </button>
 
       {expanded && (
-        <ul className="max-h-64 w-full max-w-[560px] space-y-0.5 overflow-y-auto scrollbar-hide pl-1">
+        <ul className={`max-h-64 space-y-0.5 overflow-y-auto scrollbar-hide pl-1 ${inline ? 'w-full basis-full' : 'w-full max-w-[560px]'}`}>
           {groups.map((group) => {
             const detailOpen = expandedTools[group.key] === true
             /*
@@ -683,7 +692,7 @@ export default memo(function MessageBubble({
           ) : null}
         </div>
 
-        <div className={`group flex max-w-[75%] flex-col gap-1 bubble relative
+        <div className={`group flex max-w-[75%] flex-col gap-0.5 bubble relative
           ${isUser ? 'col-start-1 row-start-1' : 'col-start-2 row-start-2'}
           ${isUser ? 'items-end' : 'items-start'}`}>
           {!isUser && m.reasoning && (

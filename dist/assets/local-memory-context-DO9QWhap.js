@@ -1,0 +1,1 @@
+async function e(e=``){if(typeof window>`u`||!window.memoryNotes?.context)return``;try{let t=await window.memoryNotes.context(e);return t.ok?t.data.prompt.trim():``}catch{return``}}export{e as t};
