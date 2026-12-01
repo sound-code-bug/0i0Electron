@@ -1187,12 +1187,29 @@ async function resolveModelCreatedFilePath(
   const raw = requestedPath.trim()
   const absolutePath = path.isAbsolute(raw) ? path.normalize(raw) : ''
   if (absolutePath) {
-    const [stat, workspaceRoot] = await Promise.all([
+    const [stat, parentStat, workspaceRoot] = await Promise.all([
       fs.stat(absolutePath).catch(() => null),
+      fs.stat(path.dirname(absolutePath)).catch(() => null),
       desktopWorkspaceRoot(process.env, allowedCDriveRoots),
     ])
     const skillRoot = path.join(workspaceRoot, '0i0-skills')
-    if (stat?.isFile() || isPathInside(absolutePath, skillRoot)) {
+    /*
+     * 目标目录已经存在时，允许按原路径写入（包括新建文件）。
+     *
+     * 以前只放行「文件已存在」，于是模型想改项目源码时永远落不进原位置：
+     * 它给 H:\0i0\0i0Laravel\app\VirtualLife\ContextBuilder.php，结果被改写到
+     * 安装目录的 file/YYYYMMDD/ 下，项目文件根本没动。模型发现写入"成功"但
+     * 内容没变，只好改用 terminal_exec 写 python 脚本去打补丁，机器上没装
+     * python 就又失败一次——一整个回合耗在绕路上。
+     *
+     * 仍然保留沙箱语义：只要求父目录存在（说明这是一处真实存在的目录，不是
+     * 模型随手编的路径），文件本身可以新建。Skill 工作区继续无条件放行。
+     */
+    if (
+      stat?.isFile() ||
+      isPathInside(absolutePath, skillRoot) ||
+      (parentStat?.isDirectory() === true && stat === null)
+    ) {
       return resolveWritablePath(absolutePath)
     }
   }

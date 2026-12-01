@@ -2820,15 +2820,27 @@ export function useDialogueChat({
              * 重跑一轮，并明确要求直接动手。推两次还不动手，就按它说的收尾，
              * 不再无限重试；闲聊轮（fast_chat / context_chat）完全不介入。
              */
+            /*
+             * 判定必须看「这一轮之前到底动过手没有」，不能只看有没有文字。
+             *
+             * 模型读完一堆文件后的正常总结同样没有 tool_call。把总结当成旁白
+             * 推回去，它会以为任务没完成、又去翻一遍，用户就会看到同样的意思
+             * 连着出现两三条（实测出现过：总结之后又自动续了两轮）。
+             *
+             * 只在 usedToolRounds === 0 时推——那才是「一句话都没动手」。
+             * 已经执行过工具的轮次，模型没有新调用就是在收尾，直接放行。
+             */
             const isTaskRound =
               executionMode === "task" || executionMode === "tool_round";
-            const onlyNarration =
+            const neverUsedTool = usedToolRounds === 0;
+            const hasVisibleText =
               assistantText.trim() !== "" &&
               !assistantText.includes("<||DSML||");
             if (
               isTaskRound &&
               !forceFinal &&
-              onlyNarration &&
+              neverUsedTool &&
+              hasVisibleText &&
               nudgeRound < MAX_NUDGE_ROUNDS
             ) {
               nudgeRound += 1;
