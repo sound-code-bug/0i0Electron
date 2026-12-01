@@ -85,6 +85,52 @@ function Section({
 const PRE_CLASS =
   "max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md bg-(--dlg-surface-strong) px-2 py-1.5 text-[11px] leading-relaxed text-(--dlg-text) [font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace]";
 
+/** 超过这个行数就先折叠，避免一条命令的输出把整个会话撑得读不下去。 */
+const COLLAPSED_LINE_LIMIT = 12;
+
+/**
+ * 长文本输出块。
+ *
+ * 终端命令经常一次吐几十上百行（目录树、grep 结果、构建日志）。以前它直接
+ * 铺成一块 56 高的小滚动区域，外层还有一个滚动容器——鼠标滚轮到底滚的是谁
+ * 都说不清，整段会话的节奏也被打断。这里只保留前若干行，其余折进「展开」，
+ * 想细看再点开，扫读时一眼就能略过。
+ */
+function OutputBlock({
+  text,
+  className = "",
+}: {
+  text: string
+  className?: string
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const lines = useMemo(() => text.split("\n"), [text])
+  const collapsible = lines.length > COLLAPSED_LINE_LIMIT
+  const visible = collapsible && !expanded
+    ? lines.slice(0, COLLAPSED_LINE_LIMIT).join("\n")
+    : text
+  const hiddenCount = collapsible ? lines.length - COLLAPSED_LINE_LIMIT : 0
+
+  return (
+    <div className="space-y-1">
+      <pre
+        className={`${PRE_CLASS} ${collapsible && !expanded ? "max-h-none overflow-hidden" : ""} ${className}`}
+      >
+        {visible}
+      </pre>
+      {collapsible && (
+        <button
+          type="button"
+          onClick={() => setExpanded((value) => !value)}
+          className="text-[10.5px] text-(--dlg-text-muted) transition-colors hover:text-(--dlg-text)"
+        >
+          {expanded ? "收起" : `展开剩余 ${hiddenCount} 行`}
+        </button>
+      )}
+    </div>
+  )
+}
+
 export default function ToolDetail({ tool }: { tool: ToolRecord }) {
   const args = useMemo(() => parseJson(tool.args), [tool.args]);
   const result = useMemo(() => parseJson(tool.result), [tool.result]);
@@ -171,13 +217,13 @@ export default function ToolDetail({ tool }: { tool: ToolRecord }) {
       </div>
       {command ? (
         <Section title="命令" copyValue={command}>
-          <pre className={PRE_CLASS}>{command}</pre>
+          <OutputBlock text={command} />
         </Section>
       ) : null}
 
       {code ? (
         <Section title={`脚本（${String(args?.runtime ?? tool.name)}）`} copyValue={code}>
-          <pre className={PRE_CLASS}>{code}</pre>
+          <OutputBlock text={code} />
         </Section>
       ) : null}
 
@@ -202,13 +248,13 @@ export default function ToolDetail({ tool }: { tool: ToolRecord }) {
 
       {stdout ? (
         <Section title="输出" copyValue={stdout}>
-          <pre className={PRE_CLASS}>{stdout}</pre>
+          <OutputBlock text={stdout} />
         </Section>
       ) : null}
 
       {stderr ? (
         <Section title="stderr" tone="error" copyValue={stderr}>
-          <pre className={`${PRE_CLASS} text-amber-600`}>{stderr}</pre>
+          <OutputBlock text={stderr} className="text-amber-600" />
         </Section>
       ) : null}
 

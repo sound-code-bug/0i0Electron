@@ -224,6 +224,73 @@ function shortToolLabel(tool: ToolRecord): string {
     : label
 }
 
+/** 历史记录里默认最多铺开几条，其余折进「展开其余 N 项」。 */
+const COLLAPSED_GROUP_LIMIT = 8
+
+/**
+ * 命令/脚本类工具在列表里显示的一行摘要。
+ *
+ * 这类调用有一个共同点：`label` 是「执行命令：<整条命令行>」，短则几十字、
+ * 长则上百字，直接放进一行会被截断成一段没有信息量的开头。这里把命令本身
+ * 压成「可辨认的主干」——去掉引号、把多余空白折叠、只保留前半段，
+ * 让用户一眼能分辨「这是在 grep」「这是在跑 php」「这是在写文件」。
+ */
+function commandSummary(tool: ToolRecord): string {
+  const label = (tool.label || '').trim()
+  const separator = label.indexOf('：')
+  const body = separator >= 0 ? label.slice(separator + 1) : ''
+  const source = body || tool.name
+  const flattened = source.replace(/\s+/g, ' ').trim()
+
+  /*
+   * 长命令优先保留「动词 + 关键目标」，而不是从头截断。
+   *
+   * 典型形如 `powershell -NoProfile -Command "$p='H:\长路径…'; ..."`：
+   * 从头截只会留下一串路径，看不出在干什么。这里先剥掉 powershell 的
+   * 样板参数，再按动词判断意图，把结果压成一句人话；
+   * 实在识别不了的，退回截断并保留命令首词。
+   */
+  const stripped = flattened
+    .replace(/^(?:powershell|pwsh)(?:\.exe)?\s+/i, '')
+    .replace(/-(?:NoProfile|NonInteractive|ExecutionPolicy\s+\w+)\s*/gi, '')
+    .replace(/^(?:-Command|-c)\s+/i, '')
+    .replace(/^["']|["']$/g, '')
+    .trim()
+
+  const pickPath = (value: string): string => {
+    const matched =
+      value.match(/[A-Za-z]:\\[^;'"|\n]+/) ?? value.match(/[\w./-]+\.\w{1,6}/)
+    if (!matched) return ''
+    const full = matched[0].trim()
+    const base = full.split(/[\\/]/).pop() ?? full
+    return base.length > 28 ? `${base.slice(0, 28)}…` : base
+  }
+
+  const target = pickPath(stripped)
+  const intent =
+    /findstr|select-string|grep/i.test(stripped)
+      ? '检索'
+      : /get-content|type\s|cat\s/i.test(stripped)
+        ? '读取'
+        : /set-content|out-file|>\s*["']?[A-Za-z]:/i.test(stripped)
+          ? '写入'
+          : /php\s+-v|php\s+artisan/i.test(stripped)
+            ? '运行 PHP'
+            : /composer|npm|pnpm|yarn/i.test(stripped)
+              ? '依赖命令'
+              : /git\s/i.test(stripped)
+                ? 'Git 操作'
+                : /\bdir\b|\bls\b|get-childitem/i.test(stripped)
+                  ? '列目录'
+                  : ''
+
+  if (intent && target) return `${intent} ${target}`
+  if (intent) return intent
+  if (stripped.length <= 72) return stripped
+  const head = stripped.split(/\s+/)[0] ?? ''
+  return `${head} …`
+}
+
 export const ToolChips = memo(function ToolChips({
   tools,
   live = false,
@@ -249,6 +316,12 @@ export const ToolChips = memo(function ToolChips({
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded)
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({})
+  /*
+   * 长任务会攒出几十个条目，一次全铺开会把整段对话压没。
+   * 超过阈值时先只显示最近的若干条，其余折进「还有 N 项」——正在执行时
+   * （live）不受影响，那时用户确实在盯着每一步。
+   */
+  const [showAllGroups, setShowAllGroups] = useState(false)
   const items = (tools ?? []).filter(
     (tool) =>
       !isInteractionTool(tool.name) &&
@@ -264,13 +337,31 @@ export const ToolChips = memo(function ToolChips({
     label: string
     tools: ToolRecord[]
   }> = []
+  /*
+   * 分组口径：同一个工具、同一条命令才算一次。
+   *
+   * 之前只按中文动作标签分组，「执行命令」这四个字把所有 terminal_exec
+   * 都并成一行「执行命令 ×20」。长任务里读一个文件能跑七八条命令，
+   * 全挤成一行后用户完全看不出它在干什么，只剩一个数字。
+   *
+   * 现在命令类按「工具名 + 命令摘要」分组：重复执行同一条命令仍然合并，
+   * 不同命令各自一行，一眼能扫出「grep」「php -v」「写文件」分别是什么。
+   */
   for (const tool of items) {
-    const label = shortToolLabel(tool)
-    const existing = groups.find((group) => group.label === label)
+    const action = shortToolLabel(tool)
+    const isCommandLike = [
+      '执行命令',
+      '运行脚本',
+      '执行本机脚本',
+      '执行服务器脚本',
+    ].includes(action)
+    const label = isCommandLike ? commandSummary(tool) : action
+    const key = isCommandLike ? `${tool.name}:${label}` : label
+    const existing = groups.find((group) => group.key === key)
     if (existing) {
       existing.tools.push(tool)
     } else {
-      groups.push({ key: label, label, tools: [tool] })
+      groups.push({ key, label, tools: [tool] })
     }
   }
 
@@ -302,7 +393,10 @@ export const ToolChips = memo(function ToolChips({
 
       {expanded && (
         <ul className={`max-h-64 space-y-0.5 overflow-y-auto scrollbar-hide pl-1 ${inline ? 'w-full basis-full' : 'w-full max-w-[560px]'}`}>
-          {groups.map((group) => {
+          {(live || showAllGroups
+            ? groups
+            : groups.slice(0, COLLAPSED_GROUP_LIMIT)
+          ).map((group) => {
             const detailOpen = expandedTools[group.key] === true
             /*
              * 一行里要能回答「用了哪个工具、成没成」：
@@ -323,12 +417,30 @@ export const ToolChips = memo(function ToolChips({
                   : 'bg-emerald-500/70'
             const statusText =
               groupStatus === 'error' ? '失败' : groupStatus === 'running' ? '执行中' : '完成'
+            /*
+             * 命令类这一行已经承载了「在做什么」，右侧再塞工具技术名会被挤成
+             * 一串省略号，反而更乱。这里把技术名挪进 title，正文让给命令摘要；
+             * 非命令类（搜索、出图等）摘要本身很短，右侧技术名仍然有用。
+             */
+            const isCommandGroup = [
+              '执行命令',
+              '运行脚本',
+              '执行本机脚本',
+              '执行服务器脚本',
+            ].includes(shortToolLabel(group.tools[0]))
+            const toolNames = Array.from(
+              new Set(group.tools.map((tool) => tool.name)),
+            ).join(', ')
             return (
               <li key={group.key}>
                 <button
                   type="button"
                   aria-expanded={detailOpen}
-                  title={`${group.tools.map((tool) => tool.name).join(', ')}（${statusText}）`}
+                  title={
+                    isCommandGroup
+                      ? `${group.label}\n（${toolNames} · ${statusText}）`
+                      : `${toolNames}（${statusText}）`
+                  }
                   onClick={() =>
                     setExpandedTools((current) => ({
                       ...current,
@@ -338,7 +450,11 @@ export const ToolChips = memo(function ToolChips({
                   className="flex w-full items-start gap-2 rounded-md px-1.5 py-1 text-left text-[11px] leading-[1.6] text-(--dlg-text-muted) transition-colors hover:text-(--dlg-text)"
                 >
                   <span className={`mt-[7px] size-1 shrink-0 rounded-full ${statusDot}`} />
-                  <span className="min-w-0 flex-1 truncate">
+                  <span
+                    className={`min-w-0 flex-1 ${
+                      isCommandGroup ? 'break-all' : 'truncate'
+                    }`}
+                  >
                     {group.label}
                     {group.tools.length > 1 && (
                       <span className="ml-1.5 text-[10px] tabular-nums opacity-50">
@@ -346,9 +462,11 @@ export const ToolChips = memo(function ToolChips({
                       </span>
                     )}
                   </span>
-                  <span className="mt-[1px] ml-1 max-w-[45%] shrink-0 truncate font-mono text-[10px] leading-[1.6] text-(--dlg-text-faint)">
-                    {group.tools[0].name}
-                  </span>
+                  {!isCommandGroup && (
+                    <span className="mt-[1px] ml-1 max-w-[45%] shrink-0 truncate font-mono text-[10px] leading-[1.6] text-(--dlg-text-faint)">
+                      {group.tools[0].name}
+                    </span>
+                  )}
                 </button>
                 {detailOpen && (
                   <div className="space-y-1.5">
@@ -372,6 +490,19 @@ export const ToolChips = memo(function ToolChips({
               <span className="min-w-0 flex-1 break-words">{line}</span>
             </li>
           ))}
+          {!live && groups.length > COLLAPSED_GROUP_LIMIT && (
+            <li>
+              <button
+                type="button"
+                onClick={() => setShowAllGroups((value) => !value)}
+                className="rounded-md px-1.5 py-1 text-[10.5px] text-(--dlg-text-muted) transition-colors hover:text-(--dlg-text)"
+              >
+                {showAllGroups
+                  ? '只看最近几项'
+                  : `展开其余 ${groups.length - COLLAPSED_GROUP_LIMIT} 项`}
+              </button>
+            </li>
+          )}
         </ul>
       )}
     </div>
