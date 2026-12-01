@@ -768,11 +768,28 @@ export default function Message({
   // 去重：后端会在后续消息里重复带上同一轮的工具记录，且每次重试的 tool_call_id
   // 都不同。按 tool_call_id 归并同一执行，保留最后一条最新状态；没有 id 的旧记录
   // 才回退到「工具名 + 参数」。不同 id 的同类调用是独立的真实执行，不能误合并。
-  const sourceTools = (
-    hasLaterMessage
-      ? (item.tools ?? []).filter((tool) => tool.name !== "ask_user_choice")
-      : item.tools ?? []
-  ).filter((tool) => !isSilentDesktopVisionTool(tool.name))
+  /*
+   * 选择卡只在「当轮」渲染，但「当轮」不能简单等同于「后面没有消息」。
+   *
+   * 以前只要是后面还有消息就整条剔除 ask_user_choice，于是出现这种局面：
+   * 模型在同一回合里先叙述两句、再发起选择，选择本身就是这一轮的结尾
+   * （后面没有新消息了），可它仍然算 hasLaterMessage，卡片被滤掉，
+   * 只留下输入框上一句「等待你完成上方选择」——上方却什么都没有。
+   *
+   * 真正该剔除的是「答案已经给出、只是同一条记录被后续消息重复带上」：
+   * 只要这次调用还没有结果（仍在 running，或正挂在交互快照里等待），
+   * 它就是用户此刻唯一能操作的东西，必须留下来。
+   */
+  const interactionSnapshotForTools = interactionSnapshot
+  const sourceTools = (item.tools ?? [])
+    .filter((tool) => {
+      if (tool.name !== "ask_user_choice") return true
+      const stillWaiting =
+        tool.status === "running" ||
+        Boolean(interactionSnapshotForTools.pending[tool.id])
+      return stillWaiting
+    })
+    .filter((tool) => !isSilentDesktopVisionTool(tool.name))
   const toolList = (() => {
     const byKey = new Map<string, ToolRecord>();
     for (const tool of sourceTools ?? []) {

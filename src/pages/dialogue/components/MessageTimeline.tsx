@@ -50,6 +50,7 @@ import {
   describePlaceholderActivity,
   formatStageDuration,
 } from "../utils/process-stage";
+import { useInteractionSnapshot } from "@/services/interaction-tools";
 
 /** 向上滚动到距离顶部 320px 时发起分页，不等真正到顶。 */
 const HISTORY_LOAD_DISTANCE_FROM_TOP = 320;
@@ -121,7 +122,14 @@ function toolRecordKey(tool: ToolRecord): string {
  * 这条消息就要保留，否则会连工具卡一起丢掉。
  * 首字到达前的等待反馈由时间线末尾的「思考中」占位负责，这里整条不渲染。
  */
-function isBlankAiShell(item: DialogueMessage, hasLaterMessage: boolean): boolean {
+const EMPTY_PENDING_IDS: ReadonlySet<string> = new Set<string>()
+
+function isBlankAiShell(
+  item: DialogueMessage,
+  hasLaterMessage: boolean,
+  /** 正挂在交互快照里等待用户点击的 tool_call_id */
+  pendingInteractionIds: ReadonlySet<string> = EMPTY_PENDING_IDS,
+): boolean {
   if (item.role !== "ai") return false
   if (item.lines.join("").trim() !== "") return false
   if (item.imageUrl || item.reasoning || item.webSearch) return false
@@ -130,7 +138,15 @@ function isBlankAiShell(item: DialogueMessage, hasLaterMessage: boolean): boolea
       isSilentDesktopVisionTool(tool.name) ||
       isInternalTool(tool) ||
       isSupersededTool(tool) ||
-      (hasLaterMessage && isInteractionTool(tool.name)),
+      /*
+       * 交互工具只有在「已经答复过」时才不再占位。
+       * 仍在等待用户点击的那一次调用必须保留整条消息，否则选择卡会被
+       * 连壳一起丢掉，输入框上却还挂着「等待你完成上方选择」。
+       */
+      (hasLaterMessage &&
+        isInteractionTool(tool.name) &&
+        tool.status !== "running" &&
+        !pendingInteractionIds.has(tool.id)),
   )
 }
 
@@ -647,13 +663,26 @@ export default function MessageTimeline({
    * 真正会渲染出来的消息。空壳消息整条剔除，前后关系（时间分隔、
    * 「最后一条是否带工具块」）都按这个序列算，否则会和实际画面错位。
    */
+  /*
+   * 正在等待用户点击的交互调用：这些 tool_call_id 必须让所在消息保留下来，
+   * 否则选择卡会随「空壳消息」一起被剔除，输入框却仍提示「等待你完成上方选择」。
+   */
+  const interactionSnapshot = useInteractionSnapshot()
+  const pendingInteractionIds = useMemo(
+    () => new Set(Object.keys(interactionSnapshot.pending)),
+    [interactionSnapshot.pending],
+  )
   const renderedMessages = useMemo(
     () =>
       displayMessages.filter(
         (item, index) =>
-          !isBlankAiShell(item, index < displayMessages.length - 1),
+          !isBlankAiShell(
+            item,
+            index < displayMessages.length - 1,
+            pendingInteractionIds,
+          ),
       ),
-    [displayMessages],
+    [displayMessages, pendingInteractionIds],
   );
   const unrepresentedThinkingTools = useMemo(
     () => filterThinkingToolsByMessages(thinkingTools, visibleMessages),
@@ -1141,7 +1170,13 @@ export default function MessageTimeline({
              * 一份间距，表现就是「角色名」和下方思考中之间多出一段空白。
              * 这里再兜一次底，防止 renderOverride 之类绕过过滤。
              */
-            if (isBlankAiShell(item, index < renderedMessages.length - 1)) {
+            if (
+              isBlankAiShell(
+                item,
+                index < renderedMessages.length - 1,
+                pendingInteractionIds,
+              )
+            ) {
               return null
             }
             // 必须取自 renderedMessages：合并工具轮后它比 visibleMessages 短，
