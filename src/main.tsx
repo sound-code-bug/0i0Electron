@@ -34,7 +34,8 @@ if (typeof window !== 'undefined' && (window as unknown as { ipcRenderer?: unkno
 if (
   typeof window !== 'undefined' &&
   (window.location.hash.startsWith('#/settings-window') ||
-    window.location.hash.startsWith('#/reference-picker-window'))
+    window.location.hash.startsWith('#/reference-picker-window') ||
+    window.location.hash.startsWith('#/voice-call-window'))
 ) {
   document.documentElement.classList.add('settings-window-shell')
 }

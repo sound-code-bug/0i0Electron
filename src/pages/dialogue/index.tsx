@@ -543,8 +543,14 @@ export default function Dialogue() {
 
   // 侧边栏开着才走侧边面板；关着时浏览器工具默认用桌面浏览器（browser use）。
   useEffect(() => {
-    setBrowserSidebarActive(browserOpen);
-  }, [browserOpen]);
+    /*
+     * 后台挂载（AI 自己打开页面但没把侧栏弹出来）同样算“侧栏可用”：
+     * webview 已经挂载、evalJs 能读。之前只看 browserOpen，后台页面会被
+     * 判成“没开侧栏”，工具转而读桌面浏览器那个空白窗口，模型就说
+     * “它给我的东西是空的”。
+     */
+    setBrowserSidebarActive(browserOpen || browserBackground);
+  }, [browserOpen, browserBackground]);
 
   useEffect(() => {
     const token = getClientToken();
@@ -1352,6 +1358,7 @@ export default function Dialogue() {
     isSending,
   );
 
+
   /*
    * 刷新后的补拉。
    *
@@ -1470,6 +1477,35 @@ export default function Dialogue() {
       : active?.type === "group"
         ? active.title
         : undefined;
+
+  /*
+   * 语音通话改为独立窗口后，主窗口只负责「发起」和「收尾」：
+   * 点击按钮通过 IPC 让主进程开窗，通话本身完全在通话窗里跑。
+   * 这样主窗口最小化/切会话都不影响这通电话，也不用在这里维护媒体状态。
+   */
+  const [voiceCallActive, setVoiceCallActive] = useState(false)
+
+  const startVoiceCall = useCallback(() => {
+    if (!activeId || !active) return
+    setVoiceCallActive(true)
+    void window.voiceCallWindow?.open({
+      conversationId: activeId,
+      // 通话窗据此读取角色开场白，接通时主动说第一句。
+      agentId: active.agentId,
+      agentName: responderName || active.agentName || active.title || "",
+      avatarUrl:
+        active.type === "roleplay"
+          ? active.agentAvatarUrl || active.agentAvatar || ""
+          : "",
+    })
+  }, [active, activeId, responderName])
+
+  // 通话窗关闭（挂断或点右上角）：主窗口同步按钮状态。
+  useEffect(() => {
+    return window.voiceCallWindow?.onClosed(() => {
+      setVoiceCallActive(false)
+    })
+  }, [])
   // 顶栏与角色速览共用：关系阶段/情绪优先用 agent 自己的反思状态（模型产出），
   // 虚拟生命只补充 availability（睡着了/忙）。只有 agent 还没有反思版本时才回落到生命快照。
   const agentPersona =
@@ -1632,6 +1668,8 @@ export default function Dialogue() {
                     onToggleLeft={() => setLeftOpen((value) => !value)}
                     onToggleRight={() => setRightOpen((value) => !value)}
                     onToggleBrowser={toggleBrowser}
+                    onStartVoiceCall={startVoiceCall}
+                    voiceCallActive={voiceCallActive}
                   />
                   {isGroup ? (
                     <GroupChatPanel

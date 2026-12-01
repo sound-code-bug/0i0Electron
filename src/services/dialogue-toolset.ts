@@ -144,6 +144,12 @@ export function getDialogueToolDefs(
     functionCallEnabled?: boolean
     /** 后台该模型是否开启联网查询。false 时剔除检索类工具。 */
     webSearchEnabled?: boolean
+    /**
+     * 执行优先模式：跳过角色级单项权限过滤，下发全部执行工具。
+     * 该模式是用户显式开启的会话级授权，语义等同“最大权限”，
+     * 只是把放行范围提前到工具下发阶段，避免模型连 schema 都看不到。
+     */
+    executionFirst?: boolean
   },
 ): unknown[] {
   // 关闭工具调用：连能力选择器、能力目录都不给，模型不会“先选能力再发现没有工具”。
@@ -206,6 +212,10 @@ export function getDialogueToolDefs(
   const available = webSearchEnabled
     ? tools
     : tools.filter((tool) => !WEB_RETRIEVAL_TOOL_NAMES.has(toolName(tool)))
+
+  // 执行优先：与“最大权限/完全访问”等价地放行全部工具，不让角色级
+  // 单项开关把执行工具从 schema 里裁掉（裁掉后模型根本调不了）。
+  if (options?.executionFirst) return available
 
   // 插件是否可用由服务端注册表和 Agent 权限决定。
   if (!agentId) return available

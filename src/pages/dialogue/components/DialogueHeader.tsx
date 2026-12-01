@@ -1,4 +1,4 @@
-import { Library, MoreHorizontal, PanelLeft, PanelRightOpen } from "lucide-react";
+import { Library, MoreHorizontal, PanelLeft, PanelRightOpen, Phone } from "lucide-react";
 import DialogueIconButton from "./DialogueIconButton";
 import ConversationQuickMenu from "./ConversationQuickMenu";
 import type { DialogueConversation } from "../data";
@@ -28,6 +28,9 @@ interface DialogueHeaderProps {
   onToggleLeft: () => void;
   onToggleRight: () => void;
   onToggleBrowser: () => void;
+  /** 发起语音通话；通话进行中高亮。 */
+  onStartVoiceCall: () => void;
+  voiceCallActive?: boolean;
 }
 
 /**
@@ -54,6 +57,8 @@ export default function DialogueHeader({
   onToggleLeft,
   onToggleRight,
   onToggleBrowser,
+  onStartVoiceCall,
+  voiceCallActive = false,
 }: DialogueHeaderProps) {
   // 睡了就只报睡；醒着时把“她此刻在做什么”作为随机生活场景显示。
   const fullLifeScene = (persona?.sceneText || persona?.sceneNote || "").trim();
@@ -134,6 +139,14 @@ export default function DialogueHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
+        {/* 语音通话：放在素材库左侧，靠近「和角色说话」这条主线上 */}
+        <DialogueIconButton
+          icon={Phone}
+          label={voiceCallActive ? "通话中" : "语音通话"}
+          active={voiceCallActive}
+          onClick={onStartVoiceCall}
+          size="md"
+        />
         {/* 素材库：和角色面板同一个位置，打开时先收起角色面板，避免两个右栏叠在一起 */}
         <DialogueIconButton
           icon={Library}

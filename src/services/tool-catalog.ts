@@ -139,6 +139,64 @@ export const ALWAYS_KEEP_TOOL_NAMES: readonly string[] = TOOL_CATALOG.filter(
   (entry) => entry.alwaysKeep,
 ).map((entry) => entry.name)
 
+/**
+ * 「执行优先」模式下的核心工具集（精确白名单）。
+ *
+ * 执行优先既不能走对话优先的预路由裁剪（会漏掉 files/desktop 组，模型手里
+ * 没工具），也不能把全部 74 个工具一次性下发（实测输入顶到 77663 字符，
+ * 撞上 qwen 32768 上限直接 400）。这里挑一组精简但覆盖完整执行闭环的
+ * 工具：读/写/搜索/列目录、终端、桌面操作、浏览器核心、脚本、能力选择。
+ * 数量控制在 ~25 个，体积安全，且能覆盖“帮我在电脑上做某事”的全流程。
+ */
+export const EXECUTION_CORE_TOOL_NAMES: readonly string[] = [
+  // 能力选择 / 交互兜底（常驻）
+  'select_capability',
+  'list_capabilities',
+  'ask_user_choice',
+  'request_user_approval',
+  'send_progress_message',
+  'call_api',
+  // 文件系统：读、写、搜索、列目录、打开、解析文档
+  'desktop_read_file',
+  'desktop_write_file',
+  'desktop_search_files',
+  'desktop_list_dir',
+  'desktop_list_roots',
+  'desktop_open_path',
+  'desktop_parse_document',
+  // 终端与脚本
+  'terminal_exec',
+  'run_script',
+  'run_skill_script',
+  'create_client_tool',
+  // 桌面操作闭环：高层 computer_use + 逐动作 desktop_act + 观察
+  'computer_use',
+  'desktop_control_start',
+  'desktop_control_stop',
+  'desktop_observe',
+  'desktop_act',
+  'desktop_wait',
+  'desktop_windows',
+  'desktop_focus',
+  // 浏览器核心
+  'web_search',
+  'web_fetch',
+  'open_webpage',
+  'open_desktop_browser',
+  'browser_snapshot',
+  'browser_click',
+  'browser_type',
+  'browser_read',
+  // 本地技能
+  'load_local_skill',
+]
+
+const EXECUTION_CORE_SET = new Set<string>(EXECUTION_CORE_TOOL_NAMES)
+
+export function isExecutionCoreTool(name: string): boolean {
+  return EXECUTION_CORE_SET.has(name)
+}
+
 const PERMISSION_BY_NAME = new Map<string, SystemPermissionKey>(
   TOOL_CATALOG.filter((entry) => entry.permission).map((entry) => [
     entry.name,

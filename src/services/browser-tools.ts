@@ -209,7 +209,10 @@ export const WEB_TOOLS = [
       name: 'web_fetch',
       description:
         '直接读取一个公开网页的标题和正文。仅在 web_search 不足以回答、用户给出具体链接，'
-        + '或需要核对原文时使用。本工具不会打开或操作浏览器。',
+        + '或需要核对原文时使用。本工具不会打开或操作浏览器。'
+        + '返回 empty:true 表示这个站靠前端渲染或需要登录，后台抓不到正文；'
+        + '此时不要声称页面已经打开，改用 open_webpage 真正加载页面，'
+        + '或直接告诉用户需要登录。',
       parameters: {
         type: 'object',
         properties: {
@@ -248,14 +251,13 @@ export const BROWSER_TOOLS = [
     function: {
       name: 'open_webpage',
       description:
-        '在受管理的页面中打开一个网页或本地文件，供后续点击、输入、登录和多步页面操作使用。'
-        + '只想知道用户给出的链接里写了什么时，不要用本工具：调用 web_fetch（传 url），'
-        + '没有 web_fetch 时调用 browser_read。开放式关键词查询用 web_search / browser_search。'
-        + '只有用户明确要求打开页面、查看页面、在站内操作，或任务确实需要 browser_snapshot → '
-        + 'browser_click / browser_type 的多步交互时才使用本工具。'
-        + '用户只提供 URL 并要求总结、摘录、翻译或回答问题，不属于“打开浏览器”。'
-        + '参数 url 支持 http://、https:// 和本机文件路径；后台挂载时不会自动弹出侧边栏。'
-        + '如果用户要看着操作页面，先调用 client_open_browser 展开侧边栏。',
+        '在受管理的页面里真正加载一个网页或本地文件，之后的 browser_snapshot / '
+        + 'browser_click / browser_type / browser_eval 都作用在这个页面上。'
+        + '用户让你「去某站搜一下」「打开看看」「进去操作」「登录后帮我弄」这类需要动手的请求，'
+        + '一律用它；只要有页面交互，后台抓正文的 web_fetch 替代不了它。'
+        + '纯阅读（给了链接只要摘要、翻译、回答）才用 web_fetch；开放式关键词查询用 web_search。'
+        + '参数 url 支持 http://、https:// 和本机文件路径。'
+        + '用户还在看着屏幕、需要一同观摩时，先调 client_open_browser 展开侧边栏，再调本工具。',
       parameters: {
         type: 'object',
         properties: {
@@ -440,7 +442,6 @@ const EXTERNAL_BROWSER_ACTIONS: Record<string, string> = {
   browser_back: 'back',
   browser_forward: 'forward',
   browser_reload: 'reload',
-  open_webpage: 'open',
 }
 
 /**
@@ -451,51 +452,6 @@ const EXTERNAL_BROWSER_ACTIONS: Record<string, string> = {
  * 只有用户主动展开侧边栏时才用侧边面板。
  */
 let sidebarActive = false
-
-/**
- * 这一轮允不允许弹出可见浏览器。
- *
- * 由发送逻辑根据用户原话决定：只有「打开浏览器」「给我看这个页面」
- * 「你操作一下这个网站」这类明确要求才算。工具列表可以被意图匹配放开，
- * 但执行层必须再拦一道——模型偶尔会自己挑 open_webpage。
- */
-let visibleBrowserAllowed = false
-
-export function setVisibleBrowserAllowed(allowed: boolean): void {
-  visibleBrowserAllowed = allowed
-}
-
-export function isVisibleBrowserAllowed(): boolean {
-  return visibleBrowserAllowed
-}
-
-/**
- * 普通“读这个链接”不应先走可见浏览器。
- *
- * 模型偶尔仍会选 open_webpage。执行前把它归一成 web_fetch，工具卡会显示
- * “阅读网页”，后台直接抓正文；只有用户明确要求打开/操作页面时才保留
- * 原工具，不会悄悄弹窗。
- */
-export function normalizeBrowserReadToolCall<
-  T extends { name: string; arguments: string },
->(call: T): T {
-  if (
-    visibleBrowserAllowed ||
-    (call.name !== 'open_webpage' &&
-      call.name !== 'open_desktop_browser')
-  ) {
-    return call
-  }
-  const args = parseArgs(call.arguments)
-  const rawUrl = typeof args.url === 'string' ? args.url.trim() : ''
-  const url = normalizeBrowserUrl(rawUrl)
-  if (!/^https?:\/\//i.test(url)) return call
-  return {
-    ...call,
-    name: 'web_fetch',
-    arguments: JSON.stringify({ ...args, url }),
-  } as T
-}
 
 /**
  * 连续抓取失败计数：失败三次就短路，别再让模型换参数硬试。
@@ -552,19 +508,6 @@ export function isBrowserAvailable(): boolean {
 
 export function registerBrowserCallbacks(cb: BrowserCallbacks | null): void {
   browserCallbacks = cb
-}
-
-/**
- * 意图关键词：用户想让 AI 打开/浏览/搜索网页时启用浏览器工具组。
- * “侧边栏”本身是明确信号；此外也覆盖没有直接写“网页”的自然表达，
- * 例如“帮我找一个 AI 短剧教程”“搜一下最新资料”。
- */
-const BROWSER_INTENT_RE =
-  /(打开|进入|访问|浏览|看看|搜|查|找).{0,12}(网页|网站|网址|页面|浏览器|侧边栏|小红书|百度|谷歌|bing|淘宝|京东|教程|资料|攻略|新闻|视频)|(网页|网站|网址|浏览器|侧边栏|小红书|百度|谷歌).{0,8}(打开|进入|访问|搜|查|找|看看)|(搜|查|找).{0,12}(一下|一个|一下儿)?.{0,12}(教程|资料|攻略|新闻|网页|网站|内容)|https?:\/\/|\.(com|cn|net|org)\b/i
-
-export function isBrowserToolRequest(message: string): boolean {
-  if (!message) return false
-  return BROWSER_INTENT_RE.test(message)
 }
 
 /** ---------- 工具执行 ---------- */
@@ -970,59 +913,28 @@ export async function executeBrowserTool(call: {
         ? window.externalBrowser
         : undefined
 
-    // 目标选择：侧边栏开着 → 侧边栏；没开 → 桌面浏览器（browser use）。
-    // 只有客户端不支持桌面浏览器时才退回侧边栏。
+    /*
+     * 目标选择只看运行环境，不看用户措辞。
+     *
+     * 这里原本有一份「用户原话命中关键词才允许弹可见浏览器」的正则白名单，
+     * 任何没命中的 open_webpage 都会被静默改成 web_fetch。结果是：
+     * 用户展开了侧边栏、说了「你去搜」，工具却从没到过侧边栏——
+     * 抓回来一段空正文还报 ok，模型只能解释成「页面打开了但是白的」。
+     *
+     * 该不该开浏览器、开哪一个，是模型读完用户那句话后的判断（服务端的
+     * 能力预路由也会给出 capability_keys），本地不该再用字词列表覆盖它。
+     * 这里只回答一件事：当前环境有哪条通道可用。
+     */
+    // 侧边栏开着就用侧边栏，没开才用桌面浏览器；客户端没有桌面通道时退回侧边栏。
     browserTarget = sidebarActive || !externalApi ? 'sidebar' : 'desktop'
-
-    // 执行层硬拦：用户没明确要求打开，就绝不弹可见浏览器。
-    // 工具列表可以因为关键词被放开，模型也可能自己挑 open_webpage，
-    // 所以这里必须再拦一次，而不是只靠提示词。
-    if (
-      (call.name === 'open_webpage' || call.name === 'open_desktop_browser') &&
-      !visibleBrowserAllowed
-    ) {
-      const args = parseArgs(call.arguments)
-      const url = normalizeBrowserUrl(
-        typeof args.url === 'string' ? args.url : '',
-      )
-      if (!/^https?:\/\//i.test(url)) {
-        result = {
-          ok: false,
-          error: '缺少可直接读取的 http/https 网页地址',
-        }
-      } else if (shouldStopTrying()) {
-        result = {
-          ok: false,
-          error:
-            '网页已经连续读取失败三次，不要再用别的链接重试。'
-            + '如实告诉用户现在读不到。',
-        }
-      } else {
-        const content = (await readHeadless(url)) ?? {
-          ok: false,
-          error: '网页抓取没有返回内容',
-        }
-        noteWebResult(Boolean((content as { ok?: boolean })?.ok))
-        result = {
-          ...content,
-          redirected_from: call.name,
-          read_mode: 'headless',
-        }
-      }
-      return {
-        tool_call_id: call.tool_call_id,
-        name: call.name,
-        arguments: call.arguments || '{}',
-        content: JSON.stringify(result),
-      }
-    }
 
     // browser_read 必须走无头抓取，不能落到 desktop 分支。
     // 之前它被 EXTERNAL_BROWSER_ACTIONS 抢走，结果要去读"桌面浏览器里的当前页"，
     // 而桌面浏览器没开 → 每次都失败（日志里 5 次 browser_read 全是这个错）。
     if (call.name === 'browser_read') {
       const url = typeof args.url === 'string' ? args.url.trim() : ''
-      if (shouldStopTrying()) {
+      // 熔断只针对无头抓取。读侧边栏当前页是本地 DOM 操作，不该被它拦住。
+      if (url && shouldStopTrying()) {
         return {
           tool_call_id: call.tool_call_id,
           name: call.name,
@@ -1035,16 +947,122 @@ export async function executeBrowserTool(call: {
           }),
         }
       }
-      const content = !url
-        ? {
+      /** 读取侧边栏当前页面正文；失败时给出可操作的说明。 */
+      const readSidebarPage = async (): Promise<Record<string, unknown>> => {
+        if (!browserCallbacks?.evalJs) {
+          return {
             ok: false,
-            error: '读取网页必须传 url（后台抓取不需要打开浏览器）。',
+            error:
+              '侧边栏浏览器还没有打开页面。先在右侧打开网页，或给我一个网址走后台抓取。',
           }
-        : (await readHeadless(url)) ?? {
-            ok: false,
-            error: '网页抓取没有返回内容（本地隐藏窗口与服务端都没成功）',
+        }
+        const raw = await evalInBrowser('读取当前页面', readScript(), {
+          waitForIdle: true,
+        })
+        const page = parsePageReadResult(raw)
+        if (page) {
+          return {
+            ok: true,
+            source: 'sidebar',
+            ...page,
+            hint:
+              '这是用户侧边栏里当前可见页面的正文（含登录态与前端渲染内容），可直接据此回答。',
           }
-      noteWebResult(Boolean((content as { ok?: boolean })?.ok))
+        }
+        const failure =
+          raw && typeof raw === 'object'
+            ? (raw as { error?: unknown }).error
+            : null
+        const message =
+          typeof failure === 'string'
+            ? failure
+            : failure &&
+                typeof failure === 'object' &&
+                typeof (failure as { message?: unknown }).message === 'string'
+              ? String((failure as { message?: unknown }).message)
+              : ''
+        return {
+          ok: false,
+          error:
+            message ||
+            '侧边栏当前页面没有读到正文（可能是空白页、登录墙，或页面仍在加载）。',
+          hint:
+            '可以改用 browser_snapshot 查看可交互元素；若页面需要登录态才能显示，请保持它在侧边栏打开。',
+        }
+      }
+
+      /** 两个 URL 是否指向同一个页面（忽略 hash、末尾斜杠与查询顺序）。 */
+      const samePage = (a: string, b: string): boolean => {
+        try {
+          const left = new URL(a)
+          const right = new URL(b)
+          const normalize = (value: URL) =>
+            `${value.origin}${value.pathname.replace(/\/+$/, '')}`
+          if (normalize(left) !== normalize(right)) return false
+          const leftQuery = [...left.searchParams.entries()].sort().join('&')
+          const rightQuery = [...right.searchParams.entries()].sort().join('&')
+          return leftQuery === rightQuery
+        } catch {
+          return a.trim() === b.trim()
+        }
+      }
+
+      let content: Record<string, unknown>
+      if (!url) {
+        content = await readSidebarPage()
+      } else {
+        /*
+         * 用户侧边栏正停在同一地址时优先读它：真实 DOM 带登录态和前端渲染，
+         * 比无头抓取更接近用户眼前看到的页面。地址不一致才走无头。
+         */
+        const sidebarFirst =
+          browserTarget === 'sidebar' && browserCallbacks?.evalJs
+            ? await readSidebarPage()
+            : null
+        const sidebarFirstUrl =
+          sidebarFirst?.ok === true && typeof sidebarFirst.url === 'string'
+            ? sidebarFirst.url
+            : ''
+        if (
+          sidebarFirst?.ok === true &&
+          sidebarFirstUrl &&
+          samePage(sidebarFirstUrl, url)
+        ) {
+          content = sidebarFirst
+        } else {
+          const headless = await readHeadless(url)
+          const hasText =
+            headless?.ok === true &&
+            typeof headless.text === 'string' &&
+            headless.text.trim() !== ''
+          if (hasText) {
+            content = headless as Record<string, unknown>
+          } else {
+            // 无头抓不到：只在侧边栏当前页确实是同一地址时才回退，避免读错页。
+            const sidebar = await readSidebarPage()
+            const sidebarUrl =
+              sidebar.ok === true && typeof sidebar.url === 'string'
+                ? sidebar.url
+                : ''
+            if (sidebar.ok === true && sidebarUrl && samePage(sidebarUrl, url)) {
+              content = sidebar
+            } else if (headless && typeof headless === 'object') {
+              content = {
+                ...headless,
+                hint:
+                  '后台抓取拿不到正文，常见于前端渲染或需要登录的站点。如果该页面已在侧边栏打开，可以省略 url 让我直接读侧边栏。',
+              }
+            } else {
+              content = {
+                ok: false,
+                error: '网页抓取没有返回内容（本地隐藏窗口与服务端都没成功）',
+              }
+            }
+          }
+        }
+      }
+      // 只有无头抓取参与连续失败计数；侧边栏读取结果不污染它。
+      if (url) noteWebResult(Boolean((content as { ok?: boolean })?.ok))
       return {
         tool_call_id: call.tool_call_id,
         name: call.name,

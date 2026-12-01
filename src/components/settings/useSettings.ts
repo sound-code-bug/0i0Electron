@@ -13,6 +13,23 @@ export type AccentColor = 'default' | 'violet' | 'rose' | 'amber' | 'cyan'
 /** 点关闭按钮的行为：每次询问 / 直接最小化到托盘 / 直接退出 */
 export type CloseBehavior = 'ask' | 'minimize' | 'quit'
 
+/**
+ * 语音通话的默认行为。
+ *
+ * 通话面板里可以临时开关，但每次接通时用哪套初始值由这里决定：
+ * 有人习惯一接起来就说话，也有人希望先看字幕再自己开麦克风。
+ */
+export interface VoiceCallSettings {
+  /** 接通后默认打开麦克风 */
+  autoMicrophone: boolean
+  /** 接通后默认打开扬声器（关闭时只显示字幕不出声） */
+  autoSpeaker: boolean
+  /** 朗读音色，留空表示跟随后台 TTS 模型配置 */
+  voice: string
+  /** 朗读语速，0.5 ~ 2.0 */
+  speed: number
+}
+
 /** 全部可持久化设置项 */
 export interface AppSettings {
   // 通用
@@ -58,6 +75,8 @@ export interface AppSettings {
   profileVisible: boolean
   onlineStatus: boolean
   readReceipts: boolean
+  /** 语音通话默认行为 */
+  voiceCall: VoiceCallSettings
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -91,6 +110,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   profileVisible: true,
   onlineStatus: true,
   readReceipts: false,
+  voiceCall: {
+    autoMicrophone: true,
+    autoSpeaker: true,
+    voice: '',
+    speed: 1,
+  },
 }
 
 /** 设置面板统一入参 */
@@ -133,6 +158,70 @@ function notifySettingsSubscribers(next: AppSettings): void {
 }
 
 /** 只绑定一次：接收其它窗口（主进程转发）的设置变更。 */
+/**
+ * 只读订阅当前设置（不落盘、不加载）。
+ *
+ * 对话页只需要「语音通话默认值」这几项，不需要整套设置面板的写入能力。
+ * 这里读一次内存/系统文件拿到初始值，之后跟随设置窗口的广播更新，
+ * 避免在聊天页再起一份独立的加载流程。
+ */
+export function useVoiceCallDefaults(): VoiceCallSettings {
+  const [value, setValue] = useState<VoiceCallSettings>(DEFAULT_SETTINGS.voiceCall)
+
+  useEffect(() => {
+    let alive = true
+    const apply = (next: AppSettings) => {
+      if (alive) setValue(next.voiceCall)
+    }
+    settingsSubscribers.add(apply)
+    bindSettingsWindowIpc()
+
+    void (async () => {
+      try {
+        if (hasElectronStorage()) {
+          const stored = await window.settingsStorage!.loadSettings<Partial<AppSettings>>()
+          if (alive) setValue(mergeSettings(stored).voiceCall)
+          return
+        }
+        if (alive) setValue(loadFallbackSettings().voiceCall)
+      } catch {
+        // 读取失败保留默认值
+      }
+    })()
+
+    return () => {
+      alive = false
+      settingsSubscribers.delete(apply)
+    }
+  }, [])
+
+  return value
+}
+
+/**
+ * 合并已保存的设置与默认值。
+ *
+ * 不能直接用 `{ ...DEFAULT_SETTINGS, ...stored }`：`voiceCall` 是嵌套对象，
+ * 老用户的配置文件里没有这个字段时，浅合并会把整块写成 undefined，
+ * 之后读 `settings.voiceCall.speed` 就会抛错；即便有对象只写了一部分字段，
+ * 缺失的项也会变成 undefined。这里对已知的嵌套块逐字段兜底。
+ */
+function mergeSettings(stored: Partial<AppSettings> | null | undefined): AppSettings {
+  if (!stored) return DEFAULT_SETTINGS
+  const storedVoiceCall =
+    stored.voiceCall && typeof stored.voiceCall === 'object'
+      ? stored.voiceCall
+      : {}
+  return {
+    ...DEFAULT_SETTINGS,
+    ...stored,
+    voiceCall: {
+      ...DEFAULT_SETTINGS.voiceCall,
+      ...storedVoiceCall,
+    },
+  }
+}
+
 function bindSettingsWindowIpc(): void {
   if (settingsIpcBound || typeof window === 'undefined' || !window.ipcRenderer) return
   settingsIpcBound = true
@@ -140,7 +229,7 @@ function bindSettingsWindowIpc(): void {
     if (!payload || typeof payload !== 'object') return
     // 主题模式消息由 ThemeContext 处理，不要当成设置项合并。
     if ('__themeMode' in payload) return
-    const next = { ...DEFAULT_SETTINGS, ...(payload as Partial<AppSettings>) }
+    const next = mergeSettings(payload as Partial<AppSettings>)
     // 只更新内存态与 DOM：不再回写、不再广播，避免两个窗口互相触发死循环。
     applySettingsToDocument(next)
     notifySettingsSubscribers(next)
@@ -158,7 +247,7 @@ function loadFallbackSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(FALLBACK_STORAGE_KEY)
     if (!raw) return DEFAULT_SETTINGS
-    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<AppSettings>) }
+    return mergeSettings(JSON.parse(raw) as Partial<AppSettings>)
   } catch {
     return DEFAULT_SETTINGS
   }
@@ -223,7 +312,7 @@ export function useSettings() {
       if (hasElectronStorage()) {
         try {
           const stored = await window.settingsStorage!.loadSettings<Partial<AppSettings>>()
-          if (stored) next = { ...DEFAULT_SETTINGS, ...stored }
+          if (stored) next = mergeSettings(stored)
         } catch {
           // 系统文件读取失败，保留默认值
         }
@@ -285,7 +374,12 @@ export function useSettings() {
   }, [persistLocal])
 
   const reset = useCallback(() => {
-    const next = { ...DEFAULT_SETTINGS }
+    // 深拷贝嵌套块：浅拷贝会让重置后的设置与 DEFAULT_SETTINGS 共用
+    // 同一个 voiceCall 对象，之后任何一处修改都会污染默认值。
+    const next = {
+      ...DEFAULT_SETTINGS,
+      voiceCall: { ...DEFAULT_SETTINGS.voiceCall },
+    }
     settingsRef.current = next
     setSettings(next)
     persistLocal(next)

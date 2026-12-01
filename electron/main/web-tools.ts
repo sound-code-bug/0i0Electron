@@ -164,7 +164,20 @@ async function fetchWithHiddenWindow(url: string): Promise<WebToolResult> {
 
     const text = String(payload?.text ?? '').replace(/[ \t\u00a0]+/g, ' ').trim()
     if (text === '') {
-      return { ok: false, error: '页面没有可读正文（可能需要登录或纯图片）' }
+      // 空壳页面（需要登录、纯前端渲染）读不到正文，但窗口确实加载过：
+      // 返回 empty 而不是 ok，模型才不会把它当成「页面已打开」。
+      return {
+        ok: true,
+        data: {
+          url,
+          title: String(payload?.title ?? ''),
+          length: 0,
+          text: '',
+          truncated: false,
+          empty: true,
+          mode: 'headless-window',
+        },
+      }
     }
 
     return {

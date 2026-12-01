@@ -13,6 +13,7 @@ import {
   Tray,
 } from 'electron'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
 import type { Dirent } from 'node:fs'
 import fs from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -77,6 +78,7 @@ import {
   disposeReferencePickerWindow,
   registerReferencePickerWindowHandlers,
 } from './reference-picker-window'
+import { registerVoiceCallWindowHandlers } from './voice-call-window'
 import { registerNotificationHandlers } from './notifications'
 import { searchDesktopFiles } from './file-search'
 import { readLocalDocument } from './document-reader'
@@ -533,15 +535,89 @@ async function createWindow() {
     win = null
   })
 
-  // 摄像头由渲染层的 camera_look 工具显式触发，并在调用前经过用户审批。
-  // 仅允许主窗口申请 media 权限，侧边浏览器和嵌入页面不能直接使用摄像头。
+  /*
+   * media（麦克风 / 摄像头）权限的放行范围。
+   *
+   * 之前只允许 `webContents === win.webContents` 的主窗口，于是语音通话
+   * 那个独立 BrowserWindow 的 getUserMedia 一律被拒——表现就是波形一条
+   * 直线、识别永远收不到声音，而且因为没有异常弹窗，很难看出是权限问题。
+   *
+   * 现在按「是不是我们自己的应用窗口」判断：主窗口、语音通话窗口、
+   * 设置窗口都来自同一个 preload 与同一个源，可以放行；侧边浏览器和
+   * 内嵌第三方页面继续拒绝，摄像头不会被任意网页调用。
+   */
+  const trustedMediaOrigins = new Set<string>()
+  const rememberTrustedOrigin = (url: string): void => {
+    try {
+      const parsed = new URL(url)
+      if (parsed.protocol === 'file:') {
+        // 打包后是 file:// 加载本地 dist，没有可用 origin，单独标记。
+        trustedMediaOrigins.add('file://')
+        return
+      }
+      trustedMediaOrigins.add(parsed.origin)
+    } catch {
+      // 非法 URL 忽略
+    }
+  }
+  if (VITE_DEV_SERVER_URL) rememberTrustedOrigin(VITE_DEV_SERVER_URL)
+  rememberTrustedOrigin('file://')
+
+  /**
+   * 是否是「本项目自己的窗口」。
+   *
+   * 不用 URL 白名单做唯一依据：打包后是 file:// 加载 dist/index.html，
+   * 所有本地页面共享同一个 file:// 源，光看 origin 分不出是不是我们的页面。
+   * 改用「加载的是我们打包的 index.html 路径」这个硬条件，再叠加开发态的
+   * dev server origin，两侧都能准确判断，又不会顺带放行别的本地文件。
+   */
+  /*
+   * 打包运行时窗口加载的是 file:// 形式的 index.html。
+   * 这里把它转成可比较的前缀：pathToFileURL 会处理盘符与转义，
+   * 直接拼 "file://" 在含空格或中文的安装路径下会对不上。
+   */
+  const distIndexPath = VITE_DEV_SERVER_URL
+    ? ''
+    : pathToFileURL(indexHtml).href
+  const isTrustedMediaSource = (
+    contents: Electron.WebContents | null,
+  ): boolean => {
+    if (!contents) return false
+    if (contents === win?.webContents) return true
+    const url = contents.getURL()
+    if (!url) return false
+    if (url.startsWith('file://')) {
+      return distIndexPath !== '' && url.startsWith(distIndexPath)
+    }
+    try {
+      return trustedMediaOrigins.has(new URL(url).origin)
+    } catch {
+      return false
+    }
+  }
+
   session.defaultSession.setPermissionCheckHandler(
     (webContents, permission) =>
-      permission === 'media' && webContents === win?.webContents,
+      permission === 'media' && isTrustedMediaSource(webContents),
   )
   session.defaultSession.setPermissionRequestHandler(
     (webContents, permission, callback) => {
-      callback(permission === 'media' && webContents === win?.webContents)
+      const allowed = permission === 'media' && isTrustedMediaSource(webContents)
+      /*
+       * 记一条授权结果。
+       *
+       * media 权限被拒时渲染层只会得到一个 NotAllowedError，看不出是
+       * 「窗口不在白名单」还是系统层面没给权限。这行日志能直接区分两者：
+       * 如果这里打印 allowed=true 但用户仍然听到「权限被拒绝」，
+       * 问题就在 Windows 的设备隐私设置，而不是应用代码。
+       */
+      if (permission === 'media') {
+        console.info(
+          '[permission] media request allowed=' + allowed +
+          ' url=' + (webContents?.getURL() ?? '(null)'),
+        )
+      }
+      callback(allowed)
     },
   )
 
@@ -663,6 +739,7 @@ app.whenReady().then(async () => {
   registerWechatLoginWindowHandlers()
   registerSettingsWindowHandlers()
   registerReferencePickerWindowHandlers()
+  registerVoiceCallWindowHandlers()
   registerMessageCacheHandlers()
   registerNotificationHandlers({
     getWindow: () => win,

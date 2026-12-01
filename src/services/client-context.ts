@@ -2,6 +2,7 @@
 import { isBrowserAvailable } from '@/services/browser-tools'
 import { hasClientUiBridge } from '@/services/client-ui-tools'
 import { isConversationMaxPermission } from '@/services/conversation-max-permission'
+import { isExecutionFirstMode } from '@/services/execution-first-mode'
 import { getAgentSystemPermissions } from '@/services/system-permissions'
 import { getTerminalApprovalMode } from '@/services/terminal-approval-mode'
 
@@ -21,10 +22,30 @@ export interface ClientRuntimeContext {
   image_strategy?: string
   /** 当前是本次用户回合里的第几轮工具续轮（0 表示首轮），用于提示模型别把轮次耗在侦察上 */
   tool_round?: number
+  /**
+   * 当前请求来自独立语音通话窗口。
+   *
+   * 后端据此收敛回复长度、复用记忆召回、跳过思考模式和输入风控；
+   * 但它不再意味着「没有工具」——通话窗同样会下发并执行工具。
+   */
+  voice_call?: boolean
+  /**
+   * 语音通话的纯聊天快速轮。
+   *
+   * 客户端预路由已判定这轮不需要任何工具时置 true，后端据此跳过决策模型
+   * 与记忆召回这两项固定开销。工具轮必须保持 false。
+   */
+  voice_call_fast?: boolean
   /** 终端与本地工具的审批模式：full 表示完全访问，不需要逐项确认 */
   approval_mode?: 'manual' | 'auto' | 'full'
   /** 当前对话是否被单独授予了最大权限 */
   max_permission?: boolean
+  /**
+   * 是否处于「执行优先」模式。后端据此把系统提示切成先动手后说话的
+   * 执行口吻：先调工具拿到事实、持续推进直到目标完成，再给结论。
+   * 老后端不认识该字段，忽略即可，不影响请求。
+   */
+  execution_first?: boolean
   capabilities: {
     desktop_tools: boolean
     desktop_control: boolean
@@ -105,6 +126,7 @@ export function getClientRuntimeContext(
     // 否则每次都多一轮工具往返，用户还会看到一张莫名其妙的确认卡。
     approval_mode: getTerminalApprovalMode(),
     max_permission: isConversationMaxPermission(conversationId),
+    execution_first: isExecutionFirstMode(conversationId),
     kind:
       typeof window !== 'undefined' && window.ipcRenderer ? 'electron' : 'web',
     platform:

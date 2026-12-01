@@ -15,6 +15,7 @@ import type { PaymentWindowApi } from '../../src/types/payment-window'
 import type { WechatLoginWindowApi } from '../../src/types/wechat-login-window'
 import type { SettingsWindowApi } from '../../src/types/settings-window'
 import type { ReferencePickerWindowApi } from '../../src/types/reference-picker-window'
+import type { VoiceCallWindowApi } from '../../src/types/voice-call-window'
 import type { DataExportApi } from '../../src/types/data-export'
 import type { TaskRunnerApi } from '../../src/types/task-runner'
 import type { SoulToolsApi } from '../../src/types/soul-tools'
@@ -78,6 +79,11 @@ const ALLOWED_INVOKE = new Set<string>([
   'reference-picker-window:open',
   'reference-picker-window:remove',
   'reference-picker-window:select',
+  'voice-call-window:open',
+  'voice-call-window:hangup',
+  'voice-call-window:state',
+  'voice-call-window:minimize',
+  'voice-call-window:close',
   'settings-storage:load-memories',
   'settings-storage:load-settings',
   'settings-storage:save-memories',
@@ -138,6 +144,9 @@ const ALLOWED_EVENT_CHANNELS = new Set<string>([
   'reference-picker-window:initial-type',
   'reference-picker-window:selected',
   'reference-picker-window:removed',
+  'voice-call-window:closed',
+  'voice-call-window:state',
+  'voice-call-window:switch',
   'skill-registry:changed',
   'settings-window:changed',
   'settings-window:initial-key',
@@ -312,6 +321,35 @@ const referencePickerWindowApi: ReferencePickerWindowApi = {
   },
 }
 contextBridge.exposeInMainWorld('referencePickerWindow', referencePickerWindowApi)
+
+const voiceCallWindowApi: VoiceCallWindowApi = {
+  open: (options) => invokeChannel('voice-call-window:open', options),
+  hangup: () => invokeChannel('voice-call-window:hangup'),
+  syncState: (state) => invokeChannel('voice-call-window:state', state),
+  minimize: () => invokeChannel('voice-call-window:minimize'),
+  closeSelf: () => invokeChannel('voice-call-window:close'),
+  getAlwaysOnTop: () => invokeChannel('voice-call-window:get-always-on-top'),
+  setAlwaysOnTop: (value) =>
+    invokeChannel('voice-call-window:set-always-on-top', value),
+  onClosed: (callback) => {
+    const listener = () => callback()
+    onChannel('voice-call-window:closed', listener)
+    return () => offChannel('voice-call-window:closed', listener)
+  },
+  onState: (callback) => {
+    const listener = (_event: unknown, payload: unknown) =>
+      callback(payload as Parameters<typeof callback>[0])
+    onChannel('voice-call-window:state', listener)
+    return () => offChannel('voice-call-window:state', listener)
+  },
+  onSwitch: (callback) => {
+    const listener = (_event: unknown, payload: unknown) =>
+      callback(payload as Parameters<typeof callback>[0])
+    onChannel('voice-call-window:switch', listener)
+    return () => offChannel('voice-call-window:switch', listener)
+  },
+}
+contextBridge.exposeInMainWorld('voiceCallWindow', voiceCallWindowApi)
 
 const externalBrowserApi: ExternalBrowserApi = {
   execute: (action, args = {}) =>

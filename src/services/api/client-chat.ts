@@ -285,6 +285,11 @@ export interface ChatRequest {
    * 继续推理。不带这个标记时，空 message 仍会被拒绝。
    */
   toolContinuation?: boolean;
+  /**
+   * 客户端预路由已选中的能力组。
+   * 服务端据此跳过从裁剪后的 tools 反推能力组，避免二次裁剪。
+   */
+  prefetchedCapabilityKeys?: string[];
 }
 
 /** 本地工具调用结果（回传给后端继续工具循环） */
@@ -1372,6 +1377,9 @@ export async function streamChat(
         : {}),
       ...(params.taskNudge ? { task_nudge: 1 } : {}),
       ...(params.toolContinuation ? { tool_continuation: 1 } : {}),
+      ...(params.prefetchedCapabilityKeys && params.prefetchedCapabilityKeys.length
+        ? { prefetched_capability_keys: params.prefetchedCapabilityKeys }
+        : {}),
     }),
     signal: effectiveSignal,
   });
@@ -1444,8 +1452,20 @@ export async function parseSSEStream(
   let sawDone = false;
   let readPending = false;
 
+  /*
+   * 默认空闲超时从 60s 放宽到 180s。
+   *
+   * 这个值是「多久没收到任何字节才判死」，不是「整轮允许跑多久」——
+   * 只要服务端还在发正文、推理或工具事件就会一直重置它。
+   *
+   * 60s 对这个应用太紧：模型在首 token 之前可能安静几十秒（推理模型、
+   * 大 prompt、网关排队），本地工具执行也可能很久没有任何事件。
+   * 结果是好好的生成被判成「对话响应超时」，界面标上失败，
+   * 服务端却照样把回复写完落库——两边状态就对不上了。
+   * 这里只把它当最后一道保险，真正判断「是否已受理」靠 start/done 事件。
+   */
   const idleTimeoutMs =
-    options.idleTimeoutMs === undefined ? 60000 : options.idleTimeoutMs;
+    options.idleTimeoutMs === undefined ? 180000 : options.idleTimeoutMs;
 
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let rejectIdle: ((reason: Error) => void) | undefined;

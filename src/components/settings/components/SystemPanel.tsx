@@ -1,4 +1,4 @@
-import { Bell, Languages, MonitorCog, Moon, ShieldCheck, Sun, Type, Volume2, Wand2 } from 'lucide-react'
+import { Bell, Languages, Mic, MonitorCog, Moon, Phone, ShieldCheck, Sun, Type, Volume2, Wand2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { THEME_MODE_OPTIONS, useTheme } from '@/contexts/ThemeContext'
 import { useConfirm } from '@/components/ui/use-confirm'
@@ -156,6 +156,82 @@ export default function SystemPanel({ settings, update, notify }: SettingsPanelP
           </SettingRow>
           <SettingRow icon={<Volume2 className="size-4" />} label="消息提示音" desc="收到新消息时播放提示音">
             <Switch checked={settings.sound} onCheckedChange={(sound) => update({ sound })} />
+          </SettingRow>
+        </SettingGroup>
+
+        {/*
+         * 语音通话默认值。
+         *
+         * 这里的设置只决定「接通那一刻」的初值：麦克风、扬声器默认开不开，
+         * 角色说话用哪个音色、多快。通话中的临时开关不会回写到这里，
+         * 避免用户临时静音一次就被永久记住。
+         */}
+        <SettingGroup title="语音通话">
+          <SettingRow
+            icon={<Mic className="size-4" />}
+            label="接通后自动打开麦克风"
+            desc="关闭时接起来先只听，需要手动开麦"
+          >
+            <Switch
+              checked={settings.voiceCall.autoMicrophone}
+              onCheckedChange={(autoMicrophone) =>
+                update({
+                  voiceCall: { ...settings.voiceCall, autoMicrophone },
+                })
+              }
+            />
+          </SettingRow>
+          <SettingRow
+            icon={<Phone className="size-4" />}
+            label="接通后自动打开扬声器"
+            desc="关闭时只显示字幕，不播放角色声音"
+          >
+            <Switch
+              checked={settings.voiceCall.autoSpeaker}
+              onCheckedChange={(autoSpeaker) =>
+                update({
+                  voiceCall: { ...settings.voiceCall, autoSpeaker },
+                })
+              }
+            />
+          </SettingRow>
+          <SettingRow
+            icon={<Volume2 className="size-4" />}
+            label="朗读音色"
+            desc="留空则沿用后台 TTS 模型的默认音色"
+          >
+            <input
+              value={settings.voiceCall.voice}
+              onChange={(event) =>
+                update({
+                  voiceCall: { ...settings.voiceCall, voice: event.target.value },
+                })
+              }
+              placeholder="跟随后台默认"
+              className="h-8 w-40 rounded-lg border border-(--dlg-border) bg-(--dlg-surface) px-2.5 text-[12px] text-(--dlg-text) outline-none placeholder:text-(--dlg-text-faint) focus:border-(--color-accent)/50"
+            />
+          </SettingRow>
+          <SettingRow
+            icon={<Volume2 className="size-4" />}
+            label="朗读语速"
+            desc={`当前 ${settings.voiceCall.speed.toFixed(1)} 倍`}
+          >
+            <input
+              type="range"
+              min={0.5}
+              max={2}
+              step={0.1}
+              value={settings.voiceCall.speed}
+              onChange={(event) =>
+                update({
+                  voiceCall: {
+                    ...settings.voiceCall,
+                    speed: Number(event.target.value),
+                  },
+                })
+              }
+              className="w-40 accent-(--color-accent)"
+            />
           </SettingRow>
         </SettingGroup>
 

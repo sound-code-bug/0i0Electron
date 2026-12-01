@@ -6,6 +6,7 @@ import { clearClientRefreshToken, clearClientToken } from '@/services/api/index'
 import { clearCachedMessages } from '@/services/message-cache'
 import { resetInteractionStore } from '@/services/interaction-tools'
 import { clearConversationMaxPermissions } from '@/services/conversation-max-permission'
+import { clearExecutionFirstModes } from '@/services/execution-first-mode'
 import { useNotificationStore } from '@/stores/notificationStore'
 import { clearAllBodyProfiles } from '@/utils/body-profile'
 import { onUnauthorized } from '@/utils/request'
@@ -18,6 +19,8 @@ const USER_SCOPED_STORAGE_KEYS = [
   'dialogue:pinned-conversations',
   // 会话级「最大权限」授权：换账号必须失效
   '0i0.conversation-max-permission.v1',
+  // 会话级「执行优先」模式：换账号必须失效
+  '0i0.execution-first-mode.v1',
 ]
 
 /** 与当前用户绑定、必须随登出清理的 localStorage 键前缀 */
@@ -93,6 +96,8 @@ export function clearUserScopedState(): void {
 
   // 会话级最大权限授权
   clearConversationMaxPermissions()
+  // 会话级执行优先模式
+  clearExecutionFirstModes()
 }
 
 interface AuthState {

@@ -10,6 +10,7 @@ import { shouldReduceMotion } from '@/utils/motion'
 import routes from '~react-pages'
 import SettingsWindowPage from '@/components/settings/SettingsWindowPage'
 import ReferencePickerWindowPage from '@/pages/imageGeneration/components/ReferencePickerWindowPage'
+import VoiceCallWindowPage from '@/pages/dialogue/VoiceCallWindowPage'
 
 /** 路由懒加载时的占位动画：四根品牌色竖条循环律动 */
 function RouteLoading() {
@@ -71,6 +72,11 @@ function App() {
   // 独立参考图选择窗口：同样不套主布局，是一个纯粹的素材选择器。
   if (location.pathname === '/reference-picker-window') {
     return <ReferencePickerWindowPage />
+  }
+
+  // 独立语音通话窗口：无主布局，专用于通话，可拖到副屏并置顶。
+  if (location.pathname === '/voice-call-window') {
+    return <VoiceCallWindowPage />
   }
 
   // 登录页只隐藏侧边栏，顶部菜单栏等全局 UI 仍常驻显示

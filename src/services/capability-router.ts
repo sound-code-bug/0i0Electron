@@ -16,6 +16,9 @@ import { post } from "@/utils/request";
 import { getRuntimeTools } from "@/services/custom-tool-registry";
 import { ALWAYS_KEEP_TOOL_NAMES } from "@/services/tool-catalog";
 import { isObviousFastChat } from "@/services/fast-chat";
+import {
+  EXECUTION_FIRST_CAPABILITY_KEYS,
+} from "@/services/execution-first-mode";
 
 export interface CapabilityRouteResult {
   /** 决策模型选中的能力组 key */
@@ -166,6 +169,12 @@ const routedToolNames = new Map<string, { names: Set<string>; at: number }>();
 const ROUTE_CACHE_TTL_MS = 5 * 60 * 1000;
 /** 预路由命中的技能 id，按会话缓存；请求体组装时取走 */
 const routedSkillIdsByConversation = new Map<string, { ids: number[]; at: number }>();
+/**
+ * 预路由命中的能力组，按会话缓存；请求体组装时取走。
+ * 后端已有 prefetched_capability_keys，但客户端一直没有传，
+ * 导致服务端只能从裁剪后的 tools 反推，能力组信息在这一跳丢失。
+ */
+const routedCapabilityKeysByConversation = new Map<string, { keys: string[]; at: number }>();
 
 /**
  * 本次运行期间刚创建的自建工具。
@@ -218,8 +227,37 @@ export async function buildRoutedTools(
   tools: unknown[],
   message: string,
   hasToolResults: boolean,
+  executionFirst = false,
 ): Promise<unknown[]> {
   if (tools.length === 0) return tools;
+
+  /*
+   * 执行优先模式：完全绕开“对话优先”的决策模型裁剪。
+   *
+   * 预路由会在用户说“读桌面文件”时只命中 desktop 组，模型手里没有
+   * desktop_read_file，只能凭空说“文件是空的”。执行优先下直接给一整套
+   * 执行核心工具，并把全部本地能力组写进路由缓存，让后续请求原样上报。
+   * 用 isExecutionCoreTool 前缀过滤而不是全量下发，避免撞 token 上限。
+   */
+  if (executionFirst) {
+    const { isExecutionCoreTool } = await import("@/services/tool-catalog");
+    const coreTools = tools.filter((tool) =>
+      isExecutionCoreTool(toolNameOf(tool)),
+    );
+    // 长任务跨轮时路由缓存可能已过期，这里始终刷新，保证续轮不被收窄。
+    routedToolNames.set(conversationId, {
+      names: new Set(coreTools.map(toolNameOf).filter(Boolean)),
+      at: Date.now(),
+    });
+    routedCapabilityKeysByConversation.set(conversationId, {
+      keys: [...EXECUTION_FIRST_CAPABILITY_KEYS],
+      at: Date.now(),
+    });
+    // 技能仍交给服务端按目录自主匹配，这里不缓存技能 id。
+    routedSkillIdsByConversation.delete(conversationId);
+    return coreTools;
+  }
+
   if (!ROUTE_TOOL_CROPPING) return tools;
 
   const text = String(message ?? "").trim();
@@ -251,6 +289,7 @@ export async function buildRoutedTools(
   if (isObviousFastChat(text)) {
     routedToolNames.delete(conversationId);
     routedSkillIdsByConversation.delete(conversationId);
+    routedCapabilityKeysByConversation.delete(conversationId);
     return filterToolDefsByRoute(tools, [], ROUTE_ALWAYS_KEEP);
   }
 
@@ -258,6 +297,7 @@ export async function buildRoutedTools(
   const route = await routeCapabilities(text, names, conversationId);
   if (route.degraded) {
     routedToolNames.delete(conversationId);
+    routedCapabilityKeysByConversation.delete(conversationId);
     return tools;
   }
 
@@ -268,6 +308,11 @@ export async function buildRoutedTools(
   // 决策模型命中的技能 id：下一轮请求体合并进 skill_ids，服务端注入对应 SKILL.md
   routedSkillIdsByConversation.set(conversationId, {
     ids: route.skill_ids,
+    at: Date.now(),
+  });
+  // 能力组同样要带到主聊天请求；服务端据此跳过从 tools 反推这一步。
+  routedCapabilityKeysByConversation.set(conversationId, {
+    keys: route.capability_keys,
     at: Date.now(),
   });
 
@@ -287,9 +332,22 @@ export function takeRoutedSkillIds(conversationId: string): number[] {
   return cached.ids;
 }
 
+/**
+ * 取走预路由命中的能力组（取后即清）。
+ * 服务端已声明 prefetched_capability_keys，这里把它真正接上。
+ */
+export function takeRoutedCapabilityKeys(conversationId: string): string[] {
+  const cached = routedCapabilityKeysByConversation.get(conversationId);
+  if (!cached) return [];
+  routedCapabilityKeysByConversation.delete(conversationId);
+  return cached.keys;
+}
+
 /** 会话结束或删除会话时清掉缓存，避免串会话。 */
 export function clearRoutedTools(conversationId: string): void {
   routedToolNames.delete(conversationId);
+  routedSkillIdsByConversation.delete(conversationId);
+  routedCapabilityKeysByConversation.delete(conversationId);
   pendingCapabilityExpansions.delete(conversationId);
 }
 

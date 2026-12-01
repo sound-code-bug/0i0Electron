@@ -31,10 +31,12 @@ import {
   appendSelfBuiltTools,
   applyPendingCapabilityExpansion,
   buildRoutedTools,
+  takeRoutedCapabilityKeys,
   takeRoutedSkillIds,
 } from "@/services/capability-router";
 import { toToolIdsPayload } from "@/services/tool-id-map";
 import { DESKTOP_CONTROL_TOOL_NAMES } from "@/services/desktop-control-tools";
+import { isExecutionFirstMode } from "@/services/execution-first-mode";
 import {
   getRecentAmbientDesktopFrame,
   isSilentDesktopVisionTool,
@@ -46,10 +48,6 @@ import {
   resolveImageStrategy,
 } from "@/services/image-strategy";
 import { ConversationRequestRegistry } from "../utils/conversation-request-registry";
-import {
-  normalizeBrowserReadToolCall,
-  setVisibleBrowserAllowed,
-} from "@/services/browser-tools";
 import { syncClientReplyToWechat } from "@/services/wechat-sync";
 import {
   collectAttachmentFileIds,
@@ -1027,8 +1025,16 @@ export function useDialogueChat({
     text: string,
     failed: boolean,
   ) => {
-    const target = text.trim()
-    if (!conversationId || !target) return
+    /*
+     * 传进来的通常是「原始出站文本」（可能带 [附件] 标记），而气泡里存的是
+     * 剥掉标记后的展示文本。只按原文比较，带附件时永远匹配不到，
+     * 清除失败标记就会静默失效——这正是「已经答完却一直显示没送达」的另一条成因。
+     * 这里同时接受两种形态，并按「末尾同文消息」定位，避免误伤历史。
+     */
+    const raw = text.trim()
+    if (!conversationId || !raw) return
+    const plain = splitAttachmentMarkers(raw).text.trim()
+    const targets = plain && plain !== raw ? [raw, plain] : [raw]
     setConversations((current) =>
       current.map((conversation) => {
         if (conversation.id !== conversationId) return conversation
@@ -1036,7 +1042,10 @@ export function useDialogueChat({
         for (let index = messages.length - 1; index >= 0; index -= 1) {
           const message = messages[index]
           if (message.role !== "user") continue
-          if (message.text.trim() !== target) break
+          if (!targets.includes(message.text.trim())) {
+            // 已经越过这轮发言所在的位置，再往前就不是它了。
+            break
+          }
           // 清除标记时要跳过重试新插入的同文消息，否则会先命中它（本来就
           // 没有 failed）直接退出，真正失败的那条永远留着「没送达」。
           if (failed === false && !message.failed) continue
@@ -1109,14 +1118,6 @@ export function useDialogueChat({
     if (!text && attachments.length === 0 && initialToolResults.length === 0) {
       return;
     }
-
-    // 这一轮允不允许弹出可见浏览器：只有明确说「打开/给我看/你操作」才允许。
-    // 不给"网页/链接"这类普通提及放行，否则模型又会自己开窗口。
-    setVisibleBrowserAllowed(
-      /(打开|启动)(一下)?(浏览器|网页|网站|B站|哔哩哔哩|bilibili|youtube|油管|淘宝|京东|知乎|微博|小红书|豆瓣|贴吧)|给我看(一下)?[^。！？\n]{0,10}(网页|页面|链接|网站)|我要看[^。！？\n]{0,10}(网页|页面|链接|网站)|在浏览器(里|中)(打开|看)|你(来)?操作(一下)?[^。！？\n]{0,6}(网站|网页)|(打开|访问)[^。！？\n]{0,8}https?:\/\//i.test(
-        text,
-      ),
-    );
 
     if (!getClientToken()) {
       message.warning("请先登录后再发送消息");
@@ -1680,6 +1681,16 @@ export function useDialogueChat({
       );
     };
 
+    /*
+     * 这次用户发言是否已经被服务端接住过（任意一轮收到 start 帧）。
+     *
+     * 放在 IIFE 外面：失败时 catch 里要用它决定「标没送达」还是「只提示错误」。
+     * 一次 start 都没收到，说明请求根本没被受理，标没送达让用户重发是对的；
+     * 已经收到 start 却中途断了（空闲超时、连接被掐、上游报错），消息其实
+     * 早就送到了，再让用户点「没送达，重试」只会把同一句重复发一遍。
+     */
+    let serverAccepted = false;
+
     void (async () => {
       try {
         const currentDesktopTask = getActiveDesktopTask(conversationId);
@@ -1729,6 +1740,9 @@ export function useDialogueChat({
          * 单独记一段，诊断时才能分清是预路由还是聊天请求慢。
          */
         const routeStartedAt = performance.now();
+        // 执行优先模式：跳过对话预路由，直接下发一整套执行核心工具。
+        // 在长任务里，工具续轮也可能被路由缓存收窄，所以每一轮都读一次。
+        const executionFirst = isExecutionFirstMode(conversationId);
         const requestTools = storyMode
           ? []
           : await buildRoutedTools(
@@ -1737,10 +1751,12 @@ export function useDialogueChat({
                 virtualLifeEnabled: lifeEnabledRef.current,
                 computerAwarenessEnabled:
                   computerAwarenessEnabledRef.current,
+                executionFirst,
                 ...toolOptionFlags(),
               }),
               text,
               initialToolResults.length > 0,
+              executionFirst,
             );
         reportClientTiming('capability_route', {
           routeMs: Math.round(performance.now() - routeStartedAt),
@@ -1766,7 +1782,32 @@ export function useDialogueChat({
         let executionMode = "";
         /** 任务轮里「只说话没动手」的续跑次数，避免模型反复空转时无限循环 */
         let nudgeRound = 0;
-        const MAX_NUDGE_ROUNDS = 2;
+        // 执行优先模式下大幅提高“只说不做”的推动上限：执行型 agent 就该
+        // 一直逼自己动手，直到真正拿到结果，而不是两句旁白就收尾。
+        const MAX_NUDGE_ROUNDS = executionFirst ? 8 : 2;
+        /**
+         * 已经动过手、但这一轮明显在放弃或转闲聊时的续推次数。
+         *
+         * 之前只推「一次工具都没调」的情况：模型调一次搜索没找到，就写
+         * 「不刷了，全是猫和跳舞的」然后转去问「你忙不忙，陪我说两句」，
+         * 因为已经用过工具，落了 finalReplyText 直接收尾。执行优先下这种
+         * 中途放弃同样要推回去，但次数要小，避免反复烧积分。
+         */
+        let postToolNudgeRound = 0;
+        const MAX_POST_TOOL_NUDGES = 2;
+        const looksLikeAbandoningTask = (value: string): boolean => {
+          const text = value.trim();
+          if (!text) return false;
+          if (
+            /不(?:刷|找|翻|弄|干|看了)|先停|不灵|没用|找不到|跟这个.{0,6}不搭/.test(
+              text,
+            )
+          ) {
+            return true
+          }
+          // 执行任务中途把话题拐到闲聊，是最典型的偏题信号。
+          return /陪我说|陪我聊|忙不忙|有点闷|说两句/.test(text)
+        };
         /** 下一次请求是否要带推动标记（发出后立即消费掉） */
         let nudgePending = false;
         /** 最近一句只说不做的旁白：推动无效时作为兜底正文，避免空气泡 */
@@ -2117,6 +2158,12 @@ export function useDialogueChat({
               skillIds: Array.from(
                 new Set([...skillIds, ...takeRoutedSkillIds(conversationId)]),
               ),
+              // 预路由已经让决策模型判断过能力组：显式带给服务端，
+              // 避免它再从本轮 tools 反推一次，也避免二次裁剪。
+              prefetchedCapabilityKeys:
+                round === 0
+                  ? takeRoutedCapabilityKeys(conversationId)
+                  : undefined,
               // 是否加载 Skill 由后端决策模型决定；客户端只转达用户是否
               // 已经显式选择了 Skill，不再按图片/关键词模式提前禁用。
               skillAutoMatch: skillIds.length === 0,
@@ -2191,10 +2238,20 @@ export function useDialogueChat({
                   if (typeof payload.execution_mode === "string") {
                     executionMode = payload.execution_mode
                   }
-                  // 请求真正跑起来了：撤掉上一轮失败留下的「没送达」标记。
-                  if (round === 0) {
-                    markUserMessageFailed(conversationId, text, false)
-                  }
+                  /*
+                   * 请求真正跑起来了：撤掉「没送达」标记。
+                   *
+                   * 这里以前写死成 round === 0，只认首轮。但工具续轮（round > 0）
+                   * 后端同样会下发 start 帧，于是就有一种很别扭的残留：
+                   * 首轮在工具执行期间撞上空闲超时或被判失败，用户消息被打上
+                   * 「没送达」；续轮其实跑通了、回复和工具记录都出来了，标记却
+                   * 再没有机会被清掉，界面上就变成「上面写着没送达，下面已经答完」。
+                   * 续轮拿到 start 恰恰证明这次用户发言已经被服务体系接住，
+                   * 无论第几轮都应该立刻撤销失败态。
+                   */
+                  markUserMessageFailed(conversationId, text, false)
+                  // 收到 start 即视为服务端已受理这次发言，后续失败不再按「没送达」处理。
+                  serverAccepted = true
                   // 决策模型 的图片辅助判断随首包回来：本地判出图片意图时才校正，
                   // 不改首包已经下发的工具集。
                   const analysis = payload.intent_analysis as
@@ -2378,6 +2435,13 @@ export function useDialogueChat({
                   // 客户端自己的计时器受上传/构建工具等前置影响，与日志对不上。
                   // 收尾时定格本地耗时，和生成中显示的数字连续，不会回跳
                   turnElapsedMs = Math.max(0, Date.now() - turnStartedAt);
+                  /*
+                   * 收到 done 就等于这一轮确实被服务端处理过了。
+                   * 不管前面是首轮还是续轮、中间有没有过失败标记，
+                   * 这里都再清一次，作为「已送达」的最终确认。
+                   */
+                  serverAccepted = true
+                  markUserMessageFailed(conversationId, text, false)
                   // 输出侧审查改写了正文：必须整体替换已经流出的文本，不能比长度。
                   // 暗场改写通常比原文更短，走长度判断会把未审查的原文留在气泡里。
                   const replaceContent = payload.replace_content === true;
@@ -2556,11 +2620,11 @@ export function useDialogueChat({
                   setThinkingReasoning(accumulatedReasoning);
                 }
                 if (event === "tool_call") {
-                  const toolCall = normalizeBrowserReadToolCall({
+                  const toolCall = {
                     tool_call_id: String(payload.tool_call_id ?? ""),
                     name: String(payload.name ?? ""),
                     arguments: String(payload.arguments ?? "{}"),
-                  });
+                  };
                   // 同一次调用可能被重复下发（重试 / 事件重放）：按 id 去重，
                   // 否则同一个审批卡片会在气泡里渲染两三遍。
                   if (
@@ -2664,11 +2728,11 @@ export function useDialogueChat({
               }
             }
             for (const call of data.tool_calls ?? []) {
-              const toolCall = normalizeBrowserReadToolCall({
+              const toolCall = {
                 tool_call_id: String(call.tool_call_id ?? ""),
                 name: String(call.name ?? ""),
                 arguments: String(call.arguments ?? "{}"),
-              });
+              };
               if (roundTools.some((tool) => tool.id === toolCall.tool_call_id)) {
                 continue;
               }
@@ -2713,8 +2777,7 @@ export function useDialogueChat({
             dsmlCalls = split.calls;
           }
           for (const call of dsmlCalls) {
-            const normalizedCall =
-              normalizeBrowserReadToolCall(call);
+            const normalizedCall = call;
             const duplicateCapabilitySelection =
               normalizedCall.name === "select_capability" &&
               pendingToolCalls.some(
@@ -2831,7 +2894,9 @@ export function useDialogueChat({
              * 已经执行过工具的轮次，模型没有新调用就是在收尾，直接放行。
              */
             const isTaskRound =
-              executionMode === "task" || executionMode === "tool_round";
+              executionFirst ||
+              executionMode === "task" ||
+              executionMode === "tool_round";
             const neverUsedTool = usedToolRounds === 0;
             const hasVisibleText =
               assistantText.trim() !== "" &&
@@ -2859,6 +2924,29 @@ export function useDialogueChat({
                * 再原样发一次，服务端会在历史里重复挂一组同样的 tool_calls，
                * 既浪费 token，也可能被上游判定为协议错误。
                */
+              toolResults = [];
+              toolRoundReasoning = "";
+              continue;
+            }
+            /*
+             * 执行优先下的「中途放弃」推动：工具确实用过，但这一轮只是在
+             * 说放弃或把话题拐去闲聊，目标并没有完成。推回去让它换关键词、
+             * 翻页或换工具继续；推两次仍不动手就按它说的收尾，不无限循环。
+             */
+            if (
+              executionFirst &&
+              usedToolRounds > 0 &&
+              !forceFinal &&
+              postToolNudgeRound < MAX_POST_TOOL_NUDGES &&
+              hasVisibleText &&
+              looksLikeAbandoningTask(assistantText)
+            ) {
+              postToolNudgeRound += 1;
+              nudgePending = true;
+              lastNarration = assistantText.trim();
+              assistantText = "";
+              visibleAssistantText = "";
+              pendingAssistantText = "";
               toolResults = [];
               toolRoundReasoning = "";
               continue;
@@ -3198,17 +3286,23 @@ export function useDialogueChat({
           // select_capability 刚把新能力组展开成工具名时，续轮必须重新裁剪
           // 工具集：否则模型「选完了」，请求里仍然只有上一轮那批基础工具，
           // 服务端再怎么按能力组过滤也补不出客户端没上报的 schema。
-          const expandedTools = applyPendingCapabilityExpansion(
-            conversationId,
-            getDialogueToolDefs(activeAgentId, conversationId, {
-              virtualLifeEnabled: lifeEnabledRef.current,
-              computerAwarenessEnabled:
-                computerAwarenessEnabledRef.current,
-              ...toolOptionFlags(),
-            }),
-          );
-          if (expandedTools) {
-            toolsForRequest = appendSelfBuiltTools(expandedTools);
+          // 执行优先模式下工具集已经是完整的执行核心集，不要再被
+          // select_capability 的展开结果覆盖收窄。
+          if (executionFirst) {
+            toolsForRequest = appendSelfBuiltTools(toolsForRequest);
+          } else {
+            const expandedTools = applyPendingCapabilityExpansion(
+              conversationId,
+              getDialogueToolDefs(activeAgentId, conversationId, {
+                virtualLifeEnabled: lifeEnabledRef.current,
+                computerAwarenessEnabled:
+                  computerAwarenessEnabledRef.current,
+                ...toolOptionFlags(),
+              }),
+            );
+            if (expandedTools) {
+              toolsForRequest = appendSelfBuiltTools(expandedTools);
+            }
           }
 
           commitAssistantText(false);
@@ -3353,13 +3447,39 @@ export function useDialogueChat({
         ) {
           return;
         }
-        message.error(error instanceof Error ? error.message : "消息发送失败");
-        markUserMessageFailed(conversationId, text, true);
         /*
-         * SSE 断流 / error 帧时服务端可能已把用户消息落库，但这一轮的回复
-         * 不能补显示：用户看到失败标记后大概率会重发，补回的旧回复会夹在
-         * 失败消息和重发消息之间（user1 → ai1 → user2），顺序就乱了。
-         * 这里只确认用户消息的落库状态，回复交给重试重新生成。
+         * 提示要区分两种情况，否则用户会误判成「话没发出去」：
+         * - 没受理：消息真的没送到，就是发送失败；
+         * - 已受理：消息送到了，是生成途中被打断（超时/断流），
+         *   这时再说「发送失败」会让人以为要重发一遍。
+         */
+        message.error(
+          serverAccepted
+            ? "回复生成中断了，消息已经送到，可以直接说「继续」接着做"
+            : error instanceof Error
+              ? error.message
+              : "消息发送失败",
+        );
+        /*
+         * 只有「服务端一次都没应答」才标成没送达。
+         *
+         * 已经收到 start 说明这次发言早已落库并被受理，失败发生在生成/执行
+         * 途中（空闲超时、断流、上游报错）。这种情况再挂一个「没送达，点这里重试」，
+         * 用户点下去等于把同一句话又发一遍，服务端那边却可能已经把这一轮跑完了——
+         * 界面上就会出现「这句没送达」和它下面的完整回复同时存在。
+         * 这里只提示错误本身，失败标记留给真正没送出去的情况。
+         */
+        if (!serverAccepted) {
+          markUserMessageFailed(conversationId, text, true);
+        }
+        /*
+         * 失败校正：确认这条用户消息是否真的在服务端历史里。
+         *
+         * - 在：只保留到这条为止，并把它之后由失败请求落库的回复摘掉
+         *   （用户看到失败提示后大概率重发，补回的旧回复会夹在两条用户消息之间）；
+         * - 不在：什么都不改，避免把服务端更早的历史盖掉。
+         * 注意这里不再顺手把它标成 failed——是否失败由上面的 serverAccepted 决定，
+         * 否则「已受理但中途断流」的轮次会被重新钉成没送达。
          */
         void (async () => {
           try {
@@ -3379,7 +3499,8 @@ export function useDialogueChat({
               const m = mappedMessages[i];
               if (
                 m.role === "user" &&
-                m.text.trim() === text.trim()
+                (m.text.trim() === text.trim() ||
+                  m.text.trim() === splitAttachmentMarkers(text).text.trim())
               ) {
                 lastUserIndex = i;
                 break;
@@ -3387,7 +3508,12 @@ export function useDialogueChat({
             }
             // 记下被剔除的旧回复签名：重发成功后拉历史时它还会回来，
             // 需要继续过滤，才能保持 user1 → user2 → 新回复的顺序。
-            if (lastUserIndex >= 0) {
+            //
+            // 只在「真的没送达」时才剔除：那种情况用户会重发同一句，
+            // 补回的旧回复会夹在两条用户消息之间。已经受理的轮次恰恰相反——
+            // 服务端很可能已经生成完了，这时候应该把回复显示出来，
+            // 而不是把它藏掉，让用户误以为白等一场。
+            if (lastUserIndex >= 0 && !serverAccepted) {
               const staleSignatures = new Set(
                 mappedMessages
                   .slice(lastUserIndex + 1)
@@ -3403,15 +3529,19 @@ export function useDialogueChat({
             }
             const confirmedMessages =
               lastUserIndex >= 0
-                ? mappedMessages
-                    .filter(
-                      (m, i) => i <= lastUserIndex || m.role !== "ai",
-                    )
-                    .map((m, i) =>
-                      i === lastUserIndex && m.role === "user"
-                        ? { ...m, failed: true }
-                        : m,
-                    )
+                ? serverAccepted
+                  ? // 已经受理：原样采用服务端历史。若那边已经把回复写完落库，
+                    // 这里就能把它补回时间线；没写完也不会凭空造内容。
+                    mappedMessages
+                  : mappedMessages
+                      .filter(
+                        (m, i) => i <= lastUserIndex || m.role !== "ai",
+                      )
+                      .map((m, i) =>
+                        i === lastUserIndex && m.role === "user"
+                          ? { ...m, failed: true }
+                          : m,
+                      )
                 : mappedMessages;
             setConversations((current) =>
               current.map((conversation) =>

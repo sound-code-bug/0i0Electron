@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Square,
   X,
+  Zap,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -52,6 +53,10 @@ import {
   setConversationMaxPermission,
   useConversationMaxPermission,
 } from "@/services/conversation-max-permission";
+import {
+  setExecutionFirstMode,
+  useExecutionFirstMode,
+} from "@/services/execution-first-mode";
 
 const MAX_ATTACHMENTS = 12;
 
@@ -634,6 +639,13 @@ export default function DialogueComposer({
     setApprovalOpen(false);
   };
 
+  /** 会话级「执行优先」：全量执行工具 + 持续循环，贴近 Hermes 的执行型 agent */
+  const executionFirst = useExecutionFirstMode(conversationId);
+  const handleToggleExecutionFirst = () => {
+    if (!conversationId) return;
+    setExecutionFirstMode(conversationId, !executionFirst);
+  };
+
   return (
     <div className="flex justify-center">
       {/* 整窗拖放提示：文件可以丢在程序任意位置，不止输入框 */}
@@ -787,6 +799,29 @@ export default function DialogueComposer({
                   />
                 )}
               </span>
+              {/* 执行优先模式：会话级开关，全量执行工具 + 持续循环，
+                  行为贴近 Hermes 这类执行型 agent。与最大权限独立，
+                  但建议同时开最大权限以获得静默放行。 */}
+              {!isStory && (
+                <button
+                  type="button"
+                  aria-pressed={executionFirst}
+                  title={
+                    executionFirst
+                      ? "执行优先已开启：本对话将全量下发执行工具并持续推进到任务完成，点击关闭"
+                      : "执行优先：让本对话像执行型 agent 一样，先动手拿结果再回答"
+                  }
+                  onClick={handleToggleExecutionFirst}
+                  className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-1.5 text-[10px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${
+                    executionFirst
+                      ? "border-(--color-accent) bg-(--color-accent)/15 text-(--color-accent)"
+                      : "border-(--dlg-border) text-(--dlg-text-muted) hover:bg-(--dlg-hover)"
+                  }`}
+                >
+                  <Zap className="size-3.5 shrink-0" strokeWidth={1.8} />
+                  <span>执行优先</span>
+                </button>
+              )}
               {!isStory && (
               <div ref={approvalRef} className="relative shrink-0">
                 <button

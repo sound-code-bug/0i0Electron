@@ -16,6 +16,7 @@ import { getDialogueToolDefs } from '@/services/dialogue-toolset'
 import {
   appendSelfBuiltTools,
   buildRoutedTools,
+  takeRoutedCapabilityKeys,
 } from '@/services/capability-router'
 import { sendMessageNotification } from '@/services/notification'
 import { attachUrl } from '@/utils/attach'
@@ -323,6 +324,11 @@ export function useChatStream({
               skillAutoMatch,
               thinkingMode: effectiveThinkingMode,
               skillIds: skillIds && skillIds.length ? skillIds : undefined,
+              // 预路由能力组显式回传，服务端无需从 tools 反推。
+              prefetchedCapabilityKeys:
+                toolRound === 0
+                  ? takeRoutedCapabilityKeys(conversationIdRef.current || opts.uuid || 'unknown')
+                  : undefined,
               // 技能实时查询值：把用户消息原文传给后端，由后端技能解析器提取卡号/单号等参数
               queryValue: pendingMessage,
               agentId: agentId && agentId > 0 ? agentId : undefined,
