@@ -39,9 +39,16 @@ function useNow(enabled: boolean): number {
 
 function StageNode({ status }: { status: ProcessStage["status"] }) {
   if (status === "done") {
+    // 完成的步骤只留一个弱化的灰色对勾：绿色圆徽章太抢眼，
+    // 多个步骤排下来会把整个等待气泡染成一片绿，喧宾夺主。
+    // 面板里唯一的强调色留给进行中的呼吸点。
     return (
-      <span className="flex size-3.5 items-center justify-center rounded-full bg-emerald-500/10 dark:text-emerald-400">
-        <Check className="size-2.5" strokeWidth={3} aria-hidden="true" />
+      <span className="flex size-3.5 items-center justify-center">
+        <Check
+          className="size-2.5 text-emerald-500"
+          strokeWidth={2.5}
+          aria-hidden="true"
+        />
       </span>
     );
   }
@@ -64,6 +71,101 @@ function StageNode({ status }: { status: ProcessStage["status"] }) {
       <span className="absolute size-2.5 animate-ping rounded-full bg-(--color-accent)/40 motion-reduce:animate-none" />
       <span className="relative size-1.5 rounded-full bg-(--color-accent)" />
     </span>
+  );
+}
+
+function stageDuration(
+  stage: ProcessStage,
+  now: number,
+  startedAt: number | null,
+): string {
+  if (stage.status !== "active") return formatStageDuration(stage.durationMs);
+  const from = stage.startedAt ?? startedAt;
+  return from !== null ? formatStageDuration(Math.max(0, now - from)) : "";
+}
+
+/**
+ * 生成过程的步骤行：状态点 + 步骤名 + 次要说明 + 耗时。
+ * 思考面板与「首字到达前」的等待气泡共用同一套渲染，保证两处口径一致。
+ */
+export function ProcessStageRows({
+  rows,
+  startedAt = null,
+  now: nowProp,
+}: {
+  rows: ProcessStage[];
+  startedAt?: number | null;
+  /** 外部已有时钟时传入；不传则内部按 250ms 自行刷新进行中的耗时 */
+  now?: number;
+}) {
+  const ticking = useNow(
+    nowProp === undefined && rows.some((row) => row.status === "active"),
+  );
+  const now = nowProp ?? ticking;
+
+  return (
+    <>
+      {rows.map((row, index) => {
+        const duration = stageDuration(row, now, startedAt);
+        /*
+         * 逐条推入：一包阶段同时到达时不能整块替换，按行淡入上推，
+         * 相邻行给一点延迟，视觉上像一条条往下加。
+         */
+        const pushStyle = {
+          animationDelay: `${Math.min(index, 4) * 45}ms`,
+        };
+        if (row.key === "decision") {
+          return (
+            <div key={row.key} className="dialogue-stage-push" style={pushStyle}>
+              <div className="flex items-center gap-2 text-[11.5px] font-medium text-(--dlg-text)">
+                <StageNode status={row.status} />
+                <span>{row.label}</span>
+              </div>
+              {row.detail ? (
+                <div className="mt-1.5 whitespace-pre-line text-[11px] leading-[1.65] text-(--dlg-text-muted)">
+                  {row.detail}
+                </div>
+              ) : null}
+            </div>
+          );
+        }
+        return (
+          <div
+            key={row.key}
+            className="dialogue-stage-push flex items-start gap-2 text-[11.5px] leading-[1.7]"
+            style={pushStyle}
+          >
+            <span className="mt-px">
+              <StageNode status={row.status} />
+            </span>
+            <span
+              className={`min-w-0 wrap-break-word ${row.status === "active"
+                  ? "font-medium text-(--dlg-text)"
+                  : row.status === "pending"
+                    ? "text-(--dlg-text-faint)"
+                    : row.status === "error"
+                      ? "text-red-500"
+                      : "text-(--dlg-text-muted)"
+                }`}
+            >
+              {row.label}
+              {row.detail ? (
+                <span className="ml-1 font-normal text-(--dlg-text-faint)">
+                  · {row.detail}
+                </span>
+              ) : null}
+            </span>
+            {duration ? (
+              <span
+                className="ml-auto shrink-0 pl-1 text-[10.5px] tabular-nums text-(--dlg-text-faint)"
+              >
+                {duration}
+              </span>
+            ) : null}
+          </div>
+        );
+      })}
+    </>
   );
 }
 
@@ -174,11 +276,6 @@ export default function Thinking({
     startedAt !== null && Boolean(activeRow) && !waitingOnUser,
   );
   const elapsed = startedAt !== null ? Math.max(0, now - startedAt) : 0;
-  const stageElapsed = (stage: ProcessStage): string => {
-    if (stage.status !== "active") return formatStageDuration(stage.durationMs);
-    const from = stage.startedAt ?? startedAt;
-    return from !== null ? formatStageDuration(Math.max(0, now - from)) : "";
-  };
 
   const rowSignature = compactRows
     .map((row) => `${row.key}:${row.status}`)
@@ -213,6 +310,32 @@ export default function Thinking({
       </span>
     );
 
+  /*
+   * 这一轮已经收尾（没有进行中/出错的步骤）就整块收起来。
+   *
+   * 之前完成了还留在正文下面，四行打勾加耗时贴在被回复气泡底下，
+   * 既占高度又抢视线；步骤明细在上方「思考过程」里还能展开看。
+   */
+  const settled = rows.every(
+    (row) => row.status !== "active" && row.status !== "error",
+  );
+  /*
+   * 步骤默认只显示「正在做的这一步」，其余收进「N 步」。
+   * 之前把走过的每一步都铺在正文下面，一屏被过程占满，正文反而看不见；
+   * 常见做法是标题旁一个可展开的计数，需要复盘时再点开。
+   */
+  const [showAllSteps, setShowAllSteps] = useState(false);
+  if (settled) return null;
+
+  const runningRows = compactRows.filter(
+    (row) => row.status === "active" || row.status === "error",
+  );
+  const visibleRows = showAllSteps
+    ? compactRows
+    : runningRows.length > 0
+      ? runningRows
+      : compactRows.slice(-1);
+
   return (
     <div>
       <div className="flex items-start gap-3">
@@ -233,65 +356,27 @@ export default function Thinking({
             <span className="sr-only" role="status" aria-live="polite">
               {activeRow?.label ?? ""}
             </span>
+            {compactRows.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setShowAllSteps((value) => !value)}
+                aria-expanded={showAllSteps}
+                className="cursor-pointer rounded-md px-1.5 py-0.5 text-[10.5px] leading-none text-(--dlg-text-faint) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text-muted)"
+              >
+                {showAllSteps ? "收起步骤" : `${compactRows.length} 步`}
+              </button>
+            )}
           </div>
           <div
             ref={listRef}
             className="scrollbar-hide mt-1 flex max-h-44 flex-col gap-1.5 overflow-y-auto"
             aria-label="回复生成过程"
           >
-            {compactRows.map((row) => {
-              const duration = stageElapsed(row);
-              if (row.key === "decision") {
-                return (
-                  <div
-                    key={row.key}
-                    className="rounded-lg border border-(--dlg-border) bg-(--dlg-surface)/55 px-3 py-2"
-                  >
-                    <div className="flex items-center gap-2 text-[11.5px] font-medium text-(--dlg-text)">
-                      <StageNode status={row.status} />
-                      <span>{row.label}</span>
-                    </div>
-                    {row.detail ? (
-                      <div className="mt-1.5 whitespace-pre-line text-[11px] leading-[1.65] text-(--dlg-text-muted)">
-                        {row.detail}
-                      </div>
-                    ) : null}
-                  </div>
-                );
-              }
-              return (
-                <div
-                  key={row.key}
-                  className="flex items-start gap-2 text-[11.5px] leading-[1.7]"
-                >
-                  <span className="mt-px">
-                    <StageNode status={row.status} />
-                  </span>
-                  <span
-                    className={`min-w-0 wrap-break-word ${row.status === "active"
-                        ? "font-medium text-(--dlg-text)"
-                        : row.status === "pending"
-                          ? "text-(--dlg-text-faint)"
-                          : row.status === "error"
-                            ? "text-red-500"
-                            : "text-(--dlg-text-muted)"
-                      }`}
-                  >
-                    {row.label}
-                    {row.detail ? (
-                      <span className="ml-1 font-normal text-(--dlg-text-faint)">
-                        · {row.detail}
-                      </span>
-                    ) : null}
-                  </span>
-                  {duration ? (
-                    <span className="shrink-0 pl-1 text-[10.5px] tabular-nums text-(--dlg-text-faint)">
-                      {duration}
-                    </span>
-                  ) : null}
-                </div>
-              );
-            })}
+            <ProcessStageRows
+              rows={visibleRows}
+              startedAt={startedAt}
+              now={now}
+            />
           </div>
           {uniqueTools.length > 0 && (
             <div className="mt-3 flex flex-col gap-2">

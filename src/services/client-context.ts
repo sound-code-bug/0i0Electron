@@ -36,6 +36,13 @@ export interface ClientRuntimeContext {
    * 与记忆召回这两项固定开销。工具轮必须保持 false。
    */
   voice_call_fast?: boolean
+  /**
+   * 普通聊天的寒暄快速轮。
+   *
+   * 客户端用确定性规则判定「嗯」「在吗」「谢谢」这类消息才置 true，
+   * 服务端据此跳过决策模型与输入风控。任何任务关键词都不会带这个标记。
+   */
+  casual_fast?: boolean
   /** 终端与本地工具的审批模式：full 表示完全访问，不需要逐项确认 */
   approval_mode?: 'manual' | 'auto' | 'full'
   /** 当前对话是否被单独授予了最大权限 */

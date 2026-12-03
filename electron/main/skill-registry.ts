@@ -72,6 +72,8 @@ interface ParsedPluginManifest {
 }
 
 const MAX_SKILL_FILE_BYTES = 1024 * 1024
+/** 技能子文件（references/*.md 等）单次读取上限，超出截断并标记 truncated。 */
+const MAX_RESOURCE_FILE_BYTES = 256 * 1024
 const MAX_SCAN_DEPTH = 4
 const CHANGE_DEBOUNCE_MS = 120
 
@@ -433,6 +435,59 @@ export class SkillRegistry {
       body: parsed.body,
       resources,
     }
+  }
+
+  /**
+   * 读取技能目录内的单个文件（references/、scripts/、assets/ 下的资源）。
+   *
+   * 边界：路径必须是相对路径、不能是绝对路径、不能出现 `..`，
+   * 解析后必须仍在技能目录内；只允许文本，超过上限截断并显式告知。
+   * 这是给模型按需读 references/x.md 用的第三条递进层级——
+   * 只有真正需要那一章时才花 token。
+   */
+  async readResource(
+    id: string,
+    relativePath: string,
+  ): Promise<{ content: string; path: string; size: number; truncated: boolean }> {
+    const requested = String(id ?? '').trim()
+    let entry = this.snapshot.entries.find((item) => item.id === requested)
+    if (!entry) {
+      await this.refresh()
+      entry = this.snapshot.entries.find((item) => item.id === requested)
+    }
+    if (!entry) throw new Error(`未找到本地技能：${requested}`)
+    if (entry.status !== 'available') {
+      throw new Error(entry.error || '该技能当前不可用')
+    }
+
+    const raw = String(relativePath ?? '').trim().replace(/\\/g, '/')
+    if (!raw) throw new Error('缺少文件路径')
+    if (path.isAbsolute(raw) || /^[a-zA-Z]:/.test(raw)) {
+      throw new Error('只允许技能目录内的相对路径')
+    }
+    if (raw.split('/').some((segment) => segment === '..')) {
+      throw new Error('路径不能越过技能目录')
+    }
+
+    const root = path.resolve(entry.directory)
+    const target = path.resolve(root, raw)
+    const inside =
+      target === root || target.startsWith(root + path.sep)
+    if (!inside) throw new Error('路径不能越过技能目录')
+
+    const stat = await fs.stat(target).catch(() => null)
+    if (!stat || !stat.isFile()) throw new Error(`技能文件不存在：${raw}`)
+    if (stat.size > MAX_RESOURCE_FILE_BYTES) {
+      const content = await fs.readFile(target, 'utf8')
+      return {
+        content: content.slice(0, MAX_RESOURCE_FILE_BYTES),
+        path: raw,
+        size: stat.size,
+        truncated: true,
+      }
+    }
+    const content = await fs.readFile(target, 'utf8')
+    return { content, path: raw, size: stat.size, truncated: false }
   }
 
   private async scan(): Promise<SkillRegistrySnapshot> {

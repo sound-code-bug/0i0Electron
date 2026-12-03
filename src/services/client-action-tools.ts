@@ -1,6 +1,10 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
 import { SKILL_AUTHORING_GUIDELINES } from '@/services/skill-distill'
-import { createSkill } from '@/services/api/client-characters'
+import {
+  createSkill,
+  deleteMyCreatedSkill,
+  updateMyCreatedSkill,
+} from '@/services/api/client-characters'
 import {
   sendProgressMessage,
   sendProactiveMessage,
@@ -24,6 +28,7 @@ export const CLIENT_ACTION_TOOL_NAMES = new Set([
   'send_proactive_message',
   'send_progress_message',
   'create_client_skill',
+  'manage_client_skill',
   'remember_memory',
   'write_local_memory',
   'read_local_memory',
@@ -426,6 +431,65 @@ export const CLIENT_ACTION_TOOLS = [
           },
         },
         required: ['name', 'description', 'body'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'manage_client_skill',
+      description:
+        '修改或删除你自己创建过的 Skill。'
+        + '发现某个 Skill 写错了、步骤变了、踩了新的坑，用 action=update 覆盖它，不要另建一个同名的；'
+        + '某个 Skill 已经没用、合并进了别的 Skill、或者你判断继续留着会误导，用 action=delete 删掉，'
+        + '本地安装目录里的副本会一起删除。'
+        + '两种操作都会要求用户确认。只能改自己创建的 Skill，别人的技能会被服务端拒绝。'
+        + '修改前先想清楚要改哪几条，不要整篇重写；改完照新正文执行。'
+        + '\n\n' + SKILL_AUTHORING_GUIDELINES,
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['update', 'delete'],
+            description: 'update 修改已有 Skill；delete 删除 Skill 并移除本地副本',
+          },
+          skill_id: {
+            type: 'integer',
+            description: '要修改或删除的 Skill ID，技能列表里能看到',
+          },
+          name: {
+            type: 'string',
+            description: '新的 Skill 名称；不改就留空',
+          },
+          description: {
+            type: 'string',
+            description: '新的简要说明；不改就留空',
+          },
+          body: {
+            type: 'string',
+            description: '新的完整 Skill 正文；不改就留空',
+          },
+          allowed_tools: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '新的所需本地工具名列表',
+          },
+          category: {
+            type: 'string',
+            description: '新的分类',
+          },
+          version: {
+            type: 'string',
+            description: '新的版本号',
+          },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '新的触发词或标签',
+          },
+        },
+        required: ['action', 'skill_id'],
       },
     },
   },
@@ -1024,6 +1088,91 @@ export async function executeClientActionTool(
       allowed_tools: response.data.allowed_tools || [],
       next_step:
         '私人 Skill 已创建并启用。继续当前任务时直接按 instructions 执行；涉及文件、终端、网络或外部 API 时仍遵守对应工具的审批与权限边界。',
+    })
+  }
+
+  if (call.name === 'manage_client_skill') {
+    const action = String(args.action ?? '').trim().toLowerCase()
+    const skillId = Number(args.skill_id ?? 0)
+    if (action !== 'update' && action !== 'delete') {
+      return result(call, { ok: false, error: 'action 只能是 update 或 delete' })
+    }
+    if (!Number.isFinite(skillId) || skillId <= 0) {
+      return result(call, { ok: false, error: '需要有效的 skill_id' })
+    }
+
+    if (action === 'delete') {
+      const response = await deleteMyCreatedSkill(skillId)
+      if (!response.data?.deleted) {
+        return result(call, {
+          ok: false,
+          error: response.info || '删除失败：只能删自己创建的 Skill',
+        })
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('skills-changed', {
+            detail: { action: 'deleted', skillId },
+          }),
+        )
+      }
+      return result(call, {
+        ok: true,
+        skill_id: skillId,
+        deleted: true,
+        local_delete_error: response.data.local_delete_error,
+        next_step: 'Skill 已删除，本地副本也移除了。不要再按它执行。',
+      })
+    }
+
+    const patch: Parameters<typeof updateMyCreatedSkill>[1] = {}
+    const name = String(args.name ?? '').trim()
+    if (name) patch.name = name
+    const description = String(args.description ?? '').trim()
+    if (description) patch.description = description
+    const body = String(args.body ?? '').trim()
+    if (body) patch.body = body
+    const category = String(args.category ?? '').trim()
+    if (category) patch.category = category
+    const version = String(args.version ?? '').trim()
+    if (version) patch.version = version
+    if (Array.isArray(args.allowed_tools)) {
+      patch.allowed_tools = args.allowed_tools
+        .map((tool) => String(tool).trim())
+        .filter(Boolean)
+    }
+    if (Array.isArray(args.tags)) {
+      patch.tags = args.tags.map((tag) => String(tag).trim()).filter(Boolean)
+    }
+    if (Object.keys(patch).length === 0) {
+      return result(call, {
+        ok: false,
+        error: '没有要修改的字段：至少给一项新的 name、description、body 等',
+      })
+    }
+
+    const response = await updateMyCreatedSkill(skillId, patch)
+    if (response.status !== 200) {
+      return result(call, {
+        ok: false,
+        error: response.info || 'Skill 修改失败：只能改自己创建的 Skill',
+      })
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('skills-changed', {
+          detail: { action: 'updated', skillId: response.data?.skill_id ?? skillId },
+        }),
+      )
+    }
+    return result(call, {
+      ok: true,
+      skill_id: response.data?.skill_id ?? skillId,
+      local_path: response.data?.local_path,
+      local_save_error: response.data?.local_save_error,
+      instructions: response.data?.body || body,
+      changed: Object.keys(patch),
+      next_step: 'Skill 已更新，本地副本同步了。继续时按新正文执行。',
     })
   }
 

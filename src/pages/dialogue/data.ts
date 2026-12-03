@@ -147,6 +147,11 @@ export interface AiMessage {
   lines: string[];
   reasoning?: string;
   tools?: ToolRecord[];
+  /**
+   * 服务端这一轮还在等客户端回传工具结果（metadata.pending_tool_calls）。
+   * 页面刷新打断执行时，靠它判断「继续执行」是不是还有意义。
+   */
+  pendingToolCalls?: boolean;
   /** 本轮联网检索来源摘要 */
   webSearch?: WebSearchSummary;
   /** 工具或接口生成的图片地址 */

@@ -340,12 +340,24 @@ export class DesktopControlService {
   ): Promise<{ ok: boolean; error?: string; data?: unknown }> {
     try {
       this.ensureSession()
+      const startedAt = Date.now()
+      /*
+       * 每次观察都要走一遍 UIA 树，元素越多、层越深越慢，而模型点击时
+       * 通常只需要屏幕上可见的那几十个控件。这里给一个更小的默认值，
+       * 需要更多时由调用方显式传 max_elements / max_depth 覆盖。
+       */
+      const payload = {
+        max_elements: 64,
+        max_depth: 5,
+        ...options,
+      }
       const result = await this.requireHelper().request(
         'observe',
-        options,
+        payload,
         15_000,
       )
       this.applyObservation(result, quiet)
+      console.log(`[desktop-perf] observe ${Date.now() - startedAt}ms`)
       return { ok: true, data: (result as HelperResult).data }
     } catch (error) {
       return this.failure(error)
@@ -357,6 +369,7 @@ export class DesktopControlService {
   ): Promise<{ ok: boolean; error?: string; data?: unknown }> {
     try {
       this.ensureSession()
+      const actionStartedAt = Date.now()
       if (this.session?.paused) {
         return { ok: false, error: 'PAUSED: 桌面控制已暂停，请先恢复' }
       }
@@ -410,6 +423,7 @@ export class DesktopControlService {
         result = await helper.request('act', request, 30_000)
       }
       this.applyAct(options, result)
+      console.log(`[desktop-perf] act ${Date.now() - actionStartedAt}ms`)
       return { ok: true, data: (result as HelperResult).data }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)

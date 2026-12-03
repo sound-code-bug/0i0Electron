@@ -200,7 +200,7 @@ export function getAgentSystemPermissions(
   agentId: number | undefined,
   conversationId?: string | null,
 ): AgentSystemPermissions {
-  // 完全访问是设备级授权模式，覆盖角色级单项开关。这样切换账号或新建角色后
+  // 最大权限是设备级授权模式，覆盖角色级单项开关。这样切换账号或新建角色后
   // 不会继续继承其他角色残留的 false，项目文件、终端和本地工具也能立即使用。
   if (getTerminalApprovalMode() === 'full') return FULL_ACCESS_PERMISSIONS
   // 「最大权限」只对当前会话生效：同一角色在别的对话里仍按单项开关执行。
@@ -316,7 +316,8 @@ export function permissionForTool(
     toolName === 'run_server_script' ||
     toolName === 'run_skill_script' ||
     // 造工具等于造一个可执行体，权限口径与本机脚本执行一致。
-    toolName === 'create_client_tool'
+    toolName === 'create_client_tool' ||
+    toolName === 'delete_client_tool'
   ) {
     return 'execute'
   }
@@ -333,7 +334,8 @@ export function permissionForTool(
   if (toolName === 'read_local_memory') return 'memory_read'
   if (
     toolName === 'save_agent_learning' ||
-    toolName === 'create_client_skill'
+    toolName === 'create_client_skill' ||
+    toolName === 'manage_client_skill'
   ) {
     return 'memory_write'
   }
@@ -345,11 +347,7 @@ export function permissionForTool(
     return 'tasks'
   }
   if (toolName === 'desktop_write_file') return 'filesystem_write'
-  if (
-    toolName === 'desktop_control' ||
-    toolName === 'computer_use' ||
-    toolName === 'wechat_send'
-  ) {
+  if (toolName === 'computer_use') {
     return 'desktop_control'
   }
   if (toolName === 'desktop_open_path') return 'filesystem_read'

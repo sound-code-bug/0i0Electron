@@ -29,11 +29,11 @@ function buildPanels(props: SettingsPanelProps): Record<SettingsKey, React.React
 }
 
 /**
- * 设置界面的主体（左侧导航 + 右侧内容），不含外层容器。
+ * 设置界面主体（左侧导航 + 右侧内容），不含外层容器。
  * 主窗口的模态弹窗与独立设置窗口共用这一份，避免两套 UI 漂移。
  *
- * - 弹窗模式：不传 onClose，右上角渲染 Dialog.Close。
- * - 独立窗口模式：传 onClose，右上角渲染普通按钮（关闭当前窗口）。
+ * 版式参照 Codex / ChatGPT 的设置：左边一条窄导航（搜索 + 分组条目），
+ * 右边一列内容，页面标题由各面板自己出，内容宽度收在 720px 以内保证行宽可读。
  */
 export default function SettingsSurface({
   initialKey = 'account',
@@ -83,32 +83,27 @@ export default function SettingsSurface({
         value={search}
         onChange={(event) => setSearch(event.target.value)}
         placeholder="搜索设置"
-        className="settings-search-input h-9 w-full rounded-xl pl-8 pr-3 text-[12px] text-(--color-text-primary) outline-none placeholder:text-(--color-text-muted)"
+        aria-label="搜索设置"
+        className="settings-search-input h-8 w-full rounded-lg pl-8 pr-3 text-[12px] text-(--color-text-primary) outline-none placeholder:text-(--color-text-muted)"
       />
     </div>
   )
 
+  /** 侧栏内容：桌面固定栏和小屏抽屉共用同一份 */
+  const renderSidebar = () => (
+    <>
+      <div className="shrink-0 px-3 pb-2 pt-3">{renderSearchBox()}</div>
+      <div className="scrollbar-none min-h-0 flex-1 overflow-y-auto pb-4">
+        <SettingsMenu activeKey={activeKey} onSelect={handleSelect} search={search} />
+      </div>
+    </>
+  )
+
   return (
     <div className="settings-shell flex min-h-0 w-full overflow-hidden">
-      {/* 左侧栏 */}
-      <aside className="hidden w-[236px] shrink-0 flex-col md:flex">
-        <div className="flex shrink-0 items-center gap-2.5 px-5 pb-4 pt-6">
-          {/* <span className="settings-title-mark">
-            <SlidersHorizontal className="size-3.5" strokeWidth={2} />
-          </span> */}
-          <div className="min-w-0">
-            <div className="text-[14px] font-semibold tracking-tight text-(--color-text-primary)">
-              偏好设置
-            </div>
-            <div className="mt-0.5 truncate text-[10.5px] text-(--color-text-muted)">
-              让 0i0 更贴合你的习惯
-            </div>
-          </div>
-        </div>
-        <div className="shrink-0 px-3 pb-3">{renderSearchBox()}</div>
-        <div className="scrollbar-none min-h-0 flex-1 overflow-y-auto pb-4">
-          <SettingsMenu activeKey={activeKey} onSelect={handleSelect} search={search} />
-        </div>
+      {/* 左侧导航 */}
+      <aside className="hidden w-[228px] shrink-0 flex-col border-r border-(--color-border) md:flex">
+        {renderSidebar()}
       </aside>
 
       {/* 小屏：打开菜单按钮 */}
@@ -116,9 +111,9 @@ export default function SettingsSurface({
         <button
           type="button"
           onClick={() => setMenuOpen(true)}
-          className="absolute left-4 top-4 z-20 flex cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs text-(--color-text-secondary) ring-1 ring-(--color-border) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)"
+          className="absolute left-4 top-4 z-20 flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-(--color-text-secondary) ring-1 ring-(--color-border) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)"
         >
-          <Menu className="size-3.5" />
+          <Menu className="size-3.5" aria-hidden="true" />
           设置菜单
         </button>
       )}
@@ -128,51 +123,46 @@ export default function SettingsSurface({
         <div className="fixed inset-0 z-50">
           <div className="absolute inset-0 bg-black/40" onClick={() => setMenuOpen(false)} />
           <aside className="settings-shell absolute left-0 top-0 flex h-full w-[260px] flex-col overflow-hidden shadow-2xl">
-            <div className="flex shrink-0 items-center justify-between px-4 pb-3 pt-4">
+            <div className="flex shrink-0 items-center justify-between px-4 pb-2 pt-4">
               <span className="flex items-center gap-2 text-sm font-medium text-(--color-text-primary)">
                 <span className="settings-title-mark">
                   <SlidersHorizontal className="size-3.5" strokeWidth={2} />
                 </span>
-                偏好设置
+                设置
               </span>
               <button
                 type="button"
                 onClick={() => setMenuOpen(false)}
+                aria-label="关闭菜单"
                 className="flex size-7 cursor-pointer items-center justify-center rounded-md text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)"
               >
-                <X className="size-4" />
+                <X className="size-4" aria-hidden="true" />
               </button>
             </div>
-            <div className="shrink-0 px-3 pb-1">{renderSearchBox()}</div>
-            <div className="scrollbar-none min-h-0 flex-1 overflow-y-auto pb-4">
-              <SettingsMenu activeKey={activeKey} onSelect={handleSelect} search={search} />
-            </div>
+            {renderSidebar()}
           </aside>
         </div>
       )}
 
-      {/* 右侧内容区 */}
+      {/* 右侧内容 */}
       <div className="relative flex min-w-0 flex-1 flex-col">
-        {/* 关闭按钮：弹窗走 Dialog.Close，独立窗口走外部传入的 onClose */}
-        {/* {onClose ? (
-          <button
-            type="button"
-            onClick={onClose}
-            title="关闭"
-            className="absolute right-4 top-4 z-20 flex size-8 cursor-pointer items-center justify-center rounded-full text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)"
+        {/*
+          关闭按钮只在模态弹窗里画：独立窗口的顶栏已经自带最小化/关闭，
+          这里再画一个会出现两个 ✕。所以传了 onClose 就不渲染。
+        */}
+        {onClose ? null : (
+          <Dialog.Close
+            aria-label="关闭设置"
+            className="absolute right-4 top-4 z-20 flex size-8 cursor-pointer items-center justify-center rounded-lg text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)"
           >
-            <X className="size-4" />
-          </button>
-        ) : (
-          <Dialog.Close className="absolute right-4 top-4 z-20 flex size-8 cursor-pointer items-center justify-center rounded-full text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)">
-            <X className="size-4" />
+            <X className="size-4" aria-hidden="true" />
           </Dialog.Close>
-        )} */}
+        )}
 
         <div className="scrollbar-none min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[800px] px-9 pb-14 pt-9 max-md:px-6 max-md:pt-16">
+          <div className="mx-auto w-full max-w-[720px] px-8 pb-16 pt-10 max-md:px-6 max-md:pt-16">
             {syncError && (
-              <div className="mb-4 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-[11px] leading-relaxed text-amber-700">
+              <div className="mb-6 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-[11px] leading-relaxed text-amber-700">
                 {syncError}，当前设置已保存在本机。
               </div>
             )}

@@ -1,16 +1,14 @@
 import {
-  BellRing,
-  Brain,
-  ArrowUp,
-  Camera,
-  ChevronDown,
+  BellDot,
+  Sparkles,
   Lightbulb,
   Mic,
   Paperclip,
   Check,
-  Puzzle,
-  ShieldAlert,
+  Blocks,
   ShieldCheck,
+  Shield,
+  ShieldAlert,
   Square,
   X,
   Zap,
@@ -39,6 +37,11 @@ import {
 } from "@/components/composer/attachments";
 import { useSpeechInput } from "@/hooks/useSpeechInput";
 import { appendInputText, getComposerPlaceholder } from "../utils/composer";
+import {
+  LONG_TEXT_MARKER,
+  LONG_TEXT_THRESHOLD,
+  uploadLongTextAsAttachment,
+} from "../utils/long-text";
 import { useDialogueIdentity } from "../contexts/DialogueIdentityContext";
 import DialogueIconButton from "./DialogueIconButton";
 import WardrobeDrawer from "./WardrobeDrawer";
@@ -50,49 +53,21 @@ import {
   type TerminalApprovalMode,
 } from "@/services/terminal-approval-mode";
 import {
-  setConversationMaxPermission,
-  useConversationMaxPermission,
-} from "@/services/conversation-max-permission";
-import {
   setExecutionFirstMode,
   useExecutionFirstMode,
 } from "@/services/execution-first-mode";
 
 const MAX_ATTACHMENTS = 12;
 
-/** 输入框内的模式开关：常显，不再收进「更多」菜单 */
-function ModeChip({
-  icon: Icon,
-  label,
-  active,
-  onClick,
-  disabled = false,
-}: {
-  icon: LucideIcon;
-  label: string;
-  active?: boolean;
-  onClick: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      aria-pressed={active}
-      className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[10px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${
-        disabled
-          ? "cursor-not-allowed border-(--dlg-border) text-(--dlg-text-muted)/45 opacity-60"
-          : active
-            ? "cursor-pointer border-(--color-accent)/45 bg-(--color-accent)/10 text-(--color-accent-text)"
-            : "cursor-pointer border-(--dlg-border) text-(--dlg-text-muted) hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
-      }`}
-    >
-      <Icon className="size-3 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-      <span className="whitespace-nowrap">{label}</span>
-    </button>
-  );
-}
+/**
+ * 权限模式的下拉图标：从收紧到放开递进。
+ * 手动=盾牌（每次都要问）、自动=带勾的盾、完全=警示盾。
+ */
+const APPROVAL_MODE_ICON: Record<TerminalApprovalMode, LucideIcon> = {
+  manual: Shield,
+  auto: ShieldCheck,
+  full: ShieldAlert,
+};
 
 interface DialogueComposerProps {
   isGroup: boolean;
@@ -138,10 +113,8 @@ interface DialogueComposerProps {
   /* ---- 以下原本在顶栏，现统一收进输入区工具条 ---- */
   cameraSessionActive: boolean;
   terminalApprovalMode: TerminalApprovalMode;
-  /** 当前会话 uuid：会话级「最大权限」授权按它落地 */
+  /** 当前会话 uuid */
   conversationId?: string;
-  /** 开启 / 关闭本对话最大权限（页面层可在这里插入二次确认） */
-  onMaxPermissionChange?: (enabled: boolean) => void | Promise<void>;
   onToggleCameraSession: () => void;
   onTerminalApprovalModeChange: (mode: TerminalApprovalMode) => void;
 }
@@ -170,7 +143,6 @@ export default function DialogueComposer({
   cameraSessionActive,
   terminalApprovalMode,
   conversationId,
-  onMaxPermissionChange,
   onToggleCameraSession,
   onTerminalApprovalModeChange,
 }: DialogueComposerProps) {
@@ -463,6 +435,36 @@ export default function DialogueComposer({
     (item) => item.uploadStatus === "uploading",
   );
 
+  /**
+   * 长文本自动转附件：把输入框里那一大段包成文件上传，再发一条短消息。
+   *
+   * 桌面端普通附件默认只传本地路径，这里是客户端合成的文本，没有真实路径，
+   * 必须走上传接口，服务端才能把正文注入模型上下文。
+   */
+  const sendLongTextAsAttachment = async (text: string) => {
+    try {
+      const attachment = await uploadLongTextAsAttachment(text);
+      const marker = LONG_TEXT_MARKER;
+      const nextAttachments = [...attachments, attachment];
+      const nextSkillIds = selectedSkillIds;
+      setInput("");
+      setAttachments([]);
+      setSelectedSkillIds([]);
+      sentAttachmentsRef.current.push(...nextAttachments);
+      if (busy && onBusySend) {
+        onBusySend("wait", marker, nextAttachments, nextSkillIds);
+        return;
+      }
+      onSend(marker, nextAttachments, nextSkillIds);
+    } catch (error) {
+      message.error(
+        `长内容转附件失败：${
+          error instanceof Error ? error.message : "请拆短后重试或手动上传文件"
+        }`,
+      );
+    }
+  };
+
   const submit = () => {
     const text = input.trim();
     if (submitBlocked || (!text && attachments.length === 0)) return;
@@ -472,6 +474,25 @@ export default function DialogueComposer({
     }
     if (attachments.some((item) => item.uploadStatus === "error")) {
       message.warning("有附件上传失败，请移除后重试");
+      return;
+    }
+    /*
+     * 超长文本自动转附件：服务端消息上限 4000 字，请求体校验上限 2 万字，
+     * 直接发会先提示过长、再长就是 422。转成文件后模型按附件读，不受消息长度限制。
+     */
+    if (text.length > LONG_TEXT_THRESHOLD) {
+      if (!allowFileAttachments) {
+        message.warning("内容过长，当前会话不支持附件，请拆成几条消息发送");
+        return;
+      }
+      const readyFiles = attachments.filter(
+        (item) => !item.isImage && item.uploadStatus === "ready",
+      ).length;
+      if (readyFiles >= 4) {
+        message.warning("附件已满 4 个，长内容请拆成几条消息发送");
+        return;
+      }
+      void sendLongTextAsAttachment(text);
       return;
     }
     if (busy && onBusySend) {
@@ -629,16 +650,6 @@ export default function DialogueComposer({
       (option) => option.value === terminalApprovalMode,
     ) ?? TERMINAL_APPROVAL_MODE_OPTIONS[0];
 
-  /** 会话级「最大权限」：只对当前对话放行全部能力，换会话自动失效 */
-  const maxGranted = useConversationMaxPermission(conversationId);
-  const handleToggleMaxPermission = () => {
-    if (!conversationId) return;
-    const next = !maxGranted;
-    if (onMaxPermissionChange) void onMaxPermissionChange(next);
-    else setConversationMaxPermission(conversationId, next);
-    setApprovalOpen(false);
-  };
-
   /** 会话级「执行优先」：全量执行工具 + 持续循环，贴近 Hermes 的执行型 agent */
   const executionFirst = useExecutionFirstMode(conversationId);
   const handleToggleExecutionFirst = () => {
@@ -722,9 +733,9 @@ export default function DialogueComposer({
             onChange={handleAttachment}
           />
 
-          <div className="toolbar flex items-center justify-between px-3 pb-2.5">
-            <div className="scrollbar-none flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-              {/* 高频动作在左：附件优先，其次语音 */}
+          <div className="toolbar flex flex-nowrap items-center justify-between gap-2 px-3 pb-2.5">
+            {/* 微信式工具条：左侧全图标单行，hover 出 tooltip，开启态用 accent 色 */}
+            <div className="flex min-w-0 items-center gap-0.5">
               {allowFileAttachments && (
                 <DialogueIconButton
                   icon={Paperclip}
@@ -740,54 +751,122 @@ export default function DialogueComposer({
                 onClick={toggleVoiceInput}
                 size="sm"
               />
-
-              {!isStory && (
-                <ModeChip
-                  icon={Camera}
-                  label="视觉"
-                  active={cameraSessionActive}
-                  onClick={onToggleCameraSession}
-                />
-              )}
               {onToggleProactive && (
-                <ModeChip
-                  icon={BellRing}
-                  label="主动回复"
+                <DialogueIconButton
+                  icon={BellDot}
+                  label={proactiveEnabled ? "关闭主动回复" : "开启主动回复"}
+                  title="主动回复：模型自行判断何时接着说话"
                   active={proactiveEnabled}
                   disabled={disabled && !proactiveEnabled}
                   onClick={() => onToggleProactive(!proactiveEnabled)}
+                  size="sm"
                 />
               )}
               {onToggleThinking && thinkingAvailable && (
-                <ModeChip
-                  icon={Brain}
-                  label="思考"
+                <DialogueIconButton
+                  icon={Sparkles}
+                  label={thinkingEnabled ? "关闭思考" : "开启思考"}
+                  title="思考：开启时模型先思考再回答，关闭时首字更快"
                   active={thinkingEnabled}
                   onClick={onToggleThinking}
+                  size="sm"
                 />
               )}
               {isStory && (
-                <ModeChip
+                <DialogueIconButton
                   icon={Lightbulb}
-                  label="剧情提示"
+                  label={showHints ? "关闭剧情提示" : "开启剧情提示"}
                   active={showHints}
                   onClick={() => onShowHintsChange(!showHints)}
+                  size="sm"
                 />
               )}
-              <ModeChip
-                icon={Puzzle}
+              <DialogueIconButton
+                icon={Blocks}
                 label={
                   selectedSkillIds.length > 0
                     ? `扩展 ${selectedSkillIds.length}`
-                    : "扩展"
+                    : "扩展技能"
                 }
+                title="选择本轮要加载的技能"
                 active={selectedSkillIds.length > 0}
                 onClick={() => setExtensionOpen(true)}
+                size="sm"
               />
+              {/* 执行优先：会话级开关，全量执行工具 + 持续循环 */}
+              {!isStory && (
+                <DialogueIconButton
+                  icon={Zap}
+                  label={executionFirst ? "关闭执行优先" : "开启执行优先"}
+                  title={
+                    executionFirst
+                      ? "执行优先已开启：本对话将全量下发执行工具并持续推进到任务完成，点击关闭"
+                      : "执行优先：让本对话像执行型 agent 一样，先动手拿结果再回答"
+                  }
+                  active={executionFirst}
+                  onClick={handleToggleExecutionFirst}
+                  size="sm"
+                />
+              )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-2 pl-1 sm:pl-2">
-              {/* 固定宽度占位：清空键出现/消失时不会把右侧控件挤来挤去 */}
+            {/* 右侧：权限 + 清空 + 发送 */}
+            <div className="flex shrink-0 items-center gap-1">
+              {!isStory && (
+                <div ref={approvalRef} className="relative">
+                  <DialogueIconButton
+                    icon={APPROVAL_MODE_ICON[terminalApprovalMode]}
+                    label={`权限：${approvalOption.label}`}
+                    title={`${approvalOption.label} · ${approvalOption.description}`}
+                    aria-haspopup="menu"
+                    aria-expanded={approvalOpen}
+                    onClick={() => setApprovalOpen((value) => !value)}
+                    size="sm"
+                    className={
+                      terminalApprovalMode === "full"
+                        ? "text-red-500 hover:bg-red-500/10 hover:text-red-500"
+                        : terminalApprovalMode === "auto"
+                          ? "text-(--color-accent)"
+                          : undefined
+                    }
+                  />
+                  {approvalOpen && (
+                    <div className="absolute bottom-9 right-0 z-50 w-[min(9.5rem,calc(100vw_-_2rem))] overflow-hidden rounded-xl border border-(--dlg-border) bg-(--dlg-panel) p-1 shadow-xl backdrop-blur-xl">
+                      {TERMINAL_APPROVAL_MODE_OPTIONS.map((option) => {
+                        const Icon = APPROVAL_MODE_ICON[option.value];
+                        const active = option.value === terminalApprovalMode;
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            title={option.description}
+                            onClick={() => {
+                              onTerminalApprovalModeChange(option.value);
+                              setApprovalOpen(false);
+                            }}
+                            className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-(--dlg-text) transition-colors hover:bg-(--dlg-hover)"
+                          >
+                            <Icon
+                              className={`size-4 shrink-0 ${active ? "text-(--color-accent)" : "text-(--dlg-text-muted)"}`}
+                              strokeWidth={1.7}
+                            />
+                            <span className="flex-1">{option.label}</span>
+                            {active && (
+                              <Check
+                                className="size-3.5 shrink-0 text-(--color-accent)"
+                                strokeWidth={2.4}
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+              {/* 固定宽度占位：清空键出现/消失时不挤动发送键 */}
               <span className="inline-flex size-7 items-center justify-center">
                 {(input || attachments.length > 0) && (
                   <DialogueIconButton
@@ -799,145 +878,6 @@ export default function DialogueComposer({
                   />
                 )}
               </span>
-              {/* 执行优先模式：会话级开关，全量执行工具 + 持续循环，
-                  行为贴近 Hermes 这类执行型 agent。与最大权限独立，
-                  但建议同时开最大权限以获得静默放行。 */}
-              {!isStory && (
-                <button
-                  type="button"
-                  aria-pressed={executionFirst}
-                  title={
-                    executionFirst
-                      ? "执行优先已开启：本对话将全量下发执行工具并持续推进到任务完成，点击关闭"
-                      : "执行优先：让本对话像执行型 agent 一样，先动手拿结果再回答"
-                  }
-                  onClick={handleToggleExecutionFirst}
-                  className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-1.5 text-[10px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${
-                    executionFirst
-                      ? "border-(--color-accent) bg-(--color-accent)/15 text-(--color-accent)"
-                      : "border-(--dlg-border) text-(--dlg-text-muted) hover:bg-(--dlg-hover)"
-                  }`}
-                >
-                  <Zap className="size-3.5 shrink-0" strokeWidth={1.8} />
-                  <span>执行优先</span>
-                </button>
-              )}
-              {!isStory && (
-              <div ref={approvalRef} className="relative shrink-0">
-                <button
-                  type="button"
-                  aria-haspopup="menu"
-                  aria-expanded={approvalOpen}
-                  title={
-                    maxGranted
-                      ? "本对话已授予最大权限，点击查看或关闭"
-                      : approvalOption.description
-                  }
-                  onClick={() => {
-                    setApprovalOpen((value) => !value);
-                  }}
-                  className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-1.5 text-[10px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${maxGranted
-                      ? "border-red-500/60 bg-red-500/10 text-red-500"
-                      : terminalApprovalMode === "full"
-                        ? "border-red-500/45 text-red-500"
-                        : terminalApprovalMode === "auto"
-                          ? "border-(--color-accent)/45 bg-(--color-accent)/10 text-(--color-accent)"
-                          : "border-(--dlg-border) text-(--dlg-text-muted) hover:bg-(--dlg-hover)"
-                    }`}
-                >
-                  {maxGranted ? (
-                    <ShieldAlert className="size-3.5 shrink-0" strokeWidth={1.8} />
-                  ) : (
-                    <ShieldCheck className="size-3.5 shrink-0" strokeWidth={1.8} />
-                  )}
-                  <span>{maxGranted ? "最大权限" : approvalOption.label}</span>
-                  <ChevronDown
-                    className={`size-3 shrink-0 transition-transform ${approvalOpen ? "rotate-180" : ""}`}
-                    strokeWidth={2}
-                  />
-                </button>
-                {approvalOpen && (
-                  <div className="absolute bottom-9 right-0 z-50 w-[min(17rem,calc(100vw_-_2rem))] overflow-hidden rounded-xl border border-(--dlg-border) bg-(--dlg-panel) p-1 shadow-xl backdrop-blur-xl">
-                    {/* 本对话专项授权：点击查看范围，可一键关闭 */}
-                    <div className="rounded-lg px-2.5 py-2">
-                      <div className="flex items-center gap-1.5">
-                        <ShieldAlert
-                          className="size-3.5 shrink-0 text-red-500"
-                          strokeWidth={1.9}
-                        />
-                        <span className="text-xs font-medium text-(--dlg-text)">
-                          最大权限
-                        </span>
-                        <span className="rounded border border-red-500/40 px-1 text-[9px] leading-4 text-red-500">
-                          仅本对话
-                        </span>
-                        {maxGranted && (
-                          <span className="ml-auto text-[9px] text-red-500">
-                            已开启
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1 text-[10px] leading-relaxed text-(--dlg-text-muted)">
-                        {maxGranted
-                          ? "本对话内不再逐项询问：终端命令、文件读写、桌面点击 / 关闭 / 查看、浏览器、摄像头、脚本与自建工具全部放行。"
-                          : "给这个对话最高授权：终端、文件、桌面点击 / 关闭 / 查看、浏览器、摄像头全部直接执行，不再逐项确认。换到别的对话自动失效。"}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={handleToggleMaxPermission}
-                        disabled={!conversationId}
-                        title={
-                          conversationId
-                            ? undefined
-                            : "先发送一条消息，创建会话后才能授权"
-                        }
-                        className={`mt-1.5 flex h-6.5 w-full cursor-pointer items-center justify-center gap-1 rounded-md border text-[10px] transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${maxGranted
-                            ? "border-red-500/45 text-red-500 hover:bg-red-500/10"
-                            : "border-red-500/45 bg-red-500/8 text-red-500 hover:bg-red-500/14"
-                          }`}
-                      >
-                        {maxGranted ? "关闭授权" : "开启最大权限"}
-                      </button>
-                    </div>
-
-                    <div className="mx-1 my-1 h-px bg-(--dlg-border)" />
-
-                    {TERMINAL_APPROVAL_MODE_OPTIONS.map((option) => (
-                      <button
-                        key={option.value}
-                        type="button"
-                        onClick={() => {
-                          // 切回逐项审核时，本对话的最大权限一并撤销，避免状态打架
-                          if (maxGranted && conversationId) {
-                            setConversationMaxPermission(conversationId, false);
-                          }
-                          onTerminalApprovalModeChange(option.value);
-                          setApprovalOpen(false);
-                        }}
-                        className="flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-(--dlg-hover)"
-                      >
-                        <span className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center">
-                          {option.value === terminalApprovalMode && (
-                            <Check
-                              className="size-3.5 text-(--color-accent)"
-                              strokeWidth={2.4}
-                            />
-                          )}
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block text-xs text-(--dlg-text)">
-                            {option.label}
-                          </span>
-                          <span className="mt-0.5 block text-[10px] leading-snug text-(--dlg-text-muted)">
-                            {option.description}
-                          </span>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-              )}
               <button
                 type="button"
                 data-slot="dialogue-send-button"
@@ -958,35 +898,26 @@ export default function DialogueComposer({
                       ? "停止生成"
                       : "发送消息"
                 }
-                className={`relative flex size-8 cursor-pointer items-center justify-center rounded-full transition-all duration-300 outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${listening
-                  ? "scale-105 bg-(--color-accent) text-(--dlg-send-fg) shadow-[0_0_0_4px_color-mix(in_srgb,var(--color-accent)_22%,transparent),var(--dlg-send-shadow)]"
+                className={`relative flex h-7 min-w-14 cursor-pointer items-center justify-center gap-1 rounded-lg px-3 text-xs transition-all duration-300 outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${listening
+                  ? "bg-(--color-accent) text-(--dlg-send-fg)"
                   : sending
-                    ? "scale-105 bg-(--color-accent) text-(--dlg-send-fg) shadow-[0_0_0_4px_color-mix(in_srgb,var(--color-accent)_22%,transparent),var(--dlg-send-shadow)]"
+                    ? "bg-(--color-accent) text-(--dlg-send-fg)"
                     : canSubmit
-                      ? "bg-(--dlg-send-bg) text-(--dlg-send-fg) shadow-[var(--dlg-send-shadow)] hover:scale-110 active:scale-95"
+                      ? "bg-(--dlg-send-bg) text-(--dlg-send-fg) shadow-[var(--dlg-send-shadow)] hover:opacity-90 active:scale-95"
                       : "cursor-not-allowed bg-(--dlg-surface-strong) text-(--dlg-text-faint)"
                   }`}
               >
                 {listening || (sending && !canSubmit) ? (
                   <>
-                    {(listening || sending) && (
-                      <span
-                        className="pointer-events-none absolute inset-0 animate-ping rounded-full border border-(--color-accent)/45 motion-reduce:animate-none"
-                        aria-hidden="true"
-                      />
-                    )}
                     <Square
-                      className="relative size-3.5 fill-current"
+                      className="relative size-3 fill-current"
                       strokeWidth={1.8}
                       aria-hidden="true"
                     />
+                    <span>停止</span>
                   </>
                 ) : (
-                  <ArrowUp
-                    className="size-4"
-                    strokeWidth={1.8}
-                    aria-hidden="true"
-                  />
+                  <span>发送</span>
                 )}
               </button>
             </div>

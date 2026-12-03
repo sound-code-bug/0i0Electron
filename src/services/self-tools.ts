@@ -3,10 +3,11 @@ import { post } from '@/utils/request'
 import '@/services/api'
 
 /**
- * 自我改写工具（唯一的写操作）。
+ * 自我改写工具（唯一带写入的专用通道）。
  *
- * 通用接口访问 call_api 是只读的；这条通道单独开，
- * 只允许写「这阵子的变化」这一个字段，且服务端有字数、条数、频率限制。
+ * 通用接口访问走 call_api：查数据、改设定、发消息都能做（只禁 DELETE）。
+ * 真正要单独开一条的原因不是「call_api 只读」，而是这个字段只该由角色本人改：
+ * 只允许写「这阵子的变化」，且服务端有字数、条数、频率限制。
  */
 
 export const SELF_TOOL_NAMES = new Set(['record_self_growth'])

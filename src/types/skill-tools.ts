@@ -167,6 +167,19 @@ export interface SkillToolsApi {
     data?: LoadedLocalSkill
     error?: string
   }>
+  /**
+   * 读取技能目录内的单个文件（references/*.md、scripts/*、assets/*）。
+   * 路径必须是技能目录内的相对路径，越界一律拒绝。
+   */
+  readSkillResource(
+    skillId: string,
+    relativePath: string,
+    userUid: string,
+  ): Promise<{
+    ok: boolean
+    data?: { content: string; path: string; size: number; truncated: boolean }
+    error?: string
+  }>
   /** 订阅 add / change / unlink 触发的静默索引刷新 */
   onRegistryChanged(callback: (change: SkillRegistryChange) => void): () => void
   /** 将当前启用的系统插件同步为当前 UID 下的本地 Skill */

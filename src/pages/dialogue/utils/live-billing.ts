@@ -17,7 +17,7 @@ export interface LiveBilling {
   model: string
   /** 预估输入 token（含系统提示词、历史、工具定义） */
   inputTokens: number
-  /** 输入部分的积分成本（后端已算好，含向上取整） */
+  /** 输入部分的积分成本（后端已算好，保留两位小数） */
   inputCost: number
   /** 每 1K 输出 token 的积分单价 */
   outputPrice: number
@@ -31,19 +31,32 @@ export function estimateTokens(text: string): number {
   return Math.ceil(zh / 1.5 + other / 3.5)
 }
 
-/** 按已输出的 token 数算积分（向上取整，与后端 costFor 的取整方向一致） */
+/**
+ * 按已输出的 token 数算积分，保留两位小数。
+ *
+ * 与后端 PointsService::costFor 一致：不再向上取整到整数分。
+ * 整数取整会让流式过程中每涨一个 token 就跳一整分，和最终扣费对不上。
+ */
 export function pointsForOutput(outputTokens: number, outputPrice: number): number {
   if (outputTokens <= 0 || outputPrice <= 0) return 0
-  return Math.ceil((outputTokens * outputPrice) / 1000)
+  return roundPoints((outputTokens * outputPrice) / 1000)
 }
 
-/** 单次估算：输入成本 + 已输出成本 */
+/** 积分统一保留两位小数 */
+export function roundPoints(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  return Math.round(value * 100) / 100
+}
+
+/** 单次估算：输入成本 + 已输出成本（结果保留两位小数） */
 export function estimateLivePoints(
   billing: LiveBilling,
   outputTokens: number,
   basePoints = 0,
 ): number {
-  return basePoints + billing.inputCost + pointsForOutput(outputTokens, billing.outputPrice)
+  return roundPoints(
+    basePoints + billing.inputCost + pointsForOutput(outputTokens, billing.outputPrice),
+  )
 }
 
 /** 从 SSE payload 里读出计费参数，字段不全时返回 null（老后端不认这个字段） */

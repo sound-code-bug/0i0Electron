@@ -879,6 +879,59 @@ export function webSearchPage(
   });
 }
 
+/**
+ * 实时天气。只传城市名，经纬度由服务端 geocode。
+ * 城市缺失时服务端返回 need_city，由上层决定是问用户还是从上下文取。
+ */
+export function fetchWeather(
+  city: string,
+  options: { latitude?: number; longitude?: number; timezone?: string } = {},
+): Promise<
+  ApiResp<{
+    ok?: boolean;
+    need_city?: boolean;
+    city?: string;
+    error?: string;
+    timezone?: string;
+    place?: {
+      name: string;
+      admin: string;
+      country: string;
+      latitude: number;
+      longitude: number;
+    };
+    observed_at?: string;
+    current?: {
+      temperature: number | null;
+      apparent_temperature: number | null;
+      humidity: number | null;
+      wind_speed: number | null;
+      weather: string;
+      weather_code: number;
+    };
+    daily?: Array<{
+      date: string;
+      weather: string;
+      weather_code: number;
+      temp_max: number | null;
+      temp_min: number | null;
+      precipitation_probability: number | null;
+    }>;
+    source?: string;
+  }>
+> {
+  return post('/client/web/weather', {
+    ...(city.trim() ? { city: city.trim() } : {}),
+    ...(typeof options.latitude === 'number'
+      ? { latitude: options.latitude }
+      : {}),
+    ...(typeof options.longitude === 'number'
+      ? { longitude: options.longitude }
+      : {}),
+    ...(options.timezone ? { timezone: options.timezone } : {}),
+  });
+}
+
 export function getConversationState(uuid: string): Promise<
   ApiResp<{
     chat_mode: string;
@@ -1212,6 +1265,23 @@ async function extractErrorMessage(
     const body = await response.json();
     if (body && typeof body.info === "string" && body.info) {
       return body.info;
+    }
+    /*
+     * Laravel 表单校验失败返回 422：{ message: "The given data was invalid.", errors: { message: [...] } }。
+     * 只读 message 会把真正的「哪一项超限」吞掉，用户只看到 422 码；这里优先取 errors 里的第一条。
+     */
+    const errors = body && typeof body === "object" ? (body as { errors?: unknown }).errors : null;
+    if (errors && typeof errors === "object") {
+      const first = Object.values(errors as Record<string, unknown>)
+        .flat()
+        .find(
+          (value): value is string =>
+            typeof value === "string" && value.trim() !== "",
+        );
+      if (first) return first;
+    }
+    if (body && typeof body.message === "string" && body.message) {
+      return body.message;
     }
   } catch {
     // 非 JSON 响应，使用兜底文案

@@ -8,6 +8,8 @@ export interface SettingsWindowApi {
   close: () => Promise<{ ok: boolean }>
   /** 通知主进程把本次设置变更广播给其它窗口。 */
   broadcastChange: (payload: unknown) => Promise<{ ok: boolean }>
+  /** 订阅其它窗口广播来的设置变更，返回取消订阅函数。 */
+  onChange: (callback: (payload: unknown) => void) => () => void
 }
 
 declare global {

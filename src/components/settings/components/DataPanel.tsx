@@ -110,7 +110,9 @@ export default function DataPanel({ settings, notify, reset }: SettingsPanelProp
       } catch {
         // 本地映射清理失败不影响后端结果。
       }
+      // 同窗口内直接派发；设置是独立窗口，还需经主进程广播到对话窗口。
       window.dispatchEvent(new CustomEvent('conversations-cleared'))
+      void window.settingsWindow?.broadcastChange({ __conversationsCleared: true }).catch(() => {})
       notify('对话历史已清除')
     } catch (error) {
       notify(error instanceof Error ? error.message : '清除失败，请稍后重试', 'error')
@@ -184,12 +186,13 @@ export default function DataPanel({ settings, notify, reset }: SettingsPanelProp
         onClose={() => setConfirmOpen(false)}
         onConfirm={handleClearHistory}
         title="清除全部对话历史记录"
-        description="该操作将删除全部对话与消息记录，不可恢复。"
         status="error"
         confirmText="确认清除"
         cancelText="取消"
         loading={clearing}
-      />
+      >
+        该操作将删除全部对话与消息记录，不可恢复。
+      </ConfirmDialog>
       {confirmDialog.dialog}
     </SettingsPanel>
   )

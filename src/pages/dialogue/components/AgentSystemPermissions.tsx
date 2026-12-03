@@ -23,7 +23,7 @@ export default function AgentSystemPermissions({
         系统权限
       </div>
       <p className="mt-1 text-[9px] leading-relaxed text-(--dlg-text-faint)">
-        关闭后角色无法调用对应能力；输入区选择“完全访问”，或对当前对话开启“最大权限”时，会临时覆盖这些单项开关。
+        关闭后角色无法调用对应能力；输入区选择“最大权限”时，会临时覆盖这些单项开关。
       </p>
       <div className="mt-2 space-y-2">
         {SYSTEM_PERMISSION_OPTIONS.map((option) => (

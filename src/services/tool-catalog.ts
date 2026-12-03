@@ -65,11 +65,10 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
   { name: 'run_skill_script', permission: 'execute' },
   // 造工具等于造一个可执行体，权限口径与本机脚本执行一致。
   { name: 'create_client_tool', permission: 'execute', alwaysKeep: true },
+  { name: 'delete_client_tool', permission: 'execute' },
 
   // ── 桌面控制（含 computer_use 高层封装） ────────────────────────────
-  { name: 'desktop_control', permission: 'desktop_control' },
   { name: 'computer_use', permission: 'desktop_control' },
-  { name: 'wechat_send', permission: 'desktop_control' },
   { name: 'desktop_observe', permission: 'desktop_control' },
   { name: 'desktop_screenshot', permission: 'desktop_control' },
   { name: 'desktop_act', permission: 'desktop_control' },
@@ -91,6 +90,10 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
   // 不走权限这条线。常驻是为了「随口让我查一下」不必先选能力组。
   { name: 'web_search', alwaysKeep: true },
   { name: 'web_fetch', alwaysKeep: true },
+  // 天气常驻：「今天冷不冷」这类随口问不该先选能力组。
+  // 城市由模型判断（对话/记忆里有就用，没有就调工具拿 need_city 再问用户），
+  // 工具本身不设默认城市。
+  { name: 'weather_now', alwaysKeep: true },
   { name: 'open_webpage', permission: 'browser' },
   { name: 'open_desktop_browser', permission: 'browser' },
 
@@ -115,6 +118,7 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
   { name: 'read_local_memory', permission: 'memory_read' },
   { name: 'save_agent_learning', permission: 'memory_write' },
   { name: 'create_client_skill', permission: 'memory_write' },
+  { name: 'manage_client_skill', permission: 'memory_write' },
 
   // ── 定时任务 ───────────────────────────────────────────────────────
   { name: 'create_scheduled_task', permission: 'tasks' },

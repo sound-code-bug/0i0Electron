@@ -186,6 +186,65 @@ function parseSelectCapabilityTagBlocks(blocks: string[]): DsmlToolCall[] {
  * 兼容部分模型把能力选择写成：
  * <selectcapability>{capabilitygroups:[computer,script],skillids:[9008]}</selectcapability>
  */
+/**
+ * 工具轮的过程旁白过滤器：把「已完成 N 个工具…」这类回放式过程文本挡在气泡外。
+ *
+ * 工具轮的最终答复永远排在最后（模型先调用工具，后写正文），所以流式阶段
+ * 只见到过程文本、还没见到正文时一律先扣住；一旦出现「不是过程文本」的
+ * 内容，就说明正文开始了，把扣住的部分整体丢弃并放行后续。
+ *
+ * 这样普通对话（没有过程文本）完全不受影响：首段文字直接通过。
+ */
+export function createToolPreambleStreamFilter(): DsmlStreamFilter {
+  let buffer = ""
+  let released = false
+  const flush = () => {
+    buffer = ""
+  }
+  return {
+    push(chunk: string): string {
+      if (released) return chunk
+      buffer += chunk
+      if (!_isToolPreamble(buffer)) {
+        released = true
+        return buffer
+      }
+      // 还全是过程文本：扣住，但保留末尾几个字符判断是否已进入正文
+      if (buffer.length > 4000) buffer = buffer.slice(-2000)
+      return ""
+    },
+    flush(): string {
+      if (!released) {
+        buffer = ""
+        return ""
+      }
+      return ""
+    },
+    takeCalls(): Array<{ tool_call_id: string; name: string; arguments: string }> {
+      return []
+    },
+  } as DsmlStreamFilter
+}
+
+/** 文本是否仍然是「工具过程」的样子（没有正文）。 */
+function _isToolPreamble(text: string): boolean {
+  const trimmed = text.replace(/^\s+/, "")
+  if (trimmed === "") return true
+  // 工具回放的起始标记
+  // 与 tool-history.ts 的 TOOL_HISTORY_PREFIX 保持一致（客户端工具回放的抬头）
+  if (trimmed.startsWith("[本地工具执行记录]")) return true
+  // 只出现了过程抬头，正文还没开始
+  if (trimmed.startsWith("本轮答复")) return true
+  // 纯工具日志式的行：以「已完成」「已调用」「正在调用」开头且没有引号台词
+  const firstLine = text.split(String.fromCharCode(10))[0] ?? ""
+  const looksLikeToolLog = /^(已完成|已调用|正在调用|调用工具)/.test(firstLine)
+  const hasQuotedLine = text.indexOf(String.fromCharCode(8220)) >= 0
+  if (looksLikeToolLog && !hasQuotedLine) {
+    return true
+  }
+  return false
+}
+
 export function createSelectCapabilityTagStreamFilter(): DsmlStreamFilter {
   const openMarker = '<selectcapability>'
   const closeMarker = '</selectcapability>'

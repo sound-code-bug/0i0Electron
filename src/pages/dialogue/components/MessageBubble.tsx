@@ -1,7 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import {
   Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -133,9 +132,11 @@ const ElapsedTime = memo(function ElapsedTime({
       )}
       {(typeof pointsConsumed === 'number' || typeof remainingPoints === 'number') && (
         <span className="text-[10px] tabular-nums opacity-70">
-          {typeof pointsConsumed === 'number' ? `消耗 ${pointsConsumed} 积分` : ''}
+          {typeof pointsConsumed === 'number'
+            ? `消耗 ${pointsConsumed.toFixed(2)} 积分`
+            : ''}
           {typeof remainingPoints === 'number'
-            ? `${typeof pointsConsumed === 'number' ? ' · ' : ''}剩余 ${remainingPoints} 积分`
+            ? `${typeof pointsConsumed === 'number' ? ' · ' : ''}剩余 ${remainingPoints.toFixed(2)} 积分`
             : ''}
         </span>
       )}
@@ -365,6 +366,26 @@ export const ToolChips = memo(function ToolChips({
     }
   }
 
+  /*
+   * 折叠态标题按「动作 + 次数」汇总成一句话，而不是「执行记录 N 项」。
+   * 取每个工具标签「：」前的动词（没有就用整条标签），按动词合并计数，
+   * 拼成「读取文件 1 次，搜索文件 2 次」这种能一眼看懂在干什么的摘要。
+   */
+  const actionCounts: Array<{ verb: string; count: number }> = []
+  for (const tool of items) {
+    const full = tool.label || tool.name
+    const sep = full.indexOf('：')
+    const verb = (sep >= 0 ? full.slice(0, sep) : full).trim()
+    if (!verb) continue
+    const hit = actionCounts.find((entry) => entry.verb === verb)
+    if (hit) hit.count += 1
+    else actionCounts.push({ verb, count: 1 })
+  }
+  const summaryText =
+    actionCounts.length > 0
+      ? actionCounts.map((entry) => `${entry.verb} ${entry.count} 次`).join('，')
+      : `执行记录 ${items.length + lines.length} 项`
+
   return (
     <div
       className={
@@ -380,15 +401,12 @@ export const ToolChips = memo(function ToolChips({
         onClick={() => setExpanded((value) => !value)}
         className="inline-flex max-w-full select-none items-center gap-1 rounded-md px-1 py-0.5 text-[11px] text-(--dlg-text-muted) transition-colors hover:text-(--dlg-text)"
       >
-        <ChevronDown
+        <span className="truncate">{summaryText}</span>
+        <ChevronRight
           className={`size-3 shrink-0 opacity-55 transition-transform ${
-            expanded ? 'rotate-180' : ''
+            expanded ? 'rotate-90' : ''
           }`}
         />
-        <span>执行记录</span>
-        <span className="text-[10px] tabular-nums opacity-55">
-          {items.length + lines.length} 项
-        </span>
       </button>
 
       {expanded && (

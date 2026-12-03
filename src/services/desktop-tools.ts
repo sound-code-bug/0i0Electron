@@ -246,6 +246,27 @@ export const DESKTOP_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'desktop_get_skill_workspace',
+      description:
+        '取（必要时创建）一个专供某个技能使用的本地工作目录，返回绝对路径。' +
+        '技能需要落盘临时文件、生成脚本或保存产物时用它拿目录，不要往桌面或用户文档里乱写。' +
+        '目录固定在工作区下的 0i0-skills/<技能名>/，同名的技能会复用同一个目录。',
+      parameters: {
+        type: 'object',
+        properties: {
+          skill_name: {
+            type: 'string',
+            description:
+              '技能名，只保留字母数字和短横线，例如 pdf-tools；省略时用 skill',
+          },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'run_as_admin',
       description:
         '以管理员身份（UAC 提权）执行一条命令，用于安装软件、修改系统服务/注册表/HOSTS、写入 Program Files 等需要管理员的操作。调用后会弹出 Windows UAC 确认框，用户同意后才会执行；用户拒绝时返回错误。普通命令请用 terminal_exec。',

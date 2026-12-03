@@ -194,6 +194,8 @@ interface MessageProps {
     tool: ToolRecord,
     result: InteractionResult,
   ) => void;
+  /** 历史里被刷新打断、但服务端仍在等结果的工具调用：继续执行 */
+  onResumeTools?: (tools: ToolRecord[]) => void;
   /** 编辑一条已发送的用户消息，保存后从该消息重新生成 */
   onEditMessage?: (messageId: number, text: string) => void;
   /** 生成中禁止编辑，避免与当前流式回复并发 */
@@ -209,10 +211,8 @@ interface MessageProps {
   turnActive?: boolean;
   /** 是否渲染底部的耗时/积分行；一个回合只在最后一条上显示 */
   showCostMeta?: boolean;
-  /** 思考开关：关闭时不展示思考过程（含历史消息） */
-  showReasoning?: boolean;
   /** 重发一条失败的发言（后端 5 分钟内同句会复用上一轮，不会重复落库） */
-  onRetryMessage?: (text: string) => void;
+  onRetryMessage?: (text: string, messageId: number) => void;
 }
 
 function MemoryBadge({ count }: { count?: number }) {
@@ -239,12 +239,12 @@ export default function Message({
   onOpenLink,
   onSelectChoice,
   onResolveInteraction,
+  onResumeTools,
   onEditMessage,
   editDisabled = false,
   liveStatus,
   turnActive = false,
   showCostMeta = true,
-  showReasoning = true,
   onRetryMessage,
 }: MessageProps) {
   const dialogueCharacters = useDialogueCharactersContext();
@@ -680,7 +680,7 @@ export default function Message({
               {item.failed && (
                 <button
                   type="button"
-                  onClick={() => onRetryMessage?.(item.text)}
+                  onClick={() => onRetryMessage?.(item.text, item.id)}
                   title="重新发送这句"
                   className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap text-[10.5px] text-red-400/90 transition-opacity hover:opacity-75"
                 >
@@ -960,6 +960,22 @@ export default function Message({
       : undefined;
 
   /*
+   * 页面刷新会把正在执行的工具在历史转换时标成中断（没有可恢复的客户端 Promise）。
+   * 如果服务端这一轮还在等结果（pendingToolCalls），这些调用其实还能继续：
+   * 原 tool_call_id 和参数都在，重跑一次把结果回传就能续上整轮。
+   */
+  const resumableInterruptedTools =
+    item.role === "ai" && item.pendingToolCalls && onResumeTools
+      ? toolList.filter(
+          (tool) =>
+            tool.status === "error" &&
+            /"interrupted"\s*:\s*true|中断/i.test(String(tool.result ?? "")) &&
+            tool.name !== "ask_user_choice" &&
+            tool.name !== "request_user_approval",
+        )
+      : [];
+
+  /*
    * 空壳消息：既没有正文、图片、推理，也没有可展示的工具记录。
    * 发送时预建的空流式气泡、工具轮提交的空正文消息都属于这一类，
    * 渲染出来只是一个「头像 + 角色名」的空行，正文区留一段空白。
@@ -973,6 +989,66 @@ export default function Message({
     !item.reasoning &&
     !item.webSearch;
   if (isEmptyAiShell) return null;
+
+  /*
+   * 「只有执行记录、正文还没到」的中间态：按上面的 showBubble 判定不出空气泡，
+   * 结果只剩一行执行记录 + 一行耗时悬在消息列里，左边缘、圆角和底色都跟
+   * 上下有气泡包着的回答对不上。这里把它包进与正文气泡同款的容器，
+   * 让等待期间这一屏也读作「一条消息」，与上方已显示的回答气泡严格对齐。
+   */
+  const hasVisibleTurnBody =
+    renderedLines.some((line) => line.showBubble || line.replyImages.length > 0) ||
+    Boolean(item.imageUrl) ||
+    showImagePlaceholder ||
+    imagePlaceholderVisible ||
+    Boolean(interruptedImageTool) ||
+    resumableInterruptedTools.length > 0 ||
+    Boolean(waitingForUser) ||
+    Boolean(item.webSearch) ||
+    Boolean(fallbackChoice) ||
+    toolList.some((tool) => !chipTools.includes(tool));
+  const workingOnlyShell =
+    item.role === "ai" &&
+    !hasVisibleTurnBody &&
+    (chipTools.length > 0 || processLines.length > 0);
+  const hasChipsRow =
+    Boolean(item.reasoning && !continued) ||
+    chipTools.length > 0 ||
+    processLines.length > 0;
+  const chipsRow = (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+      {item.reasoning && !continued && (
+        <ReasoningBlock
+          messageId={String(item.id)}
+          reasoning={item.reasoning}
+          expanded={reasoningExpanded}
+          streaming={itemStreaming}
+          inline
+          onToggle={() => setReasoningExpanded((value) => !value)}
+        />
+      )}
+      {(chipTools.length > 0 || processLines.length > 0) && (
+        <ToolChips
+          tools={chipTools}
+          extraLines={processLines}
+          live={item.streaming}
+          inline
+        />
+      )}
+    </div>
+  );
+  const costMetaNode = showCostMeta ? (
+    <MessageCostMeta
+      streaming={item.streaming}
+      active={turnActive}
+      timestamp={item.timestamp}
+      turnStartedAt={item.role === "ai" ? item.turnStartedAt : undefined}
+      livePoints={item.livePoints}
+      pointsConsumed={item.pointsConsumed}
+      remainingPoints={item.remainingPoints}
+      elapsedMs={item.elapsedMs}
+    />
+  ) : null;
 
   return (
     <>
@@ -1004,29 +1080,18 @@ export default function Message({
              * 视线全被重复标签切碎。续段自己的工具记录仍然保留——那是这一步
              * 真实发生的事，不能丢。
              */}
-            {(showReasoning && item.reasoning && !continued) ||
-            chipTools.length > 0 ||
-            processLines.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                {showReasoning && item.reasoning && !continued && (
-                  <ReasoningBlock
-                    messageId={String(item.id)}
-                    reasoning={item.reasoning}
-                    expanded={reasoningExpanded}
-                    streaming={itemStreaming}
-                    inline
-                    onToggle={() => setReasoningExpanded((value) => !value)}
-                  />
-                )}
-                {(chipTools.length > 0 || processLines.length > 0) && (
-                  <ToolChips
-                    tools={chipTools}
-                    extraLines={processLines}
-                    live={item.streaming}
-                    inline
-                  />
-                )}
+            {workingOnlyShell ? (
+              /*
+               * 只有执行记录、正文还没到的中间态：外面套一层与正文气泡
+               * 完全同款的容器（同边框/底色/圆角/内边距/阴影/最大宽度），
+               * 让这一屏的左边缘、宽度和圆角都跟上下有气泡的回答对齐，
+               * 而不是一坨裸排小字悬在对话流里。
+               */
+              <div className="w-fit max-w-[85%] rounded-2xl border border-(--dlg-bubble-assistant-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 shadow-[var(--dlg-bubble-assistant-shadow)]">
+                {chipsRow}
               </div>
+            ) : hasChipsRow ? (
+              chipsRow
             ) : null}
             <WebSearchSources
               summary={item.webSearch}
@@ -1086,6 +1151,24 @@ export default function Message({
                 </span>
               </div>
             )}
+            {resumableInterruptedTools.length > 0 && onResumeTools && (
+              <div className="flex w-fit max-w-full flex-col gap-1.5 rounded-2xl border border-dashed border-(--dlg-border) bg-(--dlg-surface)/60 px-3.5 py-2.5">
+                <span className="text-[12.5px] font-medium text-(--dlg-text)">
+                  工具执行被页面刷新打断
+                </span>
+                <span className="text-[11px] leading-snug text-(--dlg-text-muted)">
+                  这一轮还在等服务端的结果。继续执行会按原参数把中断的{" "}
+                  {resumableInterruptedTools.length} 个工具再跑一遍。
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onResumeTools(resumableInterruptedTools)}
+                  className="mt-0.5 w-fit rounded-lg border border-(--dlg-border) bg-(--dlg-surface) px-2.5 py-1 text-[11.5px] text-(--dlg-text) transition-colors hover:border-(--color-accent)"
+                >
+                  继续执行
+                </button>
+              </div>
+            )}
             {/* 等待用户操作时给一条明确的对话气泡，避免只剩一个转圈的工具卡片 */}
             {waitingForUser && (
               <div className="w-fit max-w-[85%] rounded-2xl border border-(--dlg-bubble-assistant-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
@@ -1117,19 +1200,10 @@ export default function Message({
                 onSelect={onSelectChoice}
               />
             )}
-            {/* 耗时与积分：生成中显示实时估算，结束后换成真实扣费 */}
-            {showCostMeta && (
-              <MessageCostMeta
-                streaming={item.streaming}
-                active={turnActive}
-                timestamp={item.timestamp}
-                turnStartedAt={item.role === "ai" ? item.turnStartedAt : undefined}
-                livePoints={item.livePoints}
-                pointsConsumed={item.pointsConsumed}
-                remainingPoints={item.remainingPoints}
-                elapsedMs={item.elapsedMs}
-              />
-            )}
+            {/* 耗时与积分：生成中显示实时估算，结束后换成真实扣费。
+                与气泡同一条左边缘（pl-0.5 只是微调），不论上面是正文气泡
+                还是「只有执行记录」的气泡，这行都落在同一个位置。 */}
+            {costMetaNode}
           </div>
         </div>
       </div>

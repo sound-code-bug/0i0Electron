@@ -1,4 +1,4 @@
-/** 单行设置项：图标 + 名称 + 说明 + 右侧控件 */
+/** 单行设置项：名称 + 说明在左，控件在右。悬停整行高亮，和卡片分组配合。 */
 export default function SettingRow({
   icon,
   label,
@@ -7,29 +7,29 @@ export default function SettingRow({
 }: {
   icon?: React.ReactNode
   label: string
-  desc?: string
-  children: React.ReactNode
+  desc?: React.ReactNode
+  children?: React.ReactNode
 }) {
   return (
-    <div className="settings-row flex items-center justify-between gap-6 px-4 py-4">
-      <div className="flex min-w-0 items-center gap-3">
+    <div className="settings-row flex items-center justify-between gap-6 px-4 py-3.5">
+      <div className="flex min-w-0 items-start gap-3">
         {icon ? (
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-(--color-accent)/10 text-(--color-accent-text)">
+          <span className="mt-px flex size-7 shrink-0 items-center justify-center rounded-lg bg-(--color-accent)/10 text-(--color-accent-text)">
             {icon}
           </span>
         ) : null}
         <div className="min-w-0">
-          <div className="truncate text-[13px] font-medium tracking-[-0.01em] text-(--color-text-primary)">
+          <div className="text-[13px] font-medium leading-5 tracking-[-0.01em] text-(--color-text-primary)">
             {label}
           </div>
           {desc ? (
-            <div className="mt-0.5 text-[11.5px] leading-4 text-(--color-text-secondary)">
+            <div className="mt-0.5 max-w-[52ch] text-[11.5px] leading-4 text-(--color-text-secondary)">
               {desc}
             </div>
           ) : null}
         </div>
       </div>
-      <div className="shrink-0">{children}</div>
+      {children ? <div className="shrink-0">{children}</div> : null}
     </div>
   )
 }

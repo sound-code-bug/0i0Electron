@@ -24,7 +24,10 @@ import { createInteraction } from '@/services/interaction-tools'
  * 反复执行，而不是只跑一次。
  */
 
-export const TOOL_BUILDER_TOOL_NAMES = new Set(['create_client_tool'])
+export const TOOL_BUILDER_TOOL_NAMES = new Set([
+  'create_client_tool',
+  'delete_client_tool',
+])
 
 const NAME_PATTERN = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/
 const RUNTIMES = ['node', 'python', 'powershell', 'php'] as const
@@ -114,8 +117,35 @@ const CREATE_TOOL_DEF = {
   },
 }
 
+const DELETE_TOOL_DEF = {
+  type: 'function',
+  function: {
+    name: 'delete_client_tool',
+    description:
+      '删除你自己造过的自建工具。' +
+      '用在：这个工具已经被更好的替代、写坏了改不动、或者长期用不上还占着工具列表时。' +
+      '只能删类别为 self_built 的自建工具，内置工具删不掉。' +
+      '只是要改代码就别用这个——create_client_tool 传 overwrite=true 会重建同名工具，一步到位。' +
+      '删除需要用户确认，删掉后同名可以被重新创建。',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: {
+          type: 'string',
+          description: '要删除的自建工具名，例如 pdf_to_markdown',
+        },
+        reason: {
+          type: 'string',
+          description: '一句话说明为什么要删，会显示在确认卡片上',
+        },
+      },
+      required: ['name'],
+    },
+  },
+}
+
 export function getToolBuilderToolDefs(): unknown[] {
-  return [CREATE_TOOL_DEF]
+  return [CREATE_TOOL_DEF, DELETE_TOOL_DEF]
 }
 
 function parseArgs(raw: string): Record<string, unknown> {
@@ -173,11 +203,104 @@ function normalizeParameters(value: unknown): NormalizedParameter[] {
   return rows
 }
 
+/**
+ * 删除模型自己造的一个工具。
+ *
+ * 只走「自建工具」这一条路：getRuntimeTools 里只有服务端登记为 self_built 的，
+ * 内置工具查不到，也就删不掉。
+ */
+async function executeDeleteTool(
+  call: { tool_call_id: string; name: string; arguments: string },
+  args: Record<string, unknown>,
+  context?: AgentToolContext,
+): Promise<ToolResultPayload> {
+  const name = String(args.name ?? '').trim()
+  const reason = String(args.reason ?? '').trim()
+
+  if (!name) {
+    return result(call, {
+      ok: false,
+      error: '需要提供要删除的自建工具名 name。',
+    })
+  }
+
+  const existing = getRuntimeTools().find((tool) => tool.name === name)
+  if (!existing) {
+    return result(call, {
+      ok: false,
+      error: `没找到自建工具 ${name}。内置工具不能删；如果这是你记错了名字，先用 list_capabilities 看现在有哪些工具。`,
+    })
+  }
+
+  const approval = await createInteraction(
+    {
+      id: `tool-delete-${call.tool_call_id}`,
+      toolCallId: call.tool_call_id,
+      toolName: call.name,
+      conversationId: context?.conversationId,
+      kind: 'approval',
+      title: `删除本机工具「${name}」？`,
+      summary:
+        '删除后这个工具会从工具列表里消失，同名之后可以重新创建。' +
+        (reason ? `\n理由：${reason}` : ''),
+      fields: [
+        { label: '工具名', value: name },
+        { label: '说明', value: existing.description || '—' },
+      ],
+      options: [
+        { id: 'allow', label: '删除这个工具', tone: 'danger' },
+        { id: 'deny', label: '保留', tone: 'primary' },
+      ],
+      allowCustom: false,
+      risk: 'high',
+      createdAt: Date.now(),
+    },
+    context?.signal,
+  )
+
+  if (!approval.approved) {
+    return result(call, {
+      ok: false,
+      denied: true,
+      error: approval.reason || '用户没有允许删除这个工具。',
+    })
+  }
+
+  try {
+    const response = await deleteClientTool(existing.id)
+    if (response?.status !== 200) {
+      return result(call, {
+        ok: false,
+        error: String(response?.info ?? '删除失败'),
+      })
+    }
+  } catch (error) {
+    return result(call, {
+      ok: false,
+      error: `删除失败：${error instanceof Error ? error.message : String(error)}`,
+    })
+  }
+
+  await loadCustomToolRegistry().catch(() => null)
+
+  return result(call, {
+    ok: true,
+    name,
+    deleted: true,
+    next_step: `工具 ${name} 已删除，本地注册表也刷新了。以后要再用，用 create_client_tool 重新创建。`,
+  })
+}
+
 export async function executeToolBuilder(
   call: { tool_call_id: string; name: string; arguments: string },
   context?: AgentToolContext,
 ): Promise<ToolResultPayload> {
   const args = parseArgs(call.arguments)
+
+  if (call.name === 'delete_client_tool') {
+    return executeDeleteTool(call, args, context)
+  }
+
   const name = String(args.name ?? '').trim()
   const description = String(args.description ?? '').trim()
   const displayName = String(args.display_name ?? '').trim() || name

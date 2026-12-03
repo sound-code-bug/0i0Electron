@@ -1,16 +1,21 @@
 /**
- * 能力预路由（客户端侧）。
+ * 能力预路由（客户端侧）—— 异步旁路。
  *
- * 发聊天请求之前先问一次后端「这一轮需要哪几组能力」：
- *   - 只传用户本轮消息原文，不传工具 schema，也不传技能清单
- *   - 服务端用决策模型判断（工具/插件/技能目录由服务端自查）
- *   - 客户端据此裁剪自己的工具定义
+ * 改版要点（2026-12-02）：
  *
- * 这样聊天请求体里不再出现几十个完整 function schema，
- * 而实际下发集合仍然由决策模型决定。
+ * 以前这个路由是**串行的**：发聊天请求前先等决策模型返回「这一轮要哪几组能力」，
+ * 拿到结果再裁剪工具。它挡在首包前面 3-6 秒，而且裁错的代价极高——模型手里
+ * 没有工具，只能嘴上说「我去看看」，用户看到的就是「说了却不做」。
  *
- * 任何失败（未配置决策模型、超时、网络错误、返回格式异常）
- * 都返回 degraded=true，调用方回退到全量工具，不影响聊天可用性。
+ * 现在改成**旁路预取**：
+ *   - 聊天请求立即发出，工具集由渐进式能力目录（progressive-catalog）收口，
+ *     不再依赖任何远端判断；
+ *   - 路由结果只作为「下一轮的热启动」写进缓存：模型这一轮如果 load_capability
+ *     展开过某组，下一轮同一会话直接从缓存放行，省掉一次往返；
+ *   - 路由失败、超时、未配置决策模型都不影响聊天，只是没有热启动。
+ *
+ * 换句话说：路由从「首包前的阻塞闸门」降级成「后台的提示缓存」。
+ * 语义判断仍归决策模型，客户端不做关键词猜测。
  */
 import { post } from "@/utils/request";
 import { getRuntimeTools } from "@/services/custom-tool-registry";
@@ -33,8 +38,13 @@ export interface CapabilityRouteResult {
   ms: number;
 }
 
-/** 路由请求超时：必须在首包前完成，不能拖住聊天。 */
-const ROUTE_TIMEOUT_MS = 4000;
+/**
+ * 路由请求超时。
+ *
+ * 它已经不在首包关键路径上（见文件头），所以可以给足时间；
+ * 即使超时也只是这一轮没有热启动，聊天照常。
+ */
+const ROUTE_TIMEOUT_MS = 6000;
 
 /** 同一轮里避免重复请求（流式重试会重复调用同一消息）。 */
 const inflight = new Map<string, Promise<CapabilityRouteResult>>();
@@ -213,14 +223,16 @@ export function appendSelfBuiltTools(tools: unknown[]): unknown[] {
 }
 
 /**
- * 是否按路由结果裁剪工具。
+ * 路由结果是否用于裁剪工具。
  *
- * 试过关掉、全量下发 74 个工具，结果输入直接顶到 77663 字符，
- * 撞上 qwen 的 32768 上限，请求 400。体积必须控制，所以恢复裁剪。
- * 「模型拿不到工具」真正的原因不在这里，是后端那句
- * 「本轮不需要工具，不用先选能力组」——已经改掉。
+ * 历史上是 true：全量 74 个工具约 77663 字符，撞上 qwen 32768 上限，
+ * 所以必须靠决策模型裁剪来控制体积。
+ *
+ * 现在体积由渐进式能力目录控制（每轮只发元工具 + 已展开组 + 常驻组），
+ * 不再需要这一层裁剪 —— 而裁剪正是「说了却不做」的根源：
+ * 判错一次，模型这一轮就没有那个工具。保持 false。
  */
-const ROUTE_TOOL_CROPPING = true;
+const ROUTE_TOOL_CROPPING = false;
 
 export async function buildRoutedTools(
   conversationId: string,
@@ -231,92 +243,115 @@ export async function buildRoutedTools(
 ): Promise<unknown[]> {
   if (tools.length === 0) return tools;
 
+  const text = String(message ?? "").trim();
+
   /*
-   * 执行优先模式：完全绕开“对话优先”的决策模型裁剪。
-   *
-   * 预路由会在用户说“读桌面文件”时只命中 desktop 组，模型手里没有
-   * desktop_read_file，只能凭空说“文件是空的”。执行优先下直接给一整套
-   * 执行核心工具，并把全部本地能力组写进路由缓存，让后续请求原样上报。
-   * 用 isExecutionCoreTool 前缀过滤而不是全量下发，避免撞 token 上限。
+   * 执行优先模式：把全部本地能力组写进路由缓存，供服务端按组放行。
+   * 工具集本身不再按 isExecutionCoreTool 收窄——收窄等于提前替模型
+   * 决定它能看见什么，正是执行优先要避免的。
    */
   if (executionFirst) {
-    const { isExecutionCoreTool } = await import("@/services/tool-catalog");
-    const coreTools = tools.filter((tool) =>
-      isExecutionCoreTool(toolNameOf(tool)),
-    );
-    // 长任务跨轮时路由缓存可能已过期，这里始终刷新，保证续轮不被收窄。
-    routedToolNames.set(conversationId, {
-      names: new Set(coreTools.map(toolNameOf).filter(Boolean)),
-      at: Date.now(),
-    });
     routedCapabilityKeysByConversation.set(conversationId, {
       keys: [...EXECUTION_FIRST_CAPABILITY_KEYS],
       at: Date.now(),
     });
-    // 技能仍交给服务端按目录自主匹配，这里不缓存技能 id。
     routedSkillIdsByConversation.delete(conversationId);
-    return coreTools;
+    if (text !== "") {
+      kickPrefetch(conversationId, text, tools.map(toolNameOf).filter(Boolean));
+    }
+    return tools;
   }
 
-  if (!ROUTE_TOOL_CROPPING) return tools;
+  if (!ROUTE_TOOL_CROPPING) {
+    // 关掉裁剪：工具集原样交给渐进式目录收口，预路由只做后台热启动。
+    if (text !== "") {
+      kickPrefetch(conversationId, text, tools.map(toolNameOf).filter(Boolean));
+    }
+    return tools;
+  }
 
-  const text = String(message ?? "").trim();
   // 新用户消息会重算路由，上一轮 select_capability 的扩展标记随之作废。
   if (text !== "") pendingCapabilityExpansions.delete(conversationId);
   const cached = routedToolNames.get(conversationId);
   const fresh = cached && Date.now() - cached.at < ROUTE_CACHE_TTL_MS ? cached : null;
 
   if (text === "") {
-    // 工具续轮：沿用本会话首轮的路由结果；没有缓存（中断恢复等）就保持全量。
-    if (hasToolResults && fresh) {
-      return filterToolDefsByRoute(tools, [...fresh.names], ROUTE_ALWAYS_KEEP);
-    }
+    /*
+     * 工具续轮：直接返回全集。
+     *
+     * 以前这里按首轮的路由结果裁剪，于是「首轮判成闲聊 → 只留常驻工具」
+     * 这个误判会一路传染到后面每一轮，模型手里始终没有文件/终端工具。
+     * 现在工具集由渐进式目录收口，裁剪的责任不在这一层。
+     */
+    return tools;
+  }
+
+  // 续轮（带着工具结果回来）：无论缓存是否过期都保持全集，原因同上。
+  if (hasToolResults) {
     return tools;
   }
 
   /*
-   * 续轮（同一回合里又带着工具结果回来）不能因为路由缓存过期就把工具收窄：
-   * 多步任务跑满 5 分钟后 TTL 失效，缓存一没就只剩常驻工具，
-   * 模型手里突然没有文件/终端工具，只能给一句总结收尾——
-   * 表现就是任务做到一半自己停了。这里回退到首轮的全量集合。
+   * 从这里往下不再阻塞：工具集直接返回调用方给的全集，
+   * 由渐进式能力目录收口成「元工具 + 已展开组 + 常驻组」。
+   * 预路由退到后台，结果写进缓存只做热启动。
    */
-  if (hasToolResults && !fresh) {
-    return tools;
-  }
+  kickPrefetch(conversationId, text, tools.map(toolNameOf).filter(Boolean));
+  return tools;
+}
 
-  // 纯寒暄（你好/谢谢/嗯）不问决策模型：直接只留常驻工具。
-  // 这类消息不需要任何能力，省一次预路由请求的延迟和决策模型积分。
-  if (isObviousFastChat(text)) {
-    routedToolNames.delete(conversationId);
-    routedSkillIdsByConversation.delete(conversationId);
-    routedCapabilityKeysByConversation.delete(conversationId);
-    return filterToolDefsByRoute(tools, [], ROUTE_ALWAYS_KEEP);
-  }
+/**
+ * 后台预取：不 await、不阻塞、不抛错。
+ *
+ * 唯一用途是给「下一轮」省一次决策模型往返：如果模型这一轮已经
+ * load_capability 展开过某几组，下一轮同一会话可以直接从缓存放行。
+ * 任何失败都只是没有热启动。
+ */
+const prefetchInflight = new Map<string, number>();
 
-  const names = tools.map(toolNameOf).filter(Boolean);
-  const route = await routeCapabilities(text, names, conversationId);
-  if (route.degraded) {
-    routedToolNames.delete(conversationId);
-    routedCapabilityKeysByConversation.delete(conversationId);
-    return tools;
-  }
+function kickPrefetch(
+  conversationId: string,
+  text: string,
+  toolNames: string[],
+): void {
+  const id = String(conversationId ?? "").trim();
+  if (!id || !text) return;
+  // 同一会话同一文本只预取一次
+  const stamp = prefetchInflight.get(id);
+  const now = Date.now();
+  if (stamp && now - stamp < 2000) return;
+  prefetchInflight.set(id, now);
 
-  routedToolNames.set(conversationId, {
-    names: new Set(route.tool_names),
-    at: Date.now(),
-  });
-  // 决策模型命中的技能 id：下一轮请求体合并进 skill_ids，服务端注入对应 SKILL.md
-  routedSkillIdsByConversation.set(conversationId, {
-    ids: route.skill_ids,
-    at: Date.now(),
-  });
-  // 能力组同样要带到主聊天请求；服务端据此跳过从 tools 反推这一步。
-  routedCapabilityKeysByConversation.set(conversationId, {
-    keys: route.capability_keys,
-    at: Date.now(),
-  });
+  void routeCapabilities(text, toolNames, id)
+    .then((route) => {
+      if (route.degraded) {
+        // 失败不留脏缓存：下一轮照常走渐进式目录。
+        routedToolNames.delete(id);
+        routedCapabilityKeysByConversation.delete(id);
+        routedSkillIdsByConversation.delete(id);
+        return;
+      }
+      routedToolNames.set(id, {
+        names: new Set(route.tool_names),
+        at: Date.now(),
+      });
+      routedCapabilityKeysByConversation.set(id, {
+        keys: route.capability_keys,
+        at: Date.now(),
+      });
+      // 决策模型命中的技能 id：下一轮合并进 skill_ids，服务端注入对应 SKILL.md。
+      // 渐进式目录里的 load_skill 仍然是主路径，这里只是让高频技能少一次往返。
+      routedSkillIdsByConversation.set(id, {
+        ids: route.skill_ids,
+        at: Date.now(),
+      });
+    })
+    .catch(() => undefined);
+}
 
-  return filterToolDefsByRoute(tools, route.tool_names, ROUTE_ALWAYS_KEEP);
+/** 旁路预取是否还在进行（诊断用）。 */
+export function isPrefetchPending(conversationId: string): boolean {
+  return prefetchInflight.has(String(conversationId ?? "").trim());
 }
 
 /**
@@ -411,8 +446,12 @@ export function applyPendingCapabilityExpansion(
   if (!id || !pendingCapabilityExpansions.has(id)) return null;
   pendingCapabilityExpansions.delete(id);
 
-  const cached = routedToolNames.get(id);
-  if (!cached) return null;
-
-  return filterToolDefsByRoute(fullTools, [...cached.names], ROUTE_ALWAYS_KEEP);
+  /*
+   * 返回 null：不再用路由结果收窄工具集。
+   *
+   * 模型 load_capability 展开的组由 useDialogueChat 的渐进式收口
+   * （composeProgressiveToolset）直接生效，这一层再裁一次会把刚展开的
+   * 组裁回原点——这正是「批了，但手里还是没有」的老毛病。
+   */
+  return null;
 }

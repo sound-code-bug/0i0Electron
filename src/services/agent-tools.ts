@@ -1,5 +1,6 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
 import {
+  fetchWeather,
   webFetchPage,
   webSearchPage,
 } from '@/services/api/client-chat'
@@ -20,6 +21,53 @@ const recentCapabilitySelections = new Map<
 import { executeDesktopTool } from '@/services/desktop-tools'
 import { executeSkillScript } from '@/services/skill-runtime'
 import { executeLoadLocalSkillTool } from '@/services/local-skill-router'
+import {
+  executeProgressiveTool,
+  PROGRESSIVE_TOOL_NAMES,
+} from '@/services/progressive-catalog'
+
+/** 渐进式能力目录的元工具集合：在执行前拦截，不走权限门禁与业务分派。 */
+const PROGRESSIVE_TOOL_NAME_SET = new Set<string>(PROGRESSIVE_TOOL_NAMES)
+
+/** 收尾闭环的出口工具名，与服务端 TurnClosingService::TOOL_NAME 保持一致。 */
+export const FINISH_TURN_TOOL_NAME = 'finish_turn'
+
+/**
+ * 执行 finish_turn：把 speech 原样交回去给循环当作本轮正文。
+ *
+ * 不当成普通工具结果处理，是因为它产出的是"要说的话"而不是"工具产出"。
+ * 循环会从结果的 payload 里取 speech 直接上屏，不再追加第二条消息。
+ */
+function finishTurnCall(call: {
+  tool_call_id: string
+  name: string
+  arguments: string
+}): ToolResultPayload {
+  let speech = ''
+  let tone = ''
+  try {
+    const parsed = JSON.parse(call.arguments || '{}') as {
+      speech?: unknown
+      tone?: unknown
+    }
+    speech = String(parsed.speech ?? '').trim()
+    tone = String(parsed.tone ?? '').trim()
+  } catch {
+    speech = ''
+  }
+  return {
+    tool_call_id: call.tool_call_id,
+    name: call.name,
+    arguments: call.arguments || '{}',
+    content: JSON.stringify({
+      ok: true,
+      closed: true,
+      delivered: speech !== '',
+      speech,
+      ...(tone ? { tone } : {}),
+    }),
+  }
+}
 import {
   BROWSER_TOOL_NAMES,
   executeBrowserTool,
@@ -142,6 +190,11 @@ async function executeBrowserToolWithRetry(
 export interface AgentToolContext {
   /** 当前对话 uuid，用于「本对话允许」审批与审计 */
   conversationId?: string
+  /**
+   * 本轮请求实际下发给模型的工具定义集合。
+   * 渐进式能力目录用它标注「哪些能力组已经展开」。
+   */
+  exposedTools?: unknown[]
   /** 当前对话主 Agent ID，用于隔离 Agent 级别的客户端配置 */
   agentId?: number
   /** 当前对话角色名，写本地记忆时作为归档名 */
@@ -290,6 +343,55 @@ async function executeWebTool(
 }
 
 /**
+ * 实时天气。
+ *
+ * city 是可选的：模型手上没有坐标，也不该为了填参数去编一个城市。
+ * 没给 city 时服务端返回 need_city，这里原样交给模型——由它决定
+ * 是从这轮对话/记忆里取，还是直接问用户。客户端不做任何默认城市。
+ */
+async function executeWeatherTool(call: {
+  tool_call_id: string
+  name: string
+  arguments: string
+}): Promise<ToolResultPayload> {
+  const args = parseArgs(call.arguments)
+  let result: Record<string, unknown>
+  try {
+    const response = await fetchWeather(String(args.city ?? ''), {
+      latitude:
+        typeof args.latitude === 'number' ? args.latitude : undefined,
+      longitude:
+        typeof args.longitude === 'number' ? args.longitude : undefined,
+      timezone:
+        typeof args.timezone === 'string' ? args.timezone : undefined,
+    })
+    const payload = (response ?? {}) as {
+      status?: number
+      info?: string
+      message?: string
+      data?: unknown
+    }
+    const failureReason = String(payload.info ?? payload.message ?? '').trim()
+    result =
+      payload.status === 200 && payload.data
+        ? (payload.data as Record<string, unknown>)
+        : {
+            ok: false,
+            error: failureReason || '天气接口没有返回结果',
+          }
+  } catch (e) {
+    result = { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+
+  return {
+    tool_call_id: call.tool_call_id,
+    name: call.name,
+    arguments: call.arguments || '{}',
+    content: JSON.stringify(result),
+  }
+}
+
+/**
  * 按工具名分派到对应本地执行器。
  * 未知工具也返回结构化错误，让模型能自行改用别的方式，而不是整轮失败。
  *
@@ -315,6 +417,27 @@ async function dispatchAgentTool(
   },
   context?: AgentToolContext,
 ): Promise<ToolResultPayload> {
+  /*
+   * 渐进式能力目录的三个元工具（list_capabilities / load_capability / load_skill）
+   * 在执行前就拦下：它们只读目录、不碰本机，也不需要权限门禁。
+   * currentTools 是本轮请求里实际下发的工具集，用来标注「哪些组已经展开」。
+   */
+  /*
+   * finish_turn 是收尾闭环的出口：它不是"干活的工具"，执行它只是把
+   * speech 取出来当作本轮正文。放在最前面拦下，不进权限门禁、不记活动。
+   */
+  if (rawCall.name === FINISH_TURN_TOOL_NAME) {
+    return finishTurnCall(rawCall)
+  }
+
+  if (PROGRESSIVE_TOOL_NAME_SET.has(rawCall.name)) {
+    const currentTools = Array.isArray(context?.exposedTools)
+      ? context.exposedTools
+      : []
+    const result = await executeProgressiveTool(rawCall, currentTools)
+    if (result) return result
+  }
+
   const alias = TOOL_NAME_ALIASES[rawCall.name]
   const call = alias ? { ...rawCall, name: alias } : rawCall
   const supportsInteraction = context?.supportsInteraction === true
@@ -578,6 +701,10 @@ async function dispatchAgentTool(
   if (WECHAT_GATEWAY_TOOL_NAMES.has(call.name)) {
     return executeWechatGatewayTool(call)
   }
+  if (call.name === 'weather_now') {
+    return executeWeatherTool(call)
+  }
+
   if (WEB_TOOL_NAMES.has(call.name)) {
     return executeWebTool(call, context?.agentId)
   }
@@ -656,6 +783,10 @@ export function describeToolCall(name: string, rawArgs: string): string {
     }
     case 'web_fetch':
       return '阅读网页：' + String(args.url ?? '')
+    case 'weather_now': {
+      const city = String(args.city ?? '').trim()
+      return city ? '查天气：' + city : '查天气'
+    }
     case 'desktop_control_start':
       return '请求桌面控制授权'
     case 'computer_use':
@@ -696,8 +827,14 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '同步进度：' + String(args.content ?? '').slice(0, 80)
     case 'create_client_skill':
       return '创建 Skill：' + String(args.name ?? '')
+    case 'manage_client_skill':
+      return String(args.action ?? '') === 'delete'
+        ? '删除 Skill：' + String(args.skill_id ?? '')
+        : '修改 Skill：' + String(args.skill_id ?? '')
     case 'create_client_tool':
       return '新增工具：' + String(args.name ?? '')
+    case 'delete_client_tool':
+      return '删除工具：' + String(args.name ?? '')
     case 'create_scheduled_task':
       return '创建定时任务：' + String(args.title ?? '')
     case 'list_scheduled_tasks':

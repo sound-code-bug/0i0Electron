@@ -298,6 +298,11 @@ const settingsWindowApi: SettingsWindowApi = {
   close: () => invokeChannel('settings-window:close'),
   broadcastChange: (payload: unknown) =>
     invokeChannel('settings-window:changed', payload),
+  onChange: (callback: (payload: unknown) => void) => {
+    const listener = (_event: unknown, payload: unknown) => callback(payload)
+    onChannel('settings-window:changed', listener)
+    return () => offChannel('settings-window:changed', listener)
+  },
 }
 contextBridge.exposeInMainWorld('settingsWindow', settingsWindowApi)
 
@@ -395,6 +400,8 @@ contextBridge.exposeInMainWorld('skillTools', {
     invokeChannel('skill-registry:refresh', userUid),
   loadRegistrySkill: (skillId: string, userUid: string) =>
     invokeChannel('skill-registry:load', skillId, userUid),
+  readSkillResource: (skillId: string, relativePath: string, userUid: string) =>
+    invokeChannel('skill-registry:read-resource', skillId, relativePath, userUid),
   onRegistryChanged: (callback: (change: SkillRegistryChange) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, change: SkillRegistryChange) =>
       callback(change)

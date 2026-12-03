@@ -20,7 +20,10 @@ import {
 } from "../data";
 import DialogueIconButton from "./DialogueIconButton";
 import Message from "./Message";
-import Thinking from "./Thinking";
+import FileChangeCard from "./FileChangeCard";
+import { useTurnFileChanges } from "@/services/recent-file-changes";
+import ReasoningBlock from "./ReasoningBlock";
+import Thinking, { ProcessStageRows } from "./Thinking";
 import {
   ToolChips,
   isInternalTool,
@@ -49,6 +52,7 @@ import { isSilentDesktopVisionTool } from "@/services/desktop-vision";
 import {
   describePlaceholderActivity,
   formatStageDuration,
+  mergeRepeatedDoneStages,
 } from "../utils/process-stage";
 import { useInteractionSnapshot } from "@/services/interaction-tools";
 
@@ -272,10 +276,8 @@ interface MessageTimelineProps {
   agentId?: number;
   thinking: DialogueCharacterId | null;
   thinkingReasoning?: string;
-  /** 思考开关：关闭时不展示任何（含历史的）思考过程 */
-  showReasoning?: boolean;
   /** 重发一条没送达的发言 */
-  onRetryMessage?: (text: string) => void;
+  onRetryMessage?: (text: string, messageId: number) => void;
   thinkingTools?: ToolRecord[];
   /** 生成过程时间线（准备 / 思考 / 组织回复 / 工具 / 检查内容） */
   thinkingStages?: ProcessStage[];
@@ -303,6 +305,8 @@ interface MessageTimelineProps {
   onOpenLink?: (url: string) => void;
   onSelectChoice?: (text: string) => void;
   onResolveInteraction?: (tool: ToolRecord, result: InteractionResult) => void;
+  /** 页面刷新打断执行、但服务端仍在等结果的工具：继续执行 */
+  onResumeTools?: (tools: ToolRecord[]) => void;
   /** 编辑一条已发送的用户消息 */
   onEditMessage?: (messageId: number, text: string) => void;
   editDisabled?: boolean;
@@ -370,7 +374,6 @@ export default function MessageTimeline({
   agentId,
   thinking,
   thinkingReasoning = "",
-  showReasoning = true,
   onRetryMessage,
   thinkingTools = [],
   thinkingStages = [],
@@ -389,6 +392,7 @@ export default function MessageTimeline({
   onOpenLink,
   onSelectChoice,
   onResolveInteraction,
+  onResumeTools,
   onEditMessage,
   editDisabled = false,
   renderOverride,
@@ -802,6 +806,25 @@ export default function MessageTimeline({
     () => describePlaceholderActivity(thinkingStages, runningPlaceholderTools),
     [thinkingStages, runningPlaceholderTools],
   );
+  /*
+   * 等待气泡把本轮真实完成的每一步向下列出来：用户在等首字时能看到
+   * 「读消息 → 翻记忆 → 理前因」走到哪一步、每步花了多久。
+   * 工具阶段由上方「执行记录」承载，这里排除掉避免同一件事说两遍；
+   * 进行中的步骤已由上方状态行展示；pending 只是首包前的猜测，
+   * 不渲染，等真实阶段回来后再逐行向下追加。
+   */
+  const placeholderStages = useMemo(
+    () =>
+      mergeRepeatedDoneStages(
+        thinkingStages.filter(
+          (stage) =>
+            !stage.key.startsWith("tool:") &&
+            stage.status !== "active" &&
+            stage.status !== "pending",
+        ),
+      ),
+    [thinkingStages],
+  );
   const thinkingPlaceholderLabel = placeholderActivity.label;
   const thinkingPlaceholderHeadline = thinkingPlaceholderLabel.replace(
     /[…\s]+$/,
@@ -829,6 +852,8 @@ export default function MessageTimeline({
    * 直接跟随会闪一下。停 300ms 再显示，条件一不满足立刻收起。
    */
   const [placeholderVisible, setPlaceholderVisible] = useState(false);
+  /** 本轮被改过的文件（脚本类工具靠主进程回扫，写文件工具自己带）。 */
+  const turnFileChanges = useTurnFileChanges(conversationId);
   useEffect(() => {
     if (!showThinkingPlaceholder) {
       setPlaceholderVisible(false);
@@ -1232,7 +1257,6 @@ export default function MessageTimeline({
                         isLatest={index === renderedMessages.length - 1}
                         hasLaterMessage={index < renderedMessages.length - 1}
                         streamMode={streamMode}
-                        showReasoning={showReasoning}
                         onRetryMessage={onRetryMessage}
                         characterOverride={characterOverride}
                         storyMode={storyMode}
@@ -1240,6 +1264,7 @@ export default function MessageTimeline({
                         onOpenLink={onOpenLink}
                         onSelectChoice={onSelectChoice}
                         onResolveInteraction={onResolveInteraction}
+                        onResumeTools={onResumeTools}
                         onEditMessage={onEditMessage}
                         editDisabled={editDisabled}
                         liveStatus={
@@ -1259,6 +1284,18 @@ export default function MessageTimeline({
                       />
                     )}
                   </MessageErrorBoundary>
+                  {item.role === "ai" && item.tools?.length ? (
+                    <div className="pl-10 pr-2">
+                      <FileChangeCard
+                        tools={item.tools}
+                        files={
+                          index === renderedMessages.length - 1
+                            ? turnFileChanges
+                            : undefined
+                        }
+                      />
+                    </div>
+                  ) : null}
                 </div>
               </Fragment>
             )
@@ -1277,8 +1314,10 @@ export default function MessageTimeline({
               data-message-row="thinking-placeholder"
               className={
                 lastMessageHasToolBlock
-                  ? "pl-11"
-                  : "flex items-start gap-3"
+                  /* 与 AI 消息同一条左边缘：头像 32px + gap 8px = 40px。
+                     之前用 pl-11（44px）比正文气泡右移了 4px。 */
+                  ? "pl-10"
+                  : "flex items-start gap-2"
               }
               role="status"
               aria-live="polite"
@@ -1313,7 +1352,16 @@ export default function MessageTimeline({
               <div className={lastMessageHasToolBlock ? "" : "min-w-0 flex-1"}>
                 {!lastMessageHasToolBlock && (
                   <div className="thinking-placeholder-header">
-                    <span className="thinking-placeholder-name">
+                    {/* 名字颜色跟角色走，与 Message.tsx 的名字行一致；
+                        没配颜色时退回 CSS 里的默认色。 */}
+                    <span
+                      className="thinking-placeholder-name"
+                      style={
+                        placeholderCharacter?.color
+                          ? { color: placeholderCharacter.color }
+                          : undefined
+                      }
+                    >
                       {placeholderCharacter?.name ?? "角色"}
                     </span>
                     {thinkingStartedAt !== null && (
@@ -1321,30 +1369,69 @@ export default function MessageTimeline({
                     )}
                   </div>
                 )}
-                {placeholderTools.length > 0 ? (
-                  <div className={lastMessageHasToolBlock ? "" : "mt-1"}>
-                    {/* 与消息里的执行记录用同一个组件，但默认展开：
-                        等待期间用户要看的就是「刚才跑了哪些操作」。 */}
+                {/* 等待态直接裸排：不套气泡边框/底色/圆角/阴影，和执行记录一致。
+                    宽度固定 75%，和消息内正文气泡的上限一致：首字到达后
+                    「等待块 → 思考过程」切换时宽度不会跳，两种状态对齐同一列。 */}
+                <div
+                  className={
+                    lastMessageHasToolBlock
+                      ? "w-full max-w-[75%]"
+                      : "mt-0.5 w-full max-w-[75%]"
+                  }
+                >
+                  {placeholderTools.length > 0 && (
+                    /* 与消息里的执行记录用同一个组件，但默认展开：
+                        等待期间用户要看的就是「刚才跑了哪些操作」。 */
                     <ToolChips
                       tools={placeholderTools}
                       live
                       defaultExpanded
                     />
+                  )}
+                  <div
+                    className={
+                      placeholderTools.length > 0 ? "mt-1.5" : undefined
+                    }
+                  >
+                    <div className="thinking-placeholder-status">
+                      <span
+                        className="thinking-placeholder-status-dot"
+                        aria-hidden="true"
+                      />
+                      <span
+                        key={thinkingPlaceholderHeadline}
+                        className="thinking-placeholder-label dialogue-stage-push"
+                      >
+                        {thinkingPlaceholderHeadline}
+                        <WaveEllipsis />
+                      </span>
+                    </div>
                   </div>
-                ) : null}
-                <div
-                  className={`thinking-placeholder-status ${
-                    lastMessageHasToolBlock ? "" : "mt-1"
-                  }`}
-                >
-                  <span
-                    className="thinking-placeholder-status-dot"
-                    aria-hidden="true"
-                  />
-                  <span className="thinking-placeholder-label">
-                    {thinkingPlaceholderHeadline}
-                    <WaveEllipsis />
-                  </span>
+                  {/*
+                   * 模型在准备阶段就可能在输出 reasoning；把它直接放出来，
+                   * 用户等待时能看到「它正在想什么」，而不是只盯着一行「让我想想…」。
+                   * streaming=true 让它在生成期间自动展开，正文一开始就交回消息气泡。
+                   */}
+                  {unrepresentedThinkingReasoning.trim() !== "" && (
+                    <div className="mt-1.5">
+                      <ReasoningBlock
+                        reasoning={unrepresentedThinkingReasoning}
+                        streaming
+                        messageId="live-thinking"
+                      />
+                    </div>
+                  )}
+                  {placeholderStages.length > 0 && (
+                    <div
+                      className="mt-1.5 flex flex-col gap-1.5"
+                      aria-label="回复生成过程"
+                    >
+                      <ProcessStageRows
+                        rows={placeholderStages}
+                        startedAt={thinkingStartedAt}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

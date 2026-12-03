@@ -39,6 +39,7 @@ import ContentContextMenu, {
   type ContentMenuItem,
 } from "./components/ContentContextMenu";
 import DialogueComposer from "./components/DialogueComposer";
+import MaxPermissionDialog from "./components/MaxPermissionDialog";
 import DialogueHeader from "./components/DialogueHeader";
 import DialogueWelcome from "./components/DialogueWelcome";
 import AmbientDecor from "./components/AmbientDecor";
@@ -62,7 +63,10 @@ import {
   setTerminalApprovalMode,
   useTerminalApprovalMode,
 } from "@/services/terminal-approval-mode";
-import { setConversationMaxPermission } from "@/services/conversation-max-permission";
+import {
+  isConversationMaxPermission,
+  setConversationMaxPermission,
+} from "@/services/conversation-max-permission";
 import { grantAllAgentSystemPermissions } from "@/services/system-permissions";
 import {
   isVirtualLifeComputerAwarenessEnabled,
@@ -73,6 +77,11 @@ import {
   refreshAmbientDesktopFrame,
 } from "@/services/desktop-vision";
 import { useDialogueHistory } from "./hooks/useDialogueHistory";
+import {
+  LONG_TEXT_MARKER,
+  LONG_TEXT_THRESHOLD,
+  uploadLongTextAsAttachment,
+} from "./utils/long-text";
 import { useWechatConversationUuids } from "./hooks/useWechatConversations";
 import { useProactiveSchedule } from "./hooks/useProactiveSchedule";
 import {
@@ -151,6 +160,8 @@ export default function Dialogue() {
   const [contentMenu, setContentMenu] = useState<ContentMenuState | null>(null);
   const cameraSession = useCameraSession();
   const [browserOpen, setBrowserOpen] = useState(false);
+  /** 切到「最大权限」前的风险确认弹窗 */
+  const [maxPermissionPromptOpen, setMaxPermissionPromptOpen] = useState(false);
   // 顶栏图标点击后请求侧边栏切到「功能配置」
   const [configTabNonce] = useState(0);
   // 虚拟生命开关：每个会话独立，默认关闭
@@ -426,6 +437,18 @@ export default function Dialogue() {
       const started = await startConversation(Number(targetId));
       const conversationId = started.data.uuid;
 
+      /*
+       * 「最大权限」是按会话 id 记的。新对话在开出来之前是个临时 id，
+       * 用户在这个阶段点开最大权限，授权会落在临时 id 上；等会话真正创建、
+       * id 换成 uuid 之后，工具执行时比对不到，于是又开始弹「等待你确认」。
+       * 这里把授权带到新 id 上。
+       */
+      if (activeId && activeId !== conversationId) {
+        if (isConversationMaxPermission(activeId)) {
+          setConversationMaxPermission(conversationId, true);
+        }
+      }
+
       setActiveId(conversationId);
       setConversations((current) => {
         const mapped = {
@@ -449,7 +472,7 @@ export default function Dialogue() {
     } finally {
       pendingStartRef.current = null;
     }
-  }, [navigate, pendingAgentId, pendingAgentsId]);
+  }, [navigate, pendingAgentId, pendingAgentsId, activeId]);
 
   useEffect(() => {
     registerBrowserCallbacks({
@@ -1316,6 +1339,8 @@ export default function Dialogue() {
 
   const {
     send,
+    retryUserMessage,
+    dropFailedMessage,
     editMessage,
     stop,
     isSending,
@@ -1323,6 +1348,7 @@ export default function Dialogue() {
     sendingConversationIds,
     waitingInteractionIds,
     resolvePersistedInteraction,
+    resumePendingTools,
     thinking,
     thinkingReasoning,
     thinkingTools,
@@ -1370,11 +1396,32 @@ export default function Dialogue() {
    * 的消息，不覆盖已有气泡，所以重复执行是安全的。开头几轮节奏快一点，
    * 之后放慢，避免长时间空转把接口打出压力。
    */
+  const hasRunningThinkingTool = thinkingTools.some(
+    (tool) => tool.status === "running",
+  );
+  // 时间线里还挂着一张等用户选择的卡片（ask_user_choice / request_user_approval）：
+  // 这一轮其实没结束，只是服务端在等客户端把选择结果回传。
+  const hasPendingInteraction =
+    active?.messages.some(
+      (message) =>
+        message.role === "ai" &&
+        Array.isArray(message.tools) &&
+        message.tools.some(
+          (tool) =>
+            tool.status === "running" &&
+            (tool.name === "ask_user_choice" ||
+              tool.name === "request_user_approval"),
+        ),
+    ) ?? false;
+
   useEffect(() => {
     if (!activeId || typeof window === "undefined") return;
     if (!historyStates[activeId]?.loaded) return;
     // 本地正在流式生成：气泡由 SSE 自己维护，轮询会和它抢同一批消息。
     if (isSending) return;
+    // 还有工具在等结果（尤其是 ask_user_choice 等用户选择）时同样不能补拉：
+    // 这一轮还没落定，服务端已经先把用户消息落库了，补拉会把同一条再追加一次。
+    if (hasRunningThinkingTool || hasPendingInteraction) return;
 
     let cancelled = false;
     let timer: number | undefined;
@@ -1395,7 +1442,7 @@ export default function Dialogue() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [activeId, isSending, historyStates, appendNewerMessages]);
+  }, [activeId, isSending, hasRunningThinkingTool, hasPendingInteraction, historyStates, appendNewerMessages]);
 
   /**
    * 「数据管理 → 清除历史记录」成功后，后端已删掉全部会话与消息。
@@ -1413,23 +1460,22 @@ export default function Dialogue() {
       navigate("/dialogue", { replace: true });
     };
     window.addEventListener("conversations-cleared", handleHistoryCleared);
-    return () =>
+    // 设置是独立窗口，其清除历史的 CustomEvent 到不了这里，
+    // 需监听主进程经 settings-window:changed 转发来的跨窗口广播。
+    const unsubscribe = window.settingsWindow?.onChange((payload) => {
+      if (
+        payload &&
+        typeof payload === "object" &&
+        "__conversationsCleared" in payload
+      ) {
+        handleHistoryCleared();
+      }
+    });
+    return () => {
       window.removeEventListener("conversations-cleared", handleHistoryCleared);
+      unsubscribe?.();
+    };
   }, [stop, clearQueuedMessages, setConversations, setActiveId, navigate]);
-
-  /**
-   * 未开启思考模式时，一律不把推理内容交给渲染层：
-   * 既覆盖本轮实时推理，也覆盖历史消息里遗留的 reasoning。
-   */
-  const visibleMessages = useMemo(() => {
-    const messages = active?.messages ?? [];
-    if (effectiveThinkingMode) return messages;
-    return messages.map((item) =>
-      'reasoning' in item && item.reasoning
-        ? { ...item, reasoning: undefined }
-        : item,
-    );
-  }, [active?.messages, effectiveThinkingMode]);
 
   const createConversation = () => {
     setCreateGroupOpen(true);
@@ -1670,6 +1716,8 @@ export default function Dialogue() {
                     onToggleBrowser={toggleBrowser}
                     onStartVoiceCall={startVoiceCall}
                     voiceCallActive={voiceCallActive}
+                    cameraActive={cameraSession.status === "active"}
+                    onToggleCamera={() => void toggleCameraSession()}
                   />
                   {isGroup ? (
                     <GroupChatPanel
@@ -1700,17 +1748,38 @@ export default function Dialogue() {
                     <>
                       <div className="relative min-h-0 flex-1" data-dialogue-viewport>
                         <MessageTimeline
-                          // 未开启思考模式时不展示任何推理内容（包括历史里遗留的 reasoning）
-                          messages={visibleMessages}
+                          // 思考开关只控制这一轮是否请求推理，不控制已有思考过程的显示
+                          messages={active?.messages ?? []}
                           conversationId={activeId}
                           agentId={active?.agentId}
                           thinking={thinking}
-                          // 思考模式关闭时实时推理同样不下发，与历史消息的剥离口径一致
-                          thinkingReasoning={effectiveThinkingMode ? thinkingReasoning : ""}
-                          // 气泡里的「思考过程」同样跟开关走：关掉后历史遗留的推理也不展示
-                          showReasoning={effectiveThinkingMode}
-                          onRetryMessage={(text) => {
-                            void send(text)
+                          thinkingReasoning={thinkingReasoning}
+                          onRetryMessage={(text, messageId) => {
+                            /*
+                             * 和常见对话产品一致：失败那条原地重发，不新增气泡。
+                             * 只有长文本会换成附件消息，这时把原失败气泡摘掉。
+                             */
+                            const value = text.trim();
+                            if (value.length > LONG_TEXT_THRESHOLD) {
+                              void (async () => {
+                                try {
+                                  const attachment =
+                                    await uploadLongTextAsAttachment(value);
+                                  dropFailedMessage(messageId);
+                                  await send(LONG_TEXT_MARKER, [attachment], [], []);
+                                } catch (error) {
+                                  message.error(
+                                    `长内容转附件失败：${
+                                      error instanceof Error
+                                        ? error.message
+                                        : "请拆短后重试或手动上传文件"
+                                    }`,
+                                  );
+                                }
+                              })();
+                              return;
+                            }
+                            retryUserMessage(messageId, text);
                           }}
                           thinkingTools={thinkingTools}
                           thinkingStages={thinkingStages}
@@ -1731,6 +1800,7 @@ export default function Dialogue() {
                           onOpenLink={openLinkInSidebar}
                           onSelectChoice={(text) => void send(text)}
                           onResolveInteraction={resolvePersistedInteraction}
+                          onResumeTools={resumePendingTools}
                           onEditMessage={editMessage}
                           editDisabled={isSending || waitingForInteraction}
                         />
@@ -1852,33 +1922,11 @@ export default function Dialogue() {
                             cameraSessionActive={cameraSession.status === "active"}
                             terminalApprovalMode={terminalApprovalMode}
                             conversationId={activeId}
-                            onMaxPermissionChange={async (enabled) => {
-                              if (!activeId) return;
-                              if (enabled) {
-                                const ok = await confirmDialog.confirm({
-                                  title: "给这个对话最大权限？",
-                                  description:
-                                    "授予后，本对话内 AI 会直接执行终端命令、读写文件、点击 / 关闭界面元素与操作浏览器，不再逐项询问。换到其他对话或关闭授权后立即失效。",
-                                  status: "warning",
-                                  confirmText: "授予最大权限",
-                                  cancelText: "取消",
-                                });
-                                if (!ok) return;
-                              }
-                              setConversationMaxPermission(activeId, enabled);
-                            }}
                             onToggleCameraSession={() => void toggleCameraSession()}
-                            onTerminalApprovalModeChange={async (mode) => {
+                            onTerminalApprovalModeChange={(mode) => {
                               if (mode === "full" && terminalApprovalMode !== "full") {
-                                const ok = await confirmDialog.confirm({
-                                  title: "开启完全访问？",
-                                  description:
-                                    "开启后 AI 会在本机直接执行终端命令，不再逐条询问。只在你信任当前对话时开启。",
-                                  status: "warning",
-                                  confirmText: "开启完全访问",
-                                  cancelText: "取消",
-                                });
-                                if (!ok) return;
+                                setMaxPermissionPromptOpen(true);
+                                return;
                               }
                               setTerminalApprovalMode(mode);
                             }}
@@ -1911,6 +1959,15 @@ export default function Dialogue() {
           </div>
 
           {confirmDialog.dialog}
+
+          <MaxPermissionDialog
+            open={maxPermissionPromptOpen}
+            onCancel={() => setMaxPermissionPromptOpen(false)}
+            onConfirm={() => {
+              setMaxPermissionPromptOpen(false);
+              setTerminalApprovalMode("full");
+            }}
+          />
 
           {contentMenu && (
             <ContentContextMenu

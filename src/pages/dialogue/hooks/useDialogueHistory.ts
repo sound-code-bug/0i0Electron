@@ -11,7 +11,7 @@ import {
   getConversationMessages,
   type ChatMessage,
 } from "@/services/api/client-chat";
-import type { DialogueConversation } from "../data";
+import type { DialogueConversation, DialogueMessage } from "../data";
 import {
   dialogueMessageKey,
   endDialogueStreaming,
@@ -69,6 +69,71 @@ function mergeRawMessages(
     }
   }
   return [...byId.values()].sort((left, right) => left.id - right.id);
+}
+
+/**
+ * 把「比本地更新」的服务端消息并入时间线。
+ *
+ * 轮询可能和当前回合并发：本回合的用户气泡还是本地乐观消息（负 id），
+ * 服务端这个时候已经把同一条落库了；直接 append 就会让同一句话出现两次。
+ * 所以这里做两件事：
+ * 1. 按文本找到本地乐观用户消息，用服务端版本原地替换，而不是追加；
+ * 2. 服务端工具轮里的 tool_call_id 本地已经有卡片了，就不再追加第二张。
+ *
+ * 返回 null 表示没有需要并入的内容。
+ */
+function mergeNewerDialogueMessages(
+  localMessages: DialogueMessage[],
+  incoming: DialogueMessage[],
+): DialogueMessage[] | null {
+  const existingKeys = new Set(localMessages.map(dialogueMessageKey));
+
+  const pendingUserIndex = new Map<string, number>();
+  const localToolIds = new Set<string>();
+  localMessages.forEach((message, index) => {
+    if (message.role === "user" && message.id < 0) {
+      pendingUserIndex.set(message.text.trim(), index);
+      return;
+    }
+    if (message.role !== "ai" || !Array.isArray(message.tools)) return;
+    for (const tool of message.tools) {
+      if (tool.id) localToolIds.add(tool.id);
+    }
+  });
+
+  const replacements = new Map<number, DialogueMessage>();
+  const appended: DialogueMessage[] = [];
+  for (const item of incoming) {
+    if (existingKeys.has(dialogueMessageKey(item))) continue;
+
+    if (item.role === "user") {
+      const text = item.text.trim();
+      const pendingIndex = pendingUserIndex.get(text);
+      if (pendingIndex !== undefined) {
+        replacements.set(pendingIndex, item);
+        pendingUserIndex.delete(text);
+        continue;
+      }
+    }
+
+    if (
+      item.role === "ai" &&
+      Array.isArray(item.tools) &&
+      item.tools.length > 0 &&
+      item.tools.some((tool) => tool.id && localToolIds.has(tool.id))
+    ) {
+      // 同一批工具调用已经在本地卡片里了，只等 turn 结束时统一校正状态。
+      continue;
+    }
+
+    appended.push(item);
+  }
+
+  if (replacements.size === 0 && appended.length === 0) return null;
+  const merged = localMessages.map(
+    (message, index) => replacements.get(index) ?? message,
+  );
+  return [...merged, ...appended];
 }
 
 interface UseDialogueHistoryOptions {
@@ -439,17 +504,12 @@ export function useDialogueHistory({
         currentConversations.map((conversation) => {
           if (conversation.id !== conversationId) return conversation;
           const incoming = toDialogueMessages(newer, conversation.agentId);
-          const existingKeys = new Set(
-            conversation.messages.map(dialogueMessageKey),
+          const merged = mergeNewerDialogueMessages(
+            conversation.messages,
+            incoming,
           );
-          const uniqueIncoming = incoming.filter(
-            (item) => !existingKeys.has(dialogueMessageKey(item)),
-          );
-          if (uniqueIncoming.length === 0) return conversation;
-          return {
-            ...conversation,
-            messages: [...conversation.messages, ...uniqueIncoming],
-          };
+          if (merged === null) return conversation;
+          return { ...conversation, messages: merged };
         }),
       );
       return true;

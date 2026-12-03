@@ -29,8 +29,15 @@ export default function ReasoningBlock({
 
   const open = streaming || expanded
 
+  /*
+   * 宽度不跟内容走。
+   *
+   * 原来是 w-fit：思考短就窄、长就撑到 88%，同一屏里每条回复的思考块
+   * 宽度都不一样，和下面的正文气泡也对不齐。现在占满父级宽度，
+   * 由父级统一约束（消息气泡是 75%，等待态是 85%）。
+   */
   return (
-    <div className={inline ? 'contents' : 'w-fit max-w-[88%]'}>
+    <div className={inline ? 'contents' : 'w-full'}>
       <button
         type="button"
         onClick={() => onToggle?.(messageId ?? '')}

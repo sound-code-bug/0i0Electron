@@ -176,6 +176,88 @@ function navScript(action: 'back' | 'forward' | 'reload'): string {
   return `(() => { ${code}; return JSON.stringify({ ok: true, data: { action: '${action}' } }) })()`
 }
 
+/**
+ * browser_eval / browser_wait_for 的脚本闸门。
+ *
+ * 这两个工具都往页面里塞任意 JS。留着是因为 browser_snapshot / browser_read
+ * 覆盖不到的页面结构还得靠它，但「能跑任意 JS」等于「能以用户身份调任何同源接口」：
+ * 一条被注入的提示就能让模型 fetch('/api/...') 把数据带走，或读出 document.cookie。
+ *
+ * 按能力封：DOM 查询和交互随便用，网络、存储、跳转、动态加载一律拒。
+ * 静态检查挡不住精心构造的绕过，但能挡住最常见的提示注入路径。
+ *
+ * 命中返回原因，没命中返回空串。
+ */
+export function blockedScriptReason(script: string): string {
+  const text = String(script ?? '')
+  if (text.trim() === '') return ''
+  const rules: Array<[RegExp, string]> = [
+    [/\bfetch\s*\(/, '发网络请求（fetch）'],
+    [/\bXMLHttpRequest\b/, '发网络请求（XMLHttpRequest）'],
+    [/\bWebSocket\b/, '建立 WebSocket'],
+    [/\bEventSource\b/, '建立 EventSource'],
+    [/sendBeacon/i, '发 beacon'],
+    [/\bimport\s*\(/, '动态 import'],
+    [/importScripts/, 'importScripts'],
+    [/document\s*\.\s*cookie/, '读写 cookie'],
+    [/\b(?:localStorage|sessionStorage|indexedDB)\b/, '读写页面本地存储'],
+    [/\bserviceWorker\b/i, '操作 service worker'],
+    [/\bwindow\s*\.\s*open\s*\(/, '打开新窗口'],
+    [/\blocation\s*\.\s*(?:href|assign|replace)\b/, '跳转页面'],
+    [/\blocation\s*=\s*['"`]/, '跳转页面'],
+    [/\bnew\s+Function\s*\(/, '动态构造函数'],
+    [/\beval\s*\(/, '二次 eval'],
+  ]
+  for (const [pattern, reason] of rules) {
+    if (pattern.test(text)) return reason
+  }
+  return ''
+}
+
+/** 闸门命中时的统一错误，顺带告诉模型该换哪个工具。 */
+function blockedScriptError(reason: string): Record<string, unknown> {
+  return {
+    ok: false,
+    error:
+      `页面脚本被限制：${reason}。` +
+      'browser_eval 只能用于读取和操作页面元素，不能发请求、存取凭证或跳转。' +
+      '要发请求请用服务端工具；要点页面请用 browser_click / browser_type；要换页面请用 open_webpage。',
+  }
+}
+
+/**
+ * file:// 打开本机文件的闸门。
+ *
+ * open_webpage 原来对 file:// 不做任何检查，模型可以用
+ * open_webpage('file:///C:/Users/x/.ssh/id_rsa') 再 browser_read 把内容读出来，
+ * 正好绕过 desktop-path-policy.ts 里那份凭据目录黑名单。
+ *
+ * 这里按「用途」收，不按目录：这个工具是拿来预览本地网页的，
+ * 只放行 .html/.htm/.pdf。要读别的文件走 desktop_read_file，
+ * 那边有完整的路径策略和权限门禁。
+ */
+const FILE_URL_ALLOWED_EXT = /\.(?:html?|pdf)$/i
+const FILE_URL_BLOCKED_SEGMENT =
+  /\/(?:\.ssh|\.aws|\.gnupg|\.config|appdata|credentials|user data|windows|program files(?: \(x86\))?)\//i
+
+function localFileUrlBlockedReason(url: string): string {
+  if (!/^file:\/\//i.test(url)) return ''
+  let pathname = ''
+  try {
+    pathname = decodeURIComponent(new URL(url).pathname)
+  } catch {
+    return '文件地址无法解析'
+  }
+  const normalized = pathname.replace(/\\/g, '/').toLowerCase().split('#')[0].split('?')[0]
+  if (!FILE_URL_ALLOWED_EXT.test(normalized)) {
+    return '只能打开本地网页和 PDF（.html/.htm/.pdf）；读其他文件请用 desktop_read_file'
+  }
+  if (FILE_URL_BLOCKED_SEGMENT.test(normalized)) {
+    return '这是系统或凭据目录，浏览器不打开'
+  }
+  return ''
+}
+
 /** ---------- 工具定义 ---------- */
 
 /**
@@ -188,7 +270,8 @@ export const WEB_TOOLS = [
     function: {
       name: 'web_search',
       description:
-        '直接使用当前对话模型所属提供商的原生联网搜索。适用于最新信息、实时数据、新闻、天气、价格、政策和事实核验。'
+        '直接使用当前对话模型所属提供商的原生联网搜索。适用于最新信息、实时数据、新闻、价格、政策和事实核验。'
+        + '天气、温度、穿衣、出行这类问题不用它，直接调 weather_now。'
         + '本工具不会打开浏览器，也不会操作页面；返回标题、链接和摘要。'
         + '同一问题最多搜索两次，不要反复更换关键词。需要阅读某条结果时调用 web_fetch。',
       parameters: {
@@ -222,6 +305,28 @@ export const WEB_TOOLS = [
           },
         },
         required: ['url'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'weather_now',
+      description:
+        '查询某个城市的实时天气和未来三天预报。用户问天气、温度、下雨、穿衣、出行时用它，'
+        + '不要用 web_search 或打开浏览器去天气网站读页面。'
+        + 'city 传城市名：用户这一轮说了地名就用那个；'
+        + '没说但对话或记忆里有居住地/常用城市，就用那个并在回复里点明「按你说的 X 查的」；'
+        + '两样都没有时不要自己猜，不传 city 直接调用，工具会返回 need_city，'
+        + '再问用户是哪个城市。不要为了凑参数编造经纬度。',
+      parameters: {
+        type: 'object',
+        properties: {
+          city: {
+            type: 'string',
+            description: '城市名，例如 郑州 / 杭州 / Shanghai。拿不到就留空。',
+          },
+        },
       },
     },
   },
@@ -368,7 +473,9 @@ export const BROWSER_TOOLS = [
     function: {
       name: 'browser_eval',
       description:
-        '在已打开的页面中执行 JavaScript 表达式并返回结果。必须先调用 open_webpage 打开页面后才能使用。用于读取 DOM 状态（如 document.querySelector(".price")?.textContent）或执行高级操作。',
+        '在已打开的页面中执行 JavaScript 表达式并返回结果。必须先调用 open_webpage 打开页面后才能使用。'
+        + '用于读取 DOM 状态（如 document.querySelector(".price")?.textContent）或做 browser_click / browser_type 覆盖不到的小操作。'
+        + '不能发网络请求、读写 cookie 或本地存储、跳转页面、动态加载脚本；需要这些说明方案用错了，换对应的浏览器工具或服务端工具。',
       parameters: {
         type: 'object',
         properties: {
@@ -392,7 +499,7 @@ export const BROWSER_TOOLS = [
           script: {
             type: 'string',
             description:
-              '返回布尔值的 JS 表达式，例如 document.querySelector(".login-form")===null 或 !!document.cookie.includes("SESSDATA")',
+              '返回布尔值的 JS 表达式，例如 document.querySelector(".login-form")===null 或 !!document.querySelector(".user-avatar")。不能发请求、读 cookie 或本地存储。',
           },
           timeout_seconds: {
             type: 'number',
@@ -856,6 +963,10 @@ async function waitForBrowserCondition(
   if (!script) {
     return { ok: false, error: '缺少 script 参数' }
   }
+  const blockedBy = blockedScriptReason(script)
+  if (blockedBy) {
+    return blockedScriptError(blockedBy)
+  }
 
   const timeoutSeconds = Math.min(
     600,
@@ -908,6 +1019,21 @@ export async function executeBrowserTool(call: {
 
   try {
     const args = parseArgs(call.arguments)
+    /*
+     * 脚本闸门放在最前面：browser_eval / browser_wait_for 在侧边栏和桌面浏览器
+     * 两条通道里都会跑，只在其中一条的分支上拦等于没拦。
+     */
+    if (call.name === 'browser_eval' || call.name === 'browser_wait_for') {
+      const blockedBy = blockedScriptReason(String(args.script ?? ''))
+      if (blockedBy) {
+        return {
+          tool_call_id: call.tool_call_id,
+          name: call.name,
+          arguments: call.arguments || '{}',
+          content: JSON.stringify(blockedScriptError(blockedBy)),
+        }
+      }
+    }
     const externalApi =
       typeof window !== 'undefined'
         ? window.externalBrowser
@@ -1008,8 +1134,12 @@ export async function executeBrowserTool(call: {
       }
 
       let content: Record<string, unknown>
+      // browser_read 传地址时同样能落到本地文件，走和 open_webpage 一样的闸门。
+      const urlFileBlocked = url ? localFileUrlBlockedReason(url) : ''
       if (!url) {
         content = await readSidebarPage()
+      } else if (urlFileBlocked) {
+        content = { ok: false, error: urlFileBlocked + '。' }
       } else {
         /*
          * 用户侧边栏正停在同一地址时优先读它：真实 DOM 带登录态和前端渲染，
@@ -1114,6 +1244,11 @@ export async function executeBrowserTool(call: {
         }
         if (!/^(https?|file):\/\//i.test(url)) {
           result = { ok: false, error: '仅支持 http://、https:// 或 file:// 地址：' + url }
+          break
+        }
+        const fileBlockedBy = localFileUrlBlockedReason(url)
+        if (fileBlockedBy) {
+          result = { ok: false, error: fileBlockedBy + '。' }
           break
         }
         if (!isBrowserAvailable() || !browserCallbacks?.sidebar) {
@@ -1342,6 +1477,11 @@ export async function executeBrowserTool(call: {
         const script = typeof args.script === 'string' ? args.script : ''
         if (!script) {
           result = { ok: false, error: '缺少 script 参数' }
+          break
+        }
+        const blockedBy = blockedScriptReason(script)
+        if (blockedBy) {
+          result = blockedScriptError(blockedBy)
           break
         }
         result = await evalInBrowser('执行页面脚本', evalScript(script), {

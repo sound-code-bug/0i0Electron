@@ -21,7 +21,11 @@ import {
   permissionForTool,
 } from '@/services/system-permissions'
 import { SKILL_SCRIPT_TOOL } from '@/services/skill-runtime'
-import { LOCAL_SKILL_TOOL } from '@/services/local-skill-router'
+import {
+  LIST_CAPABILITIES_TOOL,
+  LOAD_CAPABILITY_TOOL,
+  LOAD_SKILL_TOOL,
+} from '@/services/progressive-catalog'
 import { getTaskRunnerToolDefs } from '@/services/task-runner-tools'
 import { getImageToolDefs } from '@/services/image-tools'
 import { getWardrobeToolDefs } from '@/services/wardrobe-tools'
@@ -127,6 +131,7 @@ function toolName(tool: unknown): string {
 const WEB_RETRIEVAL_TOOL_NAMES = new Set([
   'web_search',
   'web_fetch',
+  'weather_now',
   'browser_search',
   'browser_read',
 ])
@@ -203,7 +208,12 @@ export function getDialogueToolDefs(
     ...(getVisitToolDefs() as unknown[]),
     // 技能脚本执行：常驻，技能说明里写了“运行脚本”时才用得上
     SKILL_SCRIPT_TOOL as unknown,
-    LOCAL_SKILL_TOOL as unknown,
+    // 渐进式能力目录：不再一股脑下发全部 schema，改为
+    //   list_capabilities（有哪些组）→ load_capability（展开该组）→ 真实工具
+    // LOAD_SKILL_TOOL 取代了旧的 load_local_skill 并支持 references/ 子文件。
+    LIST_CAPABILITIES_TOOL as unknown,
+    LOAD_CAPABILITY_TOOL as unknown,
+    LOAD_SKILL_TOOL as unknown,
     ...getCustomToolDefinitions(),
   ]
 

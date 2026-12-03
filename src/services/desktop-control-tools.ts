@@ -177,6 +177,43 @@ export const DESKTOP_CONTROL_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'desktop_screenshot',
+      description:
+        '只截一张图，不需要元素树。用于「看一下屏幕上现在什么样」「确认刚才那步生效了吗」这类场景。' +
+        '指定 window_hwnd 时会先切到该窗口再截；不指定则截当前全屏。' +
+        '需要可点击的 element_id 时改用 desktop_observe，它才会返回元素。',
+      parameters: {
+        type: 'object',
+        properties: {
+          window_hwnd: {
+            type: 'string',
+            description:
+              '要截图的窗口句柄，从 desktop_windows 或 desktop_observe 拿；不传则截整个屏幕',
+          },
+          max_elements: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 200,
+            description: '顺带返回的 UIA 元素上限，默认 120',
+          },
+          max_depth: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 10,
+            description: 'UIA 树最大深度，默认 6',
+          },
+          raw_walker: {
+            type: 'boolean',
+            description: '强制使用 RawViewWalker；微信等自绘应用可尝试',
+          },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'desktop_act',
       description:
         '对最近一次 desktop_observe 的结果执行一个动作。一次只做一个动作；动作后默认返回新的 observation。' +

@@ -78,10 +78,13 @@ export default function SettingsWindowPage() {
           maximized && 'app-window-maximized',
         )}
       >
-        {/* 自绘顶栏：可拖动区 + 窗口控制按钮。frame:false 必须靠它才能拖窗口。 */}
-        <div className="settings-titlebar [-webkit-app-region:drag] relative z-30 flex h-10 shrink-0 items-center justify-between pl-4 pr-2">
-          <span className="text-[12px] font-medium text-(--color-text-secondary)">设置</span>
-          <div className="[-webkit-app-region:no-drag] flex items-center gap-0.5">
+        {/* 自绘顶栏：可拖动区 + 窗口控制按钮。frame:false 必须靠它才能拖窗口。
+            标题居中：macOS 红绿灯在左上、Windows 按钮在右上，居中放都不会被压到。 */}
+        <div className="settings-titlebar [-webkit-app-region:drag] relative z-30 flex h-10 shrink-0 items-center justify-center">
+          <span className="pointer-events-none text-[12px] font-medium text-(--color-text-secondary)">
+            设置
+          </span>
+          <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-0.5 [-webkit-app-region:no-drag]">
             <button
               type="button"
               title="最小化"

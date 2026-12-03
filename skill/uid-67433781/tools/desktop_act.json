@@ -1,8 +1,0 @@
-{
-  "schema": "0i0.tool/v1",
-  "name": "desktop_act",
-  "plugin": "desktopControl",
-  "executor": "client",
-  "managed_by": "system-plugin",
-  "description": "桌面控制插件提供的可调用工具"
-}

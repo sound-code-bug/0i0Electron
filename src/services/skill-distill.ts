@@ -43,6 +43,11 @@ export const SKILL_AUTHORING_GUIDELINES = [
   '- 引用工具时用工具名（如 terminal_exec、browser_search），不要写底层 shell 命令。',
   '- 不要写只是指向其他技能的路由/索引技能。',
   '- 不保存密码、密钥、隐私数据。技能会被同步，不要写环境相关的身份信息。',
+  '',
+  '## 维护（改了流程之后）',
+  '- 步骤变了、踩到新坑、命令失效：用 manage_client_skill 的 action=update 覆盖同一个技能，不要另建一个同名的。',
+  '- 技能已经没用、被并进别的技能、或留着会误导：用 manage_client_skill 的 action=delete 删掉。',
+  '- 同一件事只留一个技能。发现自己建了重复的，先挑一个改好，再删掉其余的。',
 ].join('\n')
 
 /** 触发沉淀判断的输入 */

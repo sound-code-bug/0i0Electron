@@ -107,6 +107,7 @@ export const APPROVAL_REQUIRED_TOOL_NAMES = new Set([
   'computer_use',
   'browser_eval',
   'create_client_skill',
+  'manage_client_skill',
   'camera_look',
   'create_scheduled_task',
   'resolve_scheduled_task',
@@ -244,11 +245,120 @@ export function buildInteractionRequest(
 }
 
 /** 为敏感工具构造强制审批卡片。 */
+/**
+ * 通用确认卡：名单里登记了「需要审批」但没写专门卡片的工具，用它兜底。
+ *
+ * APPROVAL_REQUIRED_TOOL_NAMES 列了二十来个工具，buildApprovalRequestForTool
+ * 实际只写了九张卡。其余（run_script、run_as_admin、run_server_script、
+ * computer_use、browser_eval、desktop_act……）在手动模式下走到这里时
+ * 拿到 null，直接放行——名单成了愿望清单。少写一个分支不该等于免审。
+ */
+function genericApprovalRequest(call: ToolCallLike): InteractionRequest {
+  let preview = ''
+  try {
+    preview = JSON.stringify(parseArgs(call.arguments)).slice(0, 800)
+  } catch {
+    preview = String(call.arguments ?? '').slice(0, 800)
+  }
+  return {
+    id: `approval-${call.tool_call_id}`,
+    toolCallId: call.tool_call_id,
+    toolName: call.name,
+    kind: 'approval',
+    title: `允许执行 ${call.name}？`,
+    summary: '这个操作会在这台机器或服务器上产生实际效果，确认后立即执行。',
+    fields: [{ label: '参数', value: preview || '（无参数）', long: true }],
+    options: [
+      { id: 'allow_once', label: '允许一次', tone: 'primary' },
+      { id: 'allow_conversation', label: '本对话内都允许', tone: 'default' },
+      { id: 'deny', label: '拒绝', tone: 'danger' },
+    ],
+    allowCustom: false,
+    risk: 'high',
+    createdAt: Date.now(),
+  }
+}
+
+/**
+ * 服务器脚本里的写操作检测。
+ *
+ * 卡片上光贴代码没用：一屏几十行 PHP，用户看不出哪一句在改数据。
+ * 这里按运行时扫一遍常见的写路径，命中就在卡片顶部标出来。
+ *
+ * 扫不到不等于安全——DB::raw 拼出来的 SQL、动态方法名都能绕过去。
+ * 它只负责把最显眼的那几类顶到明面上，让用户知道自己在批的是什么。
+ */
+function detectServerWrites(code: string, runtime: string): string[] {
+  const text = String(code ?? '')
+  if (text.trim() === '') return []
+  const hits: string[] = []
+  const add = (label: string, pattern: RegExp) => {
+    if (pattern.test(text) && !hits.includes(label)) hits.push(label)
+  }
+
+  add('SQL 写入（INSERT/UPDATE/DELETE）', /\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i)
+  add('DDL（DROP/TRUNCATE/ALTER）', /\b(?:DROP\s+TABLE|TRUNCATE\s+TABLE|ALTER\s+TABLE)\b/i)
+  add(
+    'Eloquent / 查询构造器写库',
+    /->\s*(?:save|update|insert|insertOrIgnore|updateOrInsert|upsert|delete|forceDelete|truncate|create|firstOrCreate|updateOrCreate)\s*\(/i,
+  )
+  add(
+    'DB 门面直接写库',
+    /DB\s*::\s*(?:statement|update|insert|delete|unprepared|affectingStatement)\s*\(/i,
+  )
+  add('文件写入或删除', /\b(?:unlink|file_put_contents|fwrite|rmdir|mkdir|rename)\s*\(/i)
+  add('Node 文件写入或删除', /fs(?:\.promises)?\s*\.\s*(?:writeFile|appendFile|unlink|rm|rmdir|rename|mkdir|writeFileSync)\s*\(/i)
+  add('外部命令', /\b(?:child_process|execSync|spawnSync|shell_exec|passthru|proc_open|popen)\b/i)
+
+  if (runtime === 'shell') {
+    add('Shell 删除或移动', /(?:^|\n)\s*(?:rm|rmdir|mv|dd|chmod|chown)\s+/i)
+    add('Shell 重定向写入', />>?\s*[^\s>|]+/)
+  }
+
+  return hits
+}
+
 export function buildApprovalRequestForTool(
   call: ToolCallLike,
 ): InteractionRequest | null {
   const args = parseArgs(call.arguments)
   const toolCallId = call.tool_call_id || `approval-${Date.now()}`
+
+  if (call.name === 'run_server_script') {
+    const runtime = asString(args.runtime) || 'php'
+    const code = String(args.code ?? '')
+    const preview = code.length > 1800 ? `${code.slice(0, 1800)}\n…（仅预览）` : code
+    const writes = detectServerWrites(code, runtime)
+    return {
+      id: `approval-${toolCallId}`,
+      toolCallId,
+      toolName: call.name,
+      kind: 'approval',
+      title: '在服务器上执行脚本？',
+      summary: writes.length
+        ? `这段脚本会改动线上数据或文件：${writes.join('、')}。它跑在应用服务器上，不是你这台电脑。`
+        : '这段脚本跑在应用服务器上（工作目录是项目根），不是你这台电脑。',
+      fields: [
+        { label: '运行时', value: runtime },
+        {
+          label: '写操作',
+          value: writes.length ? `检测到：${writes.join('、')}` : '未检测到（可能是纯查询，也可能被动态拼装绕过）',
+        },
+        { label: '脚本预览', value: preview || '（空脚本）', long: true },
+      ],
+      options: [
+        {
+          id: 'allow_once',
+          label: writes.length ? '确认执行（会改数据）' : '执行',
+          tone: 'primary',
+        },
+        { id: 'deny', label: '取消', tone: 'danger' },
+      ],
+      allowCustom: false,
+      risk: writes.length ? 'high' : 'medium',
+      createdAt: Date.now(),
+    }
+  }
 
   if (call.name === 'terminal_exec') {
     return {
@@ -296,6 +406,67 @@ export function buildApprovalRequestForTool(
       options: [
         { id: 'allow_once', label: '创建 Skill', tone: 'primary' },
         { id: 'deny', label: '拒绝', tone: 'danger' },
+      ],
+      allowCustom: false,
+      risk: 'medium',
+      createdAt: Date.now(),
+    }
+  }
+
+  if (call.name === 'manage_client_skill') {
+    const action = asString(args.action).toLowerCase()
+    const body = asString(args.body)
+    const preview =
+      body.length > 1200 ? `${body.slice(0, 1200)}\n…（仅预览）` : body
+
+    if (action === 'delete') {
+      return {
+        id: `approval-${toolCallId}`,
+        toolCallId,
+        toolName: call.name,
+        kind: 'approval',
+        title: '删除 Skill',
+        summary: '确认后会删除这个 Skill，本地安装目录里的副本也会一起删除。',
+        fields: [
+          { label: 'Skill ID', value: asString(args.skill_id) || '（未指定）' },
+        ],
+        options: [
+          { id: 'allow_once', label: '删除 Skill', tone: 'danger' },
+          { id: 'deny', label: '不删', tone: 'primary' },
+        ],
+        allowCustom: false,
+        risk: 'high',
+        createdAt: Date.now(),
+      }
+    }
+
+    const changed = [
+      asString(args.name) ? '名称' : '',
+      asString(args.description) ? '说明' : '',
+      body ? '正文' : '',
+      Array.isArray(args.allowed_tools) ? '所需工具' : '',
+      asString(args.category) ? '分类' : '',
+      asString(args.version) ? '版本' : '',
+      Array.isArray(args.tags) ? '标签' : '',
+    ].filter(Boolean)
+
+    return {
+      id: `approval-${toolCallId}`,
+      toolCallId,
+      toolName: call.name,
+      kind: 'approval',
+      title: '修改 Skill',
+      summary: '确认后会用新内容覆盖这个 Skill，本地副本同步更新。',
+      fields: [
+        { label: 'Skill ID', value: asString(args.skill_id) || '（未指定）' },
+        { label: '改动项', value: changed.join('、') || '（无改动）' },
+        { label: '新名称', value: asString(args.name) || '—' },
+        { label: '新说明', value: asString(args.description) || '—' },
+        { label: '正文预览', value: preview || '—', long: true },
+      ],
+      options: [
+        { id: 'allow_once', label: '保存修改', tone: 'primary' },
+        { id: 'deny', label: '取消', tone: 'danger' },
       ],
       allowCustom: false,
       risk: 'medium',
@@ -791,7 +962,7 @@ export async function executeInteractionTool(
       auto: true,
       reason: isConversationMaxPermission(context?.conversationId)
         ? '当前对话已授予最大权限，已自动授权'
-        : '客户端处于完全访问模式，已自动授权',
+        : '客户端处于最大权限模式，已自动授权',
     })
   }
   if (context?.supportsInteraction === false) {
@@ -819,6 +990,16 @@ export async function executeInteractionTool(
 }
 
 /**
+ * 不论「手动 / 自动 / 最大权限」都必须人工确认的工具。
+ *
+ * run_server_script 跑在应用服务器上，工作目录就是项目根，php 运行时能直接用
+ * DB::、config()、storage_path()。它动的不是用户这台机器，是线上数据。
+ * 「最大权限」这一档的用意是「本机操作不再逐次弹窗」（见 terminal-approval-mode
+ * 的选项说明），不该把服务端也一起放出去。一个提示注入就能让它改积分、删记录。
+ */
+const ALWAYS_CONFIRM_TOOL_NAMES = new Set(['run_server_script'])
+
+/**
  * 敏感工具执行前的门禁。返回 null 表示允许继续执行；返回 ToolResultPayload
  * 表示用户拒绝，调用方必须停止执行并把结果回传给模型。
  */
@@ -827,11 +1008,12 @@ export async function ensureToolApproval(
   context?: ToolContext,
 ): Promise<ToolResultPayload | null> {
   if (!isApprovalRequiredTool(call.name)) return null
-  // “完全访问”是客户端的全局授权模式：所有本地敏感工具都不再逐次弹窗。
-  if (getTerminalApprovalMode() === 'full') return null
+  const mustConfirm = ALWAYS_CONFIRM_TOOL_NAMES.has(call.name)
+  // “最大权限”是客户端的全局授权模式：所有本地敏感工具都不再逐次弹窗。
+  if (!mustConfirm && getTerminalApprovalMode() === 'full') return null
   // 「最大权限」把同等放行范围收窄到当前对话，换会话即失效。
-  if (isConversationMaxPermission(context?.conversationId)) return null
-  if (isConversationApproved(call.name, context?.conversationId)) return null
+  if (!mustConfirm && isConversationMaxPermission(context?.conversationId)) return null
+  if (!mustConfirm && isConversationApproved(call.name, context?.conversationId)) return null
   if (call.name === 'terminal_exec') {
     const mode = getTerminalApprovalMode()
     const command = asString(parseArgs(call.arguments).command)
@@ -845,8 +1027,7 @@ export async function ensureToolApproval(
     })
   }
 
-  const request = buildApprovalRequestForTool(call)
-  if (!request) return null
+  const request = buildApprovalRequestForTool(call) ?? genericApprovalRequest(call)
   request.conversationId = context?.conversationId
   const result = await createInteraction(request, context?.signal)
 

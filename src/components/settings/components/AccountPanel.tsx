@@ -56,8 +56,14 @@ function formatDate(iso: string): string {
 
 /** 积分格式化 */
 function formatPoints(points: number): string {
-  if (points >= 10000) return `${(points / 10000).toFixed(1)} 万`;
-  return points.toLocaleString();
+  // 积分保留两位小数：按 token 计费天然带小数，整数化会让余额和账单对不上。
+  if (points >= 10000) {
+    return `${(points / 10000).toFixed(2)} 万`;
+  }
+  return points.toLocaleString("zh-CN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 }
 
 /** 账户管理面板：从 store 读取用户数据并渲染 */

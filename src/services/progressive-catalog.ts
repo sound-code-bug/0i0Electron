@@ -1,0 +1,389 @@
+/**
+ * 渐进式能力目录（progressive disclosure），对齐 Hermes 的 tool_search 三件套。
+ *
+ * 解决的问题：过去每一轮都把「基础工具 + 已选能力组」的完整 schema 一次性交给模型，
+ * 几十个工具、每个几百字描述，既烧 token 又让模型在长清单里挑错。更糟的是
+ * 服务端还要先跑一次决策模型做「能力预路由」，首包前串行阻塞。
+ *
+ * 现在只有三件事：
+ *   Level 0  <available_skills>  —— 技能 id + 一句话，进整段会话的 system prompt（不占工具位）
+ *   Level 1  list_capabilities   —— 能力组目录，只给 key + 名称 + 一句话
+ *   Level 2  load_capability     —— 选中某组后返回该组工具的完整 schema，模型下一轮才看得到
+ *   Level 3  load_skill          —— 读取某个技能的完整 SKILL.md 正文
+ *
+ * 关键约束：本模块只做「目录与展开」，不执行任何工具、不读写磁盘。
+ * 真正的执行仍在 agent-tools / capability-groups 里，按名字查表。
+ */
+import type { ToolResultPayload } from '@/services/api/client-chat'
+import {
+  CAPABILITY_TOOL_GROUPS,
+  capabilityToolDefs,
+  capabilityToolNames,
+  hasCapabilityGroup,
+  localCapabilityKeys,
+} from '@/services/capability-groups'
+import { getActiveSkillUserUid } from '@/services/local-skill-identity'
+
+export const LIST_CAPABILITIES_TOOL_NAME = 'list_capabilities'
+export const LOAD_CAPABILITY_TOOL_NAME = 'load_capability'
+export const LOAD_SKILL_TOOL_NAME = 'load_skill'
+
+export const PROGRESSIVE_TOOL_NAMES = [
+  LIST_CAPABILITIES_TOOL_NAME,
+  LOAD_CAPABILITY_TOOL_NAME,
+  LOAD_SKILL_TOOL_NAME,
+] as const
+
+/** 能力组一句话说明（模型据此决定要不要展开）。 */
+const CAPABILITY_SUMMARIES: Record<string, string> = {
+  desktop: '直接操作本机鼠标键盘、截屏观察屏幕、控制窗口焦点',
+  files: '读写本机文件、搜索目录、列出磁盘',
+  system: '系统信息、进程、环境',
+  terminal: '在本机或服务器执行命令与脚本',
+  wechat_gateway: '读取并发送微信消息',
+  memory: '读写本地记忆笔记与 Agent 学习记录',
+  schedule: '创建和管理定时任务',
+  skills: '运行技能目录内的脚本、加载本地技能',
+  api: '调用 0i0 服务端提供的接口',
+  personal: '角色人格（SOUL）、拜访与生活记录',
+  media: '生成图片、查看素材库（衣柜服装/发型/动作）',
+  browser: '打开网页、读取页面、点击与填表；web_search / web_fetch 已常驻，可直接用',
+  interaction: '向用户请求确认或选择（审批门禁）',
+  voice: '语音合成与识别',
+}
+
+const CAPABILITY_LABELS: Record<string, string> = {
+  desktop: '桌面控制',
+  files: '文件读写',
+  system: '系统信息',
+  terminal: '命令与脚本',
+  wechat_gateway: '微信网关',
+  memory: '本地记忆',
+  schedule: '定时任务',
+  skills: '技能脚本',
+  api: '服务端接口',
+  personal: '人格与生活',
+  media: '图片与素材',
+  browser: '浏览器',
+  interaction: '用户交互',
+  voice: '语音',
+}
+
+/** 会话开始就要摆在桌面上的工具：不给就可能「只说不做」或无法向用户确认。 */
+const ALWAYS_ON_CAPABILITIES = new Set(['interaction'])
+
+interface ToolDefLike {
+  type?: string
+  function?: { name?: string; description?: string }
+}
+
+interface CapabilityOption {
+  key: string
+  label: string
+  summary: string
+  tools: string[]
+  loaded: boolean
+}
+
+function toolNameOf(tool: unknown): string {
+  if (!tool || typeof tool !== 'object') return ''
+  const fn = (tool as { function?: { name?: unknown } }).function
+  return fn ? String(fn.name ?? '').trim() : ''
+}
+
+/** 本轮请求里已经带上的工具名集合。 */
+export function loadedToolNames(tools: unknown[]): Set<string> {
+  const names = new Set<string>()
+  for (const tool of tools || []) {
+    const name = toolNameOf(tool)
+    if (name) names.add(name)
+  }
+  return names
+}
+
+/** 目录里应该出现的能力组：去掉已常驻/已展开的。 */
+export function capabilityOptions(currentTools: unknown[]): CapabilityOption[] {
+  const loaded = loadedToolNames(currentTools)
+  const options: CapabilityOption[] = []
+  for (const key of Object.keys(CAPABILITY_TOOL_GROUPS)) {
+    const names = capabilityToolNames([key])
+    if (names.length === 0) continue
+    const isLoaded = names.every((name) => loaded.has(name))
+    options.push({
+      key,
+      label: CAPABILITY_LABELS[key] ?? key,
+      summary: CAPABILITY_SUMMARIES[key] ?? '',
+      tools: Array.from(new Set(names)),
+      loaded: isLoaded,
+    })
+  }
+  return options
+}
+
+export const LIST_CAPABILITIES_TOOL = {
+  type: 'function',
+  function: {
+    name: LIST_CAPABILITIES_TOOL_NAME,
+    description:
+      '列出本机还有哪些能力组（桌面控制、文件、浏览器、记忆、定时任务…），'
+      + '只返回组名和一句话说明，不含参数。当用户的要求可能需要你现在看不到的工具时，先调用它。',
+    parameters: {
+      type: 'object',
+      properties: {
+        keyword: {
+          type: 'string',
+          description: '可选：按关键词过滤能力组，例如「文件」「浏览器」',
+        },
+      },
+      required: [],
+    },
+  },
+} as const
+
+export const LOAD_CAPABILITY_TOOL = {
+  type: 'function',
+  function: {
+    name: LOAD_CAPABILITY_TOOL_NAME,
+    description:
+      '展开一个能力组，拿到该组工具的完整参数，下一轮才能调用。'
+      + '参数 key 取自 list_capabilities 的返回。',
+    parameters: {
+      type: 'object',
+      properties: {
+        key: {
+          type: 'string',
+          description: '能力组 key，例如 files / browser / desktop',
+        },
+      },
+      required: ['key'],
+    },
+  },
+} as const
+
+export const LOAD_SKILL_TOOL = {
+  type: 'function',
+  function: {
+    name: LOAD_SKILL_TOOL_NAME,
+    description:
+      '读取客户端本地技能注册表中某个技能的完整 SKILL.md。'
+      + '只有当前消息明确匹配技能目录中的条目时才调用；返回正文后严格按正文执行。',
+    parameters: {
+      type: 'object',
+      properties: {
+        skill_id: {
+          type: 'string',
+          description: '技能目录中列出的 id',
+        },
+        path: {
+          type: 'string',
+          description:
+            '可选：技能目录内的相对路径，例如 references/forms.md。不传则读取 SKILL.md 正文。',
+        },
+      },
+      required: ['skill_id'],
+    },
+  },
+} as const
+
+/**
+ * 这两项是真正的后台联网工具，不属于任何本地能力组。
+ * 它们是否出现由上层工具集决定（例如「联网查询」开关关闭时会被剔除），
+ * 这里只做透传，避免渐进式收口时把现有工具凭空加回来。
+ */
+const PASSTHROUGH_TOOL_NAMES = new Set([
+  'web_search',
+  'web_fetch',
+  // 天气同样不属于任何本地能力组：城市参数由模型判断，工具本身只是取值。
+  'weather_now',
+])
+
+/**
+ * 组装本轮要下发的工具列表。
+ *
+ * - 常驻组（interaction）始终在场
+ * - 已选中/已展开组的工具真实 schema 在场
+ * - 三个元工具始终在场，负责「还有什么、展开哪组、读哪个技能」
+ * - 上层已经下发的联网工具按实际存在情况透传
+ *
+ * 返回里不带任何未展开工具的 schema —— 这正是渐进式的意义。
+ */
+export function buildProgressiveTools(options: {
+  selectedCapabilityKeys: string[]
+  /** 历史轮次里模型已经 load_capability 过的组，调用方负责跨轮保持。 */
+  expandedCapabilityKeys: string[]
+  /** 会话策略：只要元工具 + 常驻组，不要任何完整能力组。 */
+  metaOnly?: boolean
+  /** 本轮上层已经下发的工具，用于透传 web_search / web_fetch。 */
+  availableTools?: unknown[]
+}): unknown[] {
+  const keywords = (options.metaOnly ? [] : options.selectedCapabilityKeys)
+    .concat(options.expandedCapabilityKeys)
+  const keys = new Set<string>(keywords.concat(Array.from(ALWAYS_ON_CAPABILITIES)))
+  for (const key of keywords) {
+    const names = capabilityToolNames([key])
+    if (names.length === 0) {
+      throw new Error(`progressive-catalog: 未知能力组 ${key}，本机没有对应工具`)
+    }
+  }
+  const passthrough = (options.availableTools ?? []).filter((tool) =>
+    PASSTHROUGH_TOOL_NAMES.has(toolNameOf(tool)),
+  )
+  const defs = [...capabilityToolDefs([...keys]), ...passthrough]
+  const meta = [LIST_CAPABILITIES_TOOL, LOAD_CAPABILITY_TOOL, LOAD_SKILL_TOOL]
+  const seen = new Set<string>()
+  const merged: unknown[] = []
+  for (const tool of [...defs, ...meta]) {
+    const name = toolNameOf(tool)
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    merged.push(tool)
+  }
+  return merged
+}
+
+function done(payload: Record<string, unknown>): ToolResultPayload {
+  return {
+    tool_call_id: '',
+    name: '',
+    arguments: '{}',
+    content: JSON.stringify(payload),
+  }
+}
+
+/**
+ * 执行三个元工具。返回 null 表示「不是元工具」，调用方继续走既有执行链。
+ */
+export async function executeProgressiveTool(
+  call: { tool_call_id: string; name: string; arguments: string },
+  currentTools: unknown[],
+): Promise<ToolResultPayload | null> {
+  if (
+    call.name !== LIST_CAPABILITIES_TOOL_NAME &&
+    call.name !== LOAD_CAPABILITY_TOOL_NAME &&
+    call.name !== LOAD_SKILL_TOOL_NAME
+  ) {
+    return null
+  }
+  const finish = (payload: Record<string, unknown>): ToolResultPayload => ({
+    ...done(payload),
+    tool_call_id: call.tool_call_id,
+    name: call.name,
+    arguments: call.arguments || '{}',
+  })
+
+  let args: Record<string, unknown> = {}
+  try {
+    const parsed = JSON.parse(call.arguments || '{}')
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      args = parsed as Record<string, unknown>
+    }
+  } catch {
+    return finish({ ok: false, error: '工具参数不是合法 JSON' })
+  }
+
+  if (call.name === LIST_CAPABILITIES_TOOL_NAME) {
+    const keyword = String(args.keyword ?? '').trim()
+    const options = capabilityOptions(currentTools).filter((option) =>
+      keyword
+        ? option.label.includes(keyword) ||
+          option.summary.includes(keyword) ||
+          option.key.includes(keyword)
+        : true,
+    )
+    return finish({
+      ok: true,
+      capabilities: options,
+      note: '已展开的组会标 loaded: true。要使用某组的工具，先调用 load_capability。',
+    })
+  }
+
+  if (call.name === LOAD_CAPABILITY_TOOL_NAME) {
+    const key = String(args.key ?? '').trim()
+    if (!key || !hasCapabilityGroup(key)) {
+      return finish({
+        ok: false,
+        error: `未知能力组：${key || '(空)'}`,
+        capabilities: localCapabilityKeys(),
+      })
+    }
+    const defs = capabilityToolDefs([key])
+    return finish({
+      ok: true,
+      key,
+      label: CAPABILITY_LABELS[key] ?? key,
+      note: '本组工具已在本轮之后生效，下一轮可以直接调用。',
+      tools: defs,
+    })
+  }
+
+  // LOAD_SKILL_TOOL_NAME
+  const skillId = String(args.skill_id ?? '').trim()
+  if (!skillId) return finish({ ok: false, error: '缺少 skill_id' })
+  const api = typeof window === 'undefined' ? undefined : window.skillTools
+  const userUid = getActiveSkillUserUid()
+  if (!api?.loadRegistrySkill || !userUid) {
+    return finish({ ok: false, error: '本地技能注册表仅在桌面客户端可用' })
+  }
+  const relative = String(args.path ?? '').trim()
+  try {
+    if (relative) {
+      if (!api.readSkillResource) {
+        return finish({ ok: false, error: '当前客户端不支持读取技能子文件' })
+      }
+      const result = await api.readSkillResource(skillId, relative, userUid)
+      return finish(
+        result.ok
+          ? { ok: true, id: skillId, path: relative, content: result.data?.content ?? '' }
+          : { ok: false, error: result.error || '读取技能文件失败' },
+      )
+    }
+    const result = await api.loadRegistrySkill(skillId, userUid)
+    if (!result.ok || !result.data) {
+      return finish({ ok: false, error: result.error || '读取技能失败' })
+    }
+    const skill = result.data
+    return finish({
+      ok: true,
+      id: skill.id,
+      name: skill.name,
+      description: skill.desc,
+      path: skill.path,
+      directory: skill.directory,
+      resources: skill.resources,
+      content: skill.content,
+    })
+  } catch (error) {
+    return finish({
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
+}
+
+/**
+ * 把技能注册表写成 <available_skills> 块，进 system prompt。
+ *
+ * 与工具目录不同，这一块每轮都要带：它的体量只有 id + 一句话，
+ * 却是模型「知道自己会什么」的全部依据。返回空串表示没有可用技能。
+ */
+export function buildAvailableSkillsBlock(
+  entries: Array<{ id: string; name: string; desc?: string; kind?: string; status?: string }>,
+  descLimit = 120,
+): string {
+  const rows = (entries || [])
+    .filter((entry) => entry && entry.id && entry.status !== 'unavailable')
+    .map((entry) => {
+      const desc = String(entry.desc ?? '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, descLimit)
+      return `- ${entry.id}: ${entry.name || entry.id}${desc ? ` — ${desc}` : ''}`
+    })
+  if (rows.length === 0) return ''
+  return [
+    '<available_skills>',
+    '以下是用户在本机安装的技能。只有当前请求明确匹配某一项时，才用 load_skill 读取它的完整正文，然后严格按正文执行；不要凭名字猜能力。',
+    ...rows,
+    '</available_skills>',
+  ].join('\n')
+}

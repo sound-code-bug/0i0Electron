@@ -117,7 +117,10 @@ export function PersonalInfo({
   const displayUid =
     userInfo?.uid || (userInfo?.id ? String(userInfo.id) : "--");
   const displayPoints = userInfo
-    ? (userInfo.points ?? 0).toLocaleString("zh-CN")
+    ? (userInfo.points ?? 0).toLocaleString("zh-CN", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })
     : "--";
 
   if (!isLoggedIn) {

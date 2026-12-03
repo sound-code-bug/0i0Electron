@@ -45,7 +45,13 @@ export function formatStageDuration(ms?: number): string {
   return `${Math.round(seconds)}s`;
 }
 
-/** 首包之前的占位计划；`start` 到达后会被真实阶段替换。 */
+/**
+ * 首包之前的等待行：只放「正在做的一步」。
+ *
+ * 不再预先列出「理一理前因 / 正在组织回复」这类后续步骤——它们只是猜测，
+ * 首包一到就会被真实阶段改名、换序，看起来像整段列表被替换掉。
+ * 真实步骤统一由 `start` 里的 stages 向下追加。
+ */
 export function createPreviewStages(now = Date.now()): ProcessStage[] {
   return [
     {
@@ -54,8 +60,6 @@ export function createPreviewStages(now = Date.now()): ProcessStage[] {
       status: "active",
       startedAt: now,
     },
-    { key: "context", label: "把前面的话理一理…", status: "pending" },
-    { key: "reply", label: "正在组织回复…", status: "pending" },
   ];
 }
 
@@ -154,6 +158,46 @@ export function describePlaceholderActivity(
   }
 }
 
+/**
+ * 合并相邻且同名的已完成阶段。
+ *
+ * 每个工具轮收尾都会追加一行 `reply` 阶段，多轮工具跑下来就是
+ * 「说完了 0.1s / 说完了 0.2s / 说完了 0.3s…」一串重复小字，
+ * 把真正有信息量的步骤淹没了。显示层把相邻同名行折成一行：
+ * 耗时累加、次数写进次要说明。带明细的行（如「想起了几件事 · 7 条」）
+ * 信息各自独立，不参与合并。
+ */
+export function mergeRepeatedDoneStages(rows: ProcessStage[]): ProcessStage[] {
+  const merged: ProcessStage[] = [];
+  const counts: number[] = [];
+  for (const row of rows) {
+    const previous = merged[merged.length - 1];
+    const repeatable =
+      previous !== undefined &&
+      previous.status === "done" &&
+      row.status === "done" &&
+      previous.label === row.label &&
+      !previous.detail &&
+      !row.detail;
+    if (repeatable) {
+      merged[merged.length - 1] = {
+        ...previous,
+        durationMs:
+          previous.durationMs !== undefined || row.durationMs !== undefined
+            ? (previous.durationMs ?? 0) + (row.durationMs ?? 0)
+            : undefined,
+      };
+      counts[counts.length - 1] += 1;
+      continue;
+    }
+    merged.push(row);
+    counts.push(1);
+  }
+  return merged.map((row, index) =>
+    counts[index] > 1 ? { ...row, detail: `共 ${counts[index]} 次` } : row,
+  );
+}
+
 function normalizeStatus(value: unknown): ProcessStageStatus {
   return value === "done" || value === "error" || value === "pending"
     ? value
@@ -213,16 +257,9 @@ export function stagesFromStart(
               : undefined),
         };
       }
-      if (stage.key === "context" && stage.status === "pending") {
-        return {
-          ...stage,
-          status: "done" as const,
-          label: "理了理前因",
-        };
-      }
       return stage;
     })
-    // 占位计划里的「组织回复」只是预告，首包到达后移除，真正回复由 finish 阶段补。
+    // 首包前留下的预告行不是真实执行结果，移除；真实步骤由下方 stages 按后端顺序追加。
     .filter((stage) => stage.status !== "pending");
 
   // 新的一轮开始时，上一轮还没收到 done 的阶段统一收尾（工具除外）。

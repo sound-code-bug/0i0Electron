@@ -10,6 +10,13 @@ import { getActiveSkillUserUid } from '@/services/local-skill-identity'
  * 拿到同样的正文。保留它只会让首字延迟多几秒。
  */
 
+/**
+ * @deprecated 已并入渐进式能力目录的 LOAD_SKILL_TOOL
+ * （`@/services/progressive-catalog`，名字 `load_skill`，额外支持 references/ 子文件）。
+ *
+ * 这里保留旧定义只是为了让还没迁走的能力组、tool-catalog、tool-id-map 继续编译；
+ * 新代码不要再引用它，对话请求里下发的已经是 load_skill。
+ */
 export const LOCAL_SKILL_TOOL = {
   type: 'function',
   function: {

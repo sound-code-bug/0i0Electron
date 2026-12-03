@@ -20,8 +20,6 @@ interface ComputerUseBannerProps {
 const DESKTOP_TOOL_NAMES = new Set([
   ...DESKTOP_CONTROL_TOOL_NAMES,
   "computer_use",
-  "desktop_control",
-  "wechat_send",
 ]);
 
 export default function ComputerUseBanner({

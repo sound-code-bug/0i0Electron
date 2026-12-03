@@ -29,10 +29,11 @@ import type { LocalMemoryNote, MemoryRelation } from '@/types/memory-notes'
 import { attachUrl } from '@/utils/attach'
 import { useTheme } from '@/contexts/ThemeContext'
 import MemoryNebula, {
+  type CoreModule,
   type NebulaConnection,
   type NebulaStar,
   type NebulaViewMode,
-} from './MemoryNebula3D'
+} from './MemoryCore'
 
 const CATEGORY_LABELS: Record<string, string> = {
   preference: '偏好',
@@ -830,8 +831,23 @@ export default function MemoryPage() {
           memory.source === 'local'
             ? localConnections.get(memory.id) ?? []
             : undefined,
+        // 记忆核心按脑区聚簇、按时间排底部时间线，这两项必须带上
+        module: memory.module ?? moduleForCategory(memory.category, memory.memoryKey),
+        createdAt: memory.createdAt ?? null,
       })),
     [activeMemories, localConnections],
+  )
+
+  /** 记忆核心需要知道每个模块属于哪个系统、有多少条，用来决定节点大小和配色 */
+  const coreModules: CoreModule[] = useMemo(
+    () =>
+      BRAIN_MODULES.map((module) => ({
+        key: module.key,
+        label: module.label,
+        system: module.system,
+        count: moduleCounts[module.key] ?? 0,
+      })),
+    [moduleCounts],
   )
 
   const coreAvatar =
@@ -1435,8 +1451,9 @@ export default function MemoryPage() {
         <div className="relative min-h-0 flex-1">
         <div className="absolute inset-0">
           <MemoryNebula
-          stars={stars}
-          mode={nebulaViewMode}
+            stars={stars}
+            modules={coreModules}
+            mode={nebulaViewMode}
           selectedId={selectedId}
           selectedConnection={selectedConnection}
           chainIds={selectedChain.map((memory) => memory.id)}

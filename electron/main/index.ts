@@ -1344,6 +1344,21 @@ ipcMain.handle('desktop:tool', async (event, name: string, args: Record<string, 
         forWrite: true,
       })
 
+    if (name === 'desktop_recent_changes') {
+      /*
+       * 脚本类工具不会回报自己写了什么，这里按修改时间回扫一遍常见目录，
+       * 让前端能列出「这一轮改了哪些文件」。时间窗由调用方给。
+       */
+      const since = Number(args.since ?? 0) || 0
+      const roots = [
+        app.getPath('desktop'),
+        app.getPath('documents'),
+        app.getPath('downloads'),
+      ].filter(Boolean)
+      const { collectRecentChanges } = await import('./recent-changes')
+      return { ok: true, files: await collectRecentChanges(roots, since, 40) }
+    }
+
     if (name === 'desktop_list_roots') {
       return {
         ok: true,
@@ -2124,6 +2139,27 @@ ipcMain.handle(
       return {
         ok: true,
         data: await skillRegistries.get(uid)!.load(String(skillId ?? '')),
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  },
+)
+
+ipcMain.handle(
+  'skill-registry:read-resource',
+  async (_, skillId: string, relativePath: string, userUid: string) => {
+    try {
+      await startSkillRegistry(userUid)
+      const uid = normalizeSkillUserUid(userUid)
+      return {
+        ok: true,
+        data: await skillRegistries
+          .get(uid)!
+          .readResource(String(skillId ?? ''), String(relativePath ?? '')),
       }
     } catch (error) {
       return {

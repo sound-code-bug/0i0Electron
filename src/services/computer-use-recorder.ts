@@ -98,7 +98,7 @@ export function recordComputerUseAction(
 ): void {
   const conversationId = context?.conversationId
   if (!conversationId) return
-  if (call.name !== 'desktop_control' && call.name !== 'wechat_send') return
+  if (call.name !== 'computer_use') return
 
   void (async () => {
     try {
@@ -110,9 +110,9 @@ export function recordComputerUseAction(
       if (!taskId) return
       const { ok, summary } = summarizeResult(result)
       await addComputerAction(taskId, {
-        action: call.name === 'wechat_send' ? 'wechat_send' : String(
+        action: String(
           (JSON.parse(call.arguments || '{}') as { action?: string }).action ??
-            'desktop_control',
+            'computer_use',
         ),
         arguments: sanitizeArguments(call.arguments),
         status: ok ? 'done' : 'error',

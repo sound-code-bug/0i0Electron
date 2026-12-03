@@ -67,6 +67,30 @@ export function mergeLoadedDialogueMessages(
       ? ({ ...(message as AiMessage), elapsedMs: elapsed } as DialogueMessage)
       : message;
   });
+  /**
+   * 未落库的消息按时间戳插回原位，不能一律追加到末尾。
+   *
+   * 失败的用户发言（比如超长被服务端拒绝）不会进历史，如果直接 push 到
+   * merged 末尾，它会从「发送时的位置」掉到后续 AI 回复的下面——用户看到的就是
+   * 「回复完之后我那条消息跑下去了」。
+   */
+  const insertByTimestamp = (list: DialogueMessage[], message: DialogueMessage) => {
+    const stamp = typeof message.timestamp === "number" ? message.timestamp : NaN;
+    if (!Number.isFinite(stamp)) {
+      list.push(message);
+      return;
+    }
+    let insertAt = list.length;
+    for (let index = 0; index < list.length; index += 1) {
+      const other = list[index].timestamp;
+      if (typeof other === "number" && Number.isFinite(other) && other > stamp) {
+        insertAt = index;
+        break;
+      }
+    }
+    list.splice(insertAt, 0, message);
+  };
+
   for (const message of pendingMessages) {
     const key = messageKey(message);
     const matchedCount = loadedCounts.get(key) ?? 0;
@@ -74,7 +98,7 @@ export function mergeLoadedDialogueMessages(
       loadedCounts.set(key, matchedCount - 1);
       continue;
     }
-    merged.push(message);
+    insertByTimestamp(merged, message);
   }
 
   return merged;

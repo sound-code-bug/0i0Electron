@@ -536,6 +536,8 @@ export async function executeClientUiTool(call: {
         scope.querySelectorAll(DOM_INTERACTIVE_SELECTOR),
       )
         .filter(isVisibleElement)
+        // 审批/选择卡片留给用户，不要列进快照让模型去点。
+        .filter((element) => !element.closest('[data-interaction-card]'))
         .slice(0, maxElements)
         .map(describeClientElement)
       const includeText = args.include_text !== false
@@ -584,6 +586,20 @@ export async function executeClientUiTool(call: {
         return result(call, {
           ok: false,
           error: '没有找到目标元素，请先调用 client_dom_snapshot',
+        })
+      }
+
+      /*
+       * 审批卡和选项卡只能用户本人点。
+       *
+       * 同轮点不到：执行器正阻塞在 createInteraction 上等用户回答，模型发不出
+       * 第二个工具调用。但跨轮残留的卡片、或者模型先把话说完再回头点，就不归
+       * 时序管了。卡片带 data-interaction-card，这里按祖先节点硬拒。
+       */
+      if (target && target.closest('[data-interaction-card]')) {
+        return result(call, {
+          ok: false,
+          error: '审批卡片和选项卡片只能由用户本人点击，工具不能替你确认。',
         })
       }
 

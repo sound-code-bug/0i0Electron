@@ -34,7 +34,7 @@ import {
   takeRoutedCapabilityKeys,
   takeRoutedSkillIds,
 } from "@/services/capability-router";
-import { toToolIdsPayload } from "@/services/tool-id-map";
+import { toToolIdsPayloadAsync } from "@/services/tool-id-map";
 import { DESKTOP_CONTROL_TOOL_NAMES } from "@/services/desktop-control-tools";
 import { isExecutionFirstMode } from "@/services/execution-first-mode";
 import {
@@ -72,6 +72,7 @@ import {
 import { toRunningRecord } from "../utils/sse-reducer";
 import {
   createDsmlStreamFilter,
+  createToolPreambleStreamFilter,
   createLegacyToolCallStreamFilter,
   createSelectCapabilityTagStreamFilter,
   splitDsmlText,
@@ -120,7 +121,76 @@ import {
 } from "@/services/interaction-tools";
 
 import { loadIdentityContext } from "@/services/skill-runtime";
+import { FINISH_TURN_TOOL_NAME } from "@/services/agent-tools";
+import {
+  buildAvailableSkillsBlock,
+  buildProgressiveTools,
+  loadedToolNames,
+} from "@/services/progressive-catalog";
+import {
+  capabilityToolNames,
+  localCapabilityKeys,
+} from "@/services/capability-groups";
+import { getActiveSkillUserUid } from "@/services/local-skill-identity";
 import { urlToDataUrl } from "@/utils/image-reference";
+
+/*
+ * 技能目录（Level 0）：本地技能注册表是磁盘目录，服务端看不到，
+ * 所以每轮请求都要把「有哪些技能、各一句话」带上去，模型才知道自己会什么。
+ *
+ * 只给 id + 一句话；正文靠 load_skill 按需读——这就是渐进式披露，
+ * 和 Hermes 把技能索引放进 system prompt 是同一个思路。
+ * 缓存 30 秒，注册表热更新会通过 onRegistryChanged 主动刷新。
+ */
+const SKILL_CATALOG_TTL_MS = 30 * 1000
+const skillCatalogCache = new Map<
+  string,
+  { at: number; block: string }
+>()
+
+async function buildSkillCatalogForRound(): Promise<string> {
+  const api = typeof window === "undefined" ? undefined : window.skillTools
+  const uid = getActiveSkillUserUid()
+  if (!api?.getRegistry || !uid) return ""
+  const cached = skillCatalogCache.get(uid)
+  if (cached && Date.now() - cached.at < SKILL_CATALOG_TTL_MS) {
+    return cached.block
+  }
+  try {
+    const result = await api.getRegistry(uid)
+    if (!result.ok || !result.data) return cached?.block ?? ""
+    const block = buildAvailableSkillsBlock(result.data.entries || [])
+    skillCatalogCache.set(uid, { at: Date.now(), block })
+    return block
+  } catch {
+    return cached?.block ?? ""
+  }
+}
+
+/*
+ * 把模型手里这一整包工具收口成「渐进式目录」：
+ * 已展开能力组的真实 schema 留下，其余全部换成一个目录 + 一个展开器，
+ * 技能索引作为独立字段随请求走。
+ */
+function collectExpandedCapabilityKeys(tools: unknown[]): string[] {
+  const names = loadedToolNames(tools)
+  const keys: string[] = []
+  for (const key of localCapabilityKeys()) {
+    const groupNames = capabilityToolNames([key])
+    if (groupNames.length > 0 && groupNames.every((name) => names.has(name))) {
+      keys.push(key)
+    }
+  }
+  return keys
+}
+
+function composeProgressiveToolset(tools: unknown[], _round: number): unknown[] {
+  return buildProgressiveTools({
+    selectedCapabilityKeys: [],
+    expandedCapabilityKeys: collectExpandedCapabilityKeys(tools),
+    availableTools: tools,
+  })
+}
 import { effectiveBodyProfile } from "@/utils/body-profile";
 
 /**
@@ -1057,6 +1127,9 @@ export function useDialogueChat({
     )
   }
 
+  /** 本轮开始时间：收尾时用它去问主进程「这段时间里哪些文件被改了」。 */
+  const turnStartedAtRef = useRef(0)
+
   const send = async (
     textArg?: string,
     attachments: ComposerAttachment[] = [],
@@ -1069,6 +1142,8 @@ export function useDialogueChat({
       deferredWhileAsleep?: boolean;
       /** 从历史选择卡片恢复原工具轮，不新增一条空用户消息。 */
       resumeInteraction?: { tool: ToolRecord; result: InteractionResult };
+      /** 刷新打断后继续执行：已经执行好的工具结果，直接作为本轮的 tool_results。 */
+      resumeToolResults?: ToolResultPayload[];
       /** 消息已在 busy 选择时插入时间线，续发时不再重复追加。 */
       skipOptimisticUser?: boolean;
       /** 当前请求仍在执行时，用户选择的交付方式。 */
@@ -1077,6 +1152,7 @@ export function useDialogueChat({
   ) => {
     const editMessageId = options.editMessageId;
     const resumingInteraction = options.resumeInteraction;
+    const resumingToolRound = Boolean(options.resumeToolResults?.length);
     const resumeRequest = resumingInteraction
       ? buildRequestForTool({
           tool_call_id: resumingInteraction.tool.id,
@@ -1104,7 +1180,7 @@ export function useDialogueChat({
             ),
           },
         ]
-      : [];
+      : [...(options.resumeToolResults ?? [])];
     // 非图片附件已在输入框内上传完成，这里只传文件 ID；图片走 images 字段。
     const attachmentNames = attachments
       .filter((item) => !item.isImage)
@@ -1114,6 +1190,7 @@ export function useDialogueChat({
     const localFiles = collectAttachmentLocalFiles(attachments);
     const text = buildOutgoingMessage(textArg ?? "", attachmentNames);
     // 正文里的附件标记只发给后端，气泡里用纯文本 + attachments 字段展示，避免重复。
+    turnStartedAtRef.current = Date.now();
     const displayText = splitAttachmentMarkers(text).text;
     if (!text && attachments.length === 0 && initialToolResults.length === 0) {
       return;
@@ -1531,7 +1608,7 @@ export function useDialogueChat({
 
     // ID 必须在 state updater 外生成。React StrictMode 会重复执行 updater，
     // 在 updater 内生成会让同一条乐观消息拿到不稳定/重复的负数 ID。
-    if (!resumingInteraction && !options.skipOptimisticUser) {
+    if (!resumingInteraction && !resumingToolRound && !options.skipOptimisticUser) {
       const optimisticId = createOptimisticMessageId();
       const optimisticTimestamp = Date.now();
       setConversations((current) =>
@@ -1762,11 +1839,17 @@ export function useDialogueChat({
           routeMs: Math.round(performance.now() - routeStartedAt),
           toolCount: requestTools.length,
         });
-        // 聊天只传 tool_ids：把裁剪后的工具定义映射成 id 列表。
-        // 没有登记 id 的工具回退带完整 schema，链路永远可用。
-        const toolIdsPayload = toToolIdsPayload(requestTools);
         /** 工具循环里可能要补进「刚造出来的工具」，因此必须是可变的 */
         let toolsForRequest = requestTools;
+        // 先按渐进式目录收口成「目录 + 展开器 + 已展开组」，再映射 id：
+        // 服务端只认 id，不给它整包 schema。
+        if (!storyMode && requestTools.length > 0) {
+          toolsForRequest = composeProgressiveToolset(requestTools, 0);
+        }
+        // 聊天只传 tool_ids：把裁剪后的工具定义映射成 id 列表。
+        // 没有登记 id 的工具回退带完整 schema，链路永远可用。
+        // 注意：映射在每轮请求前重新做（见 roundToolIdsPayload），
+        // 因为动态注册表有 TTL，工具集也会随轮次变化。
         let toolResults: ToolResultPayload[] = [...initialToolResults];
         let toolRoundReasoning = "";
         let forceFinal = false;
@@ -1779,6 +1862,16 @@ export function useDialogueChat({
          * 用户看到的就是任务干到一半突然没下文。所以要用这个标记区分：
          * 任务轮把旁白推回去让它动手，闲聊轮照常结束。
          */
+        /** 本回合的技能目录（Level 0）：每轮请求都随 localSkillCatalog 带上 */
+        let localSkillCatalogForRound = "";
+        /**
+         * 收尾闭环交付的台词。
+         *
+         * 模型调用 finish_turn 时，正文在工具参数里，不在流式 chunk 里。
+         * 这里接住它，等这一轮收尾时作为最终答复上屏——这样「干完活说什么」
+         * 是一个结构化动作，而不是「再续一段消息」的副产物。
+         */
+        let finishSpeech = "";
         let executionMode = "";
         /** 任务轮里「只说话没动手」的续跑次数，避免模型反复空转时无限循环 */
         let nudgeRound = 0;
@@ -1808,10 +1901,84 @@ export function useDialogueChat({
           // 执行任务中途把话题拐到闲聊，是最典型的偏题信号。
           return /陪我说|陪我聊|忙不忙|有点闷|说两句/.test(text)
         };
+        /**
+         * 任务轮里「一次都没动手就先认输」的回复。
+         *
+         * 「这个我还真看不到」「我手上没有能看积分的工具」「只有客户端那边才知道」
+         * 这类话意味着它一行都没查就开始推脱。looksLikeProcessNarration 认的是
+         * 「我这就去」的假动作，这里认的是「我做不了」的提前认输——两种都该推回去
+         * 让它真的调一次工具，而不是把推脱的话当最终答复交给用户。
+         *
+         * 只在本轮一个工具都没调过时才成立：真查过再报查不到，是正常结果。
+         */
+        const claimsCannotAccess = (value: string): boolean => {
+          const text = value.trim();
+          if (!text) return false;
+          return /看不到|看不见|瞧不见|拿不到|取不到|查不了|查不到|没有[^。，！？!?\n]{0,12}工具|没有权限|没法查|没法看|无法查询|无法访问|无法操作|我这边(?:没有|碰不到|看不到)|只有客户端|你自己去|你得自己去/.test(
+            text,
+          );
+        };
+        /*
+         * 只负责协调、询问、收尾的元工具：它们本身推进不了任何实际任务。
+         * 本轮工具集里如果只剩这些，说明模型手里没有能干活的手——再推它
+         * 「直接动手」也只会把同一句话再说一遍，白白重复上屏、重复扣积分。
+         */
+        const NON_EXECUTABLE_TOOL_NAMES = new Set([
+          'select_capability',
+          'list_capabilities',
+          'load_skill',
+          'ask_user_choice',
+          'request_user_approval',
+          'send_progress_message',
+          'finish_turn',
+        ]);
+        const toolDefinitionName = (tool: unknown): string => {
+          const fn = (tool as { function?: { name?: unknown } } | null)
+            ?.function;
+          return typeof fn?.name === "string" ? fn.name : "";
+        };
+        /** 本轮是否有真正能动手的工具（不含元工具/交互工具）。 */
+        const hasExecutableTool = (tools: unknown[]): boolean =>
+          tools.some((tool) => {
+            const name = toolDefinitionName(tool);
+            return name !== "" && !NON_EXECUTABLE_TOOL_NAMES.has(name);
+          });
+        /*
+         * 是不是「过程旁白」而不是「完整答复」。
+         *
+         * 只有旁白才值得推回去动手，例如「行，我接着看说明文件」。
+         * 一旦模型已经给出成段结论、建议或反问，这一轮就是说完了；
+         * 再推只会让它把同一段话换个标点再说一遍——实测出现过同一句
+         * 回复连着上屏三遍、每遍都重新扣积分。
+         */
+        const looksLikeProcessNarration = (value: string): boolean => {
+          const text = value.trim();
+          if (!text || text.length > 60) return false;
+          // 多句成段、以反问收尾，都说明这是完整答复而不是开场旁白。
+          if ((text.match(/[。！？!?]/g) ?? []).length >= 2) return false;
+          if (/[？?]$/.test(text)) return false;
+          // 结论/建议/情绪收尾的口吻：出现这些词就不再当旁白推回去。
+          if (
+            /总之|结论|综上|建议你|你可以|目前|暂时|只能|如果|随时|其实|说实话|确实|不过/.test(
+              text,
+            )
+          ) {
+            return false;
+          }
+          return /我先|我去|我来|我看看|我看下|我查|我翻|我读|我打开|我试|我弄|让我|稍等|马上|这就|正在|开始|接着|继续|先看|先查|先读|先翻/.test(
+            text,
+          );
+        };
         /** 下一次请求是否要带推动标记（发出后立即消费掉） */
         let nudgePending = false;
         /** 最近一句只说不做的旁白：推动无效时作为兜底正文，避免空气泡 */
         let lastNarration = "";
+        /** 和上一次被推回去的旁白是不是同一句（模型卡住复读的判据）。 */
+        const isSameNarration = (value: string): boolean => {
+          if (lastNarration === "") return false;
+          const norm = (s: string) => s.replace(/\s+/g, "");
+          return norm(lastNarration) === norm(value);
+        };
         // 经验沉淀的信号累计（跨工具轮）：本轮跑了多少次工具续轮、用到哪些工具
         let usedToolRounds = 0;
         const usedToolNames = new Set<string>();
@@ -1885,6 +2052,14 @@ export function useDialogueChat({
           // 本轮请求，否则模型看得到结果、却看不到对应的 schema，只能凭记忆
           // 手写参数去调，失败率很高。
           toolsForRequest = appendSelfBuiltTools(toolsForRequest);
+          // 渐进式能力目录：只有探测/展开工具，不再整包下发 schema。
+          // 已经 load_capability 过的组从 provider 缓存里取回来，跨轮保持；
+          // 技能索引（id + 一句话）每轮都随请求带上，它才是模型知道自己会什么
+          // 的输入——本地技能注册表是磁盘目录，服务端看不到。
+          toolsForRequest = composeProgressiveToolset(toolsForRequest, round);
+          if (round === 0) {
+            localSkillCatalogForRound = await buildSkillCatalogForRound();
+          }
           // 每次请求使用独立气泡，保留工具轮次里的文字、思考和工具状态，
           // 不能复用并清空上一条消息，否则中间内容会全部消失。
           streamingMessageId = conversationMessageBaseId + round * 1000;
@@ -1919,6 +2094,11 @@ export function useDialogueChat({
           const dsmlFilter = createDsmlStreamFilter();
           const legacyToolCallFilter = createLegacyToolCallStreamFilter();
           const capabilityTagFilter = createSelectCapabilityTagStreamFilter();
+          /*
+           * 工具轮的过程旁白过滤器：把「已完成 N 个工具…」这类回放文本挡在气泡外。
+           * 只有这一轮真的调用过工具时才启用；普通对话（没有工具轮）完全不受影响。
+           */
+          const toolPreambleFilter = usedToolRounds > 0 ? createToolPreambleStreamFilter() : null;
           const roundTools: ToolRecord[] = [];
           // 实时活动区只承载当前轮。上一轮已经由消息气泡保存，不能让它的
           // 思考和工具在下一轮的等待阶段再次出现。
@@ -2117,6 +2297,15 @@ export function useDialogueChat({
            * 只能靠这个时间点区分，否则只能靠猜。
            */
           const sseOpenStartedAt = performance.now()
+          /*
+           * 每轮重新解析工具 id。
+           *
+           * 这里必须 await：tool_ids 与内联 schema 是互补关系，服务端会把两者
+           * 合并；但前提是客户端能把「已登记的工具」真的映射成 id。动态注册表
+           * 没刷新过时，所有非内置工具都会退化成内联 schema，一旦内联列表非空，
+           * 服务端就会丢掉整包 tool_ids（旧逻辑），工具于是整批消失。
+           */
+          const roundToolIdsPayload = await toToolIdsPayloadAsync(toolsForRequest)
           const { stream, response } = await streamChat(
             {
               conversationUuid: conversationId,
@@ -2167,6 +2356,9 @@ export function useDialogueChat({
               // 是否加载 Skill 由后端决策模型决定；客户端只转达用户是否
               // 已经显式选择了 Skill，不再按图片/关键词模式提前禁用。
               skillAutoMatch: skillIds.length === 0,
+              // 本地技能目录（id + 一句话）。服务端看不到客户端磁盘，
+              // 没有它模型就不知道自己装了哪些技能，只能靠猜。
+              localSkillCatalog: localSkillCatalogForRound || undefined,
               contextBindings:
                 round === 0 && contextBindings.length
                   ? contextBindings
@@ -2174,12 +2366,13 @@ export function useDialogueChat({
               tools:
                 forceFinal || toolsForRequest.length === 0
                   ? undefined
-                  : toolIdsPayload.fallbackDefs.length > 0
-                    ? toolIdsPayload.fallbackDefs
+                  : roundToolIdsPayload.fallbackDefs.length > 0
+                    ? roundToolIdsPayload.fallbackDefs
                     : undefined,
               toolIds:
-                !forceFinal && toolIdsPayload.toolIds.length > 0
-                  ? toolIdsPayload.toolIds
+                // 每轮单独映射：收尾轮的工具集和首轮不是同一批
+                !forceFinal && roundToolIdsPayload.toolIds.length > 0
+                  ? roundToolIdsPayload.toolIds
                   : undefined,
               toolResults: toolResults.length ? toolResults : undefined,
               assistantReasoningContent: toolRoundReasoning || undefined,
@@ -2192,6 +2385,24 @@ export function useDialogueChat({
                     computerAwarenessEnabledRef.current,
                 ),
                 body_profile: effectiveBodyProfile(activeAgentId),
+                /*
+                 * 寒暄快速轮：只认确定性规则（services/fast-chat），
+                 * 任何任务关键词都会退回去走完整链路。服务端据此跳过
+                 * 决策模型和输入风控，省掉约 3.5 秒固定开销。
+                 * 续轮、收尾轮、有工具结果时不带——那些轮的意图早就定过，
+                 * 而且服务端会用「上一轮有没有未完成工具轮」再卡一次。
+                 */
+                ...(round === 0 &&
+                !toolResults.length &&
+                !forceFinal &&
+                obviousFastChat
+                  ? { casual_fast: true }
+                  : {}),
+                // 收尾闭环：这一轮的工具结果意味着上一轮的工具阶段结束，
+                // 服务端据此只下发 finish_turn，并要求模型必须调用它。
+                ...(round > 0 && toolResults.length > 0 && !forceFinal
+                  ? { force_final: true }
+                  : {}),
                 // 收尾轮已经不下发工具，不能再提示“下一步必须动手”，否则模型只会
                 // 继续写工具调用标记，最后被后端剔除成空回复。
                 ...(forceFinal ? {} : { tool_round: round }),
@@ -2481,7 +2692,13 @@ export function useDialogueChat({
                       "points_consumed",
                     );
                   const charged = hasChargedPoints
-                    ? Math.max(0, Math.trunc(Number(payload.points_consumed) || 0))
+                    ? Math.max(
+                        0,
+                        // 扣费保留两位小数：Trunc 会把 2.46 截成 2，和账单对不上。
+                        Math.round(
+                          (Number(payload.points_consumed) || 0) * 100,
+                        ) / 100,
+                      )
                     : 0;
                   const remainingRaw = Number(payload.remaining_points ?? NaN);
                   if (Number.isFinite(remainingRaw)) {
@@ -2577,7 +2794,10 @@ export function useDialogueChat({
                   const legacyVisible = legacyToolCallFilter.push(payload.content);
                   const capabilityVisible =
                     capabilityTagFilter.push(legacyVisible);
-                  const visibleChunk = dsmlFilter.push(capabilityVisible);
+                  const preambled = toolPreambleFilter
+                    ? toolPreambleFilter.push(capabilityVisible)
+                    : capabilityVisible;
+                  const visibleChunk = dsmlFilter.push(preambled);
                   if (visibleChunk !== "") {
                     reportFirstContent(round)
                     assistantText += visibleChunk;
@@ -2901,11 +3121,22 @@ export function useDialogueChat({
             const hasVisibleText =
               assistantText.trim() !== "" &&
               !assistantText.includes("<||DSML||");
+            /*
+             * 两个治本门槛，防止「同一句回复反复上屏、反复扣积分」：
+             * 1. 本轮除元工具/交互工具外没有任何能干活的手，推也推进不了任务；
+             * 2. 模型给出的已经是完整答复（成段结论、建议或反问），不是过程旁白；
+             * 3. 和上一次被推回去的旁白逐字相同，说明模型卡住复读，再推只会再来一遍。
+             * 任一不满足就当作说完了直接收尾。
+             */
             if (
               isTaskRound &&
               !forceFinal &&
               neverUsedTool &&
               hasVisibleText &&
+              hasExecutableTool(toolsForRequest) &&
+              (looksLikeProcessNarration(assistantText) ||
+                claimsCannotAccess(assistantText)) &&
+              !isSameNarration(assistantText) &&
               nudgeRound < MAX_NUDGE_ROUNDS
             ) {
               nudgeRound += 1;
@@ -2939,6 +3170,8 @@ export function useDialogueChat({
               !forceFinal &&
               postToolNudgeRound < MAX_POST_TOOL_NUDGES &&
               hasVisibleText &&
+              hasExecutableTool(toolsForRequest) &&
+              !isSameNarration(assistantText) &&
               looksLikeAbandoningTask(assistantText)
             ) {
               postToolNudgeRound += 1;
@@ -2976,6 +3209,8 @@ export function useDialogueChat({
           /** 执行参数每次现取，避免出图后 effectiveImageStrategy 被置空却仍用旧快照 */
           const buildToolExecOptions = () => ({
             conversationId,
+            // 渐进式能力目录要靠它判断「哪些能力组已经展开」。
+            exposedTools: toolsForRequest,
             agentId: activeAgentId,
             agentName: (active as { agentName?: string } | undefined)?.agentName,
             agentAvatar:
@@ -3057,6 +3292,19 @@ export function useDialogueChat({
           }
           for (const call of pendingToolCalls) {
             usedToolNames.add(call.name);
+            // finish_turn 不干活，只交付台词：取出来后不把它当成一次工具调用
+            // 上时间线，避免用户看到「又调了一个工具」。
+            if (call.name === FINISH_TURN_TOOL_NAME) {
+              try {
+                const parsed = JSON.parse(call.arguments || "{}") as {
+                  speech?: unknown;
+                };
+                const speech = String(parsed.speech ?? "").trim();
+                if (speech !== "") finishSpeech = speech;
+              } catch {
+                // 参数不是合法 JSON 时忽略，后端会在响应体里再给一次
+              }
+            }
             const callSignature = `${call.name}\u0000${call.arguments}`;
             const repeatedFailedCall =
               !isInteractionTool(call.name) &&
@@ -3283,6 +3531,27 @@ export function useDialogueChat({
           // 本轮工具调用结束，续轮计数 +1（供 skill-distill 门禁用）
           usedToolRounds += 1;
 
+          /*
+           * 收尾闭环：模型调了 finish_turn 就等于这一轮说完了。
+           *
+           * 台词已经在上面从工具参数里取出来（finishSpeech），这里直接把它
+           * 当作最终答复上屏并结束本回合——不再续一轮请求去"写总结"，
+           * 也不再依赖模型在流式正文里自觉收住。
+           */
+          if (
+            finishSpeech !== "" &&
+            results.some((item) => item.name === FINISH_TURN_TOOL_NAME)
+          ) {
+            if (!storyMode) {
+              commitAssistantText(false);
+              assistantText = finishSpeech;
+              visibleAssistantText = finishSpeech;
+              streamingMessageId = conversationMessageBaseId + round * 1000;
+              commitAssistantText(false, true);
+            }
+            break;
+          }
+
           // select_capability 刚把新能力组展开成工具名时，续轮必须重新裁剪
           // 工具集：否则模型「选完了」，请求里仍然只有上一轮那批基础工具，
           // 服务端再怎么按能力组过滤也补不出客户端没上报的 schema。
@@ -3303,6 +3572,7 @@ export function useDialogueChat({
             if (expandedTools) {
               toolsForRequest = appendSelfBuiltTools(expandedTools);
             }
+            toolsForRequest = composeProgressiveToolset(toolsForRequest, round);
           }
 
           commitAssistantText(false);
@@ -3389,6 +3659,10 @@ export function useDialogueChat({
         setThinkingTools([]);
         setThinkingStages([]);
         setThinkingStartedAt(null);
+        // 收尾时回扫这一轮改过的文件（脚本类工具不会自己回报）。
+        void import("@/services/recent-file-changes").then((mod) =>
+          mod.recordTurnFileChanges(conversationId, turnStartedAtRef.current),
+        );
         // 最终回答已经完成，列表刷新和历史校正属于后台同步，不能阻塞
         // “生成中”状态结束，否则答案已出现但停止按钮仍会持续显示。
         void (async () => {
@@ -3643,6 +3917,87 @@ export function useDialogueChat({
     });
   };
 
+  /**
+   * 刷新打断后继续执行：把历史里被标成中断、但服务端仍在等结果的工具
+   * 按原 tool_call_id / 参数再跑一遍，把结果作为 tool_results 续上整轮。
+   *
+   * 只由用户点「继续执行」触发——重跑可能有副作用，不能自动做。
+   */
+  const resumePendingTools = async (tools: ToolRecord[]) => {
+    const conversationId = activeIdRef.current;
+    if (!conversationId || tools.length === 0) return;
+    if (requestRegistryRef.current.has(conversationId)) {
+      message.warning("当前回复还在生成，完成后才能继续");
+      return;
+    }
+    const results: ToolResultPayload[] = [];
+    for (const tool of tools) {
+      if (!tool.id) continue;
+      try {
+        results.push(
+          await executeAgentTool(
+            {
+              tool_call_id: tool.id,
+              name: tool.name,
+              arguments: tool.args || "{}",
+            },
+            {
+              conversationId,
+              agentId: activeAgentId,
+              agentName: (active as { agentName?: string } | undefined)?.agentName,
+              agentAvatar:
+                (active as { agentAvatarUrl?: string } | undefined)
+                  ?.agentAvatarUrl ||
+                (active as { agentAvatar?: string } | undefined)?.agentAvatar,
+              isGroup: active?.type === "group",
+              userText: "",
+              historyImages: collectHistoryReferenceImages(active?.messages ?? []),
+              supportsInteraction: true,
+            },
+          ),
+        );
+      } catch (error) {
+        results.push({
+          tool_call_id: tool.id,
+          name: tool.name,
+          arguments: tool.args || "{}",
+          content: JSON.stringify({
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        });
+      }
+    }
+    if (results.length === 0) return;
+    // 本地先切回执行中；服务端历史回来后由 mergeServerHistory 用真实状态校正。
+    setConversations((current) =>
+      current.map((conversation) =>
+        conversation.id === conversationId
+          ? {
+              ...conversation,
+              messages: conversation.messages.map((item) =>
+                item.role === "ai" && item.tools
+                  ? {
+                      ...item,
+                      tools: item.tools.map((tool) =>
+                        tools.some((target) => target.id === tool.id)
+                          ? {
+                              ...tool,
+                              status: "running" as const,
+                              result: undefined,
+                            }
+                          : tool,
+                      ),
+                    }
+                  : item,
+              ),
+            }
+          : conversation,
+      ),
+    );
+    void send(undefined, [], [], [], { resumeToolResults: results });
+  };
+
   // 让队列续发始终使用最新一次渲染的 send 闭包（activeId/工具集等）。
   sendRef.current = send;
 
@@ -3796,8 +4151,53 @@ export function useDialogueChat({
     syncQueuedView();
   };
 
+  /**
+   * 重发一条「没送达」的用户消息。
+   *
+   * 做法和常见对话产品一致：保留这条消息原地重发，成功后由服务端消息按文本
+   * 替换掉（mergeNewerDialogueMessages 认负 id 的用户气泡），不再插一条新气泡。
+   * 之前直接调 send()，会额外生成一条乐观消息，同一段内容在时间线上出现两份。
+   */
+  const retryUserMessage = (messageId: number, text: string) => {
+    const conversationId = activeIdRef.current
+    if (!conversationId) return
+    setConversations((current) =>
+      current.map((conversation) =>
+        conversation.id !== conversationId
+          ? conversation
+          : {
+            ...conversation,
+            messages: conversation.messages.map((message) =>
+              message.id === messageId ? { ...message, failed: false } : message,
+            ),
+          },
+      ),
+    )
+    void send(text, [], [], [], { skipOptimisticUser: true })
+  }
+
+  /** 重发时原消息被替换成附件消息，就把那条失败气泡直接摘掉。 */
+  const dropFailedMessage = (messageId: number) => {
+    const conversationId = activeIdRef.current
+    if (!conversationId) return
+    setConversations((current) =>
+      current.map((conversation) =>
+        conversation.id !== conversationId
+          ? conversation
+          : {
+            ...conversation,
+            messages: conversation.messages.filter(
+              (message) => message.id !== messageId,
+            ),
+          },
+      ),
+    )
+  }
+
   return {
     send,
+    retryUserMessage,
+    dropFailedMessage,
     editMessage,
     stop,
     isSending: isSendingVisual,
@@ -3805,6 +4205,7 @@ export function useDialogueChat({
     sendingConversationIds: sendingIds,
     waitingInteractionIds,
     resolvePersistedInteraction,
+    resumePendingTools,
     queuedMessages,
     updateQueuedMessage,
     removeQueuedMessage,

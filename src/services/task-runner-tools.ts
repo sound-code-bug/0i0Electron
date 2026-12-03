@@ -56,7 +56,9 @@ export const TASK_RUNNER_TOOLS = [
         '在应用服务器上执行一段脚本（工作目录 = 项目根目录，php 运行时已自动 boot Laravel，可直接用 ' +
         '\\Illuminate\\Support\\Facades\\DB、config()、base_path() 等）。' +
         '任何需要数据库、服务器文件、迁移、批量处理的任务都用它，不要打开浏览器或让用户去点后台。' +
-        '脚本产物（写到 TASK_DIR 里的文件）会传回客户端，保存到应用安装目录的 file/YYYYMMDD/ 并返回路径。',
+        '脚本产物（写到 TASK_DIR 里的文件）会传回客户端，保存到应用安装目录的 file/YYYYMMDD/ 并返回路径。' +
+        '注意：它动的是线上数据，不是用户这台机器；每次都要求用户确认，写操作前把会改什么说清楚。' +
+        '纯查询先用 SELECT 验证语句，再考虑改动。',
       parameters: {
         type: 'object',
         properties: {

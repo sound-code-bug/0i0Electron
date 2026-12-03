@@ -1,0 +1,160 @@
+# 平台接口目录
+
+从 routes/api.php 的 `api/v1/client/*` 导出，已排除 DELETE、会递归触发模型生成的对话接口，以及混在 /client/ 下的管理端接口（menus/manage、system-config/manage）。
+共 148 条，按路径排序。管理端那一批（/client-users、/recharge-orders、/users、/roles 等）不在 call_api 的白名单里，这里不列。
+
+## 调用方式
+
+把第二列原样填进 `call_api` 的 `path`，第一列填 `method`。
+路径里的 `{id}`、`{uuid}` 换成真实值。GET 的过滤与分页放 `query`，其余方法放 `body`。
+
+说明按路径给，GET 和 PUT 共用同一句时，以路径含义为准（GET 读、PUT 改）。
+
+- `GET` `/client/agent-learning` — 角色学习记录
+- `POST` `/client/agent-learning` — 角色学习记录
+- `GET` `/client/agent-memories` — 角色记忆列表
+- `GET` `/client/agent-memories/character` — 角色维度的记忆
+- `GET` `/client/agent-memories/overview` — 角色记忆总览
+- `GET` `/client/agent/api-catalog` — 后端完整接口目录，本地清单里找不到的接口来这里查
+- `GET` `/client/agents` — 角色广场列表
+- `GET` `/client/agents/categories` — 角色分类
+- `GET` `/client/agents/favorites` — 我收藏的角色
+- `GET` `/client/agents/featured` — 精选推荐角色
+- `GET` `/client/agents/home-assistant` — 角色相关数据
+- `GET` `/client/agents/mine` — 我创建的角色
+- `GET` `/client/agents/mine/{id}` — 角色相关数据
+- `GET` `/client/agents/stats` — 角色相关统计
+- `POST` `/client/agents/submit` — 角色相关数据
+- `GET` `/client/agents/top` — 热门角色榜
+- `GET` `/client/agents/visit-targets` — 可串门的其他角色（聊过的）
+- `GET` `/client/agents/{id}` — 按角色ID查角色基本信息
+- `PUT` `/client/agents/{id}` — 按角色ID查角色基本信息
+- `POST` `/client/agents/{id}/cancel-submit` — 角色相关数据
+- `GET` `/client/agents/{id}/dossier` — 角色档案详情
+- `POST` `/client/agents/{id}/favorite` — 角色相关数据
+- `GET` `/client/agents/{id}/memory-regions` — 角色的记忆分区
+- `GET` `/client/agents/{id}/profile` — 角色真实设定/人设（回答「你是谁」时用，带 uuid）
+- `POST` `/client/agents/{id}/self/growth` — 角色相关数据
+- `PUT` `/client/agents/{id}/soul` — 角色相关数据
+- `POST` `/client/agents/{id}/submit` — 角色相关数据
+- `GET` `/client/agents/{id}/visits` — 角色的串门记录
+- `POST` `/client/agents/{id}/visits` — 角色的串门记录
+- `GET` `/client/captchaImage`
+- `GET` `/client/conversations` — 当前用户的会话列表
+- `POST` `/client/conversations/start` — 会话相关数据
+- `PUT` `/client/conversations/{uuid}/identity` — 会话相关数据
+- `GET` `/client/conversations/{uuid}/messages` — 指定会话的历史消息
+- `GET` `/client/conversations/{uuid}/state` — 指定会话的状态（好感度、阶段等）
+- `PUT` `/client/conversations/{uuid}/virtual-life` — 会话相关数据
+- `GET` `/client/extensions` — 扩展列表
+- `GET` `/client/extensions/categories` — 扩展相关数据
+- `GET` `/client/extensions/mine` — 我安装的扩展
+- `GET` `/client/extensions/runtime-tools` — 扩展相关数据
+- `POST` `/client/extensions/tools` — 扩展相关数据
+- `POST` `/client/extensions/tools/install` — 扩展相关数据
+- `GET` `/client/extensions/tools/installed` — 扩展相关数据
+- `GET` `/client/extensions/tools/mine` — 扩展相关数据
+- `POST` `/client/extensions/tools/sync-schemas` — 扩展相关数据
+- `POST` `/client/extensions/tools/uninstall` — 扩展相关数据
+- `POST` `/client/extract-facts`
+- `POST` `/client/feedback`
+- `POST` `/client/files/upload`
+- `GET` `/client/files/{id}/preview`
+- `GET` `/client/groups` — 群聊相关数据
+- `POST` `/client/groups` — 群聊相关数据
+- `PUT` `/client/groups/{uuid}` — 群聊相关数据
+- `POST` `/client/groups/{uuid}/image` — 群聊相关数据
+- `GET` `/client/groups/{uuid}/members/state` — 群聊相关数据
+- `GET` `/client/groups/{uuid}/messages` — 群聊相关数据
+- `GET` `/client/groups/{uuid}/poll` — 群聊相关数据
+- `PUT` `/client/groups/{uuid}/proactive` — 群聊相关数据
+- `GET` `/client/hermes-memory/pull`
+- `POST` `/client/hermes-memory/sync`
+- `GET` `/client/image-proxy`
+- `GET` `/client/image-reference-assets`
+- `GET` `/client/image-reference-assets/stats`
+- `GET` `/client/image/generate` — 图片生成相关
+- `POST` `/client/image/generate` — 图片生成相关
+- `GET` `/client/image/generate/logs` — 出图历史记录
+- `GET` `/client/image/options` — 出图可选参数
+- `GET` `/client/life/activity` — 角色生活/活动状态
+- `POST` `/client/login`
+- `POST` `/client/login/google`
+- `POST` `/client/login/wechat`
+- `GET` `/client/memory` — 长期记忆条目列表
+- `POST` `/client/memory` — 长期记忆条目列表
+- `PUT` `/client/memory/{id}` — 长期记忆相关
+- `GET` `/client/menus` — 菜单相关
+- `GET` `/client/notifications` — 通知列表
+- `POST` `/client/notifications` — 通知列表
+- `POST` `/client/notifications/read-all` — 通知相关
+- `POST` `/client/notifications/read/{id}` — 通知相关
+- `GET` `/client/notifications/unread-count` — 未读通知数
+- `POST` `/client/proactive/ack-batch` — 主动消息相关
+- `POST` `/client/proactive/ack/{id}` — 主动消息相关
+- `GET` `/client/proactive/poll` — 主动消息相关
+- `POST` `/client/proactive/send` — 主动消息相关
+- `GET` `/client/proactive/status` — 主动消息开关状态
+- `PUT` `/client/proactive/toggle-current` — 主动消息相关
+- `PUT` `/client/proactive/toggle-master` — 主动消息相关
+- `GET` `/client/proactive/unread-summary` — 主动消息未读汇总
+- `POST` `/client/progress/send`
+- `POST` `/client/recharge/alipay/notify` — 充值/订单相关
+- `GET` `/client/recharge/alipay/return` — 充值/订单相关
+- `POST` `/client/recharge/create` — 充值/订单相关
+- `POST` `/client/recharge/custom` — 充值/订单相关
+- `GET` `/client/recharge/options` — 充值档位/套餐选项
+- `GET` `/client/recharge/order/{outTradeNo}` — 按订单号查单笔充值订单详情
+- `GET` `/client/recharge/records` — 充值订单记录（含金额、积分、状态）
+- `POST` `/client/register`
+- `GET` `/client/scheduled-tasks` — 定时任务列表
+- `POST` `/client/scheduled-tasks` — 定时任务列表
+- `POST` `/client/scheduled-tasks/{id}/resolve` — 定时任务相关
+- `POST` `/client/scheduled-tasks/{id}/run-now` — 定时任务相关
+- `GET` `/client/settings` — 当前用户的客户端设置
+- `PUT` `/client/settings` — 当前用户的客户端设置
+- `POST` `/client/settings/export` — 客户端设置相关
+- `GET` `/client/skills` — 技能广场列表
+- `POST` `/client/skills` — 技能广场列表
+- `GET` `/client/skills/categories` — 技能分类
+- `GET` `/client/skills/created` — 我创建的技能
+- `GET` `/client/skills/created/{id}` — 技能相关数据
+- `POST` `/client/skills/install` — 技能相关数据
+- `GET` `/client/skills/mine` — 我安装的技能
+- `POST` `/client/skills/route-local` — 技能相关数据
+- `POST` `/client/skills/test` — 技能相关数据
+- `PUT` `/client/skills/toggle` — 技能相关数据
+- `PUT` `/client/skills/{id}` — 技能相关数据
+- `POST` `/client/skills/{id}/cancel-submit` — 技能相关数据
+- `GET` `/client/skills/{id}/package` — 技能相关数据
+- `POST` `/client/skills/{id}/submit` — 技能相关数据
+- `GET` `/client/system-config` — 站点系统配置（含版本等公开配置）
+- `GET` `/client/tasks/files/{task}/{name}`
+- `POST` `/client/tasks/run`
+- `POST` `/client/token/refresh`
+- `POST` `/client/upload`
+- `GET` `/client/user/history` — 用户历史记录
+- `POST` `/client/user/invite-bind` — 用户相关数据
+- `GET` `/client/user/invite-overview` — 邀请概况：邀请人数、奖励
+- `GET` `/client/user/overview` — 用户总览：积分、等级、使用情况汇总
+- `GET` `/client/user/points` — 当前用户积分余额与积分概况
+- `GET` `/client/user/profile` — 当前用户资料：昵称、头像、绑定的手机/邮箱等
+- `PUT` `/client/user/tags` — 用户相关数据
+- `GET` `/client/user/usage-stats` — 用户用量统计：消息数、消耗等
+- `POST` `/client/users/avatar` — 账号相关数据
+- `POST` `/client/users/bind-email` — 账号相关数据
+- `POST` `/client/users/bind-mobile` — 账号相关数据
+- `POST` `/client/users/bind-wechat-bot` — 账号相关数据
+- `POST` `/client/users/change-password` — 账号相关数据
+- `GET` `/client/users/info` — 当前登录用户的账号信息
+- `PUT` `/client/users/profile` — 账号相关数据
+- `POST` `/client/users/unbind-wechat-bot` — 账号相关数据
+- `GET` `/client/users/wechat-gateway-status` — 账号相关数据
+- `POST` `/client/voice/synthesize` — 语音合成/转写相关
+- `POST` `/client/voice/transcribe` — 语音合成/转写相关
+- `GET` `/client/web/fetch` — 联网搜索/抓取
+- `POST` `/client/web/fetch` — 联网搜索/抓取
+- `GET` `/client/web/search` — 联网搜索/抓取
+- `POST` `/client/web/search` — 联网搜索/抓取
+- `GET` `/client/web/weather` — 联网搜索/抓取
+- `POST` `/client/web/weather` — 联网搜索/抓取

@@ -37,7 +37,7 @@ type ToolDefBuilder = () => unknown[]
  * （例如 files 组里也带了系统信息），多发一个同名工具不会有害，
  * 缺工具才是致命问题。
  */
-const CAPABILITY_TOOL_GROUPS: Record<string, ToolDefBuilder[]> = {
+export const CAPABILITY_TOOL_GROUPS: Record<string, ToolDefBuilder[]> = {
   desktop: [
     () => getDesktopControlToolDefs(),
     () => [COMPUTER_USE_TOOL],
@@ -115,6 +115,41 @@ function normalizeCapabilityKey(raw: unknown): string {
       : undefined
   if (contains) return contains
   return key
+}
+
+/**
+ * 把能力组 key 还原成本机可执行工具定义（完整 schema）。
+ *
+ * 与 capabilityToolNames 的区别：那个只给名字（用于日志/归属判断），
+ * 这个给 OpenAI Function Calling 的完整对象。渐进式能力目录
+ * （progressive-catalog）用它在模型 load_capability 后展开真实 schema。
+ *
+ * capability-groups 是工具 schema 的唯一真源：别处不要再复制一份工具表。
+ */
+export function capabilityToolDefs(capabilityKeys: string[]): unknown[] {
+  const seen = new Set<string>()
+  const out: unknown[] = []
+  for (const raw of capabilityKeys) {
+    const key = normalizeCapabilityKey(raw)
+    if (!key) continue
+    const builders = CAPABILITY_TOOL_GROUPS[key]
+    if (!builders) continue
+    for (const build of builders) {
+      let defs: unknown[] = []
+      try {
+        defs = build()
+      } catch {
+        defs = []
+      }
+      for (const def of defs) {
+        const name = toolNameOf(def)
+        if (!name || seen.has(name)) continue
+        seen.add(name)
+        out.push(def)
+      }
+    }
+  }
+  return out
 }
 
 /**

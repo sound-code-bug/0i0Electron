@@ -1,4 +1,5 @@
-import { Library, MoreHorizontal, PanelLeft, PanelRightOpen, Phone } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Camera, Library, MoreHorizontal, PanelLeft, PanelRightOpen, Phone } from "lucide-react";
 import DialogueIconButton from "./DialogueIconButton";
 import ConversationQuickMenu from "./ConversationQuickMenu";
 import type { DialogueConversation } from "../data";
@@ -31,6 +32,9 @@ interface DialogueHeaderProps {
   /** 发起语音通话；通话进行中高亮。 */
   onStartVoiceCall: () => void;
   voiceCallActive?: boolean;
+  /** 视觉（摄像头）是否开启；开关收在通话菜单里，输入区不再占位。 */
+  cameraActive?: boolean;
+  onToggleCamera?: () => void;
 }
 
 /**
@@ -59,7 +63,23 @@ export default function DialogueHeader({
   onToggleBrowser,
   onStartVoiceCall,
   voiceCallActive = false,
+  cameraActive = false,
+  onToggleCamera,
 }: DialogueHeaderProps) {
+  const [callMenuOpen, setCallMenuOpen] = useState(false);
+  const callMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!callMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (!callMenuRef.current?.contains(event.target as Node)) {
+        setCallMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [callMenuOpen]);
+
   // 睡了就只报睡；醒着时把“她此刻在做什么”作为随机生活场景显示。
   const fullLifeScene = (persona?.sceneText || persona?.sceneNote || "").trim();
   const lifeScene =
@@ -128,7 +148,7 @@ export default function DialogueHeader({
           {personaText && (
             <p
               title={personaText}
-              className="mt-0.5 truncate text-[10px] leading-3.5 text-(--dlg-text-muted)"
+              className="mt-0.5 line-clamp-2 text-[10px] leading-[1.35] text-(--dlg-text-muted)"
               /* 有状态点时缩进对齐标题文字，没有时贴左 */
               style={{ paddingLeft: accentColor ? 12 : 0 }}
             >
@@ -139,14 +159,59 @@ export default function DialogueHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
-        {/* 语音通话：放在素材库左侧，靠近「和角色说话」这条主线上 */}
-        <DialogueIconButton
-          icon={Phone}
-          label={voiceCallActive ? "通话中" : "语音通话"}
-          active={voiceCallActive}
-          onClick={onStartVoiceCall}
-          size="md"
-        />
+        {/* 语音通话 / 视觉识别：同一入口下拉，输入区不再放「视觉」占位 */}
+        <div ref={callMenuRef} className="relative">
+          <DialogueIconButton
+            icon={Phone}
+            label={
+              voiceCallActive
+                ? "通话中"
+                : cameraActive
+                  ? "视觉已开启"
+                  : "语音通话与视觉"
+            }
+            active={voiceCallActive || cameraActive}
+            onClick={() => setCallMenuOpen((open) => !open)}
+            size="md"
+          />
+          {callMenuOpen && (
+            <div
+              role="menu"
+              className="absolute right-0 top-full z-50 mt-1 w-36 overflow-hidden rounded-lg border border-(--dlg-border) bg-(--dlg-panel) p-1 shadow-[0_16px_40px_-24px_rgba(0,0,0,0.8)]"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setCallMenuOpen(false);
+                  onStartVoiceCall();
+                }}
+                className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-(--dlg-text) transition-colors hover:bg-(--dlg-hover)"
+              >
+                <Phone className="size-3.5 text-(--dlg-text-muted)" aria-hidden="true" />
+                语音通话
+              </button>
+              {onToggleCamera && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setCallMenuOpen(false);
+                    onToggleCamera();
+                  }}
+                  aria-pressed={cameraActive}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-(--dlg-text) transition-colors hover:bg-(--dlg-hover)"
+                >
+                  <Camera
+                    className={`size-3.5 ${cameraActive ? "text-(--color-accent)" : "text-(--dlg-text-muted)"}`}
+                    aria-hidden="true"
+                  />
+                  {cameraActive ? "关闭视觉" : "视觉识别"}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
         {/* 素材库：和角色面板同一个位置，打开时先收起角色面板，避免两个右栏叠在一起 */}
         <DialogueIconButton
           icon={Library}

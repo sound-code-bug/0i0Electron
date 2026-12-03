@@ -1,8 +1,0 @@
-{
-  "schema": "0i0.tool/v1",
-  "name": "list_visit_targets",
-  "plugin": "personal",
-  "executor": "client",
-  "managed_by": "system-plugin",
-  "description": "角色互动插件提供的可调用工具"
-}

@@ -230,7 +230,7 @@ export default function SystemPanel({ settings, update, notify }: SettingsPanelP
                   },
                 })
               }
-              className="w-40 accent-(--color-accent)"
+              className="h-6 w-40 accent-(--color-accent)"
             />
           </SettingRow>
         </SettingGroup>

@@ -719,6 +719,7 @@ export function toDialogueMessages(
         imageUrl: imageUrl || undefined,
         reasoning: message.reasoning_content || undefined,
         webSearch: message.metadata?.web_search,
+        pendingToolCalls: message.metadata?.pending_tool_calls === true,
         tools: toToolRecords(message.tools).filter((tool) => {
           if (seenToolIds.has(tool.id)) return false;
           seenToolIds.add(tool.id);

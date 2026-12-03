@@ -25,7 +25,14 @@ async function refreshToolIdMap(): Promise<void> {
     );
     toolIdMapAt = now;
   } catch {
-    toolIdByName = new Map();
+    /*
+     * 刷新失败不要清空已有映射。
+     *
+     * 过去这里把 toolIdByName 置空并写入 toolIdMapAt，等于「一次网络抖动
+     * → 接下来 60 秒内所有非内置工具都退化成内联 schema」。内联 schema 一旦
+     * 非空，服务端旧逻辑就会丢掉整包 tool_ids，工具整批消失。
+     * 现在保留上一次的有效映射，只更新时间戳避免连续重试。
+     */
     toolIdMapAt = now;
   }
 }
@@ -85,8 +92,15 @@ const BUILTIN_TOOL_IDS: Record<string, number> = {
   wechat_gateway_list_chats: 49,
   wechat_gateway_send: 50,
   create_client_skill: 51,
+  // 修改 / 删除模型自己创建的技能（服务端 2026-12-03 登记 id 111）
+  manage_client_skill: 111,
   run_skill_script: 52,
   load_local_skill: 53,
+  // 渐进式能力目录（服务端 2026-12-02 登记 id 108-109；list_capabilities 复用 88）
+  load_capability: 108,
+  load_skill: 109,
+  // 收尾闭环的出口（服务端 2026-12-02 登记）
+  finish_turn: 110,
   call_api: 54,
   update_self_soul: 55,
   list_visit_targets: 56,
@@ -103,9 +117,13 @@ const BUILTIN_TOOL_IDS: Record<string, number> = {
   list_capabilities: 88,
   web_search: 89,
   web_fetch: 90,
+  // 实时天气：服务端 tools 表 id 71（city 可选，缺城市返回 need_city）
+  weather_now: 71,
   remember_memory: 91,
   desktop_peek: 92,
   create_client_tool: 93,
+  // 删除模型自己造的工具（服务端 2026-12-03 登记 id 112）
+  delete_client_tool: 112,
   // 客户端 UI / 语音工具：服务端 2026-11-27 补登记（id 94-104）
   speak_text: 94,
   client_open_browser: 95,
@@ -142,6 +160,20 @@ export function toToolIdsPayload(defs: unknown[]): ToolIdsPayload {
     }
   }
   return { toolIds: ids, fallbackDefs: fallback };
+}
+
+/**
+ * 先刷新动态注册表再映射。
+ *
+ * 请求装配必须走这个入口：只调同步版本时，toolIdByName 永远为空，
+ * 所有非内置工具（custom / 插件 / 新登记）都会退化成内联 schema，
+ * 而内联 schema 与 tool_ids 混发会让服务端误判工具集，最终整批丢失。
+ */
+export async function toToolIdsPayloadAsync(
+  defs: unknown[],
+): Promise<ToolIdsPayload> {
+  await refreshToolIdMap();
+  return toToolIdsPayload(defs);
 }
 
 /** 登出时清缓存。 */

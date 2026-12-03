@@ -229,6 +229,8 @@ function bindSettingsWindowIpc(): void {
     if (!payload || typeof payload !== 'object') return
     // 主题模式消息由 ThemeContext 处理，不要当成设置项合并。
     if ('__themeMode' in payload) return
+    // 清除历史记录的跨窗口通知，由对话页处理，不是设置项。
+    if ('__conversationsCleared' in payload) return
     const next = mergeSettings(payload as Partial<AppSettings>)
     // 只更新内存态与 DOM：不再回写、不再广播，避免两个窗口互相触发死循环。
     applySettingsToDocument(next)

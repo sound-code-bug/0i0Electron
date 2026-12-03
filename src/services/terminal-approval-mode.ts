@@ -19,7 +19,7 @@ export const TERMINAL_APPROVAL_MODE_OPTIONS: Array<{
   },
   {
     value: 'full',
-    label: '完全访问',
+    label: '最大权限',
     description: '所有终端命令、项目文件和本地工具直接执行，不再逐项询问',
   },
 ]
