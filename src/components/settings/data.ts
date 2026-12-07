@@ -1,62 +1,33 @@
 import {
-  Brain,
   CircleHelp,
+  Cpu,
   Database,
-  Info,
-  Lock,
   Settings,
-  ShieldCheck,
   UserRound,
 } from 'lucide-react'
 
-/** 设置项标识 */
-export type SettingsKey =
-  | 'system'
-  | 'account'
-  | 'memory'
-  | 'data'
-  | 'security'
-  | 'privacy'
-  | 'help'
-  | 'about'
+/**
+ * 设置项标识。
+ *
+ * 菜单从 9 项收到 5 项：安全、隐私并进「账户」，记忆并进「数据」，
+ * 关于并进「帮助与反馈」。这些页原来各只有 4~6 行，单开一屏太空。
+ */
+export type SettingsKey = 'account' | 'system' | 'models' | 'data' | 'help'
 
-/** 侧边菜单配置：分组展示，标签尽量短 */
+/** 侧边菜单配置：5 项一屏放得下，不再分组 */
 export type SettingsMenuItem = {
   key: SettingsKey
   label: string
   icon: React.ElementType
 }
 
-export const SETTINGS_MENU_GROUPS: { label: string; items: SettingsMenuItem[] }[] = [
-  {
-    label: '账号',
-    items: [
-      { key: 'account', label: '账户', icon: UserRound },
-      { key: 'security', label: '安全', icon: ShieldCheck },
-      { key: 'privacy', label: '隐私', icon: Lock },
-    ],
-  },
-  {
-    label: '偏好',
-    items: [
-      { key: 'system', label: '通用', icon: Settings },
-      { key: 'memory', label: '记忆', icon: Brain },
-      { key: 'data', label: '数据', icon: Database },
-    ],
-  },
-  {
-    label: '更多',
-    items: [
-      { key: 'help', label: '帮助与反馈', icon: CircleHelp },
-      { key: 'about', label: '关于', icon: Info },
-    ],
-  },
+export const SETTINGS_MENU: SettingsMenuItem[] = [
+  { key: 'account', label: '账户', icon: UserRound },
+  { key: 'system', label: '通用', icon: Settings },
+  { key: 'models', label: '模型', icon: Cpu },
+  { key: 'data', label: '数据与记忆', icon: Database },
+  { key: 'help', label: '帮助与反馈', icon: CircleHelp },
 ]
-
-/** 扁平列表：兼容仍按顺序遍历的调用方 */
-export const SETTINGS_MENU: SettingsMenuItem[] = SETTINGS_MENU_GROUPS.flatMap(
-  (group) => group.items,
-)
 
 /** 语言选项 */
 export const LANGUAGE_OPTIONS = [

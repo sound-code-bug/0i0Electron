@@ -113,6 +113,8 @@ export interface ChatMessage {
     }>;
     /** 本轮耗时（毫秒）：后端落库时写入，与 llm_logs 的 total_ms 同源 */
     elapsed_ms?: number;
+    /** 本轮扣费完成时的余额快照，用于刷新历史后继续展示剩余积分 */
+    remaining_points?: number;
   };
 }
 
@@ -202,6 +204,23 @@ export interface ChatRequest {
   queryValue?: string;
   /** 指定 Agent ID（不传取默认 Agent） */
   agentId?: number;
+  /**
+   * 本轮用哪个模型（可省略，省略即用角色默认模型）。
+   *
+   * 只有自建模型才需要带：服务端按 model_id 读地址与参数，Key 从这里临时传，
+   * 用完即弃、不落库。平台模型不传这个字段。
+   */
+  userModel?: {
+    agent_id: number;
+    model_id: number;
+    api_keys: string[];
+  };
+  /** 群聊：每个成员各自选的自建模型，服务端只取本轮发言人那一份 */
+  userModels?: Array<{
+    agent_id: number;
+    model_id: number;
+    api_keys: string[];
+  }>;
   /** 工具定义列表（Function Calling，可选） */
   tools?: unknown[];
   /** 工具 id 列表：聊天只传 id，服务端按注册表还原 schema */
@@ -1006,6 +1025,18 @@ export function getConversationMessages(
   );
 }
 
+/** 记录一次语音通话结束，返回持久化后的时间线消息。 */
+export function recordVoiceCallEnd(
+  conversationUuid: string,
+  durationSeconds: number,
+): Promise<ApiResult<ChatMessage>> {
+  return post<ApiResult<ChatMessage>>(
+    `/client/conversations/${conversationUuid}/voice-call`,
+    { duration_seconds: Math.max(0, Math.floor(durationSeconds)) },
+    { repeatable: true },
+  )
+}
+
 /** 文生图 / 图改图：调用后台默认文生图模型生成图片 */
 export async function generateClientImage(
   rawParams: ImageGenerateRequest,
@@ -1176,8 +1207,9 @@ const capabilitiesInflight = new Map<string, Promise<AgentCapabilities | null>>(
 export function getAgentCapabilities(
   uuid?: string,
   agentId?: number,
+  userModelId?: number,
 ): Promise<AgentCapabilities | null> {
-  const cacheKey = `${uuid ?? ""}:${agentId ?? ""}`;
+  const cacheKey = `${uuid ?? ""}:${agentId ?? ""}:${userModelId ?? ""}`;
   if (!uuid && !agentId) return Promise.resolve(null);
 
   const cached = capabilitiesCache.get(cacheKey);
@@ -1191,6 +1223,8 @@ export function getAgentCapabilities(
   const params: Record<string, unknown> = {};
   if (uuid) params.uuid = uuid;
   if (agentId) params.agent_id = agentId;
+  // 选了自建模型就直接报它的 id：能力挂在模型记录上，不需要 Key
+  if (userModelId) params.model_id = userModelId;
 
   const promise = (get("/client/chat/capabilities", params, {
     repeatable: true,
@@ -1250,6 +1284,18 @@ export function getAgentInfo(
 export interface RegenerateOptions {
   stream?: boolean;
   splitReply?: boolean;
+  /** 会话里选了自建模型时带上，和 /chat 用同一份 Key */
+  userModel?: {
+    agent_id: number;
+    model_id: number;
+    api_keys: string[];
+  };
+  /** 群聊按成员带的那一份 */
+  userModels?: Array<{
+    agent_id: number;
+    model_id: number;
+    api_keys: string[];
+  }>;
 }
 
 /** 从失败响应中提取后端 info 作为错误消息（积分不足等业务提示） */
@@ -1307,6 +1353,11 @@ export async function streamRegenerate(
     body: JSON.stringify({
       uuid: conversationUuid,
       message_id: messageId,
+      // 会话里选的是自建模型时，重新生成也必须用它，否则会悄悄换成平台模型并扣积分
+      ...(opts.userModel ? { user_model: opts.userModel } : {}),
+      ...(opts.userModels && opts.userModels.length
+        ? { user_models: opts.userModels }
+        : {}),
       stream: opts.stream === false ? 0 : 1,
       split_reply: opts.splitReply === false ? 0 : 1,
     }),
@@ -1399,6 +1450,11 @@ export async function streamChat(
         : {}),
       ...(params.queryValue ? { query_value: params.queryValue } : {}),
       ...(params.agentId ? { agent_id: params.agentId } : {}),
+      // 自建模型：服务端按 model_id 找地址与参数，Key 只在这一个请求里
+      ...(params.userModel ? { user_model: params.userModel } : {}),
+      ...(params.userModels && params.userModels.length
+        ? { user_models: params.userModels }
+        : {}),
       ...(params.tools && params.tools.length ? { tools: params.tools } : {}),
       ...(params.toolIds && params.toolIds.length
         ? { tool_ids: params.toolIds }

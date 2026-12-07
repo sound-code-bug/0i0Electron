@@ -4,12 +4,9 @@ import { Menu, Search, SlidersHorizontal, X } from 'lucide-react'
 import SettingsMenu from './components/SettingsMenu'
 import SystemPanel from './components/SystemPanel'
 import AccountPanel from './components/AccountPanel'
-import MemoryPanel from './components/MemoryPanel'
+import ModelsPanel from './components/ModelsPanel'
 import DataPanel from './components/DataPanel'
-import SecurityPanel from './components/SecurityPanel'
-import PrivacyPanel from './components/PrivacyPanel'
 import HelpPanel from './components/HelpPanel'
-import AboutPanel from './components/AboutPanel'
 import { useSettings, type SettingsPanelProps } from './useSettings'
 import type { SettingsKey } from './data'
 import { message } from '@/components/ui/message'
@@ -19,12 +16,9 @@ function buildPanels(props: SettingsPanelProps): Record<SettingsKey, React.React
   return {
     system: <SystemPanel {...props} />,
     account: <AccountPanel {...props} />,
-    memory: <MemoryPanel {...props} />,
+    models: <ModelsPanel {...props} />,
     data: <DataPanel {...props} />,
-    security: <SecurityPanel {...props} />,
-    privacy: <PrivacyPanel {...props} />,
     help: <HelpPanel {...props} />,
-    about: <AboutPanel {...props} />,
   }
 }
 

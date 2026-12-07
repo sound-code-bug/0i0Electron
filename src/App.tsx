@@ -9,6 +9,7 @@ import Update from '@/components/update'
 import { shouldReduceMotion } from '@/utils/motion'
 import routes from '~react-pages'
 import SettingsWindowPage from '@/components/settings/SettingsWindowPage'
+import GraphPreview from './components/settings/components/GraphPreview'
 import ReferencePickerWindowPage from '@/pages/imageGeneration/components/ReferencePickerWindowPage'
 import VoiceCallWindowPage from '@/pages/dialogue/VoiceCallWindowPage'
 
@@ -67,6 +68,10 @@ function App() {
   // 就是一个干净的、可拖到副屏的设置窗口。
   if (location.pathname === '/settings-window') {
     return <SettingsWindowPage />
+  }
+
+  if (location.pathname === '/graph-preview') {
+    return <GraphPreview />
   }
 
   // 独立参考图选择窗口：同样不套主布局，是一个纯粹的素材选择器。

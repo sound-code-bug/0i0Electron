@@ -14,6 +14,8 @@ import type { DataExportApi } from './types/data-export'
 import type { TaskRunnerApi } from './types/task-runner'
 import type { SoulToolsApi } from './types/soul-tools'
 import type { DesktopControlApi } from './types/desktop-control'
+import type { ModelProviderApi } from './types/model-provider'
+import type { ModelKeysApi } from './types/model-keys'
 
 declare global {
   /** 构建时注入的应用版本（取自 package.json，见 vite.config.ts 的 define） */
@@ -114,6 +116,10 @@ interface ImportMetaEnv {
     externalBrowser?: ExternalBrowserApi
     /** 客户端缓存清理 API（仅 Electron 环境可用） */
     cacheTools?: CacheToolsApi
+    /** 自建供应商连通性探测（仅 Electron 环境可用） */
+    modelProvider?: ModelProviderApi
+    /** 自建模型 Key 的本机加密存储（仅 Electron 环境可用） */
+    modelKeys?: ModelKeysApi
     /**
      * 微信 ClawBot 网关 API（由 preload 暴露；浏览器环境不存在，需先判空）。
      * 绑定/收发消息/长轮询，对接微信官方 iLink Bot 协议（ilinkai.weixin.qq.com）。

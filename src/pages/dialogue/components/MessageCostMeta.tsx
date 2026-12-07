@@ -86,8 +86,15 @@ const MessageCostMeta = memo(function MessageCostMeta({
     typeof shownElapsedMs === "number" && Number.isFinite(shownElapsedMs);
 
   const showLive = streaming === true && typeof livePoints === "number" && livePoints > 0;
+  /*
+   * 0 积分也是有效结果：后台把模型单价配成 0 时，扣费确实成功但金额为 0。
+   * 过去只有 >0 才渲染，用户只会看到耗时，误以为计费链路坏了。
+   */
   const showCharged =
-    !showLive && typeof pointsConsumed === "number" && pointsConsumed > 0;
+    !showLive &&
+    typeof pointsConsumed === "number" &&
+    Number.isFinite(pointsConsumed) &&
+    pointsConsumed >= 0;
   const showRemaining =
     !showLive && typeof remainingPoints === "number" && remainingPoints >= 0;
 

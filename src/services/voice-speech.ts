@@ -93,13 +93,20 @@ export function splitForSpeech(text: string, limit = 500): string[] {
     }
   }
   if (buffer) chunks.push(buffer)
-  return chunks
+  // 纯标点、省略号或空白没有朗读意义，送给 TTS 会被上游判为无可读文本。
+  return chunks.filter((chunk) => /[\p{L}\p{N}]/u.test(chunk))
 }
 
 /** 请求一段语音，返回可直接播放的 blob URL。 */
 export async function synthesizeSpeech(
   text: string,
-  options: { voice?: string; speed?: number; style?: string } = {},
+  options: {
+    voice?: string;
+    speed?: number;
+    style?: string;
+    modelId?: number;
+    agentId?: number;
+  } = {},
   signal?: AbortSignal,
 ): Promise<string> {
   const response = await clientFetch(
@@ -112,6 +119,8 @@ export async function synthesizeSpeech(
         ...(options.voice ? { voice: options.voice } : {}),
         ...(options.style ? { style: options.style } : {}),
         ...(typeof options.speed === "number" ? { speed: options.speed } : {}),
+        ...(options.modelId ? { voice_model_id: options.modelId } : {}),
+        ...(options.agentId ? { agent_id: options.agentId } : {}),
       }),
       signal,
     },

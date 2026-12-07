@@ -9,6 +9,7 @@ import {
 import { useLocation, useNavigate } from "react-router-dom";
 import { animate, stagger } from "animejs";
 import {
+  AudioWaveform,
   Bell,
   BellRing,
   Blocks,
@@ -111,6 +112,7 @@ export { ScrollArea } from "./scroll-area";
 
 
 const ICONS: Record<string, LucideIcon> = {
+  AudioWaveform,
   House,
   Home: House,
   MessageCircle,
@@ -200,6 +202,13 @@ const DEFAULT_NAV_ITEMS: NavItem[] = [
     section: "create",
   },
   {
+    key: "voice-profiles",
+    label: "我的音色",
+    path: "/voice-profiles",
+    icon: AudioWaveform,
+    section: "account",
+  },
+  {
     key: "notifications",
     label: "消息通知",
     path: "/notifications",
@@ -231,6 +240,7 @@ const DEFAULT_NAV_ITEMS: NavItem[] = [
 function sectionForPath(path: string): NavItem["section"] {
   if (
     path === "/personal" ||
+    path === "/voice-profiles" ||
     path === "/recharge" ||
     path === "/notifications" ||
     path === "/login"
@@ -254,6 +264,7 @@ function mobileSectionTitle(path: string): string {
   if (path.startsWith("/extensions")) return "扩展中心";
   if (path.startsWith("/groups")) return "群聊空间";
   if (path.startsWith("/notifications")) return "消息通知";
+  if (path.startsWith("/voice-profiles")) return "我的音色";
   if (path.startsWith("/chat")) return "对话";
   if (path.startsWith("/scenes")) return "我的创作";
   return "0i0";
@@ -613,7 +624,7 @@ export function buildMenuTree(ctx: MenuContext): TopMenu[] {
           label: "关于",
           icon: Info,
           separatorBefore: true,
-          onSelect: () => ctx.openSettings("about"),
+          onSelect: () => ctx.openSettings("help"),
         },
       ],
     },

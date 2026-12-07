@@ -150,6 +150,11 @@ export function getDialogueToolDefs(
     /** 后台该模型是否开启联网查询。false 时剔除检索类工具。 */
     webSearchEnabled?: boolean
     /**
+     * 后台该模型是否支持图片输入。false 时不下发「看电脑」这个只读观察工具：
+     * 它抓的是截图，模型读不了图，给了也只能空转一轮。
+     */
+    visionEnabled?: boolean
+    /**
      * 执行优先模式：跳过角色级单项权限过滤，下发全部执行工具。
      * 该模式是用户显式开启的会话级授权，语义等同“最大权限”，
      * 只是把放行范围提前到工具下发阶段，避免模型连 schema 都看不到。
@@ -160,7 +165,10 @@ export function getDialogueToolDefs(
   // 关闭工具调用：连能力选择器、能力目录都不给，模型不会“先选能力再发现没有工具”。
   if (options?.functionCallEnabled === false) return []
   const webSearchEnabled = options?.webSearchEnabled !== false
+  // 看电脑抓的是截图，模型读不了图时给了也只能空转一轮
+  const visionEnabled = options?.visionEnabled !== false
   const computerAwarenessEnabled =
+    visionEnabled &&
     Boolean(options?.virtualLifeEnabled) &&
     Boolean(options?.computerAwarenessEnabled) &&
     typeof window !== 'undefined' &&

@@ -78,8 +78,15 @@ export interface VoiceCallWindowOptions {
   /** 角色名 / 头像：主窗口传过来，避免新窗口重复请求。 */
   agentName?: string
   avatarUrl?: string
+  /** 角色级虚拟生命开关。 */
+  virtualLifeEnabled?: boolean
   /** 发起窗口的 webContents id。 */
   openerId?: number
+}
+
+export interface VoiceCallEndPayload {
+  conversationId: string
+  durationSeconds: number
 }
 
 export function openVoiceCallWindow(options: VoiceCallWindowOptions): void {
@@ -92,6 +99,7 @@ export function openVoiceCallWindow(options: VoiceCallWindowOptions): void {
     agent: options.agentId ? String(options.agentId) : '',
     name: options.agentName ?? '',
     avatar: options.avatarUrl ?? '',
+    life: options.virtualLifeEnabled ? '1' : '',
   }
 
   if (voiceCallWindow && !voiceCallWindow.isDestroyed()) {
@@ -168,14 +176,18 @@ export function openVoiceCallWindow(options: VoiceCallWindowOptions): void {
   loadCallUrl(voiceCallWindow, query)
 }
 
-export function closeVoiceCallWindow(notify = true): void {
+export function closeVoiceCallWindow(
+  notify = true,
+  payload?: VoiceCallEndPayload,
+): void {
   const target = voiceCallWindow
   voiceCallWindow = null
   if (target && !target.isDestroyed()) {
-    // 先摘掉 closed 监听里的重复通知，由调用方决定是否需要广播。
+    // 显式挂断由调用方携带时长广播一次；摘掉 closed，避免重复通知。
+    target.removeAllListeners('closed')
     target.destroy()
   }
-  if (notify) notifyOpener('voice-call-window:closed')
+  if (notify) notifyOpener('voice-call-window:closed', payload)
 }
 
 export function registerVoiceCallWindowHandlers(): void {
@@ -191,12 +203,12 @@ export function registerVoiceCallWindowHandlers(): void {
   )
 
   // 通话窗自己点「挂断」：关掉自己，并告诉主窗口这一通结束了。
-  ipcMain.handle('voice-call-window:hangup', async (event) => {
+  ipcMain.handle('voice-call-window:hangup', async (event, payload: VoiceCallEndPayload | undefined) => {
     const caller = BrowserWindow.fromWebContents(event.sender)
     if (!voiceCallWindow || caller !== voiceCallWindow) {
       return { ok: false }
     }
-    closeVoiceCallWindow(true)
+    closeVoiceCallWindow(true, payload)
     return { ok: true }
   })
 
@@ -221,12 +233,12 @@ export function registerVoiceCallWindowHandlers(): void {
   })
 
   // 自绘顶栏的关闭：走和挂断同样的路径，确保主窗口能收尾。
-  ipcMain.handle('voice-call-window:close', async (event) => {
+  ipcMain.handle('voice-call-window:close', async (event, payload: VoiceCallEndPayload | undefined) => {
     const caller = BrowserWindow.fromWebContents(event.sender)
     if (!voiceCallWindow || caller !== voiceCallWindow) {
       return { ok: false }
     }
-    closeVoiceCallWindow(true)
+    closeVoiceCallWindow(true, payload)
     return { ok: true }
   })
 

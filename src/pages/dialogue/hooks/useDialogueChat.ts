@@ -13,6 +13,7 @@ import {
   getConversations,
   getLifeActivity,
   parseSSEStream,
+  recordVoiceCallEnd as persistVoiceCallEnd,
   streamChat,
   type Conversation,
   type HomeContextBinding,
@@ -127,6 +128,10 @@ import {
   buildProgressiveTools,
   loadedToolNames,
 } from "@/services/progressive-catalog";
+import {
+  buildChatUserModel,
+  conversationModelKey,
+} from "@/stores/modelStore";
 import {
   capabilityToolNames,
   localCapabilityKeys,
@@ -628,6 +633,8 @@ interface UseDialogueChatOptions {
   capabilities?: {
     functionCall?: boolean;
     webSearch?: boolean;
+    /** 模型能不能读图：false 时不下发「看电脑」这类截图工具 */
+    vision?: boolean;
   };
 }
 
@@ -780,6 +787,9 @@ export function useDialogueChat({
   const toolOptionFlags = () => ({
     functionCallEnabled: capabilitiesRef.current?.functionCall !== false,
     webSearchEnabled: capabilitiesRef.current?.webSearch !== false,
+    // 模型看不了图时，别把「看电脑」这个只读观察工具发出去：模型能看到 schema
+    // 却永远读不到画面，只会反复调用、白等一轮
+    visionEnabled: capabilitiesRef.current?.vision !== false,
   });
   /** 睡着时先不请求模型；等她醒来再发。 */
   const sleepingRef = useRef(false);
@@ -2306,9 +2316,22 @@ export function useDialogueChat({
            * 服务端就会丢掉整包 tool_ids（旧逻辑），工具于是整批消失。
            */
           const roundToolIdsPayload = await toToolIdsPayloadAsync(toolsForRequest)
+          /*
+           * 本轮用哪个模型：会话里选了自建模型就把本机 Key 一起带上。
+           *
+           * Key 只存在用户设备上（safeStorage），服务端按 model_id 找地址、
+           * 从这次请求里取 Key，用完即弃。不带的话服务端只能报
+           * 「本设备还没有填这个模型的 Key」——用户明明刚在设置里填过。
+           * 工具续轮也要带：同一个会话每轮发言都应走用户自己的模型。
+           */
+          const userModelPayload = await buildChatUserModel(
+            conversationModelKey(conversationId, activeAgentId),
+            activeAgentId ?? 0,
+          )
           const { stream, response } = await streamChat(
             {
               conversationUuid: conversationId,
+              userModel: userModelPayload,
               /*
                * 续轮不再重发用户原文。
                *
@@ -4194,6 +4217,62 @@ export function useDialogueChat({
     )
   }
 
+  const recordVoiceCallEnd = useCallback(
+    async (conversationId: string, durationSeconds: number) => {
+      const seconds = Math.max(0, Math.floor(durationSeconds))
+      const formatDuration = (value: number) => {
+        const hours = Math.floor(value / 3600)
+        const minutes = Math.floor((value % 3600) / 60)
+        const rest = value % 60
+        const pad = (part: number) => String(part).padStart(2, "0")
+        return hours > 0
+          ? `${hours}:${pad(minutes)}:${pad(rest)}`
+          : `${pad(minutes)}:${pad(rest)}`
+      }
+
+      try {
+        const result = await persistVoiceCallEnd(conversationId, seconds)
+        if (result.status === 200 && result.data) {
+          const notice = result.data
+          setConversations((current) =>
+            current.map((conversation) => {
+              if (conversation.id !== conversationId) return conversation
+              if (
+                conversation.messages.some(
+                  (message) => message.id === notice.id,
+                )
+              ) {
+                return conversation
+              }
+              return {
+                ...conversation,
+                last: "[语音通话]",
+                messages: [
+                  ...conversation.messages,
+                  {
+                    id: notice.id,
+                    key: `voice-call-${notice.id}`,
+                    role: "ai" as const,
+                    agentId: conversation.agentId,
+                    charId: "su" as const,
+                    voiceCall: true,
+                    lines: [
+                      notice.content || `语音通话挂断 ${formatDuration(seconds)}`,
+                    ],
+                    timestamp: Date.now(),
+                  },
+                ],
+              }
+            }),
+          )
+        }
+      } catch (error) {
+        console.warn("record voice call end failed", error)
+      }
+    },
+    [setConversations],
+  )
+
   return {
     send,
     retryUserMessage,
@@ -4211,6 +4290,7 @@ export function useDialogueChat({
     removeQueuedMessage,
     sendQueuedMessageNow,
     clearQueuedMessages,
+    recordVoiceCallEnd,
     /** 服务端虚拟生命快照（关系阶段/心情），用于页头展示 */
     personaSnapshot,
     // 生成态绑定到发起它的会话，切换会话时自动隐藏，避免旧会话动画残留。

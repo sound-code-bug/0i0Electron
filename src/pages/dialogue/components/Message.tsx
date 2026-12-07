@@ -15,6 +15,7 @@ import {
   Copy,
   FileText,
   Pencil,
+  Phone,
   RotateCw,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -1104,13 +1105,24 @@ export default function Message({
               // 被收起、文字重新排版。改用 dialogueMessageKey 后节点原地更新。
               <div key={`${dialogueMessageKey(item)}-${index}`} className="space-y-1">
                 {showBubble && (
-                  <div className="markdown-body w-fit max-w-[85%] rounded-2xl border border-(--dlg-bubble-assistant-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)]">
+                  <div
+                    className={`markdown-body w-fit max-w-[85%] rounded-2xl border border-(--dlg-bubble-assistant-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)] ${
+                      item.voiceCall
+                        ? "flex items-start gap-2"
+                        : ""
+                    }`}
+                  >
+                    {item.voiceCall && (
+                      <Phone className="mt-0.5 size-4 shrink-0 text-(--dlg-text-muted)" />
+                    )}
                     {reply && (
-                      <StreamingMarkdown
-                        text={markActionSpans(reply)}
-                        streaming={item.streaming}
-                        components={markdownComponents}
-                      />
+                      <div className={item.voiceCall ? "min-w-0" : undefined}>
+                        <StreamingMarkdown
+                          text={markActionSpans(reply)}
+                          streaming={item.streaming}
+                          components={markdownComponents}
+                        />
+                      </div>
                     )}
                     {!reply && item.streaming && (
                       <span className="inline-block h-4 w-0.5 animate-pulse bg-current" />

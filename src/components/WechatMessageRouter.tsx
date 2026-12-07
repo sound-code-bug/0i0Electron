@@ -23,6 +23,7 @@ import { loadWechatSelection } from '@/services/wechat-selection'
 import { splitWechatReply } from '@/services/wechat-reply'
 import { sendMessageNotification } from '@/services/notification'
 import { getActiveConversationUuid } from '@/components/ProactivePollPump'
+import { buildChatUserModel, conversationModelKey } from '@/stores/modelStore'
 import {
   getWechatPreferredConversationUuid,
   rememberWechatContext,
@@ -133,6 +134,11 @@ async function streamChatWithFallback(
     const res = await streamChat(
       {
         message,
+        // 微信窗口里的回复同样按会话选中的模型走，避免悄悄换成平台模型
+        userModel: await buildChatUserModel(
+          conversationModelKey(uuid, ag),
+          ag ?? 0,
+        ),
         ...(uuid ? { conversationUuid: uuid } : {}),
         ...(ag ? { agentId: ag } : {}),
         ...(allowAgentSwitch ? { allowAgentSwitch: true } : {}),

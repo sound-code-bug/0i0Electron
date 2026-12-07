@@ -241,8 +241,12 @@ export interface SpeechPlayback {
   stop: () => void
 }
 
-export function playSpeechUrl(url: string): SpeechPlayback {
+export function playSpeechUrl(url: string, playbackRate = 1): SpeechPlayback {
   const audio = new Audio(url)
+  const rate = Math.max(0.5, Math.min(2, playbackRate))
+  audio.preservesPitch = true
+  audio.playbackRate = rate
+  audio.defaultPlaybackRate = rate
   let settled = false
   let resolveDone: () => void = () => {}
 

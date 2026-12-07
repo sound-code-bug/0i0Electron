@@ -26,8 +26,12 @@ export interface VoiceCallSettings {
   autoSpeaker: boolean
   /** 朗读音色，留空表示跟随后台 TTS 模型配置 */
   voice: string
+  /** 朗读音色所属 TTS 模型 */
+  voiceModelId: number | null
   /** 朗读语速，0.5 ~ 2.0 */
   speed: number
+  /** 默认为 3；旧配置没有该字段或版本较低时，用于迁移历史默认速度 */
+  speedVersion?: number
 }
 
 /** 全部可持久化设置项 */
@@ -114,7 +118,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
     autoMicrophone: true,
     autoSpeaker: true,
     voice: '',
-    speed: 1,
+    voiceModelId: null,
+    speed: 0.95,
+    speedVersion: 3,
   },
 }
 
@@ -208,16 +214,28 @@ export function useVoiceCallDefaults(): VoiceCallSettings {
  */
 function mergeSettings(stored: Partial<AppSettings> | null | undefined): AppSettings {
   if (!stored) return DEFAULT_SETTINGS
-  const storedVoiceCall =
+  const storedVoiceCall: Partial<VoiceCallSettings> =
     stored.voiceCall && typeof stored.voiceCall === 'object'
       ? stored.voiceCall
       : {}
+  const storedSpeed = Number(storedVoiceCall.speed ?? DEFAULT_SETTINGS.voiceCall.speed)
+  const speedVersion = Number(storedVoiceCall.speedVersion ?? 1)
+  const speed =
+    speedVersion < 2 && Math.abs(storedSpeed - 1) < 0.001
+      ? 0.95
+      : speedVersion < 3 && Math.abs(storedSpeed - 0.9) < 0.001
+        ? 0.95
+      : Number.isFinite(storedSpeed)
+        ? storedSpeed
+        : DEFAULT_SETTINGS.voiceCall.speed
   return {
     ...DEFAULT_SETTINGS,
     ...stored,
     voiceCall: {
       ...DEFAULT_SETTINGS.voiceCall,
       ...storedVoiceCall,
+      speed,
+      speedVersion: 3,
     },
   }
 }
@@ -333,7 +351,7 @@ export function useSettings() {
         try {
           const remote = await getSettings()
           if (remote.status === 200 && remote.data) {
-            next = { ...next, ...remote.data }
+            next = mergeSettings({ ...next, ...remote.data })
           }
         } catch {
           // 网络失败时继续使用本地设置。

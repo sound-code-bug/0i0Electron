@@ -42,7 +42,7 @@ const SPEECH_RMS_RATIO = 2.6
  * 但比 700ms 少等 200ms；配合上传阶段的「识别中…」即时反馈，
  * 用户不会再在静音后经历一段毫无提示的空白。
  */
-const SILENCE_HOLD_MS = 500
+const SILENCE_HOLD_MS = 320
 /** 一段至少要说这么久，避免咳嗽、敲键盘被当成一句话上传。 */
 const MIN_SPEECH_MS = 400
 /** 单段上限：DeepSeek 允许 120 秒，这里压到 25 秒，出错时重试成本更低。 */

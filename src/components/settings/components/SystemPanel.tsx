@@ -1,5 +1,5 @@
-import { Bell, Languages, Mic, MonitorCog, Moon, Phone, ShieldCheck, Sun, Type, Volume2, Wand2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Bell, Check, Languages, LoaderCircle, Mic, MonitorCog, Moon, Phone, Play, ShieldCheck, Sun, Type, Volume2, Wand2, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { THEME_MODE_OPTIONS, useTheme } from '@/contexts/ThemeContext'
 import { useConfirm } from '@/components/ui/use-confirm'
 import { Switch } from '@/components/ui/switch'
@@ -9,6 +9,11 @@ import SettingRow from './SettingRow'
 import SegmentedOptions from './SegmentedOptions'
 import { FONT_SIZE_OPTIONS, LANGUAGE_OPTIONS } from '../data'
 import type { SettingsPanelProps } from '../useSettings'
+import {
+  getClientVoiceOptions,
+  previewClientVoice,
+  type VoiceOptionGroup,
+} from '@/services/api/client-voice'
 
 const THEME_OPTIONS = THEME_MODE_OPTIONS.map(({ value, label }) => ({ value, label }))
 
@@ -28,6 +33,12 @@ export default function SystemPanel({ settings, update, notify }: SettingsPanelP
     elevated: false,
   })
   const [elevating, setElevating] = useState(false)
+  const [voicePickerOpen, setVoicePickerOpen] = useState(false)
+  const [voiceGroups, setVoiceGroups] = useState<VoiceOptionGroup[]>([])
+  const [voiceLoading, setVoiceLoading] = useState(false)
+  const [previewingVoice, setPreviewingVoice] = useState('')
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null)
+  const previewUrlRef = useRef('')
 
   useEffect(() => {
     const ipc = window.ipcRenderer
@@ -53,6 +64,97 @@ export default function SystemPanel({ settings, update, notify }: SettingsPanelP
       alive = false
     }
   }, [])
+
+  useEffect(
+    () => () => {
+      previewAudioRef.current?.pause()
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
+    },
+    [],
+  )
+
+  const openVoicePicker = async () => {
+    setVoicePickerOpen(true)
+    if (voiceGroups.length > 0) return
+    setVoiceLoading(true)
+    try {
+      const result = await getClientVoiceOptions()
+      if (result.status !== 200) throw new Error(result.info || '音色加载失败')
+      const groups = result.data || []
+      setVoiceGroups(groups)
+
+      const activeModel = groups.find(
+        (group) => group.id === settings.voiceCall.voiceModelId,
+      )
+      if (
+        settings.voiceCall.voice &&
+        (!activeModel || !activeModel.voices.includes(settings.voiceCall.voice))
+      ) {
+        update({
+          voiceCall: {
+            ...settings.voiceCall,
+            voice: '',
+            voiceModelId: null,
+          },
+        })
+        notify('原音色已失效，已恢复为角色默认音色', 'error')
+      }
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '音色加载失败', 'error')
+    } finally {
+      setVoiceLoading(false)
+    }
+  }
+
+  const selectVoice = (modelId: number, voice: string) => {
+    update({
+      voiceCall: {
+        ...settings.voiceCall,
+        voice,
+        voiceModelId: modelId,
+      },
+    })
+    setVoicePickerOpen(false)
+  }
+
+  const useRoleDefaultVoice = () => {
+    update({
+      voiceCall: {
+        ...settings.voiceCall,
+        voice: '',
+        voiceModelId: null,
+      },
+    })
+    setVoicePickerOpen(false)
+  }
+
+  const previewVoice = async (modelId: number, voice: string) => {
+    const key = `${modelId}:${voice}`
+    setPreviewingVoice(key)
+    try {
+      const url = await previewClientVoice({
+        modelId,
+        voice,
+        speed: settings.voiceCall.speed,
+      })
+      previewAudioRef.current?.pause()
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
+      previewUrlRef.current = url
+      const audio = previewAudioRef.current ?? new Audio()
+      previewAudioRef.current = audio
+      audio.src = url
+      audio.onended = () => setPreviewingVoice('')
+      await audio.play()
+    } catch (error) {
+      setPreviewingVoice('')
+      notify(error instanceof Error ? error.message : '试听失败', 'error')
+    }
+  }
+
+  const selectedVoiceName = settings.voiceCall.voice || ''
+  const selectedVoiceGroup = voiceGroups.find(
+    (group) => group.id === settings.voiceCall.voiceModelId,
+  )
 
   /** 点击「开启」：确认后请求 UAC 并以管理员身份重启 */
   const handleEnableAdmin = async () => {
@@ -198,18 +300,19 @@ export default function SystemPanel({ settings, update, notify }: SettingsPanelP
           <SettingRow
             icon={<Volume2 className="size-4" />}
             label="朗读音色"
-            desc="留空则沿用后台 TTS 模型的默认音色"
+            desc={
+              selectedVoiceName
+                ? `当前：${selectedVoiceGroup?.name || '语音模型'} · ${selectedVoiceName}`
+                : '跟随角色配置的默认音色'
+            }
           >
-            <input
-              value={settings.voiceCall.voice}
-              onChange={(event) =>
-                update({
-                  voiceCall: { ...settings.voiceCall, voice: event.target.value },
-                })
-              }
-              placeholder="跟随后台默认"
-              className="h-8 w-40 rounded-lg border border-(--dlg-border) bg-(--dlg-surface) px-2.5 text-[12px] text-(--dlg-text) outline-none placeholder:text-(--dlg-text-faint) focus:border-(--color-accent)/50"
-            />
+            <button
+              type="button"
+              onClick={() => void openVoicePicker()}
+              className="h-8 max-w-44 truncate rounded-lg border border-(--dlg-border) bg-(--dlg-surface) px-3 text-[12px] text-(--dlg-text) transition-colors hover:border-(--color-accent)/50"
+            >
+              {selectedVoiceName || '选择音色'}
+            </button>
           </SettingRow>
           <SettingRow
             icon={<Volume2 className="size-4" />}
@@ -259,6 +362,138 @@ export default function SystemPanel({ settings, update, notify }: SettingsPanelP
           </SettingRow>
         </SettingGroup>
       </div>
+
+      {voicePickerOpen && (
+        <div
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/55 p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label="选择语音音色"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setVoicePickerOpen(false)
+          }}
+        >
+          <div className="flex max-h-[78vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-(--dlg-border) bg-(--dlg-surface) shadow-2xl">
+            <div className="flex items-center justify-between border-b border-(--dlg-border) px-5 py-4">
+              <div>
+                <h3 className="text-sm font-semibold text-(--dlg-text)">
+                  选择朗读音色
+                </h3>
+                <p className="mt-1 text-xs text-(--dlg-text-muted)">
+                  聊天模型与这里的语音模型互不影响。音色只对所属语音模型有效，不能跨模型混用。
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="关闭"
+                onClick={() => setVoicePickerOpen(false)}
+                className="grid size-8 place-items-center rounded-lg text-(--dlg-text-muted) hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto p-5">
+              {voiceLoading ? (
+                <div className="flex items-center justify-center py-16 text-xs text-(--dlg-text-muted)">
+                  <LoaderCircle className="mr-2 size-4 animate-spin" />
+                  正在加载音色
+                </div>
+              ) : voiceGroups.length === 0 ? (
+                <div className="py-16 text-center text-xs text-(--dlg-text-muted)">
+                  后台暂未配置可用音色
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  <button
+                    type="button"
+                    onClick={useRoleDefaultVoice}
+                    className={`flex w-full items-center justify-between rounded-xl border px-4 py-3 text-left transition-colors ${
+                      !settings.voiceCall.voiceModelId && !settings.voiceCall.voice
+                        ? 'border-(--color-accent)/50 bg-(--color-accent)/8'
+                        : 'border-(--dlg-border) bg-(--dlg-hover) hover:bg-(--dlg-surface)'
+                    }`}
+                  >
+                    <span>
+                      <span className="flex items-center gap-1.5 text-xs font-medium text-(--dlg-text)">
+                        {!settings.voiceCall.voiceModelId &&
+                          !settings.voiceCall.voice && (
+                            <Check className="size-3.5 text-(--color-accent)" />
+                          )}
+                        跟随角色默认
+                      </span>
+                      <span className="mt-1 block text-[10px] text-(--dlg-text-muted)">
+                        由后台角色配置决定使用哪个语音模型和音色
+                      </span>
+                    </span>
+                  </button>
+                  {voiceGroups.map((group) => (
+                    <section key={group.id}>
+                      <div className="mb-2.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <h4 className="truncate text-xs font-semibold text-(--dlg-text)">
+                            {group.name}
+                          </h4>
+                          <p className="mt-0.5 truncate text-[10px] text-(--dlg-text-muted)">
+                            {group.provider} · {group.voices.length} 个音色
+                          </p>
+                        </div>
+                        {group.is_default && (
+                          <span className="shrink-0 rounded-full bg-(--color-accent)/10 px-2 py-1 text-[10px] text-(--color-accent)">
+                            默认模型
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {group.voices.map((voice) => {
+                          const selected =
+                            settings.voiceCall.voiceModelId === group.id &&
+                            settings.voiceCall.voice === voice
+                          const previewKey = `${group.id}:${voice}`
+                          return (
+                            <div
+                              key={voice}
+                              className={`flex min-w-0 items-center rounded-xl border px-3 py-2.5 transition-colors ${
+                                selected
+                                  ? 'border-(--color-accent)/50 bg-(--color-accent)/8'
+                                  : 'border-(--dlg-border) bg-(--dlg-hover)'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => selectVoice(group.id, voice)}
+                                className="min-w-0 flex-1 text-left"
+                              >
+                                <span className="flex items-center gap-1.5 truncate text-xs font-medium text-(--dlg-text)">
+                                  {selected && <Check className="size-3.5 shrink-0 text-(--color-accent)" />}
+                                  <span className="truncate">{voice}</span>
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`试听 ${voice}`}
+                                onClick={() => void previewVoice(group.id, voice)}
+                                disabled={previewingVoice === previewKey}
+                                className="ml-2 grid size-7 shrink-0 place-items-center rounded-lg text-(--dlg-text-muted) hover:bg-(--dlg-surface) hover:text-(--dlg-text) disabled:opacity-50"
+                              >
+                                {previewingVoice === previewKey ? (
+                                  <LoaderCircle className="size-3.5 animate-spin" />
+                                ) : (
+                                  <Play className="size-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {confirmDialog.dialog}
     </SettingsPanel>

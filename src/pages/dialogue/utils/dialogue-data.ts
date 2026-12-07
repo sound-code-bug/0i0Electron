@@ -417,7 +417,21 @@ export function normalizeDialogueHistory(
   };
 
   for (const message of messages ?? []) {
-    if (message.role === "system") continue;
+    if (message.role === "system") {
+      /*
+       * 换模型的分隔条要留下。
+       *
+       * 后端给模型构造历史时会排除 msg_type=model_switch，所以它不会被喂给上游；
+       * 这里如果按系统消息整条丢掉，用户翻回上看不出「从这一条开始换了模型」。
+       */
+      if (
+        message.msg_type === "model_switch" ||
+        message.msg_type === "voice_call"
+      ) {
+        normalized.push(message);
+      }
+      continue;
+    }
 
     const content = String(message.content ?? "");
     const imageUrl = String(message.image_url ?? "");
@@ -600,6 +614,41 @@ export function toDialogueMessages(
   return normalizeDialogueHistory(chronological).flatMap((message) => {
     const memoryUsed = Number(message.metadata?.agent_memory_used ?? 0);
     const timestamp = parseTime(message.created_at);
+    if (message.msg_type === "model_switch") {
+      const metadata = (message.metadata ?? {}) as Record<string, unknown>;
+      const from = String(metadata.from_model ?? "").trim();
+      const to = String(metadata.to_model ?? "").trim();
+      const speaker = String(metadata.speaker_name ?? "").trim();
+      // 文案由客户端拼，后端只存事实，以后改措辞不用动历史数据
+      const body =
+        from && to ? `${from} 切换到 ${to}` : String(message.content ?? "").trim();
+      return [
+        {
+          id: message.id,
+          key: `model-switch-${message.id}`,
+          role: "narration" as const,
+          text: body ? (speaker ? `${speaker}：${body}` : body) : "切换了模型",
+          notice: true,
+          ...(timestamp !== undefined ? { timestamp } : {}),
+        },
+      ];
+    }
+    if (message.msg_type === "voice_call") {
+      return [
+        {
+          id: message.id,
+          key: `voice-call-${message.id}`,
+          role: "ai" as const,
+          agentId,
+          charId: "su" as const,
+          voiceCall: true,
+          lines: [
+            String(message.content ?? "").trim() || "语音通话已挂断",
+          ],
+          ...(timestamp !== undefined ? { timestamp } : {}),
+        },
+      ];
+    }
     if (message.msg_type === "narration") {
       return [
         {
@@ -640,7 +689,7 @@ export function toDialogueMessages(
       });
       if (memoryUsed > 0) {
         const last = storyItems[storyItems.length - 1];
-        if (last && last.role !== "user") last.memoryUsed = memoryUsed;
+        if (last && last.role === "ai") last.memoryUsed = memoryUsed;
       }
       if (storyItems.length > 0) return storyItems;
     }
@@ -730,7 +779,12 @@ export function toDialogueMessages(
           typeof message.points_consumed === "number" &&
           Number.isFinite(message.points_consumed)
             ? message.points_consumed
-            : 0,
+            : undefined,
+        remainingPoints:
+          typeof message.metadata?.remaining_points === "number" &&
+          Number.isFinite(message.metadata.remaining_points)
+            ? message.metadata.remaining_points
+            : undefined,
         // 后端落库时写进 metadata 的本轮耗时（与 llm_logs 的 total_ms 同源）
         // typeof NaN 也是 "number"，必须再判有限值，否则气泡会渲染「耗时 NaN」。
         elapsedMs:
@@ -784,7 +838,7 @@ export function buildStoryMessages(
 
   if (memoryUsed > 0) {
     const last = storyMessages[storyMessages.length - 1];
-    if (last && last.role !== "user") last.memoryUsed = memoryUsed;
+    if (last && last.role === "ai") last.memoryUsed = memoryUsed;
   }
 
   return storyMessages;
@@ -852,6 +906,7 @@ export function endDialogueStreaming(
     if (message.role === "user") return message;
     const tools = message.role === "ai" ? message.tools : undefined;
     const hasRunningTools = tools?.some((tool) => tool.status === "running");
+    // 提示行没有流式态，保持原样
     if (!message.streaming && !hasRunningTools) return message;
     changed = true;
     return {

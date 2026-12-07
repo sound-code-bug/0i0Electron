@@ -16,6 +16,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import type { Dirent } from 'node:fs'
 import fs from 'node:fs/promises'
+import fsSync from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -63,6 +64,8 @@ import {
 } from './soul-storage'
 import { executeExternalBrowser } from './external-browser'
 import { registerMemoryNoteHandlers } from './memory-notes'
+import { registerModelKeyHandlers } from './model-keys'
+import { registerModelProviderHandlers } from './model-provider'
 import { registerSettingsStorageHandlers } from './settings-storage'
 import {
   isAlipayCheckoutUrl,
@@ -121,11 +124,41 @@ function desktopImageMime(filePath: string): string {
   return DESKTOP_IMAGE_MIME_BY_EXTENSION[path.extname(filePath).toLowerCase()] ?? ''
 }
 
-// 产品名改为 0i0 后仍沿用旧数据目录，避免升级后丢失登录、对话和本地设置。
-app.setPath(
-  'userData',
-  path.join(app.getPath('appData'), 'electron-vite-react'),
-)
+/**
+ * 数据目录统一用项目名 0i0。
+ *
+ * 之前为了不丢老数据，写死成脚手架名 electron-vite-react。
+ * 现在改成 0i0，首次启动时把老目录整体搬过来：能改名就改名（快、原子），
+ * 改不了再复制。登录态、对话、本机加密的 Key 都在里面，不能丢。
+ */
+const APP_DATA_DIR = '0i0'
+const LEGACY_DATA_DIRS = ['electron-vite-react', '0i0 Studio']
+
+function resolveUserDataDir(): string {
+  const appData = app.getPath('appData')
+  const target = path.join(appData, APP_DATA_DIR)
+
+  try {
+    if (!fsSync.existsSync(target)) {
+      for (const legacy of LEGACY_DATA_DIRS) {
+        const from = path.join(appData, legacy)
+        if (!fsSync.existsSync(from)) continue
+        try {
+          fsSync.renameSync(from, target)
+        } catch {
+          fsSync.cpSync(from, target, { recursive: true })
+        }
+        break
+      }
+    }
+  } catch {
+    // 搬不动就按空目录启动，不能因为迁移挡住启动
+  }
+
+  return target
+}
+
+app.setPath('userData', resolveUserDataDir())
 
 const APP_DISPLAY_NAME = '0i0 Studio'
 const APP_USER_MODEL_ID = 'com.0i0.studio'
@@ -734,6 +767,8 @@ app.whenReady().then(async () => {
   }
   registerWechatGatewayHandlers()
   registerMemoryNoteHandlers()
+  registerModelKeyHandlers()
+  registerModelProviderHandlers()
   registerSettingsStorageHandlers()
   registerPaymentWindowHandlers()
   registerWechatLoginWindowHandlers()

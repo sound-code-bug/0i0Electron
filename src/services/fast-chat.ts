@@ -24,3 +24,18 @@ export function isObviousFastChat(message: string): boolean {
     text,
   )
 }
+
+/**
+ * 语音通话的低延迟闲聊判定。
+ *
+ * 比文字寒暄规则宽：普通口语闲聊不值得为意图分类等待决策模型；
+ * 一旦出现工具、文件、搜索、生成、操作类词语，仍回退完整决策链路。
+ */
+export function isVoiceLowLatencyChat(message: string): boolean {
+  const text = String(message ?? '').trim()
+  if (!text || Array.from(text).length > 120) return false
+
+  return !/搜索|查询|最新|新闻|网页|浏览器|文件|目录|路径|桌面|微信|发送|执行|运行|脚本|终端|命令|代码|项目|源码|仓库|排查|修复|开发|实现|重构|构建|部署|安装|配置|数据|导入|导出|表格|文档|图片|生成|拍照|定时|提醒|记忆|记住|回忆|继续|接着|往下|打开|关闭|点击|下载|上传|帮(?:我|忙)|做(?:一下|个)|找(?:一下|找)|创建|修改|删除|移动|复制|安装|卸载|调用|工具|[A-Za-z]:[\\/]/u.test(
+    text,
+  )
+}

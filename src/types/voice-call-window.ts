@@ -8,6 +8,8 @@ export interface VoiceCallWindowOptions {
   agentName?: string
   /** 角色头像地址，相对路径或完整 URL。 */
   avatarUrl?: string
+  /** 角色级虚拟生命开关；聊天和语音通话共享同一份生活状态。 */
+  virtualLifeEnabled?: boolean
 }
 
 /** 通话窗回传给主窗口的界面状态。 */
@@ -18,15 +20,20 @@ export interface VoiceCallWindowState {
   ended?: boolean
 }
 
+export interface VoiceCallEndPayload {
+  conversationId: string
+  durationSeconds: number
+}
+
 export interface VoiceCallWindowApi {
   /** 打开（或聚焦已存在的）独立通话窗口。 */
   open: (options: VoiceCallWindowOptions) => Promise<{ ok: boolean }>
   /** 通话窗自己挂断：关窗并通知主窗口。 */
-  hangup: () => Promise<{ ok: boolean }>
+  hangup: (payload?: VoiceCallEndPayload) => Promise<{ ok: boolean }>
   /** 界面开关变化同步给主窗口。 */
   syncState: (state: VoiceCallWindowState) => Promise<{ ok: boolean }>
   /** 主窗口订阅「通话已结束」，返回取消订阅函数。 */
-  onClosed: (callback: () => void) => () => void
+  onClosed: (callback: (payload?: VoiceCallEndPayload) => void) => () => void
   /** 主窗口订阅通话窗的开关状态。 */
   onState: (
     callback: (state: VoiceCallWindowState) => void,
@@ -37,7 +44,7 @@ export interface VoiceCallWindowApi {
   ) => () => void
   /** 窗口内的最小化 / 关闭按钮（自绘顶栏用）。 */
   minimize: () => Promise<{ ok: boolean }>
-  closeSelf: () => Promise<{ ok: boolean }>
+  closeSelf: (payload?: VoiceCallEndPayload) => Promise<{ ok: boolean }>
   /** 查询 / 切换「固定在最顶部」，返回切换后的状态。 */
   getAlwaysOnTop: () => Promise<boolean>
   setAlwaysOnTop: (value: boolean) => Promise<boolean>

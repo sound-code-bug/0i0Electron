@@ -36,6 +36,7 @@ import {
 } from '@/services/agent-memory'
 import { loadLocalMemoryContext } from '@/services/local-memory-context'
 import { loadIdentityContext } from '@/services/skill-runtime'
+import { buildChatUserModels } from '@/stores/modelStore'
 import InteractionCard from '@/pages/dialogue/components/InteractionCard'
 import type { ProcessStage, ToolRecord } from '@/pages/dialogue/types'
 import DialogueComposer from '@/pages/dialogue/components/DialogueComposer'
@@ -530,6 +531,12 @@ export default function GroupChatPanel({
     }
     setThinkingReasoning('')
 
+    /*
+     * 群里每个成员可能各用各的自建模型。服务端按本轮发言人取对应那一份，
+     * 客户端猜不到谁发言，所以整份成员清单都带上；没有自建模型时为空。
+     */
+    const userModelsPayload = await buildChatUserModels(uuid)
+
     const { stream } = await streamGroupChat(
       uuid,
       input.message,
@@ -539,6 +546,7 @@ export default function GroupChatPanel({
       {
         stream: groupOptions.streamMode,
         splitReply: groupOptions.segmentedMode,
+        userModels: userModelsPayload.length > 0 ? userModelsPayload : undefined,
         toolResults: input.toolResults,
         assistantReasoningContent:
           input.assistantReasoningContent,

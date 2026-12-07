@@ -160,6 +160,12 @@ export interface GroupChatOptions {
     extension: string
   }>
   clientContext?: Record<string, unknown>
+  /** 各成员选的自建模型（含本机 Key），服务端只取本轮发言人那一份 */
+  userModels?: Array<{
+    agent_id: number
+    model_id: number
+    api_keys: string[]
+  }>
 }
 
 export async function streamGroupChat(
@@ -213,6 +219,7 @@ export async function streamGroupChat(
       ...(options?.clientContext
         ? { client_context: options.clientContext }
         : {}),
+      ...(options?.userModels?.length ? { user_models: options.userModels } : {}),
       stream: options?.stream === false ? 0 : 1,
       split_reply: options?.splitReply === false ? 0 : 1,
     }),

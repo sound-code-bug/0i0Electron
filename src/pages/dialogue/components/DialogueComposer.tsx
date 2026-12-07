@@ -36,6 +36,7 @@ import {
   type ComposerAttachment,
 } from "@/components/composer/attachments";
 import { useSpeechInput } from "@/hooks/useSpeechInput";
+import { conversationModelKey } from "@/stores/modelStore";
 import { appendInputText, getComposerPlaceholder } from "../utils/composer";
 import {
   LONG_TEXT_MARKER,
@@ -44,6 +45,7 @@ import {
 } from "../utils/long-text";
 import { useDialogueIdentity } from "../contexts/DialogueIdentityContext";
 import DialogueIconButton from "./DialogueIconButton";
+import ModelPickerButton from "./ModelPickerButton";
 import WardrobeDrawer from "./WardrobeDrawer";
 import ExtensionPickerDialog from "./ExtensionPickerDialog";
 import { attachUrl } from "@/utils/attach";
@@ -657,6 +659,9 @@ export default function DialogueComposer({
     setExecutionFirstMode(conversationId, !executionFirst);
   };
 
+  /** 模型选择按会话保存：没有会话时不显示入口，避免选了无处可存 */
+  const modelPickerKey = conversationModelKey(conversationId);
+
   return (
     <div className="flex justify-center">
       {/* 整窗拖放提示：文件可以丢在程序任意位置，不止输入框 */}
@@ -736,6 +741,9 @@ export default function DialogueComposer({
           <div className="toolbar flex flex-nowrap items-center justify-between gap-2 px-3 pb-2.5">
             {/* 微信式工具条：左侧全图标单行，hover 出 tooltip，开启态用 accent 色 */}
             <div className="flex min-w-0 items-center gap-0.5">
+              {modelPickerKey && (
+                <ModelPickerButton conversationKey={modelPickerKey} disabled={disabled} />
+              )}
               {allowFileAttachments && (
                 <DialogueIconButton
                   icon={Paperclip}

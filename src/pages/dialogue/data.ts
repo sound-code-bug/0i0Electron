@@ -106,6 +106,16 @@ export interface NarrationMessage {
   memoryUsed?: number;
   /** 正在接收流式数据；流式与最终结果共用 Markdown 渲染，仅对解析频率节流 */
   streaming?: boolean;
+  /**
+   * 系统提示行（目前只有「换模型」）。
+   *
+   * 借用旁白这个 role：它本来就不套气泡、不带头像，渲染层再按这个标记
+   * 换成一条居中分隔（样式同时间分隔条）。不单开 role 是为了不打乱
+   * Message.tsx 里那些按「非 user / 非旁白 = AI 消息」收窄的类型判断。
+   */
+  notice?: boolean;
+  /** 提示行的语气：error 用于「切换后首轮失败」 */
+  noticeTone?: "info" | "error";
 }
 
 export interface UserMessageAttachment {
@@ -138,8 +148,7 @@ export interface AiMessage {
   id: number;
   /** 见 NarrationMessage.key */
   key?: string;
-  role: "ai";
-  charId: DialogueCharacterId;
+  role: "ai";  charId: DialogueCharacterId;
   /** 原始时间戳（毫秒），用于消息时间分隔 */
   timestamp?: number;
   speakerName?: string;
@@ -183,10 +192,11 @@ export interface AiMessage {
   remainingPoints?: number;
   /** 本条回复所属的 Agent */
   agentId?: number;
+  /** 语音通话结束记录，在正文前显示线性电话图标 */
+  voiceCall?: boolean;
 }
 
 export type DialogueMessage = NarrationMessage | UserMessage | AiMessage;
-
 export interface DialogueIdentity {
   name: string;
   avatar: string;

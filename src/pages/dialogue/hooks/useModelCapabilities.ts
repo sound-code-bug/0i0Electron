@@ -6,6 +6,7 @@ import {
 } from '@/services/api/client-chat'
 import { getClientToken } from '@/services/api'
 import { selectIsLoggedIn, useAuthStore } from '@/stores/authStore'
+import { conversationModelKey, useConversationModel } from '@/stores/modelStore'
 
 /**
  * 当前角色模型的四项能力开关（后台「能力与提示词」里配置）。
@@ -57,9 +58,26 @@ export function useModelCapabilities(
   const isLoggedIn = useAuthStore(selectIsLoggedIn)
   // 角色/会话切换后旧请求的结果要丢弃，避免 A 模型的开关套到 B 模型上。
   const requestKeyRef = useRef('')
+  /*
+   * 换了模型，能力开关也跟着变（自建模型可能没视觉、没工具）。
+   * 把它并进 effect 依赖：切模型时重新取一次，避免选中新模型后
+   * 图片上传、工具入口还按旧模型的开关显示。
+   *
+   * 群聊按成员各存一份（uuid::agentId），先看成员那一份，再看整会话那一份。
+   */
+  const memberSelection = useConversationModel(
+    conversationUuid && agentId ? `${conversationUuid}::${agentId}` : '',
+  )
+  const conversationSelection = useConversationModel(
+    conversationModelKey(conversationUuid, agentId),
+  )
+  const modelSelection = memberSelection ?? conversationSelection
+  const selectionKey = modelSelection
+    ? `${modelSelection.kind}:${modelSelection.id}`
+    : 'default'
 
   useEffect(() => {
-    const key = `${conversationUuid ?? ''}:${agentId ?? ''}`
+    const key = `${conversationUuid ?? ''}:${agentId ?? ''}:${selectionKey}`
     requestKeyRef.current = key
     // 能力配置来自需要 customerAuth 的接口：未登录时不发无效请求，
     // 登录态变化后 effect 会重跑并自动补取真实配置。
@@ -69,7 +87,12 @@ export function useModelCapabilities(
     }
 
     let cancelled = false
-    void getAgentCapabilities(conversationUuid, agentId).then((capabilities) => {
+    void getAgentCapabilities(
+      conversationUuid,
+      agentId,
+      // 自建模型的能力挂在模型记录上，按 id 取，不需要 Key
+      modelSelection?.kind === 'platform' ? undefined : modelSelection?.remoteModelId,
+    ).then((capabilities) => {
       if (cancelled || requestKeyRef.current !== key) return
       setState(capabilities ? toState(capabilities) : PERMISSIVE)
     })
@@ -77,7 +100,7 @@ export function useModelCapabilities(
     return () => {
       cancelled = true
     }
-  }, [agentId, conversationUuid, isLoggedIn])
+  }, [agentId, conversationUuid, isLoggedIn, selectionKey])
 
   return state
 }

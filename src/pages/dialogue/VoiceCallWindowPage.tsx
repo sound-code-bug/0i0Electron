@@ -9,7 +9,6 @@ import {
   streamChat,
   type ToolResultPayload,
 } from "@/services/api/client-chat"
-import { getAgentDetail } from "@/services/api/client-characters"
 import { executeAgentTool, describeToolCall } from "@/services/agent-tools"
 import { getDialogueToolDefs } from "@/services/dialogue-toolset"
 import { getClientRuntimeContext } from "@/services/client-context"
@@ -31,7 +30,8 @@ import {
 import { useVoiceCallDefaults } from "@/components/settings/useSettings"
 import VoiceWave from "@/pages/dialogue/components/VoiceWave"
 import { splitForSpeech, synthesizeSpeech } from "@/services/voice-speech"
-import { isObviousFastChat } from "@/services/fast-chat"
+import { isVoiceLowLatencyChat } from "@/services/fast-chat"
+import { buildChatUserModel, conversationModelKey } from "@/stores/modelStore"
 
 /**
  * 独立语音通话窗口（主进程加载 #/voice-call-window）。
@@ -44,18 +44,12 @@ import { isObviousFastChat } from "@/services/fast-chat"
  * 避免把媒体状态拆到两个进程里。挂断时通过 IPC 通知主窗口收尾。
  */
 
-const MAX_CAPTIONS = 40
-
-interface Caption {
-  id: string
-  role: "user" | "assistant"
-  text: string
-}
-
 interface CallTarget {
   conversationId: string
   agentName: string
   avatarUrl: string
+  /** 角色级生活状态与普通聊天共用，不随更换聊天窗口重置。 */
+  virtualLifeEnabled: boolean
   /**
    * 角色 id。
    *
@@ -85,6 +79,7 @@ function readTarget(search: string): CallTarget {
     agentName: params.get("name") ?? "",
     avatarUrl: params.get("avatar") ?? "",
     agentId: params.get("agent") ?? "",
+    virtualLifeEnabled: params.get("life") === "1",
   }
 }
 
@@ -109,20 +104,13 @@ export default function VoiceCallWindowPage() {
    * Windows 上抢设备，导致波形和识别都拿到静音。
    */
   const [micStream, setMicStream] = useState<MediaStream | null>(null)
-  const [interimText, setInterimText] = useState("")
   /**
    * 工具执行中的状态提示（「查看目录：H:\0i0」这类）。
-   *
-   * 不能复用 interimText：那个字段渲染时会带上「我」前缀，
-   * 表示「用户正在说的话」。把工具状态塞进去，界面上就成了
-   * 「我 查看目录：H:\0i0」，看起来像用户自己念了一句命令。
-   * 这里单独一份状态，只挂在状态行上，不进字幕区。
+   * 单独一份状态，只挂在状态行上。
    */
   const [toolStatus, setToolStatus] = useState("")
   /** ASR 正在把已切好的一段转成文字；这一状态需要立刻反馈给用户。 */
   const [recognizing, setRecognizing] = useState(false)
-  const [captions, setCaptions] = useState<Caption[]>([])
-  const [captionsExpanded, setCaptionsExpanded] = useState(false)
   const [ended, setEnded] = useState(false)
 
   /*
@@ -156,27 +144,24 @@ export default function VoiceCallWindowPage() {
   speakingRef.current = speaking
   /** 当前进行到第几轮问答：旧一轮返回时用它判断是否已被新输入取代。 */
   const turnSeqRef = useRef(0)
-  const captionSeq = useRef(0)
-  const speechOptionsRef = useRef({ voice: "", speed: 1 })
+  /** 角色正在说话时收到的用户发言，等本轮播完再按顺序处理。 */
+  const pendingUserTextsRef = useRef<string[]>([])
+  const runTurnRef = useRef<(text: string) => void>(() => {})
+  const speechOptionsRef = useRef({
+    agentId: undefined as number | undefined,
+    voice: "",
+    voiceModelId: null as number | null,
+    speed: 1,
+  })
   speechOptionsRef.current = {
+    agentId: Number(target.agentId) || undefined,
     voice: defaults.voice,
+    voiceModelId: defaults.voiceModelId,
     speed: defaults.speed,
   }
-  const captionListRef = useRef<HTMLDivElement>(null)
 
   const displayName = target.agentName || "角色"
   const avatar = target.avatarUrl ? attachUrl(target.avatarUrl) : ""
-
-  const pushCaption = useCallback((role: Caption["role"], text: string) => {
-    const value = text.trim()
-    if (!value) return
-    captionSeq.current += 1
-    const id = `vc-${captionSeq.current}`
-    setCaptions((current) => {
-      const next = [...current, { id, role, text: value }]
-      return next.length > MAX_CAPTIONS ? next.slice(-MAX_CAPTIONS) : next
-    })
-  }, [])
 
   const stopPlayback = useCallback(() => {
     playbackRef.current?.stop()
@@ -187,9 +172,9 @@ export default function VoiceCallWindowPage() {
   /** 合成并逐句播放；中途挂断立即停止。 */
   const speak = useCallback(async (text: string) => {
     if (!speakerOnRef.current) return
+    setSpeechError("")
     const chunks = splitForSpeech(text)
     if (chunks.length === 0) return
-    setSpeechError("")
     setSpeaking(true)
     let failed = 0
 
@@ -211,6 +196,8 @@ export default function VoiceCallWindowPage() {
       if (!chunk) return Promise.resolve(null)
       return synthesizeSpeech(chunk, {
         voice: speechOptionsRef.current.voice || undefined,
+        modelId: speechOptionsRef.current.voiceModelId ?? undefined,
+        agentId: speechOptionsRef.current.agentId,
         speed: speechOptionsRef.current.speed,
       }).catch(() => null)
     }
@@ -239,7 +226,7 @@ export default function VoiceCallWindowPage() {
         break
       }
       try {
-        const playback = playSpeechUrl(url)
+        const playback = playSpeechUrl(url, speechOptionsRef.current.speed)
         playbackRef.current = playback
         await playback.done
         playbackRef.current = null
@@ -407,6 +394,11 @@ export default function VoiceCallWindowPage() {
         const { stream } = await streamChat(
           {
             conversationUuid: conversationId,
+            // 语音通话同样按会话选中的模型走
+            userModel: await buildChatUserModel(
+              conversationModelKey(conversationId, agentIdNum),
+              agentIdNum ?? 0,
+            ),
             // 续轮不再重复发用户原文：服务端据 tool_results 判断这是同一轮的继续。
             message: round === 0 ? text : "",
             stream: true,
@@ -423,6 +415,7 @@ export default function VoiceCallWindowPage() {
             toolResults: toolResults.length ? toolResults : undefined,
             assistantReasoningContent: toolRoundReasoning || undefined,
             agentId: agentIdNum,
+            virtualLifeEnabled: target.virtualLifeEnabled,
             // 预路由的结论要显式带给服务端：避免它再从 tools 反推一遍，
             // 也避免「客户端裁一次、服务端再裁一次」把工具裁空。
             prefetchedCapabilityKeys:
@@ -455,7 +448,7 @@ export default function VoiceCallWindowPage() {
                * 任何任务关键词都不走，避免为了快漏掉工具执行。
                */
               voice_call_fast:
-                round === 0 && !forceFinal && isObviousFastChat(text),
+                round === 0 && !forceFinal && isVoiceLowLatencyChat(text),
               // 收尾轮不能再说「继续动手」，否则模型只会输出被剔除的调用标记。
               ...(forceFinal || round === 0 ? {} : { tool_round: round }),
             },
@@ -603,7 +596,6 @@ export default function VoiceCallWindowPage() {
 
   const pauseListening = useCallback(() => {
     listeningRef.current?.pause()
-    setInterimText("")
     setRecognizing(false)
   }, [])
 
@@ -618,7 +610,6 @@ export default function VoiceCallWindowPage() {
        */
       busyRef.current = true
       const turnId = ++turnSeqRef.current
-      pushCaption("user", text)
       pauseListening()
       stopPlayback()
       setConnecting(true)
@@ -633,7 +624,6 @@ export default function VoiceCallWindowPage() {
           if (turnId !== turnSeqRef.current || endedRef.current) return
           // 第一句已经出口，状态行从「接通中」切到说话/在听，别再挂着旧状态。
           setConnecting(false)
-          pushCaption("assistant", line)
           await queueSpeech(line)
         })
         setConnecting(false)
@@ -653,12 +643,23 @@ export default function VoiceCallWindowPage() {
         // 只有最新一轮才有资格释放忙碌标记，否则旧轮结束会把新轮"放行"掉。
         if (turnId === turnSeqRef.current) {
           busyRef.current = false
-          resumeListening()
+          const queued = pendingUserTextsRef.current.shift()
+          if (queued) {
+            window.setTimeout(() => runTurnRef.current(queued), 0)
+          } else {
+            resumeListening()
+          }
         }
       }
     },
-    [askModel, pauseListening, pushCaption, queueSpeech, resumeListening, stopPlayback],
+    [askModel, pauseListening, queueSpeech, resumeListening, stopPlayback],
   )
+
+  useEffect(() => {
+    runTurnRef.current = (text: string) => {
+      void runTurn(text)
+    }
+  }, [runTurn])
 
   const startListening = useCallback(() => {
     if (listeningRef.current) return
@@ -666,36 +667,18 @@ export default function VoiceCallWindowPage() {
       onFinal: (text) => {
         if (endedRef.current) return
         /*
-         * 模型正在说话时用户插话：打断它。
-         *
-         * 分支里不能返回 null，否则这句话就丢了——用户明明说了，
-         * 界面上却没有一个字。这里打断播放后仍然把话交给模型，
-         * 由它在新一轮里回应用户的插话。
+         * 角色发言不能被截断。麦克风在思考/播放期间本应暂停，但 ASR
+         * 完成回调可能与暂停动作发生竞态；这里再把句末文本排队，
+         * 等本轮音频完整播完后按顺序处理。
          */
-        if (speakingRef.current) {
-          stopPlayback()
-          listeningRef.current?.pause()
+        if (busyRef.current || speakingRef.current) {
+          pendingUserTextsRef.current.push(text)
+          return
         }
-        // 正在等模型回复时，用户又说了一句：同样要处理，不能静默吞掉。
         void runTurn(text)
       },
-      // 后端 ASR 不返回逐字中间结果：只显示「正在识别…」，避免写假字。
-      onLevel: (level) => {
-        /*
-         * 把当前音量回显在字幕区：说「没识别到」时，这一行能立刻区分
-         * 「麦克风根本没收到声音」和「收到了但没切出句子」。
-         * 只有明显有声时才提示，安静时不刷字。
-         */
-        setInterimText(level > 0.02 ? "正在听…" : "")
-      },
       onRecognizing: (active) => {
-        /*
-         * 静音切段后到文字返回之间通常有一两秒。原先这里没有任何状态，
-         * 用户看到的最后一行还是「正在听…」，就会以为识别卡住了。
-         * 切段时立即切成「正在识别…」，返回后再交还给音量提示。
-         */
         setRecognizing(active)
-        if (active) setInterimText("正在识别…")
       },
       onError: (reason) => {
         micOnRef.current = false
@@ -714,64 +697,30 @@ export default function VoiceCallWindowPage() {
       onStream: (stream) => setMicStream(stream),
     })
     listeningRef.current = instance
-  }, [runTurn, speaking, stopPlayback])
-
-  /**
-   * 接通后由角色主动开口。
-   *
-   * 用途有两个：一是通话体验本身——微信语音接起来对方先「喂」一声，
-   * 比默默等你说更自然；二是给出一条不依赖麦克风的验证路径，
-   * 麦克风或识别有问题时，至少能确认「模型说话 → 合成 → 播放」这段是通的。
-   *
-   * 台词取角色的开场白（opening_lines / narration），纯本地朗读，
-   * 不往对话历史里塞一条假用户消息。
-   */
-  const greetOnConnect = useCallback(async () => {
-    if (endedRef.current || !speakerOnRef.current) return
-    let line = ""
-    try {
-      const agentId = Number(new URLSearchParams(location.search).get("agent") ?? 0)
-      if (agentId > 0) {
-        const detail = await getAgentDetail(agentId)
-        /*
-         * 只用开场白，不拿旁白凑数。
-         *
-         * 开场白是角色「说出口」的第一句，念出来自然；旁白是第三人称描写
-         * （「趴在聊天框边上，尾巴晃了一下」），直接朗读会像有人在读小说，
-         * 而不是接电话的人在说话。没有开场白就走下面的兜底问候。
-         */
-        const opening = (detail?.data?.opening_lines ?? [])
-          .map((item) => String(item ?? "").trim())
-          .filter(Boolean)
-        line = opening[0] ?? ""
-      }
-    } catch {
-      // 拿不到角色设定不影响通话，下面用兜底问候。
-    }
-    if (!line) line = "喂，能听到吗？"
-    if (endedRef.current) return
-    pushCaption("assistant", line)
-    // 开场白要用角色声音读出来，而不是只显示字幕。
-    await speak(line)
-  }, [location.search, pushCaption, speak])
+  }, [runTurn])
 
   const hangUp = useCallback(() => {
     endedRef.current = true
     setEnded(true)
     // 冻结时长：挂断后继续显示这通电话打了多久，不是归零。
-    setEndedAtSeconds(
-      Math.max(0, Math.floor((Date.now() - callStartedAtRef.current) / 1000)),
+    const durationSeconds = Math.max(
+      0,
+      Math.floor((Date.now() - callStartedAtRef.current) / 1000),
     )
+    setEndedAtSeconds(durationSeconds)
     setSpeaking(false)
     setConnecting(false)
-    setInterimText("")
     setToolStatus("")
     setRecognizing(false)
+    pendingUserTextsRef.current = []
     listeningRef.current?.stop()
     listeningRef.current = null
     stopPlayback()
-    void window.voiceCallWindow?.hangup()
-  }, [stopPlayback])
+    void window.voiceCallWindow?.hangup({
+      conversationId: target.conversationId,
+      durationSeconds,
+    })
+  }, [stopPlayback, target.conversationId])
 
   // 首次进入：按设置页默认值起手，并开始收音。
   useEffect(() => {
@@ -800,14 +749,6 @@ export default function VoiceCallWindowPage() {
     setMicrophoneOn(startMic)
     setSpeakerOn(startSpeaker)
     if (startMic) startListening()
-    /*
-     * 稍等一下再开口：窗口刚显示时首帧还在布局，立刻 play() 容易被
-     * 浏览器判定「没有用户手势」而拒绝。300ms 既避开这个时机，
-     * 也不至于让用户觉得接通后是死寂。
-     */
-    const greetTimer = window.setTimeout(() => {
-      void greetOnConnect()
-    }, 300)
     // 顶栏置顶按钮和窗口实际状态对齐；窗口刚建好时主进程已按置顶打开。
     void window.voiceCallWindow
       ?.getAlwaysOnTop()
@@ -815,7 +756,6 @@ export default function VoiceCallWindowPage() {
       .catch(() => {})
     return () => {
       window.clearInterval(timer)
-      window.clearTimeout(greetTimer)
     }
     // 只在挂载时执行一次：之后由按钮控制。
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -829,8 +769,9 @@ export default function VoiceCallWindowPage() {
         agentName: next.agentName ?? "",
         avatarUrl: next.avatarUrl ?? "",
         agentId: next.agentId ? String(next.agentId) : "",
+        virtualLifeEnabled: Boolean(next.virtualLifeEnabled),
       })
-      setCaptions([])
+      pendingUserTextsRef.current = []
       /*
        * 换了会话就是另一通电话：计时归零、清掉上一通残留的结束态与报错，
        * 否则会出现「刚拨通十分钟」这种明显不对的时长。
@@ -843,11 +784,6 @@ export default function VoiceCallWindowPage() {
       setSpeechError("")
     })
   }, [])
-
-  useEffect(() => {
-    const node = captionListRef.current
-    if (node) node.scrollTop = node.scrollHeight
-  }, [captions, interimText, captionsExpanded])
 
   // 卸载时释放麦克风与播放，别让系统麦克风指示灯常亮。
   useEffect(() => {
@@ -883,7 +819,6 @@ export default function VoiceCallWindowPage() {
     })
     if (!next) {
       listeningRef.current?.pause()
-      setInterimText("")
       setRecognizing(false)
       return
     }
@@ -933,47 +868,55 @@ export default function VoiceCallWindowPage() {
         </>
       )}
 
-      <div className="flex items-center justify-between px-3 pt-2.5">
-        <button
-          type="button"
-          onClick={() => {
-            const next = !pinned
-            setPinned(next)
-            void window.voiceCallWindow
-              ?.setAlwaysOnTop(next)
-              .catch(() => setPinned(!next))
-          }}
-          title={pinned ? "取消固定在最顶部" : "固定在最顶部"}
-          aria-label={pinned ? "取消固定在最顶部" : "固定在最顶部"}
-          aria-pressed={pinned}
+      <div
+        className="flex h-10 items-center justify-end gap-0.5 px-3 pt-1"
+        style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
+      >
+        <div
+          className="flex items-center gap-0.5"
           style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-          className={cn(
-            "flex size-8 items-center justify-center rounded-lg transition-colors",
-            pinned
-              ? "text-(--color-accent) hover:bg-white/10"
-              : "text-white/62 hover:bg-white/10 hover:text-white",
-          )}
         >
-          {pinned ? <Pin className="size-4" /> : <PinOff className="size-4" />}
-        </button>
-        <button
-          type="button"
-          onClick={() => void window.voiceCallWindow?.minimize()}
-          title="最小化"
-          style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-          className="flex size-8 items-center justify-center rounded-lg text-white/62 transition-colors hover:bg-white/10 hover:text-white"
-        >
-          <Minus className="size-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => void window.voiceCallWindow?.closeSelf()}
-          title="关闭"
-          style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-          className="flex size-8 items-center justify-center rounded-lg text-white/62 transition-colors hover:bg-white/10 hover:text-white"
-        >
-          <X className="size-4" />
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !pinned
+              setPinned(next)
+              void window.voiceCallWindow
+                ?.setAlwaysOnTop(next)
+                .catch(() => setPinned(!next))
+            }}
+            title={pinned ? "取消固定在最顶部" : "固定在最顶部"}
+            aria-label={pinned ? "取消固定在最顶部" : "固定在最顶部"}
+            aria-pressed={pinned}
+            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+            className={cn(
+              "flex size-8 items-center justify-center rounded-lg transition-colors",
+              pinned
+                ? "text-(--color-accent) hover:bg-white/10"
+                : "text-white/62 hover:bg-white/10 hover:text-white",
+            )}
+          >
+            {pinned ? <Pin className="size-4" /> : <PinOff className="size-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => void window.voiceCallWindow?.minimize()}
+            title="最小化"
+            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+            className="flex size-8 items-center justify-center rounded-lg text-white/62 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <Minus className="size-4" />
+          </button>
+          <button
+            type="button"
+            onClick={hangUp}
+            title="关闭"
+            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+            className="flex size-8 items-center justify-center rounded-lg text-white/62 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
       </div>
 
       <div
@@ -1040,56 +983,7 @@ export default function VoiceCallWindowPage() {
           />
         </div>
 
-        {(captions.length > 0 || interimText) && (
-          <div
-            className="mt-6 w-full max-w-[260px]"
-            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-          >
-            <button
-              type="button"
-              onClick={() => setCaptionsExpanded((value) => !value)}
-              className="flex w-full items-center justify-center gap-1.5 text-[10.5px] text-white/40 transition-colors hover:text-white/70"
-            >
-              <span>{captionsExpanded ? "收起字幕" : "查看字幕"}</span>
-              <span className="text-white/25">·</span>
-              <span className="tabular-nums">{captions.length || 1} 条</span>
-            </button>
-            {captionsExpanded ? (
-              <div
-                ref={captionListRef}
-                style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
-                className="mt-2 max-h-[104px] space-y-1.5 overflow-y-auto rounded-xl border border-white/10 bg-black/25 px-2.5 py-2 backdrop-blur-sm [&::-webkit-scrollbar]:hidden"
-              >
-                {captions.map((item) => (
-                  <p
-                    key={item.id}
-                    className={cn(
-                      "text-[11px] leading-relaxed",
-                      item.role === "user" ? "text-white/85" : "text-white/60",
-                    )}
-                  >
-                    <span className="mr-1 text-white/30">
-                      {item.role === "user" ? "我" : displayName}
-                    </span>
-                    {item.text}
-                  </p>
-                ))}
-                {interimText && (
-                  <p className="text-[11px] leading-relaxed text-white/45">
-                    <span className="mr-1 text-white/25">我</span>
-                    {interimText}
-                  </p>
-                )}
-              </div>
-            ) : (
-              <p className="mt-1.5 line-clamp-2 text-center text-[11px] leading-relaxed text-white/60">
-                {interimText || captions[captions.length - 1]?.text}
-              </p>
-            )}
-          </div>
-        )}
-
-        {/* 下半段空白：字幕区与底部按钮之间留出呼吸感 */}
+        {/* 下半段空白：状态区与底部按钮之间留出呼吸感 */}
         <div className="flex-[2]" aria-hidden="true" />
       </div>
 

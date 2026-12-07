@@ -69,6 +69,8 @@
     --dlg-bg-layer: none;
     /* 顶栏 / 输入区：半透明白，滚动内容从底下透出来一点点 */
     --dlg-panel: rgba(255, 255, 255, 0.86);
+    /* 弹层用不透明底色：半透明面板压在聊天文字上会透底，字叠字 */
+    --dlg-panel-solid: #ffffff;
     --dlg-surface: rgba(28, 27, 24, 0.04);
     --dlg-surface-strong: rgba(28, 27, 24, 0.075);
     --dlg-hover: rgba(28, 27, 24, 0.045);
@@ -185,6 +187,7 @@
     --dlg-bg-layer: none;
 
     --dlg-panel: rgba(24, 25, 29, 0.82);
+    --dlg-panel-solid: #1c1d21;
 
     --dlg-surface: rgba(255, 255, 255, 0.045);
     --dlg-surface-strong: rgba(255, 255, 255, 0.08);

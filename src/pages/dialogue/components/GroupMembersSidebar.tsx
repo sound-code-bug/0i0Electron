@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Loader2, RefreshCw, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { attachUrl } from "@/utils/attach";
+import ModelPickerButton from "./ModelPickerButton";
 import {
   getGroupMemberStates,
   type GroupMemberState,
@@ -84,7 +85,14 @@ function formatMetric(value: unknown): string {
   return n > 0 && n < 10 ? n.toFixed(1) : String(Math.round(n));
 }
 
-function MemberStateCard({ member }: { member: GroupMemberState }) {
+function MemberStateCard({
+  member,
+  groupUuid,
+}: {
+  member: GroupMemberState;
+  /** 群 uuid：给这个成员配模型时用 */
+  groupUuid?: string;
+}) {
   const relationship = member.relationship ?? { stage: "", familiarity: 0, trust: 0 };
   const willingness = member.speak_willingness ?? { score: 0, level: "medium", reason: "" };
   const avatar = member.icon ? attachUrl(member.icon) : "";
@@ -139,6 +147,16 @@ function MemberStateCard({ member }: { member: GroupMemberState }) {
               </>
             ) : null}
           </div>
+          {/* 逐个成员配模型：群里 A 换成自己的模型，B 不受影响 */}
+          {groupUuid ? (
+            <div className="mt-1">
+              <ModelPickerButton
+                conversationKey={groupUuid}
+                agentId={Number(member.agent_id)}
+                compact
+              />
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -326,7 +344,7 @@ export default function GroupMembersSidebar({ visible, groupUuid, onClose }: Gro
         ) : null}
 
         {members.map((member) => (
-          <MemberStateCard key={member.agent_id} member={member} />
+          <MemberStateCard key={member.agent_id} member={member} groupUuid={groupUuid} />
         ))}
       </div>
 

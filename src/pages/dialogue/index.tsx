@@ -108,6 +108,7 @@ import {
   setActiveConversationUuid,
 } from "@/components/ProactivePollPump";
 import { useNotificationStore } from "@/stores/notificationStore";
+import { useModelStore } from "@/stores/modelStore";
 import { getConversationDisplay } from "./utils/conversation-display";
 import "./dialogue.css";
 
@@ -785,9 +786,25 @@ export default function Dialogue() {
     }
     return null;
   })();
+  /*
+   * 这个会话里只要有一个成员在用自建模型，就不按积分拦截。
+   *
+   * 自建模型花的是用户自己的上游额度，不扣平台积分；以前这里只看积分余额，
+   * 积分为 0 时连自己接的模型都发不出去。
+   */
+  const conversationModelSelections = useModelStore((state) => state.conversationModels);
+  const usingOwnModel = (() => {
+    if (!activeId) return false;
+    return Object.entries(conversationModelSelections).some(
+      ([key, selection]) =>
+        (key === activeId || key.startsWith(`${activeId}::`)) &&
+        selection.kind !== "platform",
+    );
+  })();
   const outOfPoints =
-    (latestRemainingPoints !== null && latestRemainingPoints <= 0) ||
-    (accountPoints !== null && accountPoints <= 0);
+    !usingOwnModel &&
+    ((latestRemainingPoints !== null && latestRemainingPoints <= 0) ||
+      (accountPoints !== null && accountPoints <= 0));
   const proactiveSchedule = useProactiveSchedule(activeId);
   const {
     pinnedIds,
@@ -1359,6 +1376,7 @@ export default function Dialogue() {
     removeQueuedMessage,
     sendQueuedMessageNow,
     clearQueuedMessages,
+    recordVoiceCallEnd,
     followSignal,
     personaSnapshot,
   } = useDialogueChat({
@@ -1543,15 +1561,22 @@ export default function Dialogue() {
         active.type === "roleplay"
           ? active.agentAvatarUrl || active.agentAvatar || ""
           : "",
+      virtualLifeEnabled: Boolean(active.virtualLifeEnabled),
     })
   }, [active, activeId, responderName])
 
   // 通话窗关闭（挂断或点右上角）：主窗口同步按钮状态。
   useEffect(() => {
-    return window.voiceCallWindow?.onClosed(() => {
+    return window.voiceCallWindow?.onClosed((payload) => {
       setVoiceCallActive(false)
+      if (payload?.conversationId) {
+        void recordVoiceCallEnd(
+          payload.conversationId,
+          Number(payload.durationSeconds) || 0,
+        )
+      }
     })
-  }, [])
+  }, [recordVoiceCallEnd])
   // 顶栏与角色速览共用：关系阶段/情绪优先用 agent 自己的反思状态（模型产出），
   // 虚拟生命只补充 availability（睡着了/忙）。只有 agent 还没有反思版本时才回落到生命快照。
   const agentPersona =

@@ -28,12 +28,12 @@ import { useConfirm } from '@/components/ui/use-confirm'
 import type { LocalMemoryNote, MemoryRelation } from '@/types/memory-notes'
 import { attachUrl } from '@/utils/attach'
 import { useTheme } from '@/contexts/ThemeContext'
-import MemoryNebula, {
+import MemoryGraph3D, {
   type CoreModule,
   type NebulaConnection,
   type NebulaStar,
   type NebulaViewMode,
-} from './MemoryCore'
+} from './MemoryGraph3D'
 
 const CATEGORY_LABELS: Record<string, string> = {
   preference: '偏好',
@@ -1450,7 +1450,7 @@ export default function MemoryPage() {
 
         <div className="relative min-h-0 flex-1">
         <div className="absolute inset-0">
-          <MemoryNebula
+          <MemoryGraph3D
             stars={stars}
             modules={coreModules}
             mode={nebulaViewMode}

@@ -36,6 +36,7 @@ import {
 } from "@/services/interaction-tools";
 import { useDialogueCharactersContext } from "../contexts/DialogueCharactersContext";
 import TimeSeparator from "./TimeSeparator";
+import ModelSwitchNotice from "./ModelSwitchNotice";
 import {
   formatTimeSeparator,
   shouldShowMessageTimeSeparator,
@@ -909,7 +910,9 @@ export default function MessageTimeline({
           item.role === "user"
             ? "我"
             : item.role === "narration"
-              ? "旁白"
+              ? item.notice
+                ? "提示"
+                : "旁白"
               : item.speakerName?.trim() ||
                 (roleplayCharacter && characterOverrideScope === "conversation"
                   ? roleplayCharacter.name
@@ -1189,6 +1192,17 @@ export default function MessageTimeline({
           aria-label="对话消息"
         >
           {renderedMessages.map((item, index) => {
+            /*
+             * 系统提示行（目前只有换模型）：不套气泡，画成一条居中分隔。
+             * 放在最前面判断，后面的空壳过滤、头像、气泡逻辑都不适用于它。
+             */
+            if (item.role === "narration" && item.notice) {
+              return (
+                <div key={dialogueMessageKey(item)} data-message-row={dialogueMessageKey(item)}>
+                  <ModelSwitchNotice text={item.text} tone={item.noticeTone} />
+                </div>
+              )
+            }
             /*
              * 空壳消息在上面的 renderedMessages 里已经整条剔除：外层
              * data-message-row 的 div 即使内容为空，仍会被 space-y-5 分到

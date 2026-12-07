@@ -14,6 +14,8 @@ import type { SettingsStorageApi } from '../../src/types/settings-storage'
 import type { PaymentWindowApi } from '../../src/types/payment-window'
 import type { WechatLoginWindowApi } from '../../src/types/wechat-login-window'
 import type { SettingsWindowApi } from '../../src/types/settings-window'
+import type { ModelProviderApi } from '../../src/types/model-provider'
+import type { ModelKeysApi } from '../../src/types/model-keys'
 import type { ReferencePickerWindowApi } from '../../src/types/reference-picker-window'
 import type { VoiceCallWindowApi } from '../../src/types/voice-call-window'
 import type { DataExportApi } from '../../src/types/data-export'
@@ -58,6 +60,11 @@ const ALLOWED_INVOKE = new Set<string>([
   'memory-notes:read-by-title',
   'memory-notes:remove',
   'memory-notes:save',
+  'model-provider:probe',
+  'model-keys:get',
+  'model-keys:set',
+  'model-keys:status',
+  'model-keys:remove',
   'memory:list-agents',
   'memory:load-agent',
   'memory:save-agent-soul',
@@ -329,15 +336,16 @@ contextBridge.exposeInMainWorld('referencePickerWindow', referencePickerWindowAp
 
 const voiceCallWindowApi: VoiceCallWindowApi = {
   open: (options) => invokeChannel('voice-call-window:open', options),
-  hangup: () => invokeChannel('voice-call-window:hangup'),
+  hangup: (payload) => invokeChannel('voice-call-window:hangup', payload),
   syncState: (state) => invokeChannel('voice-call-window:state', state),
   minimize: () => invokeChannel('voice-call-window:minimize'),
-  closeSelf: () => invokeChannel('voice-call-window:close'),
+  closeSelf: (payload) => invokeChannel('voice-call-window:close', payload),
   getAlwaysOnTop: () => invokeChannel('voice-call-window:get-always-on-top'),
   setAlwaysOnTop: (value) =>
     invokeChannel('voice-call-window:set-always-on-top', value),
   onClosed: (callback) => {
-    const listener = () => callback()
+    const listener = (_event: unknown, payload: unknown) =>
+      callback(payload as Parameters<typeof callback>[0])
     onChannel('voice-call-window:closed', listener)
     return () => offChannel('voice-call-window:closed', listener)
   },
@@ -386,6 +394,21 @@ const settingsStorageApi: SettingsStorageApi = {
   getStatus: () => invokeChannel('settings-storage:status'),
 }
 contextBridge.exposeInMainWorld('settingsStorage', settingsStorageApi)
+
+/** 自建供应商的连通性探测：渲染进程发不了跨域请求，走主进程 */
+const modelProviderApi: ModelProviderApi = {
+  probe: (input) => invokeChannel('model-provider:probe', input),
+}
+contextBridge.exposeInMainWorld('modelProvider', modelProviderApi)
+
+/** 自建模型 Key 只存在本机，渲染进程只拿摘要 */
+const modelKeysApi: ModelKeysApi = {
+  get: (providerId) => invokeChannel('model-keys:get', providerId),
+  set: (providerId, keys) => invokeChannel('model-keys:set', providerId, keys),
+  status: () => invokeChannel('model-keys:status'),
+  remove: (providerId) => invokeChannel('model-keys:remove', providerId),
+}
+contextBridge.exposeInMainWorld('modelKeys', modelKeysApi)
 
 contextBridge.exposeInMainWorld('skillTools', {
   saveLocal: (payload: LocalSkillPayload, userUid: string) =>

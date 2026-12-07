@@ -3,7 +3,7 @@
  *
  * 后端 `start` 事件会下发本轮计费参数：
  * - `inputCost`：输入侧（系统提示词 + 历史 + 工具定义）的积分成本，首包前就能确定；
- * - `outputPrice`：每 1K 输出 token 的积分数。
+ * - `outputPrice`：每 1M 输出 token 的积分数。
  *
  * 生成过程中网关不返回 usage，只能按已流出的字符数估算输出 token。
  * 这里刻意与后端 `estimateTokens()` 保持同一套口径（中文 1.5 字符/token、
@@ -19,7 +19,7 @@ export interface LiveBilling {
   inputTokens: number
   /** 输入部分的积分成本（后端已算好，保留两位小数） */
   inputCost: number
-  /** 每 1K 输出 token 的积分单价 */
+  /** 每 1M 输出 token 的积分单价 */
   outputPrice: number
 }
 
@@ -39,7 +39,7 @@ export function estimateTokens(text: string): number {
  */
 export function pointsForOutput(outputTokens: number, outputPrice: number): number {
   if (outputTokens <= 0 || outputPrice <= 0) return 0
-  return roundPoints((outputTokens * outputPrice) / 1000)
+  return roundPoints((outputTokens * outputPrice) / 1_000_000)
 }
 
 /** 积分统一保留两位小数 */

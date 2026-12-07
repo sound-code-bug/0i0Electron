@@ -26,6 +26,11 @@ import { createStreamReducer } from '../utils/sse-reducer'
 import { formatTime, nowTime, parseTime } from '../utils/format'
 import { getClientRuntimeContext } from '@/services/client-context'
 import { useModelCapabilities } from './useModelCapabilities'
+import {
+  buildChatUserModel,
+  buildChatUserModels,
+  conversationModelKey,
+} from '@/stores/modelStore'
 import { loadLocalMemoryContext } from '@/services/local-memory-context'
 import { isObviousFastChat } from '@/services/fast-chat'
 import type { ChatOptions, MessageView, MessageVersion } from '../types'
@@ -315,9 +320,27 @@ export function useChatStream({
               : loadLocalMemoryContext(pendingMessage),
           ])
           const routedToolDefs = routedTools
+          /*
+           * 本轮用哪个模型：选了自建模型就把 Key 一起带上（只存在本机）。
+           * 群聊再加一份按成员的清单，服务端只取本轮发言人那一份。
+           */
+          const activeConversationKey = conversationModelKey(
+            conversationIdRef.current || opts.uuid,
+            agentId && agentId > 0 ? agentId : undefined,
+          )
+          const userModelPayload = await buildChatUserModel(
+            activeConversationKey,
+            agentId ?? 0,
+          )
+          const userModelsPayload = await buildChatUserModels(
+            conversationIdRef.current || opts.uuid || '',
+            agentId && agentId > 0 ? agentId : undefined,
+          )
           const { stream, response } = await streamChat(
             {
               message: pendingMessage,
+              userModel: userModelPayload,
+              userModels: userModelsPayload.length > 0 ? userModelsPayload : undefined,
               conversationUuid: conversationIdRef.current || opts.uuid || undefined,
               stream: streamMode,
               splitReply: segmentedMode,
@@ -778,6 +801,15 @@ export function useChatStream({
           {
             stream: options.streamMode,
             splitReply: options.segmentedMode,
+            // 重新生成也要用同一个自建模型，否则会悄悄换成平台模型并扣积分
+            userModel: await buildChatUserModel(
+              conversationModelKey(conversationIdRef.current, undefined),
+              agentId ?? 0,
+            ),
+            userModels: await buildChatUserModels(
+              conversationIdRef.current || '',
+              agentId && agentId > 0 ? agentId : undefined,
+            ),
           },
           controller.signal,
         )
@@ -865,6 +897,14 @@ export function useChatStream({
             content,
             stream: options.streamMode,
             splitReply: options.segmentedMode,
+            userModel: await buildChatUserModel(
+              conversationModelKey(conversationIdRef.current, undefined),
+              agentId ?? 0,
+            ),
+            userModels: await buildChatUserModels(
+              conversationIdRef.current || '',
+              agentId && agentId > 0 ? agentId : undefined,
+            ),
           },
           controller.signal,
         )

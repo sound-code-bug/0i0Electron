@@ -52,20 +52,46 @@ export function mergeLoadedDialogueMessages(
    * 「耗时」在同步那一刻消失。这里按消息内容把本地值迁移到服务端消息上，
    * 只有刷新页面/重新拉会话才回落到后端 metadata 里的 total_ms。
    */
-  const localElapsed = new Map<string, number>();
+  const localCostMeta = new Map<
+    string,
+    { elapsedMs?: number; remainingPoints?: number }
+  >();
   for (const message of localMessages) {
     if (message.role !== "ai") continue;
-    const elapsed = (message as AiMessage).elapsedMs;
-    if (typeof elapsed === "number" && Number.isFinite(elapsed)) {
-      localElapsed.set(messageKey(message), elapsed);
+    const aiMessage = message as AiMessage;
+    const elapsed = aiMessage.elapsedMs;
+    const remainingPoints = aiMessage.remainingPoints;
+    if (
+      (typeof elapsed === "number" && Number.isFinite(elapsed)) ||
+      (typeof remainingPoints === "number" && Number.isFinite(remainingPoints))
+    ) {
+      localCostMeta.set(messageKey(message), {
+        ...(typeof elapsed === "number" && Number.isFinite(elapsed)
+          ? { elapsedMs: elapsed }
+          : {}),
+        ...(typeof remainingPoints === "number" &&
+        Number.isFinite(remainingPoints)
+          ? { remainingPoints }
+          : {}),
+      });
     }
   }
   const merged = loadedMessages.map((message) => {
     if (message.role !== "ai") return message;
-    const elapsed = localElapsed.get(messageKey(message));
-    return typeof elapsed === "number"
-      ? ({ ...(message as AiMessage), elapsedMs: elapsed } as DialogueMessage)
-      : message;
+    const localCost = localCostMeta.get(messageKey(message));
+    if (!localCost) return message;
+    const aiMessage = message as AiMessage;
+    return {
+      ...aiMessage,
+      // 服务端新版本会从 metadata 带回余额；旧数据则沿用完成瞬间的本地值。
+      ...(aiMessage.elapsedMs === undefined && localCost.elapsedMs !== undefined
+        ? { elapsedMs: localCost.elapsedMs }
+        : {}),
+      ...(aiMessage.remainingPoints === undefined &&
+      localCost.remainingPoints !== undefined
+        ? { remainingPoints: localCost.remainingPoints }
+        : {}),
+    } as DialogueMessage;
   });
   /**
    * 未落库的消息按时间戳插回原位，不能一律追加到末尾。

@@ -92,11 +92,14 @@ export function ProcessStageRows({
   rows,
   startedAt = null,
   now: nowProp,
+  activeDurationMs,
 }: {
   rows: ProcessStage[];
   startedAt?: number | null;
   /** 外部已有时钟时传入；不传则内部按 250ms 自行刷新进行中的耗时 */
   now?: number;
+  /** 当前进行中步骤的强制耗时口径，避免 startedAt 缺失时右侧空白 */
+  activeDurationMs?: number;
 }) {
   const ticking = useNow(
     nowProp === undefined && rows.some((row) => row.status === "active"),
@@ -106,7 +109,10 @@ export function ProcessStageRows({
   return (
     <>
       {rows.map((row, index) => {
-        const duration = stageDuration(row, now, startedAt);
+        const duration =
+          row.status === "active" && activeDurationMs !== undefined
+            ? formatStageDuration(activeDurationMs)
+            : stageDuration(row, now, startedAt);
         /*
          * 逐条推入：一包阶段同时到达时不能整块替换，按行淡入上推，
          * 相邻行给一点延迟，视觉上像一条条往下加。
@@ -160,6 +166,10 @@ export function ProcessStageRows({
                 className="ml-auto shrink-0 pl-1 text-[10.5px] tabular-nums text-(--dlg-text-faint)"
               >
                 {duration}
+              </span>
+            ) : row.status === "active" ? (
+              <span className="ml-auto shrink-0 pl-1 text-[10.5px] text-(--dlg-text-faint)">
+                …
               </span>
             ) : null}
           </div>
@@ -259,6 +269,10 @@ export default function Thinking({
     () =>
       rows.filter(
         (row) =>
+          row.key === "request_wait" ||
+          row.key === "understand" ||
+          row.key === "memory" ||
+          row.key === "context" ||
           row.key === "decision" ||
           row.status === "active" ||
           row.status === "error" ||
@@ -276,6 +290,14 @@ export default function Thinking({
     startedAt !== null && Boolean(activeRow) && !waitingOnUser,
   );
   const elapsed = startedAt !== null ? Math.max(0, now - startedAt) : 0;
+  const preparationElapsed = rows
+    .filter((row) =>
+      ["request_wait", "understand", "memory", "context", "decision"].includes(
+        row.key,
+      ),
+    )
+    .reduce((total, row) => total + (row.durationMs ?? 0), 0);
+  const activeElapsed = Math.max(0, elapsed - preparationElapsed);
 
   const rowSignature = compactRows
     .map((row) => `${row.key}:${row.status}`)
@@ -324,7 +346,7 @@ export default function Thinking({
    * 之前把走过的每一步都铺在正文下面，一屏被过程占满，正文反而看不见；
    * 常见做法是标题旁一个可展开的计数，需要复盘时再点开。
    */
-  const [showAllSteps, setShowAllSteps] = useState(false);
+  const [showAllSteps, setShowAllSteps] = useState(true);
   if (settled) return null;
 
   const runningRows = compactRows.filter(
@@ -349,8 +371,11 @@ export default function Thinking({
               {character.name}
             </span>
             {startedAt !== null && (
-              <span className="text-[10.5px] tabular-nums text-(--dlg-text-faint)">
-                {formatStageDuration(elapsed)}
+              <span className="flex items-center gap-2 text-[10.5px] tabular-nums text-(--dlg-text-faint)">
+                {preparationElapsed > 0 && (
+                  <span>准备 {formatStageDuration(preparationElapsed)}</span>
+                )}
+                <span>总计 {formatStageDuration(elapsed)}</span>
               </span>
             )}
             <span className="sr-only" role="status" aria-live="polite">
@@ -376,6 +401,14 @@ export default function Thinking({
               rows={visibleRows}
               startedAt={startedAt}
               now={now}
+              activeDurationMs={
+                activeRow &&
+                ["think", "reply", "review"].includes(
+                  activeRow.key.split(":")[0] ?? activeRow.key,
+                )
+                  ? activeElapsed
+                  : undefined
+              }
             />
           </div>
           {uniqueTools.length > 0 && (

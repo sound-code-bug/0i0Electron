@@ -1,13 +1,22 @@
 import { useEffect, useState } from "react";
 import {
   Check,
+  ChevronDown,
   Crown,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Laptop,
   Loader2,
+  Lock,
   Mail,
+  MessageCircle,
   PencilLine,
   QrCode,
+  ShieldEllipsis,
   Smartphone,
   Unplug,
+  UserRound,
   Coins,
   Calendar,
   Link2,
@@ -17,9 +26,11 @@ import SettingGroup from "./SettingGroup";
 import ClickableRow from "./ClickableRow";
 import SettingRow from "./SettingRow";
 import BindModal from "./BindModal";
+import ChangePasswordModal from "./ChangePasswordModal";
 import EditProfileModal, { GENDER_OPTIONS } from "./EditProfileModal";
 import WechatAgentPicker from "./WechatAgentPicker";
 import WechatConversationPicker from "./WechatConversationPicker";
+import { Switch } from "@/components/ui/switch";
 import {
   MEMBER_LEVEL_LABELS,
   updateProfile,
@@ -82,6 +93,10 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
   const [wechatUnbinding, setWechatUnbinding] = useState(false);
   /** 公众号授权获取昵称头像中 */
   const [mpProfileLoading, setMpProfileLoading] = useState(false);
+  /** 修改密码弹窗（原「安全」页并进来的） */
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  /** 隐私那些还没生效的开关默认收起，免得当成正常设置 */
+  const [privacyOpen, setPrivacyOpen] = useState(false);
 
   // 绑定成功后刷新用户信息
   const fetchUser = () => {
@@ -194,7 +209,7 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
   return (
     <SettingsPanel
       title="账户"
-      desc="管理账号信息与登录凭据"
+      desc="管理账号信息、登录凭据与隐私偏好"
     >
       {/* 个人信息卡 */}
       <div className="settings-feature-card mb-6 flex items-center gap-4 p-5">
@@ -389,6 +404,113 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
         </SettingGroup>
       </div>
 
+      {/* 登录与安全：原来单独一屏，实际只有改密码和设备两件事 */}
+      <div className="mt-6">
+        <SettingGroup title="登录与安全">
+          <ClickableRow
+            icon={<KeyRound className="size-4" />}
+            label="修改密码"
+            desc="定期更换密码可提升账号安全性"
+            onClick={() => setPasswordOpen(true)}
+          />
+          <ClickableRow
+            icon={<Laptop className="size-4" />}
+            label="Windows 设备（当前）"
+            desc="本机 · 最近活跃于刚刚"
+            value="当前设备"
+            onClick={() => notify("当前设备信息：Windows · 安全状态正常")}
+          />
+          <ClickableRow
+            icon={<ShieldEllipsis className="size-4" />}
+            label="注销账号"
+            desc="如需注销账号，请联系客服处理"
+            onClick={() => notify("注销账号暂未开放，请联系客服处理", "error")}
+          />
+        </SettingGroup>
+      </div>
+
+      {/* 隐私：这几个开关还没有落地的能力，默认收起 */}
+      <div className="mt-6">
+        <SettingGroup
+          title="隐私"
+          desc="当前版本只保存偏好，尚未影响实际展示"
+        >
+          <button
+            type="button"
+            onClick={() => setPrivacyOpen((value) => !value)}
+            aria-expanded={privacyOpen}
+            className="flex w-full cursor-pointer items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-(--color-sidebar-hover)"
+          >
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-(--color-accent)/10 text-(--color-accent)">
+              <Lock className="size-4" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm text-(--color-text-primary)">
+                更多隐私项
+              </span>
+              <span className="mt-0.5 block text-[11px] text-(--color-text-secondary)">
+                展示范围、在线状态、已读回执、个性化推荐
+              </span>
+            </span>
+            <ChevronDown
+              className={`size-4 shrink-0 text-(--color-text-secondary) transition-transform ${
+                privacyOpen ? "rotate-180" : ""
+              }`}
+            />
+          </button>
+          {privacyOpen && (
+            <>
+              <SettingRow
+                icon={
+                  settings.profileVisible ? (
+                    <Eye className="size-4" />
+                  ) : (
+                    <EyeOff className="size-4" />
+                  )
+                }
+                label="个人资料可见"
+                desc="当前版本暂未开放公开主页"
+              >
+                <Switch
+                  checked={settings.profileVisible}
+                  onCheckedChange={(profileVisible) => update({ profileVisible })}
+                />
+              </SettingRow>
+              <SettingRow
+                icon={<UserRound className="size-4" />}
+                label="在线状态"
+                desc="当前版本暂未对外展示在线状态"
+              >
+                <Switch
+                  checked={settings.onlineStatus}
+                  onCheckedChange={(onlineStatus) => update({ onlineStatus })}
+                />
+              </SettingRow>
+              <SettingRow
+                icon={<MessageCircle className="size-4" />}
+                label="已读回执"
+                desc="当前版本暂未接入已读回执"
+              >
+                <Switch
+                  checked={settings.readReceipts}
+                  onCheckedChange={(readReceipts) => update({ readReceipts })}
+                />
+              </SettingRow>
+              <SettingRow
+                icon={<Lock className="size-4" />}
+                label="个性化推荐授权"
+                desc="当前版本暂未接入个性化推荐"
+              >
+                <Switch
+                  checked={settings.personalizedRec}
+                  onCheckedChange={(personalizedRec) => update({ personalizedRec })}
+                />
+              </SettingRow>
+            </>
+          )}
+        </SettingGroup>
+      </div>
+
       {/* 绑定弹窗 */}
       {bindModal && (
         <BindModal
@@ -400,6 +522,11 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
           onSuccess={fetchUser}
           notify={notify}
         />
+      )}
+
+      {/* 修改密码弹窗 */}
+      {passwordOpen && (
+        <ChangePasswordModal onClose={() => setPasswordOpen(false)} notify={notify} />
       )}
 
       {/* 编辑资料弹窗 */}

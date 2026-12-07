@@ -243,24 +243,36 @@ export function stagesFromStart(
   round = 0,
   existing: ProcessStage[] = [],
 ): ProcessStage[] {
-  const next = existing
-    .map((stage) => {
-      if (stage.key === "understand" && stage.status === "active") {
-        return {
-          ...stage,
-          status: "done" as const,
-          label: "看了你的消息",
-          durationMs:
-            stage.durationMs ??
-            (stage.startedAt !== undefined
-              ? Math.max(0, now - stage.startedAt)
-              : undefined),
-        };
-      }
-      return stage;
-    })
-    // 首包前留下的预告行不是真实执行结果，移除；真实步骤由下方 stages 按后端顺序追加。
-    .filter((stage) => stage.status !== "pending");
+  const previewStage = existing.find(
+    (stage) => stage.key === "understand" && stage.status === "active",
+  );
+  const localWaitMs =
+    previewStage?.startedAt !== undefined
+      ? Math.max(0, now - previewStage.startedAt)
+      : 0;
+  const serverPreflightMs = Number(payload.preflight_ms);
+  const networkWaitMs =
+    Number.isFinite(serverPreflightMs) && serverPreflightMs >= 0
+      ? Math.max(0, localWaitMs - serverPreflightMs)
+      : 0;
+
+  const next = existing.filter(
+    (stage) =>
+      stage.status !== "pending" &&
+      !(stage.key === "understand" && stage.status === "active"),
+  );
+
+  // 本地等待与后端准备不是同一段时间。先单独显示请求传输/排队，
+  // 后面再按后端的真实阶段展开，避免把 6 秒总等待全算进「看了你的消息」。
+  if (round === 0 && networkWaitMs >= 100) {
+    next.push({
+      key: "request_wait",
+      label: "请求与网络",
+      detail: "消息送达服务端前",
+      status: "done",
+      durationMs: networkWaitMs,
+    });
+  }
 
   // 新的一轮开始时，上一轮还没收到 done 的阶段统一收尾（工具除外）。
   for (let index = 0; index < next.length; index += 1) {
@@ -292,6 +304,7 @@ export function stagesFromStart(
     const ms = Number(row.ms);
     const durationMs =
       Number.isFinite(ms) && ms >= 0 ? ms : undefined;
+    const decisionMs = Number(payload.decision_ms);
     const existingIndex = next.findIndex((stage) => stage.key === key);
     if (existingIndex >= 0) {
       // 已经显示过的步骤不再重复插入；只补上缺失的耗时。
@@ -307,7 +320,11 @@ export function stagesFromStart(
       detail:
         typeof row.detail === "string" && row.detail.trim()
           ? row.detail.trim()
-          : undefined,
+          : key === "understand" &&
+              Number.isFinite(decisionMs) &&
+              decisionMs > 0
+            ? `其中意图判断 ${formatStageDuration(decisionMs)}`
+            : undefined,
       status: "done",
       durationMs,
     });
