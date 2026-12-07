@@ -1,4 +1,5 @@
 import { Image as ImageIcon } from "lucide-react";
+import { useMediaFrame } from "@/hooks/use-media-frame";
 
 interface ImageGenerationPlaceholderProps {
   /** 画面描述（来自工具参数），不传则显示默认文案 */
@@ -7,10 +8,6 @@ interface ImageGenerationPlaceholderProps {
   aspect?: number;
   className?: string;
 }
-
-/** 与 ImageMessage 的显示上限保持一致：高度最多 360，宽度最多 480 */
-const MAX_HEIGHT = 360;
-const MAX_WIDTH = 480;
 
 /**
  * 图片生成中的占位块。
@@ -26,13 +23,16 @@ export default function ImageGenerationPlaceholder({
   className = "",
 }: ImageGenerationPlaceholderProps) {
   const ratio = Number.isFinite(aspect) && aspect > 0 ? aspect : 3 / 4;
-  // 先按高度上限算宽度，再受宽度上限约束：竖图不会被拉成横条
-  const width = Math.round(Math.min(MAX_WIDTH, MAX_HEIGHT * ratio));
+  const frame = useMediaFrame(ratio);
 
   return (
     <div
       className={`relative max-w-full overflow-hidden rounded-2xl border border-(--dlg-border) bg-(--dlg-surface-strong) ${className}`}
-      style={{ width, aspectRatio: String(ratio) }}
+      style={{
+        aspectRatio: String(ratio),
+        maxWidth: "100%",
+        width: frame.width,
+      }}
       role="status"
       aria-live="polite"
     >

@@ -3,6 +3,11 @@ import { Download, ImageOff } from "lucide-react";
 import { attachUrl } from "@/utils/attach";
 import { downloadImage, imageFileName } from "@/utils/download";
 import ImagePreviewDialog from "@/components/composer/ImagePreviewDialog";
+import { useMediaFrame } from "@/hooks/use-media-frame";
+import {
+  PREVIEW_MEDIA_MAX_HEIGHT,
+  PREVIEW_MEDIA_MAX_WIDTH,
+} from "@/utils/media-layout";
 
 interface ImageMessageProps {
   imageUrl: string;
@@ -19,7 +24,15 @@ export default function ImageMessage({ imageUrl, plain = false, fileName }: Imag
   const [previewOpen, setPreviewOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [ratio, setRatio] = useState(3 / 4);
+  const frame = useMediaFrame(ratio);
   const source = attachUrl(imageUrl);
+
+  // 生成图片一旦是伪造/已丢失地址，不应继续在对话里留下“图片加载失败”大卡。
+  // 普通外链图片仍保留失败提示，方便用户知道链接本身有问题。
+  if (failed && /(?:^|\/)ai-generated(?:\/|$)/i.test(imageUrl)) {
+    return null;
+  }
 
   const download = async () => {
     if (downloading) return;
@@ -33,7 +46,14 @@ export default function ImageMessage({ imageUrl, plain = false, fileName }: Imag
 
   return (
     <>
-      <div className="group relative block w-fit max-w-full">
+      <div
+        className="group relative block w-fit max-w-full"
+        style={{
+          aspectRatio: String(ratio),
+          maxWidth: "100%",
+          width: frame.width,
+        }}
+      >
         <button
           type="button"
           onClick={() => setPreviewOpen(true)}
@@ -42,8 +62,8 @@ export default function ImageMessage({ imageUrl, plain = false, fileName }: Imag
           title={failed ? "图片加载失败" : "点击放大预览"}
           className={
             plain
-              ? "block w-fit max-w-full cursor-zoom-in border-0 bg-transparent p-0 outline-none disabled:cursor-default"
-              : "block max-w-[86%] cursor-zoom-in overflow-hidden rounded-2xl border border-(--dlg-border) bg-(--dlg-surface-strong) p-0 outline-none transition focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 disabled:cursor-default"
+              ? "block size-full cursor-zoom-in border-0 bg-transparent p-0 outline-none disabled:cursor-default"
+              : "block size-full cursor-zoom-in overflow-hidden rounded-2xl border border-(--dlg-border) bg-(--dlg-surface-strong) p-0 outline-none transition focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 disabled:cursor-default"
           }
         >
           {failed ? (
@@ -56,14 +76,17 @@ export default function ImageMessage({ imageUrl, plain = false, fileName }: Imag
               src={source}
               alt="生成图片"
               loading="lazy"
+              onLoad={(event) => {
+                const image = event.currentTarget;
+                if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+                  setRatio(image.naturalWidth / image.naturalHeight);
+                }
+              }}
               onError={() => setFailed(true)}
               className={
                 plain
-                  ? // 纯图：尽量按原比例铺满可用宽度，只在超出视口高度时才收一档。
-                    // 固定 360px 会把竖版自拍压成一条窄图，右侧留出一大片空白，
-                    // 看起来像内容被折进去了。
-                    "max-h-[min(58vh,560px)] w-auto max-w-full rounded-xl object-contain"
-                  : "max-h-[520px] w-full object-contain"
+                  ? "block size-full rounded-xl object-contain"
+                  : "block size-full object-contain"
               }
             />
           )}
@@ -88,6 +111,10 @@ export default function ImageMessage({ imageUrl, plain = false, fileName }: Imag
           alt="生成图片预览"
           fileName={fileName ?? imageFileName(source)}
           onClose={() => setPreviewOpen(false)}
+          style={{
+            maxHeight: PREVIEW_MEDIA_MAX_HEIGHT,
+            maxWidth: PREVIEW_MEDIA_MAX_WIDTH,
+          }}
         />
       )}
     </>

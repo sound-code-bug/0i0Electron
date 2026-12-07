@@ -16,6 +16,7 @@ import {
   recordVoiceCallEnd as persistVoiceCallEnd,
   streamChat,
   type Conversation,
+  type DialogueVideo,
   type HomeContextBinding,
   type ToolResultPayload,
 } from "@/services/api/client-chat";
@@ -39,7 +40,6 @@ import { toToolIdsPayloadAsync } from "@/services/tool-id-map";
 import { DESKTOP_CONTROL_TOOL_NAMES } from "@/services/desktop-control-tools";
 import { isExecutionFirstMode } from "@/services/execution-first-mode";
 import {
-  getRecentAmbientDesktopFrame,
   isSilentDesktopVisionTool,
 } from "@/services/desktop-vision";
 import {
@@ -138,6 +138,10 @@ import {
 } from "@/services/capability-groups";
 import { getActiveSkillUserUid } from "@/services/local-skill-identity";
 import { urlToDataUrl } from "@/utils/image-reference";
+import {
+  claimsUnverifiedVideoWork,
+  isExplicitVideoRequest,
+} from "../utils/video-intent";
 
 /*
  * 技能目录（Level 0）：本地技能注册表是磁盘目录，服务端看不到，
@@ -787,9 +791,6 @@ export function useDialogueChat({
   const toolOptionFlags = () => ({
     functionCallEnabled: capabilitiesRef.current?.functionCall !== false,
     webSearchEnabled: capabilitiesRef.current?.webSearch !== false,
-    // 模型看不了图时，别把「看电脑」这个只读观察工具发出去：模型能看到 schema
-    // 却永远读不到画面，只会反复调用、白等一轮
-    visionEnabled: capabilitiesRef.current?.vision !== false,
   });
   /** 睡着时先不请求模型；等她醒来再发。 */
   const sleepingRef = useRef(false);
@@ -918,8 +919,9 @@ export function useDialogueChat({
         const snapshot = response.data?.persona;
         if (!cancelled && snapshot) {
           const scene = response.data?.scene;
-          setPersonaSnapshot((current) => ({
-            ...current,
+          // 整块替换而不是合并：服务端不再返回某个字段时（例如她开始休息、
+          // 当前活动被清空），旧值必须跟着消失，否则顶栏会一直挂着上一次的场景。
+          setPersonaSnapshot({
             stage:
               typeof snapshot.stage === "string"
                 ? snapshot.stage
@@ -944,7 +946,7 @@ export function useDialogueChat({
                 : typeof scene?.note === "string" && scene.note.trim() !== ""
                   ? scene.note.trim()
                   : undefined,
-          }));
+          });
         }
       } catch {
         // 状态刷新失败不影响聊天
@@ -1199,6 +1201,7 @@ export function useDialogueChat({
     const fileIds = collectAttachmentFileIds(attachments);
     const localFiles = collectAttachmentLocalFiles(attachments);
     const text = buildOutgoingMessage(textArg ?? "", attachmentNames);
+        const videoRequestedThisTurn = isExplicitVideoRequest(text);
     // 正文里的附件标记只发给后端，气泡里用纯文本 + attachments 字段展示，避免重复。
     turnStartedAtRef.current = Date.now();
     const displayText = splitAttachmentMarkers(text).text;
@@ -1462,16 +1465,6 @@ export function useDialogueChat({
       message.warning("请先选择会话或从角色广场进入对话");
       return;
     }
-    const ambientDesktopFrame =
-      !storyMode &&
-      !resumingInteraction &&
-      !editMessageId &&
-      computerAwarenessEnabledRef.current &&
-      lifeEnabledRef.current &&
-      images.length === 0 &&
-      !conversationKeyframe
-        ? getRecentAmbientDesktopFrame(conversationId)
-        : "";
     reportClientTiming('conversation_ready', { hasConversation: Boolean(conversationId) })
     if (requestKey !== conversationId) {
       requestRegistryRef.current.move(
@@ -1829,15 +1822,15 @@ export function useDialogueChat({
         const routeStartedAt = performance.now();
         // 执行优先模式：跳过对话预路由，直接下发一整套执行核心工具。
         // 在长任务里，工具续轮也可能被路由缓存收窄，所以每一轮都读一次。
-        const executionFirst = isExecutionFirstMode(conversationId);
+        const executionFirst =
+          isExecutionFirstMode(conversationId) ||
+          (lifeEnabledRef.current &&
+            computerAwarenessEnabledRef.current);
         const requestTools = storyMode
           ? []
           : await buildRoutedTools(
               conversationId,
               getDialogueToolDefs(activeAgentId, conversationId, {
-                virtualLifeEnabled: lifeEnabledRef.current,
-                computerAwarenessEnabled:
-                  computerAwarenessEnabledRef.current,
                 executionFirst,
                 ...toolOptionFlags(),
               }),
@@ -1898,6 +1891,17 @@ export function useDialogueChat({
          */
         let postToolNudgeRound = 0;
         const MAX_POST_TOOL_NUDGES = 2;
+        /**
+         * 「我做不了」这类认输一共只推一次。
+         *
+         * 实测：用户问「能不能查到 Hermes 怎么查的」，模型答「查不到，它没公开」——
+         * 这是一个完整回答，却因为句子里有「查不到」被判成推脱，被连着推了 8 次，
+         * 同一段话改着标点上了 9 条屏、扣了 9 次积分。认输推一次还不改口，就是真做不了。
+         */
+        let cannotAccessNudgeRound = 0;
+        const MAX_CANNOT_ACCESS_NUDGES = 1;
+        let videoNudgeRound = 0;
+        const MAX_VIDEO_NUDGES = 1;
         const looksLikeAbandoningTask = (value: string): boolean => {
           const text = value.trim();
           if (!text) return false;
@@ -1924,6 +1928,17 @@ export function useDialogueChat({
         const claimsCannotAccess = (value: string): boolean => {
           const text = value.trim();
           if (!text) return false;
+          /*
+           * 直接说「我查不了」不能因为补了两句解释就当成完成答复。
+           *
+           * 实测「查一下我的 IP」被答成「我查不了你的 IP。要是我这边能看到……」，
+           * 两句话都像完整回答，于是没有推模型调用 terminal_exec；下一轮它反而
+           * 编造了已经执行命令的结果。真正的完整解释仍用原因词排除；即使误判，
+           * 下面也只允许推动一次，不会再把同一段话连续上屏、重复扣积分。
+           */
+          if (/因为|原因|一是|二是|具体|解释|文档|公开|我这边用的是|接口是/.test(text)) {
+            return false;
+          }
           return /看不到|看不见|瞧不见|拿不到|取不到|查不了|查不到|没有[^。，！？!?\n]{0,12}工具|没有权限|没法查|没法看|无法查询|无法访问|无法操作|我这边(?:没有|碰不到|看不到)|只有客户端|你自己去|你得自己去/.test(
             text,
           );
@@ -1986,8 +2001,34 @@ export function useDialogueChat({
         /** 和上一次被推回去的旁白是不是同一句（模型卡住复读的判据）。 */
         const isSameNarration = (value: string): boolean => {
           if (lastNarration === "") return false;
-          const norm = (s: string) => s.replace(/\s+/g, "");
-          return norm(lastNarration) === norm(value);
+          /**
+           * 只比「完全一样」挡不住复读：模型每次改两个词、换个动作描写，
+           * 就会绕过去。这里去掉括号动作和标点后按二元组重合率比一遍，
+           * 语义几乎相同的段落也当成同一句，直接收尾。
+           */
+          const core = (s: string) =>
+            s
+              .replace(/（[^）]*）/g, "")
+              .replace(/\([^)]*\)/g, "")
+              .replace(/[\s，。！？、；：“”"'‘’（）《》【】…—,.!?;:]/g, "");
+          const a = core(lastNarration);
+          const b = core(value);
+          if (a === b) return true;
+          if (!a || !b) return false;
+          if (a.includes(b) || b.includes(a)) return true;
+          const bigrams = (s: string) => {
+            const set = new Set<string>();
+            for (let i = 0; i < s.length - 1; i += 1) set.add(s.slice(i, i + 2));
+            return set;
+          };
+          const ga = bigrams(a);
+          const gb = bigrams(b);
+          if (ga.size === 0 || gb.size === 0) return false;
+          let shared = 0;
+          ga.forEach((gram) => {
+            if (gb.has(gram)) shared += 1;
+          });
+          return shared / Math.min(ga.size, gb.size) >= 0.6;
         };
         // 经验沉淀的信号累计（跨工具轮）：本轮跑了多少次工具续轮、用到哪些工具
         let usedToolRounds = 0;
@@ -2022,6 +2063,7 @@ export function useDialogueChat({
         // 「本轮图片策略」仍在提示词里、或被回注的成品图触发，反复再调一次
         // generate_selfie，表现为「一直在生成图片」。这里做一次性闸门。
         let imageGeneratedThisTurn = false;
+        let videoGeneratedThisTurn = false;
         /**
          * 工具轮安全阀：多步任务（联网研究 / 桌面控制 / 改代码）需要较多轮次，
          * 但任何情况都不该无限循环。
@@ -2081,6 +2123,7 @@ export function useDialogueChat({
           let chargedPoints = 0;
           let pointsSettled = false;
           let remainingPoints: number | undefined;
+          let settledVideo: DialogueVideo | undefined;
           let pendingAssistantText = "";
           let streamTimer: number | null = null;
           /*
@@ -2169,6 +2212,7 @@ export function useDialogueChat({
                   tools: roundTools.length
                     ? roundTools.map((tool) => ({ ...tool }))
                     : undefined,
+                  video: settledVideo,
                   streaming,
                   memoryUsed: memoryUsed > 0 ? memoryUsed : undefined,
                   pointsConsumed: pointsSettled ? chargedPoints : undefined,
@@ -2355,13 +2399,9 @@ export function useDialogueChat({
                       ...(conversationKeyframe
                         ? [conversationKeyframe]
                         : []),
-                      ...(ambientDesktopFrame
-                        ? [ambientDesktopFrame]
-                        : []),
                     ].slice(0, 4)
                   : pendingCameraImages.splice(0, 4),
-              ephemeralImages:
-                round === 0 && Boolean(ambientDesktopFrame),
+              ephemeralImages: false,
               fileIds: round === 0 && fileIds.length ? fileIds : undefined,
               localFiles:
                 localFiles.length ? localFiles : undefined,
@@ -2707,6 +2747,30 @@ export function useDialogueChat({
                   if (used > 0) {
                     memoryUsed = used;
                     applyMemoryUsage(used);
+                  }
+                  const generatedVideo =
+                    payload.video && typeof payload.video === "object"
+                      ? (payload.video as Record<string, unknown>)
+                      : null;
+                  const generatedVideoUrl = String(
+                    generatedVideo?.url ?? "",
+                  ).trim();
+                  if (generatedVideoUrl) {
+                    settledVideo = {
+                      url: generatedVideoUrl,
+                      cover_url: String(generatedVideo?.cover_url ?? "").trim(),
+                      duration: Number(generatedVideo?.duration) || undefined,
+                      aspect_ratio: String(
+                        generatedVideo?.aspect_ratio ?? "",
+                      ).trim(),
+                      resolution: String(
+                        generatedVideo?.resolution ?? "",
+                      ).trim(),
+                      task_id: Number(generatedVideo?.task_id) || undefined,
+                      points_consumed:
+                        Number(generatedVideo?.points_consumed) || undefined,
+                    };
+                    commitAssistantText(false);
                   }
                   // 后端扣费结果：本轮消耗 + 剩余积分
                   const hasChargedPoints =
@@ -3151,18 +3215,50 @@ export function useDialogueChat({
              * 3. 和上一次被推回去的旁白逐字相同，说明模型卡住复读，再推只会再来一遍。
              * 任一不满足就当作说完了直接收尾。
              */
+            const cannotAccess = claimsCannotAccess(assistantText);
+            const processNarration =
+              !cannotAccess && looksLikeProcessNarration(assistantText);
+            const hasGenerateVideoTool = toolsForRequest.some(
+              (tool) => toolDefinitionName(tool) === "generate_video",
+            );
+            const missingVideoToolCall =
+              videoRequestedThisTurn &&
+              hasGenerateVideoTool &&
+              !videoGeneratedThisTurn &&
+              !usedToolNames.has("generate_video");
+            const unverifiedVideoClaim =
+              missingVideoToolCall &&
+              claimsUnverifiedVideoWork(assistantText);
+            const nudgeBudgetLeft = cannotAccess
+              ? cannotAccessNudgeRound < MAX_CANNOT_ACCESS_NUDGES
+              : nudgeRound < MAX_NUDGE_ROUNDS;
+            if (
+              unverifiedVideoClaim &&
+              hasVisibleText &&
+              videoNudgeRound < MAX_VIDEO_NUDGES
+            ) {
+              videoNudgeRound += 1;
+              nudgePending = true;
+              lastNarration = assistantText.trim();
+              assistantText = "";
+              visibleAssistantText = "";
+              pendingAssistantText = "";
+              toolResults = [];
+              toolRoundReasoning = "";
+              continue;
+            }
             if (
               isTaskRound &&
               !forceFinal &&
               neverUsedTool &&
               hasVisibleText &&
               hasExecutableTool(toolsForRequest) &&
-              (looksLikeProcessNarration(assistantText) ||
-                claimsCannotAccess(assistantText)) &&
+              (processNarration || cannotAccess) &&
               !isSameNarration(assistantText) &&
-              nudgeRound < MAX_NUDGE_ROUNDS
+              nudgeBudgetLeft
             ) {
               nudgeRound += 1;
+              if (cannotAccess) cannotAccessNudgeRound += 1;
               nudgePending = true;
               /*
                * 这一句旁白已经上屏，记下来当作「推动失败时的兜底正文」：
@@ -3207,6 +3303,12 @@ export function useDialogueChat({
               toolRoundReasoning = "";
               continue;
             }
+            if (unverifiedVideoClaim) {
+              assistantText =
+                "这次视频没有真正提交成功：模型没有调用视频生成工具，我不会把正文里的“已提交”当成真实结果。你可以再发一次，我会重新尝试调用。";
+              visibleAssistantText = assistantText;
+              pendingAssistantText = "";
+            }
             finalReplyText = extractToolHistoryReply(assistantText).trim();
             if (!finalReplyText) finalReplyText = lastNarration;
             // 剧情模式若整轮没收到任何 story_* 内容（典型是风控拦截只回了普通
@@ -3243,6 +3345,7 @@ export function useDialogueChat({
             isGroup: active?.type === "group",
             userText: text,
             userImages: userImagesForTools,
+            currentUserImages: images,
             userImageRefs: userImageRefsForTools,
             historyImages: collectHistoryReferenceImages(active?.messages ?? []),
             imageStrategy: effectiveImageStrategy ?? undefined,
@@ -3352,6 +3455,8 @@ export function useDialogueChat({
               (call.name === "generate_selfie" ||
                 call.name === "generate_image") &&
               (imageGeneratedThisTurn || sameSentenceRecentImage);
+            const repeatedVideoGeneration =
+              call.name === "generate_video" && videoGeneratedThisTurn;
             const taskBeforeStop = getActiveDesktopTask(conversationId);
             const blockedPrematureStop =
               call.name === "desktop_control_stop" &&
@@ -3402,6 +3507,17 @@ export function useDialogueChat({
                   ok: false,
                   error:
                     "本轮已经看过一次屏幕。请直接根据刚才的截图继续回答，不要重复截图。",
+                }),
+              };
+            } else if (repeatedVideoGeneration) {
+              result = {
+                tool_call_id: call.tool_call_id,
+                name: call.name,
+                arguments: call.arguments,
+                content: JSON.stringify({
+                  ok: false,
+                  error:
+                    "本轮已经生成过视频。不要再生成第二个版本，直接根据已返回的视频回复用户。",
                 }),
               };
             } else if (repeatedImageGeneration) {
@@ -3503,6 +3619,9 @@ export function useDialogueChat({
                 // 工具结果不是 JSON 时忽略兜底，不影响正常流程。
               }
             }
+            if (result.name === "generate_video" && toolResultSucceeded(result.content)) {
+              videoGeneratedThisTurn = true;
+            }
             for (const image of result.clientImages ?? []) {
               if (pendingCameraImages.length >= 4) break;
               pendingCameraImages.push(image);
@@ -3586,9 +3705,6 @@ export function useDialogueChat({
             const expandedTools = applyPendingCapabilityExpansion(
               conversationId,
               getDialogueToolDefs(activeAgentId, conversationId, {
-                virtualLifeEnabled: lifeEnabledRef.current,
-                computerAwarenessEnabled:
-                  computerAwarenessEnabledRef.current,
                 ...toolOptionFlags(),
               }),
             );

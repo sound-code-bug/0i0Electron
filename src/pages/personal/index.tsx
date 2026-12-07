@@ -5,6 +5,7 @@ import {
   Bell,
   CheckCircle2,
   ChevronRight,
+  Clapperboard,
   Clock3,
   Coins,
   Compass,
@@ -198,6 +199,12 @@ const QUICK_ENTRIES = [
     desc: "把灵感画出来",
     icon: ImagePlus,
     route: "/imageGeneration",
+  },
+  {
+    label: "视频生成",
+    desc: "让画面动起来",
+    icon: Clapperboard,
+    route: "/videoGeneration",
   },
   {
     label: "会话中心",

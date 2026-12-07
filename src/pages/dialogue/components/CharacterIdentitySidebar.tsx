@@ -32,7 +32,7 @@ interface CharacterIdentitySidebarProps {
   /** 虚拟生命开关 */
   lifeEnabled: boolean;
   onToggleLife: () => void;
-  /** 虚拟生命的只读电脑感知开关 */
+  /** 虚拟生命的电脑访问总开关 */
   computerAwarenessEnabled: boolean;
   onToggleComputerAwareness: () => void;
   /** 顶栏图标点进来时请求的页签 */

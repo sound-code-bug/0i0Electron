@@ -24,6 +24,9 @@ const SKIP_DIRS = new Set([
   'Program Files',
   'Program Files (x86)',
   'ProgramData',
+  // 本地记忆库由客户端自己每轮写入（关系快照 + 索引），不是模型改的文件。
+  // 不排除的话，「已编辑 N 个文件」会把这两条算到模型头上。
+  '0i0-memory',
 ])
 
 export interface RecentFileChange {

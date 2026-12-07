@@ -54,6 +54,7 @@ export function parseIncomingMessage(raw: unknown): IncomingMessage | null {
     agentId,
     interactionId,
     icon,
+    time,
   } = raw as Record<string, unknown>
   if (typeof title !== 'string' || !title.trim()) return null
   return {
@@ -68,6 +69,10 @@ export function parseIncomingMessage(raw: unknown): IncomingMessage | null {
         ? interactionId
         : undefined,
     icon: typeof icon === 'string' && icon ? icon : undefined,
+    time:
+      typeof time === 'number' && Number.isFinite(time) && time > 0
+        ? time
+        : undefined,
   }
 }
 
@@ -82,6 +87,11 @@ export async function sendMessageNotification(
     inAppOnly?: boolean
     alsoInApp?: boolean
     persistent?: boolean
+    /**
+     * 是否写入服务端通知中心，默认写。
+     * 后端已经为同一条消息建过通知时传 false，否则消息中心会出现两条同一个事件。
+     */
+    persist?: boolean
   } = {},
 ): Promise<NotifyResult> {
   const message = parseIncomingMessage(raw)
@@ -98,21 +108,24 @@ export async function sendMessageNotification(
 
   // 消息中心是站内消息列表，始终记录完整内容；
   // 系统通知开关只控制桌面弹窗 / 提示音，不应让站内消息丢失。
-  void createClientNotification({
-    type: resolveNotificationType(message),
-    title: message.title,
-    desc: notificationDesc,
-    ...(message.route ? { route: message.route } : {}),
-    ...(message.agentId ? { agent_id: message.agentId } : {}),
-    ...(message.conversationId
-      ? { conversation_uuid: message.conversationId }
-      : {}),
-  }).catch(() => {})
+  if (options.persist !== false) {
+    void createClientNotification({
+      type: resolveNotificationType(message),
+      title: message.title,
+      desc: notificationDesc,
+      ...(message.route ? { route: message.route } : {}),
+      ...(message.agentId ? { agent_id: message.agentId } : {}),
+      ...(message.conversationId
+        ? { conversation_uuid: message.conversationId }
+        : {}),
+    }).catch(() => {})
+  }
 
   useNotificationStore.getState().addNotification({
     type: resolveNotificationType(message),
     title: message.title,
     desc: notificationDesc,
+    time: message.time,
     route: message.route,
     conversationId: message.conversationId,
     agentId: message.agentId,

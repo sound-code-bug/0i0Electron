@@ -59,6 +59,8 @@ export interface ProactivePollMessage {
   agent_icon?: string
   /** 剧情名称（剧情类 agent 或群聊剧情；无则 null） */
   story_name?: string | null
+  /** 这条消息本身的落库时间（ms）。通知中心按它算时间，别用轮询到的时间。 */
+  time?: number | null
 }
 
 /** 轮询结果（poll 的 data；无消息时 message 为 null） */

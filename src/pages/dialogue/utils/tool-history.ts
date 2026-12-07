@@ -11,12 +11,20 @@ const TOOL_HISTORY_PREFIX = "[本地工具执行记录]";
 
 export function extractToolHistoryReply(text: string): string {
   const trimmed = text.replace(/^\s+/, "");
-  if (!trimmed.startsWith(TOOL_HISTORY_PREFIX)) return text;
+  const prefixIndex = trimmed.indexOf(TOOL_HISTORY_PREFIX);
+  if (prefixIndex < 0) return text;
+
+  /*
+   * 标记前面偶尔还会带一句内部提示，例如
+   * 「（更早的工具调用记录已省略……）」。
+   * 这也是工具回放的一部分，不能因为它挡在抬头前面就整段漏进聊天气泡。
+   */
+  const history = trimmed.slice(prefixIndex);
 
   for (const marker of ["本轮答复：", "本轮答复:"]) {
-    const index = trimmed.indexOf(marker);
+    const index = history.indexOf(marker);
     if (index >= 0) {
-      return trimmed.slice(index + marker.length).trimStart();
+      return history.slice(index + marker.length).trimStart();
     }
   }
   return "";

@@ -23,6 +23,14 @@ export const http = axios.create({
 
 type UnauthorizedHandler = () => void
 const unauthorizedHandlers = new Set<UnauthorizedHandler>()
+/**
+ * 最近一次认证失败的时间。
+ *
+ * 主进程里可能同时有多个请求在跑（未读数、菜单、用户资料）。任何一个先失败都会
+ * 触发登出，但其余请求可能更晚才返回 401；没有窗口期就会反复清会话、反复跳转。
+ */
+let lastUnauthorizedAt = 0
+const UNAUTHORIZED_DEDUPE_MS = 3000
 
 /**
  * 订阅 401 事件（例如登录页挂载时同步刷新用户态）。
@@ -35,6 +43,9 @@ export function onUnauthorized(handler: UnauthorizedHandler): () => void {
 
 function handleUnauthorized(): void {
   clearToken()
+  const now = Date.now()
+  if (now - lastUnauthorizedAt < UNAUTHORIZED_DEDUPE_MS) return
+  lastUnauthorizedAt = now
   unauthorizedHandlers.forEach((fn) => fn())
 }
 

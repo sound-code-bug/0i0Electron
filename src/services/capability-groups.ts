@@ -17,6 +17,7 @@ import { getDesktopControlToolDefs } from '@/services/desktop-control-tools'
 import { getDesktopToolDefs } from '@/services/desktop-tools'
 import { getApiToolDefs } from '@/services/api-tool'
 import { getImageToolDefs } from '@/services/image-tools'
+import { getVideoToolDefs } from '@/services/video-tools'
 import { INTERACTION_TOOLS } from '@/services/interaction-tools'
 import { LOCAL_SKILL_TOOL } from '@/services/local-skill-router'
 import { SKILL_SCRIPT_TOOL } from '@/services/skill-runtime'
@@ -61,6 +62,7 @@ export const CAPABILITY_TOOL_GROUPS: Record<string, ToolDefBuilder[]> = {
    */
   media: [
     () => getImageToolDefs(),
+    () => getVideoToolDefs(),
     () => getWardrobeToolDefs(),
     () => getClientActionToolDefs(),
   ],
@@ -90,6 +92,9 @@ const CAPABILITY_KEY_ALIASES: Record<string, string> = {
   image_generate: 'media',
   image_assistant: 'media',
   image_tools: 'media',
+  video_generation: 'media',
+  video_generate: 'media',
+  video_tools: 'media',
   wardrobe: 'media',
   file: 'files',
   web: 'browser',

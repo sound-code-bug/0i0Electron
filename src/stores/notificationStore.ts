@@ -83,7 +83,9 @@ interface NotificationState {
   /** 是否已成功从服务端同步过一次 */
   loaded: boolean
   /** 新增一条通知（自动置顶、标记未读、超限丢弃最旧） */
-  addNotification: (n: Omit<NotificationItem, 'id' | 'time' | 'read'>) => void
+  addNotification: (
+    n: Omit<NotificationItem, 'id' | 'time' | 'read'> & { time?: number },
+  ) => void
   /** 标记单条已读 */
   markRead: (id: string) => void
   /** 一键全读 */
@@ -109,7 +111,7 @@ export const useNotificationStore = create<NotificationState>()(
           const item: NotificationItem = {
             ...n,
             id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-            time: Date.now(),
+            time: n.time ?? Date.now(),
             read: false,
           }
           const duplicate = state.notifications.find(
@@ -197,9 +199,16 @@ export const useNotificationStore = create<NotificationState>()(
               }))
             set((state) => {
               const serverKeys = new Set(serverItems.map(notificationKey))
-              const localOnly = state.notifications.filter(
-                (item) => !serverKeys.has(notificationKey(item)),
-              )
+              const localOnly = state.notifications
+                .filter((item) => !serverKeys.has(notificationKey(item)))
+                // 对话 / 角色类通知以服务端为唯一来源：服务端删掉之后，
+                // 本地这条不能靠「本地独有」一直留着，否则消息中心永远多一条
+                // 点进去是空的记录。只保留刚写入、服务端还没收录的那两分钟。
+                .filter(
+                  (item) =>
+                    (item.type !== 'dialogue' && item.type !== 'agent') ||
+                    Date.now() - item.time < CONTENT_DEDUPE_WINDOW,
+                )
               const notifications = mergeRecentDuplicates([
                 ...serverItems,
                 ...localOnly,

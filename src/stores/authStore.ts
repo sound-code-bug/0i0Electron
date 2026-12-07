@@ -2,7 +2,11 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { SessionUser } from '@/pages/login/components/types'
 import { getUserInfo, type UserInfo } from '@/services/api/client-user'
-import { clearClientRefreshToken, clearClientToken } from '@/services/api/index'
+import {
+  clearClientRefreshToken,
+  clearClientToken,
+  getClientToken,
+} from '@/services/api/index'
 import { clearCachedMessages } from '@/services/message-cache'
 import { resetInteractionStore } from '@/services/interaction-tools'
 import { clearConversationMaxPermissions } from '@/services/conversation-max-permission'
@@ -143,6 +147,12 @@ export const useAuthStore = create<AuthState>()(
       userInfo: null,
       userInfoLoading: false,
       fetchUserInfo: async () => {
+        // 没有会话 / token 时不再请求：401 后会留下空的 user，
+        // 这类页面仍会调 fetchUserInfo，请求只会重复 401 并让资料一直“加载中”。
+        if (!get().user || !getClientToken()) {
+          set({ userInfoLoading: false, userInfo: null })
+          return null
+        }
         // 已有进行中的请求 → 复用同一个 Promise，避免并发重复
         if (fetchUserInfoPromise) return fetchUserInfoPromise
 
@@ -186,10 +196,15 @@ export const useAuthStore = create<AuthState>()(
 export const getAuthUser = (): SessionUser | null => useAuthStore.getState().user
 
 /**
- * 401 登录失效（token 已被请求层清除）同样视为登出：清掉所有用户态数据。
- * 只清用户态、不额外跳转，保持原有的登录流程不变。
+ * 401 登录失效（token 已被请求层清除）必须视为登出。
+ *
+ * 之前只清用户态数据、保留 session.user，导致左下角继续按本地会话显示“已登录”，
+ * 而所有接口都在 401。这里同时清会话，侧栏会立即回到未登录状态；
+ * 跳转仍由需要登录的页面（如 AuthGuard）决定，避免后台轮询把普通浏览打断。
  */
-onUnauthorized(clearUserScopedState)
+onUnauthorized(() => {
+  useAuthStore.getState().clearSession()
+})
 
 /**
  * 统一登录态判断：以本地持久化的会话（user）为准。

@@ -16,6 +16,13 @@ import {
 export { getActiveConversationUuid, setActiveConversationUuid } from '@/utils/active-conversation'
 
 /**
+ * 只有「刚发生」的主动消息才弹提示。
+ * 断网/关机期间攒下的旧消息，重连轮询到时不打扰用户；
+ * 消息本身在消息中心和会话里都还在，用户打开就能看到。
+ */
+const NOTIFY_MAX_AGE_MS = 30 * 60_000
+
+/**
  * 全局主动消息轮询泵（独立于对话页面，挂在 MainLayout 内）。
  * - 每 15 秒拉取一次全局待推送消息，用户在任意页面都能及时收到主动消息
  * - 收到消息后确认（ack）移出队列，再通过 CustomEvent('proactive-message') 广播：
@@ -69,16 +76,25 @@ export function ProactivePollPump() {
         // 注意用 document.hasFocus()（窗口失焦即通知），而非 visibilityState（失焦仍为 visible）
         const watching =
           document.hasFocus() && !!msg.conversation_uuid && msg.conversation_uuid === getActiveConversationUuid()
-        if (!watching) {
-          void sendMessageNotification({
-            title: `${msg.agent_name || 'AI 主动消息'}${msg.mood ? ` · ${msg.mood}` : ''}`,
-            body: msg.content,
-            source: msg.story_name || '主动对话',
-            icon: iconDataUrl,
-            route: '/dialogue',
-            conversationId: msg.conversation_uuid,
-            agentId: msg.agent_id,
-          })
+        // 时间取消息本身的落库时间，不是轮询到的时间
+        const messageTime =
+          typeof msg.time === 'number' && msg.time > 0 ? msg.time : Date.now()
+        const isFresh = Date.now() - messageTime <= NOTIFY_MAX_AGE_MS
+        if (!watching && isFresh) {
+          void sendMessageNotification(
+            {
+              title: `${msg.agent_name || 'AI 主动消息'}${msg.mood ? ` · ${msg.mood}` : ''}`,
+              body: msg.content,
+              source: msg.story_name || '主动对话',
+              icon: iconDataUrl,
+              route: '/dialogue',
+              conversationId: msg.conversation_uuid,
+              agentId: msg.agent_id,
+              time: messageTime,
+            },
+            // 后端在生成主动消息时已经写过一条通知，这里不能再写第二条
+            { persist: false },
+          )
         }
 
         // 广播给列表刷新 / 对话页追加

@@ -714,6 +714,12 @@ export default function ChatPanel({
         if (!res?.ok) throw new Error(res?.error?.message ?? '浏览器操作失败：请先打开网页')
         return res.data
       },
+      async capturePage() {
+        if (!browserControlRef.current) {
+          throw new Error('侧边栏浏览器尚未就绪')
+        }
+        return browserControlRef.current.capturePage()
+      },
     })
     return () => registerBrowserCallbacks(null)
   }, [uuid])

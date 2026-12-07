@@ -96,14 +96,16 @@ export default function DialogueHeader({
           : persona?.availability === "busy"
             ? "在忙"
             : "";
-  const personaText = [
-    persona?.stage,
-    persona?.mood,
-    persona?.conversationScene,
-    lifeScene,
-  ]
+  // 前三段是并列的状态标签，用「·」分隔；最后一段是「她此刻在做什么」，
+  // 用逗号接在后面读成一整句，否则「平静 · 瘫在沙发上…」看着像两件无关的事。
+  const statusText = [persona?.stage, persona?.mood, persona?.conversationScene]
     .filter(Boolean)
     .join(" · ");
+  const personaText = lifeScene
+    ? statusText
+      ? `${statusText}，${lifeScene}`
+      : lifeScene
+    : statusText;
 
   return (
     <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-(--dlg-border-soft) bg-(--dlg-panel) px-2.5 backdrop-blur-xl">

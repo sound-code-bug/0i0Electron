@@ -72,10 +72,7 @@ import {
   isVirtualLifeComputerAwarenessEnabled,
   setVirtualLifeComputerAwareness,
 } from "@/services/virtual-life-computer-awareness";
-import {
-  clearAmbientDesktopFrame,
-  refreshAmbientDesktopFrame,
-} from "@/services/desktop-vision";
+import { clearAmbientDesktopFrame } from "@/services/desktop-vision";
 import { useDialogueHistory } from "./hooks/useDialogueHistory";
 import {
   LONG_TEXT_MARKER,
@@ -398,6 +395,7 @@ export default function Dialogue() {
   const {
     historyStates,
     activateConversation,
+    ensureConversationHistory,
     loadOlderMessages,
     appendNewerMessages,
     resetConversationHistory,
@@ -486,6 +484,10 @@ export default function Dialogue() {
       async evalJs(script: string) {
         const control = await waitForBrowserControl();
         return control.evalJs(script);
+      },
+      async capturePage() {
+        const control = await waitForBrowserControl();
+        return control.capturePage();
       },
     });
 
@@ -718,6 +720,41 @@ export default function Dialogue() {
   const active = conversations.find(
     (conversation) => conversation.id === activeId,
   );
+  const activeConversationType = active?.type;
+  const activeHistory = historyStates[activeId];
+  const activeHistoryFailureCount = activeHistory?.failureCount ?? 0;
+  /**
+   * 首屏历史的兜底加载。
+   *
+   * 会话既可能从列表点击激活，也可能从通知 / 深链直接把 uuid 放进 URL。
+   * 两条路径都必须能拉起历史；失败后也自动退避重试，避免页面停在空白态，
+   * 直到用户发送下一条消息才由另一条同步链路把旧消息补回来。
+   */
+  useEffect(() => {
+    if (
+      !activeId ||
+      !activeConversationType ||
+      activeConversationType === "group"
+    ) {
+      return;
+    }
+    if (activeHistory?.loaded || activeHistory?.loading) return;
+
+    const delay = activeHistoryFailureCount
+      ? Math.min(1_000 * 2 ** (activeHistoryFailureCount - 1), 10_000)
+      : 0;
+    const timer = window.setTimeout(() => {
+      void ensureConversationHistory(activeId);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [
+    activeConversationType,
+    activeHistory?.loaded,
+    activeHistory?.loading,
+    activeHistoryFailureCount,
+    activeId,
+    ensureConversationHistory,
+  ]);
   const activeDisplay = useMemo(
     () => (active ? getConversationDisplay(active) : undefined),
     [active],
@@ -1078,7 +1115,7 @@ export default function Dialogue() {
 
   const toggleLife = async () => {
     if (lifeSaving) return;
-    const next = !lifeEnabled;
+    const next = !conversationLifeEnabled;
     // 积分为 0 时禁止开启虚拟生命（关闭始终允许）
     if (next && (outOfPoints || (accountPoints !== null && accountPoints <= 0))) {
       message.warning("积分为 0，无法开启虚拟生命，请先充值");
@@ -1128,53 +1165,26 @@ export default function Dialogue() {
 
   const toggleComputerAwareness = async () => {
     if (!active?.id) return;
-    if (!lifeEnabled) {
+    if (!conversationLifeEnabled) {
       message.warning("请先开启虚拟生命");
       return;
     }
-    if (typeof window === "undefined" || !window.desktopControl) {
-      message.warning("电脑感知仅在 Electron 桌面客户端可用");
+    if (
+      typeof window === "undefined" ||
+      (typeof window.desktopTools?.tool !== "function" &&
+        typeof window.terminalTools?.tool !== "function")
+    ) {
+      message.warning("电脑访问仅在 Electron 桌面客户端可用");
       return;
     }
 
     const next = !computerAwarenessEnabled;
     setVirtualLifeComputerAwareness(active.id, next);
+    if (!next) {
+      clearAmbientDesktopFrame(active.id);
+    }
     refreshComputerAwareness((value) => value + 1);
   };
-
-  // 电脑感知只在 0i0 不在前台时低频采样，不抢焦点、不弹窗，也不生成
-  // 对话消息。样本仅留在内存，模型下一轮可静默取用。
-  useEffect(() => {
-    if (
-      !activeId ||
-      !computerAwarenessEnabled ||
-      active?.type === "group" ||
-      active?.type === "story"
-    ) {
-      return;
-    }
-
-    let disposed = false;
-    let timer = 0;
-    const schedule = () => {
-      const jitter = Math.floor(Math.random() * 45_000);
-      timer = window.setTimeout(run, 180_000 + jitter);
-    };
-    const run = () => {
-      if (disposed) return;
-      if (!document.hasFocus()) {
-        void refreshAmbientDesktopFrame(activeId).finally(schedule);
-      } else {
-        schedule();
-      }
-    };
-
-    schedule();
-    return () => {
-      disposed = true;
-      if (timer) window.clearTimeout(timer);
-    };
-  }, [active?.type, activeId, computerAwarenessEnabled]);
 
   // 通知点击后通过 ?uuid= 打开对应角色会话；记录当前视图，
   // 只有窗口聚焦且会话匹配时才把主动消息视为已读。
@@ -1694,7 +1704,7 @@ export default function Dialogue() {
             agentId={active?.agentId}
             roleplayCharacter={roleplayCharacter}
             personaState={displayPersona}
-            lifeEnabled={lifeEnabled}
+            lifeEnabled={conversationLifeEnabled}
             onToggleLife={() => void toggleLife()}
             computerAwarenessEnabled={computerAwarenessEnabled}
             onToggleComputerAwareness={() => void toggleComputerAwareness()}
@@ -1831,8 +1841,8 @@ export default function Dialogue() {
                         />
                       </div>
 
-                      <div className="relative z-30 shrink-0">
-                        <div className="mx-auto w-full max-w-[780px] px-6 pb-5">
+                      <div className="relative z-30 w-full shrink-0">
+                        <div className="mx-auto w-full max-w-[780px] px-6">
                           <QueuedMessages
                             items={queuedMessages}
                             onEdit={updateQueuedMessage}
@@ -1906,7 +1916,8 @@ export default function Dialogue() {
                               </div>
                             </div>
                           )}
-                          <DialogueComposer
+                        </div>
+                        <DialogueComposer
                             disabled={outOfPoints}
                             disabledHint="积分已用完，充值后即可继续发送"
                             isGroup={isGroup}
@@ -1957,7 +1968,6 @@ export default function Dialogue() {
                             }}
                           />
                         </div>
-                      </div>
                     </>
                   )}
                 </>

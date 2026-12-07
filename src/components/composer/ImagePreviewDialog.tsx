@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
+import type {
+  CSSProperties,
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import { Download, ImageOff, Loader2, X } from "lucide-react";
 import { downloadImage } from "@/utils/download";
@@ -9,6 +13,7 @@ interface ImagePreviewDialogProps {
   alt?: string;
   fileName?: string;
   onClose: () => void;
+  style?: CSSProperties;
 }
 
 const MIN_ZOOM = 0.4;
@@ -38,6 +43,7 @@ export default function ImagePreviewDialog({
   alt = "图片预览",
   fileName,
   onClose,
+  style,
 }: ImagePreviewDialogProps) {
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
@@ -249,6 +255,7 @@ export default function ImagePreviewDialog({
                 zoom > 1 ? (dragging ? "cursor-grabbing" : "cursor-grab") : "cursor-zoom-in"
               }`}
               style={{
+                ...style,
                 transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${zoom})`,
                 transition: dragging ? "none" : "transform 160ms cubic-bezier(0.22,1,0.36,1)",
               }}

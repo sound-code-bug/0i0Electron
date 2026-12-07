@@ -10,7 +10,6 @@ import { getDesktopToolDefs } from '@/services/desktop-tools'
 import {
   getDesktopControlToolDefs,
 } from '@/services/desktop-control-tools'
-import { DESKTOP_VISION_TOOL } from '@/services/desktop-vision'
 import { COMPUTER_USE_TOOL } from '@/services/computer-use-tool'
 import { INTERACTION_TOOLS } from '@/services/interaction-tools'
 import { getTerminalToolDefs } from '@/services/terminal-tools'
@@ -28,6 +27,7 @@ import {
 } from '@/services/progressive-catalog'
 import { getTaskRunnerToolDefs } from '@/services/task-runner-tools'
 import { getImageToolDefs } from '@/services/image-tools'
+import { getVideoToolDefs } from '@/services/video-tools'
 import { getWardrobeToolDefs } from '@/services/wardrobe-tools'
 import { getApiToolDefs } from '@/services/api-tool'
 import { getSoulToolDefs } from '@/services/soul-tools'
@@ -140,8 +140,6 @@ export function getDialogueToolDefs(
   agentId?: number,
   conversationId?: string | null,
   options?: {
-    virtualLifeEnabled?: boolean
-    computerAwarenessEnabled?: boolean
     /**
      * 后台该模型是否支持工具调用。false 时整份工具目录为空：
      * 客户端不请求路由、不上报 schema，模型手里没有任何工具。
@@ -149,11 +147,6 @@ export function getDialogueToolDefs(
     functionCallEnabled?: boolean
     /** 后台该模型是否开启联网查询。false 时剔除检索类工具。 */
     webSearchEnabled?: boolean
-    /**
-     * 后台该模型是否支持图片输入。false 时不下发「看电脑」这个只读观察工具：
-     * 它抓的是截图，模型读不了图，给了也只能空转一轮。
-     */
-    visionEnabled?: boolean
     /**
      * 执行优先模式：跳过角色级单项权限过滤，下发全部执行工具。
      * 该模式是用户显式开启的会话级授权，语义等同“最大权限”，
@@ -165,21 +158,10 @@ export function getDialogueToolDefs(
   // 关闭工具调用：连能力选择器、能力目录都不给，模型不会“先选能力再发现没有工具”。
   if (options?.functionCallEnabled === false) return []
   const webSearchEnabled = options?.webSearchEnabled !== false
-  // 看电脑抓的是截图，模型读不了图时给了也只能空转一轮
-  const visionEnabled = options?.visionEnabled !== false
-  const computerAwarenessEnabled =
-    visionEnabled &&
-    Boolean(options?.virtualLifeEnabled) &&
-    Boolean(options?.computerAwarenessEnabled) &&
-    typeof window !== 'undefined' &&
-    Boolean(window.desktopControl)
   const tools = [
     // 桌面控制放在最前面。部分模型在长工具列表中只会读取前部 schema，
     // 放到文件工具之后会出现“请求里有 desktop_control，但模型声称没有”。
     ...(getDesktopControlToolDefs() as unknown as unknown[]),
-    // 虚拟生命获准电脑感知时才下发只读观察工具。它不是桌面控制的一部分，
-    // 关闭开关后模型连 schema 都看不到。
-    ...(computerAwarenessEnabled ? [DESKTOP_VISION_TOOL] : []),
     // 高层“手”：模型给一个目标，客户端循环观察、规划、执行并验证。
     // 之前执行器支持 computer_use，但 schema 没有注册，模型永远看不到它。
     COMPUTER_USE_TOOL as unknown,
@@ -206,6 +188,7 @@ export function getDialogueToolDefs(
     ...(getTaskRunnerToolDefs() as unknown[]),
     // 出图：通用图片创作 + 角色本人照片。
     ...(getImageToolDefs() as unknown[]),
+    ...(getVideoToolDefs() as unknown[]),
     // 素材库浏览：模型的衣柜，查看和选择素材库中的图片名称
     ...(getWardrobeToolDefs() as unknown[]),
     // 资料查询：用户档案 / 系统信息，按需调接口

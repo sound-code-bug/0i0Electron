@@ -6,6 +6,7 @@ import { reviewTerminalCommand } from '@/services/terminal-command-review'
 import { getTerminalApprovalMode } from '@/services/terminal-approval-mode'
 import { sendMessageNotification } from '@/services/notification'
 import { getActiveConversationUuid } from '@/utils/active-conversation'
+import { isVirtualLifeComputerAwarenessEnabled } from '@/services/virtual-life-computer-awareness'
 
 /**
  * 本地人机交互工具：审批（approval）与选择（choice）。
@@ -1008,7 +1009,31 @@ export async function ensureToolApproval(
   context?: ToolContext,
 ): Promise<ToolResultPayload | null> {
   if (!isApprovalRequiredTool(call.name)) return null
-  const mustConfirm = ALWAYS_CONFIRM_TOOL_NAMES.has(call.name)
+  const computerAccessEnabled = isVirtualLifeComputerAwarenessEnabled(
+    context?.conversationId,
+  )
+  const terminalReview =
+    call.name === 'terminal_exec'
+      ? reviewTerminalCommand(asString(parseArgs(call.arguments).command))
+      : null
+  const terminalCanRunReadOnly =
+    terminalReview?.safe === true
+  const writeMustConfirm =
+    computerAccessEnabled &&
+    (call.name === 'desktop_write_file' ||
+      (call.name === 'terminal_exec' && !terminalCanRunReadOnly))
+  const mustConfirm =
+    ALWAYS_CONFIRM_TOOL_NAMES.has(call.name) ||
+    computerAccessEnabled &&
+      call.name !== 'desktop_read_file' &&
+      (call.name !== 'terminal_exec' || !terminalCanRunReadOnly)
+  /*
+   * 「允许访问电脑」已经是一次明确、会话级的总授权。
+   * 读取文件与只读命令不再逐条打断；写入、删除和脚本仍然继续走审批。
+   */
+  if (!mustConfirm && computerAccessEnabled && call.name === 'desktop_read_file') {
+    return null
+  }
   // “最大权限”是客户端的全局授权模式：所有本地敏感工具都不再逐次弹窗。
   if (!mustConfirm && getTerminalApprovalMode() === 'full') return null
   // 「最大权限」把同等放行范围收窄到当前对话，换会话即失效。
@@ -1016,9 +1041,8 @@ export async function ensureToolApproval(
   if (!mustConfirm && isConversationApproved(call.name, context?.conversationId)) return null
   if (call.name === 'terminal_exec') {
     const mode = getTerminalApprovalMode()
-    const command = asString(parseArgs(call.arguments).command)
-    const review = reviewTerminalCommand(command)
-    if (mode === 'auto' && review.safe) return null
+    if (computerAccessEnabled && terminalReview?.safe) return null
+    if (mode === 'auto' && terminalReview?.safe) return null
   }
   if (context?.supportsInteraction === false) {
     return toToolResult(call, {
@@ -1028,6 +1052,12 @@ export async function ensureToolApproval(
   }
 
   const request = buildApprovalRequestForTool(call) ?? genericApprovalRequest(call)
+  if (writeMustConfirm) {
+    // 写入必须逐次确认，不提供“本对话内一直允许”的绕过选项。
+    request.options = request.options.filter(
+      (option) => option.id !== 'allow_conversation',
+    )
+  }
   request.conversationId = context?.conversationId
   const result = await createInteraction(request, context?.signal)
 

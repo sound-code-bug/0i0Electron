@@ -42,4 +42,6 @@ export interface IncomingMessage {
   interactionId?: string
   /** 通知图标（角色照片，原生通知需 dataURL） */
   icon?: string
+  /** 消息本身的产生时间（ms）。缺省时用到达时间，避免旧消息被当成刚发生。 */
+  time?: number
 }

@@ -28,11 +28,22 @@ export function imageFileName(url: string, fallback?: string): string {
   return name
 }
 
-/** 保存图片到本机下载目录；返回是否成功。 */
-export async function downloadImage(url: string, fileName?: string): Promise<boolean> {
+export function videoFileName(url: string, fallback?: string): string {
+  const trimmed = fallback?.trim()
+  if (trimmed) return trimmed
+
+  const pathname = url.split('?')[0]?.split('#')[0] ?? ''
+  const name = pathname.split('/').pop()?.trim()
+  if (!name) return `video-${Date.now()}.mp4`
+  if (!/\.[a-z0-9]{2,5}$/i.test(name)) return `${name}.mp4`
+  return name
+}
+
+/** 保存媒体文件到本机下载目录；返回是否成功。 */
+async function downloadFile(url: string, fileName: string): Promise<boolean> {
   const source = attachUrl(url)
   if (!source) return false
-  const name = imageFileName(source, fileName)
+  const name = fileName
 
   try {
     const response = await fetch(source)
@@ -68,4 +79,14 @@ export async function downloadImage(url: string, fileName?: string): Promise<boo
     anchor.click()
     return false
   }
+}
+
+export function downloadImage(url: string, fileName?: string): Promise<boolean> {
+  const source = attachUrl(url)
+  return downloadFile(source, imageFileName(source, fileName))
+}
+
+export function downloadVideo(url: string, fileName?: string): Promise<boolean> {
+  const source = attachUrl(url)
+  return downloadFile(source, videoFileName(source, fileName))
 }

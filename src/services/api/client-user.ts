@@ -90,13 +90,17 @@ export interface UserInfoResult {
   data: UserInfo
 }
 
-/** 获取当前登录用户信息（401 时不触发全局跳转，由路由守卫统一处理） */
+/**
+ * 获取当前登录用户信息。
+ *
+ * 这里必须允许 401 触发全局会话清理：用户资料是判断账号是否仍然有效的
+ * 最直接请求。之前跳过跳转后只把 userInfo 置空，侧栏仍按 session.user
+ * 显示已登录，账号名则永远停在“加载账户资料中”。
+ */
 export function getUserInfo(): Promise<UserInfoResult> {
   return get('/client/users/info', undefined, {
     repeatable: true,
-    // 401 时不触发全局拦截器的登录跳转，由路由守卫自行决定
-    skipUnauthorizedRedirect: true,
-    // 校验失败静默处理，不弹全局错误提示
+    // 校验失败静默处理，不弹全局错误提示；认证失败仍清理会话。
     skipErrorToast: true,
   })
 }

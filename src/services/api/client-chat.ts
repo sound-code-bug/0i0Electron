@@ -59,6 +59,16 @@ export interface WebSearchSummary {
   status?: string;
 }
 
+export interface DialogueVideo {
+  url: string;
+  cover_url?: string;
+  duration?: number;
+  aspect_ratio?: string;
+  resolution?: string;
+  task_id?: number;
+  points_consumed?: number;
+}
+
 export interface ChatMessage {
   id: number;
   role: "user" | "assistant" | "system";
@@ -115,6 +125,8 @@ export interface ChatMessage {
     elapsed_ms?: number;
     /** 本轮扣费完成时的余额快照，用于刷新历史后继续展示剩余积分 */
     remaining_points?: number;
+    /** 已生成并持久化的视频 */
+    video?: DialogueVideo;
   };
 }
 
@@ -750,6 +762,10 @@ function normalizeImageGenerateResponse(
     throw new Error(message || "模型未返回图片");
   }
 
+  const pointsConsumed = Number(body.points_consumed);
+  const pointsUnit = Number(body.points_unit);
+  const remainingPoints = Number(body.remaining_points);
+
   return {
     status: Number(root.status ?? root.code ?? 200),
     info: String(root.info ?? root.message ?? ""),
@@ -764,6 +780,16 @@ function normalizeImageGenerateResponse(
         typeof body.revised_prompt === "string" ? body.revised_prompt : null,
       text_model:
         typeof body.text_model === "string" ? body.text_model : undefined,
+      size_tier:
+        body.size_tier === "1k" || body.size_tier === "2k" || body.size_tier === "4k"
+          ? body.size_tier
+          : undefined,
+      points_unit: Number.isFinite(pointsUnit) ? pointsUnit : undefined,
+      points_consumed: Number.isFinite(pointsConsumed) ? pointsConsumed : undefined,
+      remaining_points:
+        body.remaining_points !== null && Number.isFinite(remainingPoints)
+          ? remainingPoints
+          : null,
     },
   };
 }
@@ -1026,11 +1052,17 @@ export function getConversationMessages(
 }
 
 /** 记录一次语音通话结束，返回持久化后的时间线消息。 */
+interface VoiceCallEndResult {
+  status: number
+  info: string
+  data: ChatMessage
+}
+
 export function recordVoiceCallEnd(
   conversationUuid: string,
   durationSeconds: number,
-): Promise<ApiResult<ChatMessage>> {
-  return post<ApiResult<ChatMessage>>(
+): Promise<VoiceCallEndResult> {
+  return post<VoiceCallEndResult>(
     `/client/conversations/${conversationUuid}/voice-call`,
     { duration_seconds: Math.max(0, Math.floor(durationSeconds)) },
     { repeatable: true },

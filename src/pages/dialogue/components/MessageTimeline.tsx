@@ -49,6 +49,7 @@ import {
 import { useChatScroll } from "../hooks/useChatScroll";
 import MessageRail, { type MessageRailItem } from "./MessageRail";
 import { IMAGE_TOOL_NAMES } from "@/services/image-tools";
+import { VIDEO_TOOL_NAMES } from "@/services/video-tools";
 import { isSilentDesktopVisionTool } from "@/services/desktop-vision";
 import {
   describePlaceholderActivity,
@@ -715,7 +716,8 @@ export default function MessageTimeline({
       unrepresentedThinkingTools.filter(
         (tool) =>
           !isSilentDesktopVisionTool(tool.name) &&
-          !IMAGE_TOOL_NAMES.has(tool.name),
+          !IMAGE_TOOL_NAMES.has(tool.name) &&
+          !VIDEO_TOOL_NAMES.has(tool.name),
       ),
     [unrepresentedThinkingTools],
   );
@@ -842,12 +844,18 @@ export default function MessageTimeline({
     (lastDisplayMessage.tools ?? []).some(
       (tool) => IMAGE_TOOL_NAMES.has(tool.name) && tool.status === "running",
     );
+  const hasRunningVideoTool =
+    lastDisplayMessage?.role === "ai" &&
+    (lastDisplayMessage.tools ?? []).some(
+      (tool) => VIDEO_TOOL_NAMES.has(tool.name) && tool.status === "running",
+    );
   const showThinkingPlaceholder =
     (Boolean(thinking) || sending) &&
     !hasStreamingText &&
     !showThinking &&
     !hasUnrepresentedInteraction &&
-    !hasRunningImageTool;
+    !hasRunningImageTool &&
+    !hasRunningVideoTool;
   /*
    * 占位延迟出现：工具轮里 stream 结束/下一轮开始之间状态会短暂跳变，
    * 直接跟随会闪一下。停 300ms 再显示，条件一不满足立刻收起。

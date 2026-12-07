@@ -46,8 +46,9 @@ const CAPABILITY_SUMMARIES: Record<string, string> = {
   skills: '运行技能目录内的脚本、加载本地技能',
   api: '调用 0i0 服务端提供的接口',
   personal: '角色人格（SOUL）、拜访与生活记录',
-  media: '生成图片、查看素材库（衣柜服装/发型/动作）',
-  browser: '打开网页、读取页面、点击与填表；web_search / web_fetch 已常驻，可直接用',
+  media: '生成图片或短视频、查看素材库（衣柜服装/发型/动作）',
+  browser:
+    '打开网页、读取页面、点击与填表；browser_snapshot 可同时截取侧边浏览器当前画面；web_search / web_fetch 已常驻，可直接用',
   interaction: '向用户请求确认或选择（审批门禁）',
   voice: '语音合成与识别',
 }
@@ -63,7 +64,7 @@ const CAPABILITY_LABELS: Record<string, string> = {
   skills: '技能脚本',
   api: '服务端接口',
   personal: '人格与生活',
-  media: '图片与素材',
+  media: '图片、视频与素材',
   browser: '浏览器',
   interaction: '用户交互',
   voice: '语音',

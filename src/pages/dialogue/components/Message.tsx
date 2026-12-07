@@ -29,8 +29,12 @@ import {
 import type { ToolRecord } from "../types";
 import DialogueIconButton from "./DialogueIconButton";
 import ImageMessage from "./ImageMessage";
+import VideoMessage from "./VideoMessage";
 import ImageGenerationPlaceholder from "./ImageGenerationPlaceholder";
+import VideoGenerationPlaceholder from "./VideoGenerationPlaceholder";
 import { IMAGE_TOOL_NAMES } from "@/services/image-tools";
+import { VIDEO_TOOL_NAMES } from "@/services/video-tools";
+import { useImageAspectRatio } from "@/hooks/use-media-frame";
 import ImagePreviewDialog from "@/components/composer/ImagePreviewDialog";
 import InteractionCard from "./InteractionCard";
 import FallbackChoiceCard from "./FallbackChoiceCard";
@@ -808,6 +812,7 @@ export default function Message({
       // 图片工具在跑的时候由「正在生成图片…」占位负责表达，再叠一条执行记录
       // 就是同一件事说两遍，看着像在反复重新生成。
       !(IMAGE_TOOL_NAMES.has(tool.name) && tool.status === "running") &&
+      !(VIDEO_TOOL_NAMES.has(tool.name) && tool.status === "running") &&
       !(
         item.webSearch &&
         (tool.name === "web_search" || tool.name === "web_fetch")
@@ -849,6 +854,10 @@ export default function Message({
   const hasRunningImageTool = toolList.some(
     (tool) => IMAGE_TOOL_NAMES.has(tool.name) && tool.status === "running",
   );
+  /** 视频任务要在上游持续轮询，由下方占位槽负责展示进度。 */
+  const hasRunningVideoTool = toolList.some(
+    (tool) => VIDEO_TOOL_NAMES.has(tool.name) && tool.status === "running",
+  );
   const visibleLines = isToolHistoryEcho
     ? messageText
         .split(/\n+/)
@@ -882,7 +891,8 @@ export default function Message({
         // 上方已经有「执行记录」，再留一个空气泡就是名字和「思考中」之间
         // 那段莫名其妙的空隙。
         chipTools.length === 0 &&
-        !hasRunningImageTool);
+        !hasRunningImageTool &&
+        !hasRunningVideoTool);
     return { index, processLines, reply, replyImages, showBubble };
   });
   const inlineImageSources = new Set(
@@ -946,6 +956,123 @@ export default function Message({
   })();
 
   /*
+   * 视频生成占位与图片保持同一套视觉语言。generate_video 在客户端等待
+   * 异步任务完成，期间消息正文通常还没有开始输出，不能只留一条工具记录。
+   */
+  const videoTools = toolList.filter((tool) =>
+    VIDEO_TOOL_NAMES.has(tool.name),
+  );
+  const latestVideoTool = videoTools[videoTools.length - 1];
+  const pendingVideoTool = videoTools.find((tool) => tool.status === "running");
+  const videoMetaTool = pendingVideoTool ?? latestVideoTool;
+  const showVideoPlaceholder = Boolean(pendingVideoTool) && !item.video;
+  const [videoPlaceholderVisible, setVideoPlaceholderVisible] = useState(false);
+  useEffect(() => {
+    if (showVideoPlaceholder) {
+      setVideoPlaceholderVisible(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setVideoPlaceholderVisible(false), 600);
+    return () => window.clearTimeout(timer);
+  }, [showVideoPlaceholder]);
+  const videoPlaceholderArgs = useMemo(() => {
+    if (!videoMetaTool) return {};
+    try {
+      const value = JSON.parse(videoMetaTool.args || "{}") as unknown;
+      return value && typeof value === "object"
+        ? (value as Record<string, unknown>)
+        : {};
+    } catch {
+      return {};
+    }
+  }, [videoMetaTool?.args]);
+  const videoHasUserReference = (() => {
+    const firstFrame = String(
+      videoPlaceholderArgs.first_frame ?? videoPlaceholderArgs.reference_image ?? "",
+    ).trim();
+    if (firstFrame || item.imageUrl) return true;
+    return renderedLines.some((line) => line.replyImages.length > 0);
+  })();
+  const videoReferenceSource = (() => {
+    const firstFrame = String(
+      videoPlaceholderArgs.first_frame ?? videoPlaceholderArgs.reference_image ?? "",
+    ).trim();
+    if (firstFrame) return firstFrame;
+    if (item.imageUrl) return item.imageUrl;
+    const replyImage = renderedLines
+      .flatMap((line) => line.replyImages)
+      .map((image) => image.url)
+      .find(Boolean);
+    if (replyImage) return replyImage;
+    if (
+      videoPlaceholderArgs.use_character_image === true &&
+      character.avatarUrl
+    ) {
+      return character.avatarUrl;
+    }
+    return "";
+  })();
+  const inferredVideoAspect = useImageAspectRatio(
+    videoReferenceSource ? attachUrl(videoReferenceSource) : "",
+    0,
+  );
+  const videoPlaceholderMeta = (() => {
+    if (!videoMetaTool) {
+      return { hint: "", aspect: 16 / 9, hasHint: false };
+    }
+
+    const parsed = videoPlaceholderArgs;
+
+    const subject = String(parsed.subject ?? "").trim();
+    const action = String(parsed.action ?? "").trim();
+    const scene = String(parsed.scene ?? "").trim();
+    const camera = String(parsed.camera ?? "").trim();
+    const style = String(parsed.style ?? "").trim();
+    const labelHint = (videoMetaTool.label ?? "")
+      .replace(/^生成视频[：:]\s*/, "")
+      .trim();
+    const intentText = [subject, action, scene, camera, style, labelHint].join(" ");
+    const verticalNineSixteen = /(?:^|\D)9\s*[:：x×/]\s*16(?:\D|$)|竖屏短视频|手机竖屏/i.test(
+      intentText,
+    );
+    const portraitIntent = /自拍|手机前置|前置镜头|前置摄像头|portrait/i.test(
+      intentText,
+    );
+    const declaredAspect =
+      parsed.aspect_ratio === "9:16"
+        ? 9 / 16
+        : parsed.aspect_ratio === "1:1"
+          ? 1
+          : parsed.aspect_ratio === "16:9"
+            ? 16 / 9
+            : 0;
+    const aspect =
+      declaredAspect > 0
+        ? declaredAspect
+        : verticalNineSixteen
+          ? 9 / 16
+          : videoHasUserReference && inferredVideoAspect > 0
+            ? inferredVideoAspect
+            : portraitIntent
+              ? 3 / 4
+              : inferredVideoAspect > 0
+                ? inferredVideoAspect
+                : videoReferenceSource
+                  ? 3 / 4
+                  : 16 / 9;
+
+    return {
+      hint: [subject, action].filter(Boolean).join(" · ") || labelHint,
+      aspect,
+      hasHint:
+        declaredAspect > 0 ||
+        verticalNineSixteen ||
+        portraitIntent ||
+        videoHasUserReference,
+    };
+  })();
+
+  /*
    * 刷新页面后，正在跑的图片生成会被历史转换标成「已中断」。
    * 这时候如果什么都不画，用户看到的就是一条没有图的空白消息，很像出错了。
    * 这里补一个中断占位，明确告诉用户「图没出来，可以重试」。
@@ -1002,6 +1129,8 @@ export default function Message({
     Boolean(item.imageUrl) ||
     showImagePlaceholder ||
     imagePlaceholderVisible ||
+    showVideoPlaceholder ||
+    videoPlaceholderVisible ||
     Boolean(interruptedImageTool) ||
     resumableInterruptedTools.length > 0 ||
     Boolean(waitingForUser) ||
@@ -1153,6 +1282,13 @@ export default function Message({
                 aspect={imagePlaceholderAspect}
               />
             )}
+            {(showVideoPlaceholder ||
+              (videoPlaceholderVisible && !item.video)) && (
+              <VideoGenerationPlaceholder
+                hint={videoPlaceholderMeta.hint}
+                aspect={videoPlaceholderMeta.aspect}
+              />
+            )}
             {interruptedImageTool && (
               <div className="flex w-fit max-w-full flex-col gap-1 rounded-2xl border border-dashed border-(--dlg-border) bg-(--dlg-surface)/60 px-3.5 py-2.5">
                 <span className="text-[12.5px] font-medium text-(--dlg-text)">
@@ -1192,6 +1328,16 @@ export default function Message({
             )}
             {item.imageUrl && !inlineImageSources.has(attachIdentity(item.imageUrl)) && (
               <ImageMessage imageUrl={item.imageUrl} plain />
+            )}
+            {item.video && (
+              <VideoMessage
+                video={item.video}
+                initialAspect={
+                  videoPlaceholderMeta.hasHint
+                    ? videoPlaceholderMeta.aspect
+                    : undefined
+                }
+              />
             )}
             {/* 只渲染「工具条没覆盖的那些」。此前用全量 toolList，审批类工具
                 （terminal_exec 等，不在 INTERACTION_TOOL_NAMES 里）会同时出现在

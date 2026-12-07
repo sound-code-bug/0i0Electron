@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { FileText } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ChevronRight, FileText } from "lucide-react";
 import { message } from "@/components/ui/message";
 import type { ToolRecord } from "../types";
 
@@ -71,7 +71,10 @@ function collectChangedFiles(tools: ToolRecord[] | undefined): ChangedFile[] {
  * 一轮结束后列出这轮真正写过的文件。
  *
  * 不做 diff：工具只回传写入后的内容，没有旧内容可比，硬算加删行只会骗人。
- * 这里给的是「改了哪些文件、多大体量」，点一下复制完整路径。
+ *
+ * 样式上不再是一张带边框和阴影的卡片：它和执行记录是同一类「过程信息」，
+ * 做成同样的单行摘要，展开才看路径。之前一张大卡片夹在气泡和思考之间，
+ * 视觉重量比正文还重，整段对话像被切成好几块。
  */
 export default function FileChangeCard({
   tools,
@@ -81,6 +84,7 @@ export default function FileChangeCard({
   /** 主进程回扫出来的本轮改动（脚本类工具只能靠这个） */
   files?: Array<{ path: string }>;
 }) {
+  const [open, setOpen] = useState(false);
   const toolFiles = useMemo(() => collectChangedFiles(tools), [tools]);
   const files = useMemo(() => {
     const merged = new Map<string, ChangedFile>();
@@ -88,6 +92,9 @@ export default function FileChangeCard({
       merged.set(file.path.replace(/\//g, "\\").toLowerCase(), file);
     }
     for (const file of scannedFiles) {
+      // 本地记忆库是客户端自己写的，不是模型改的文件；主进程扫描已排除，
+      // 这里再挡一层，避免旧版本主进程把关系快照/索引当成「已编辑」。
+      if (/[\\/]0i0-memory[\\/]/i.test(file.path)) continue;
       const key = file.path.replace(/\//g, "\\").toLowerCase();
       if (merged.has(key)) continue;
       merged.set(key, { path: file.path, lines: 0, writes: 1 });
@@ -97,44 +104,53 @@ export default function FileChangeCard({
   if (files.length === 0) return null;
 
   return (
-    <div className="mb-2 mt-2 rounded-xl border border-(--dlg-border) bg-(--dlg-panel)/70 shadow-[0_10px_28px_-24px_rgba(0,0,0,0.6)]">
-      <div className="flex items-center gap-2 border-b border-(--dlg-border) px-3 py-2">
-        <span className="flex size-5 items-center justify-center rounded-md bg-(--dlg-hover) text-(--color-accent-text)">
-          <FileText className="size-3" aria-hidden="true" />
-        </span>
-        <span className="text-[11.5px] font-medium text-(--dlg-text)">
-          已编辑 {files.length} 个文件
-        </span>
-      </div>
-      <ul className="divide-y divide-(--dlg-border)">
-        {files.map((file) => (
-          <li key={file.path}>
-            <button
-              type="button"
-              onClick={() => {
-                void navigator.clipboard
-                  ?.writeText(file.path)
-                  .then(() => message.success("路径已复制"))
-                  .catch(() => message.warning("复制失败"));
-              }}
-              title={`点击复制路径：${file.path}`}
-              className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left transition-colors hover:bg-(--dlg-hover)"
-            >
-              <span className="min-w-0 flex-1 truncate text-[12px] text-(--dlg-text)">
-                {basename(file.path)}
-                <span className="ml-1.5 text-[10.5px] text-(--dlg-text-faint)">
-                  {dirname(file.path)}
+    <div className="mt-0.5 flex w-full flex-col items-start">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="inline-flex max-w-full select-none items-center gap-1.5 rounded-md py-[3px] pl-1.5 pr-1 text-[10.5px] leading-none text-(--dlg-text-faint) transition-colors hover:bg-(--dlg-hover)/60 hover:text-(--dlg-text-muted)"
+      >
+        <FileText className="size-3 shrink-0 opacity-70" strokeWidth={1.9} aria-hidden="true" />
+        <span className="shrink-0 tabular-nums">改动 {files.length} 个文件</span>
+        <ChevronRight
+          className={`size-3 shrink-0 opacity-50 transition-transform ${
+            open ? "rotate-90" : ""
+          }`}
+        />
+      </button>
+
+      {open && (
+        <ul className="mt-0.5 w-full space-y-0.5 pl-5">
+          {files.map((file) => (
+            <li key={file.path}>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard
+                    ?.writeText(file.path)
+                    .then(() => message.success("路径已复制"))
+                    .catch(() => message.warning("复制失败"));
+                }}
+                title={`点击复制路径：${file.path}`}
+                className="flex w-full cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-left text-[11px] leading-[1.7] text-(--dlg-text-muted) transition-colors hover:bg-(--dlg-hover)/60 hover:text-(--dlg-text)"
+              >
+                <span className="min-w-0 flex-1 truncate">
+                  {basename(file.path)}
+                  <span className="ml-1.5 text-[10px] text-(--dlg-text-faint)">
+                    {dirname(file.path)}
+                  </span>
                 </span>
-              </span>
-              {file.lines > 0 && (
-                <span className="shrink-0 font-mono text-[10.5px] text-(--dlg-text-muted)">
-                  {file.lines} 行
-                </span>
-              )}
-            </button>
-          </li>
-        ))}
-      </ul>
+                {file.lines > 0 && (
+                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-(--dlg-text-faint)">
+                    {file.lines} 行
+                  </span>
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

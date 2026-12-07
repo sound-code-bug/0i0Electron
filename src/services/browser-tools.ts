@@ -17,7 +17,7 @@ import {
  * 通过聊天让 AI 打开/操作网页：
  * - open_webpage        在对话页右侧的侧边栏浏览器中打开 URL（所有浏览器操作的前置）
  * - browser_search      用关键词打开全网搜索结果（仅用于未指定站点的开放式搜索）
- * - browser_snapshot    列出页面可交互元素（含 index，供 click/type 使用）
+ * - browser_snapshot    截取当前可见画面 + 列出页面可交互元素（含 index）
  * - browser_read        读取页面正文
  * - browser_click       按 index/selector 点击
  * - browser_type        输入文本（兼容 React/Vue 受控组件）
@@ -356,13 +356,13 @@ export const BROWSER_TOOLS = [
     function: {
       name: 'open_webpage',
       description:
-        '在受管理的页面里真正加载一个网页或本地文件，之后的 browser_snapshot / '
+        '在受管理的后台页面里加载一个网页或本地文件，不自动展开侧边栏，之后的 browser_snapshot / '
         + 'browser_click / browser_type / browser_eval 都作用在这个页面上。'
         + '用户让你「去某站搜一下」「打开看看」「进去操作」「登录后帮我弄」这类需要动手的请求，'
         + '一律用它；只要有页面交互，后台抓正文的 web_fetch 替代不了它。'
         + '纯阅读（给了链接只要摘要、翻译、回答）才用 web_fetch；开放式关键词查询用 web_search。'
         + '参数 url 支持 http://、https:// 和本机文件路径。'
-        + '用户还在看着屏幕、需要一同观摩时，先调 client_open_browser 展开侧边栏，再调本工具。',
+        + '读取和操作过程在后台完成；只有用户明确要求亲眼看操作过程时，才展开侧边浏览器。',
       parameters: {
         type: 'object',
         properties: {
@@ -407,7 +407,9 @@ export const BROWSER_TOOLS = [
     function: {
       name: 'browser_snapshot',
       description:
-        '获取当前浏览器页面的可交互元素快照（按钮/链接/输入框等，含 index 索引）。必须先调用 open_webpage 打开页面后才能使用。执行 browser_click / browser_type 前必须先调用本工具获取元素索引。',
+        '获取后台受管理页面当前画面的快照，并返回按钮、链接、输入框等可交互元素（含 index 索引）。'
+        + '后台页面不会因为快照自动弹到用户面前；需要查看网页、视频画面或排版内容时调用本工具。'
+        + '执行 browser_click / browser_type 前必须先调用本工具获取最新元素索引。',
       // 无参数工具不能写 properties: {}（后端 PHP 序列化会把它转成 [] 导致 schema 校验失败）
       parameters: { type: 'object' },
     },
@@ -418,7 +420,8 @@ export const BROWSER_TOOLS = [
       name: 'browser_read',
       description:
         '读取网页正文，返回标题、URL 与文本。传 url 时在后台直接抓取（不会在用户电脑上打开浏览器）；'
-        + '不传 url 则读取当前浏览器页面。只想知道某个链接里写了什么时，用这个，不要用 open_webpage 先打开。',
+        + '不传 url 则读取后台受管理页面的正文，并附上当前画面。'
+        + '只想知道某个链接里写了什么时，用这个，不要用 open_webpage 先打开。',
       parameters: {
         type: 'object',
         properties: {
@@ -593,6 +596,8 @@ export interface BrowserCallbacks {
   sidebar(url: string): Promise<void> | void
   /** 在侧边栏 webview 中执行 JS，返回 JSON-safe 结果 */
   evalJs(script: string, options?: BrowserEvalOptions): Promise<unknown>
+  /** 截取侧边栏 webview 当前可见区域，返回图片 data URL */
+  capturePage?(): Promise<string>
   /** 在独立弹出窗口中打开（可选，无则 open_webpage 仅走侧边栏） */
   popup?(url: string): Promise<unknown>
 }
@@ -723,6 +728,43 @@ async function evalInBrowser(
         code: 'BROWSER_EXEC_FAILED',
         message: err instanceof Error ? err.message : String(err),
       },
+    }
+  } finally {
+    finishBrowserAgentLease(lease.generation)
+  }
+}
+
+/**
+ * 读取侧边栏当前画面。
+ *
+ * DOM 正文读不到视频帧、图片和复杂排版，所以视觉快照必须直接截 webview，
+ * 而不是截整个桌面。每次调用都重新捕获，确保给模型的是用户此刻看到的内容。
+ */
+async function captureBrowserPage(): Promise<
+  | { ok: true; image: string }
+  | { ok: false; error: string }
+> {
+  const cb = browserCallbacks
+  if (!cb?.capturePage) {
+    return { ok: false, error: '当前客户端不支持截取侧边栏画面' }
+  }
+
+  const lease = acquireBrowserAgentLease('截取当前页面')
+  if (!lease.ok) return { ok: false, error: lease.error.message }
+
+  try {
+    const image = String((await cb.capturePage()) ?? '')
+    if (!/^data:image\//i.test(image)) {
+      return { ok: false, error: '侧边栏画面截图为空' }
+    }
+    if (!isBrowserAgentLeaseCurrent(lease.generation)) {
+      return { ok: false, error: '浏览器控制权已变更，本次截图已取消。' }
+    }
+    return { ok: true, image }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
     }
   } finally {
     finishBrowserAgentLease(lease.generation)
@@ -1016,6 +1058,7 @@ export async function executeBrowserTool(call: {
   arguments: string
 }): Promise<ToolResultPayload> {
   let result: unknown
+  const clientImages: string[] = []
 
   try {
     const args = parseArgs(call.arguments)
@@ -1193,11 +1236,26 @@ export async function executeBrowserTool(call: {
       }
       // 只有无头抓取参与连续失败计数；侧边栏读取结果不污染它。
       if (url) noteWebResult(Boolean((content as { ok?: boolean })?.ok))
+      if (content.ok === true && content.source === 'sidebar') {
+        const visual = await captureBrowserPage()
+        if (visual.ok) clientImages.push(visual.image)
+        content = {
+          ...content,
+          visual: visual.ok
+            ? {
+                included: true,
+                timing: 'current_viewport',
+                note: '截图是本次读取时的侧边栏可见区域，已作为图片输入附在本轮工具结果中。',
+              }
+            : { included: false, error: visual.error },
+        }
+      }
       return {
         tool_call_id: call.tool_call_id,
         name: call.name,
         arguments: call.arguments || '{}',
         content: JSON.stringify(content),
+        ...(clientImages.length ? { clientImages } : {}),
       }
     }
 
@@ -1432,11 +1490,27 @@ export async function executeBrowserTool(call: {
         break
       }
 
-      case 'browser_snapshot':
-        result = await evalInBrowser('分析页面元素', collectInteractiveScript(), {
+      case 'browser_snapshot': {
+        const snapshot = await evalInBrowser('分析页面元素', collectInteractiveScript(), {
           waitForIdle: true,
         })
+        const visual = await captureBrowserPage()
+        if (visual.ok) clientImages.push(visual.image)
+        result =
+          snapshot && typeof snapshot === 'object'
+            ? {
+                ...(snapshot as Record<string, unknown>),
+                visual: visual.ok
+                  ? {
+                      included: true,
+                      timing: 'current_viewport',
+                      note: '截图是本次调用时的侧边栏可见区域，已作为图片输入附在本轮工具结果中。',
+                    }
+                  : { included: false, error: visual.error },
+              }
+            : snapshot
         break
+      }
 
       case 'browser_read': {
         // 已经在上面统一走无头抓取了，这里不应该再进来
@@ -1515,6 +1589,7 @@ export async function executeBrowserTool(call: {
     name: call.name,
     arguments: call.arguments || '{}',
     content: typeof result === 'string' ? result : JSON.stringify(result),
+    ...(clientImages.length ? { clientImages } : {}),
   }
 }
 
@@ -1624,7 +1699,7 @@ export function describeBrowserTool(name: string, rawArgs: string): string {  co
     case 'browser_search':
       return '搜索网页：' + String(args.query ?? '')
     case 'browser_snapshot':
-      return '分析页面元素'
+      return '截取页面画面并分析元素'
     case 'browser_read':
       return args.url
         ? '阅读页面内容：' + summarizeScript(String(args.url))

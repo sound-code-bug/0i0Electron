@@ -775,6 +775,12 @@ export function toDialogueMessages(
           return true;
         }),
         memoryUsed: memoryUsed > 0 ? memoryUsed : undefined,
+        video:
+          message.metadata?.video &&
+          typeof message.metadata.video.url === "string" &&
+          message.metadata.video.url.trim() !== ""
+            ? message.metadata.video
+            : undefined,
         pointsConsumed:
           typeof message.points_consumed === "number" &&
           Number.isFinite(message.points_consumed)

@@ -1,11 +1,14 @@
 import {
+  ArrowUp,
   BellDot,
+  Camera,
   Sparkles,
   Lightbulb,
   Mic,
   Paperclip,
+  Plus,
+  Shirt,
   Check,
-  Blocks,
   ShieldCheck,
   Shield,
   ShieldAlert,
@@ -23,6 +26,7 @@ import {
   type ChangeEvent,
   type ClipboardEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { message } from "@/components/ui/message";
 import ComposerAttachments from "@/components/composer/ComposerAttachments";
@@ -37,7 +41,7 @@ import {
 } from "@/components/composer/attachments";
 import { useSpeechInput } from "@/hooks/useSpeechInput";
 import { conversationModelKey } from "@/stores/modelStore";
-import { appendInputText, getComposerPlaceholder } from "../utils/composer";
+import { appendInputText } from "../utils/composer";
 import {
   LONG_TEXT_MARKER,
   LONG_TEXT_THRESHOLD,
@@ -47,7 +51,7 @@ import { useDialogueIdentity } from "../contexts/DialogueIdentityContext";
 import DialogueIconButton from "./DialogueIconButton";
 import ModelPickerButton from "./ModelPickerButton";
 import WardrobeDrawer from "./WardrobeDrawer";
-import ExtensionPickerDialog from "./ExtensionPickerDialog";
+import ExtensionPickerMenu from "./ExtensionPickerMenu";
 import { attachUrl } from "@/utils/attach";
 import type { ClientImageReferenceAsset } from "@/services/api/client-image-reference";
 import {
@@ -60,6 +64,19 @@ import {
 } from "@/services/execution-first-mode";
 
 const MAX_ATTACHMENTS = 12;
+/** 当前桌面输入区完整工具条能舒适排布所需的最小宽度。 */
+const COMPACT_COMPOSER_WIDTH = 560;
+/** 退出紧凑布局需要更大的宽度，避免在阈值附近来回切换。 */
+const EXPANDED_COMPOSER_WIDTH = 600;
+/** 操作宫格在更宽时从 4 列增加到 5 列。 */
+const FIVE_COLUMN_ACTIONS_WIDTH = 480;
+
+function observeBorderBoxWidth(entry: ResizeObserverEntry): number {
+  const inlineSize = entry.borderBoxSize?.[0]?.inlineSize;
+  return Number.isFinite(inlineSize) && Number(inlineSize) > 0
+    ? Number(inlineSize)
+    : entry.target.getBoundingClientRect().width;
+}
 
 /**
  * 权限模式的下拉图标：从收紧到放开递进。
@@ -70,6 +87,47 @@ const APPROVAL_MODE_ICON: Record<TerminalApprovalMode, LucideIcon> = {
   auto: ShieldCheck,
   full: ShieldAlert,
 };
+
+function ComposerActionCell({
+  icon: Icon,
+  label,
+  active = false,
+  disabled = false,
+  onClick,
+  title,
+}: {
+  icon: LucideIcon;
+  label: string;
+  active?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+  title?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      aria-pressed={active || undefined}
+      title={title ?? label}
+      className="group flex min-w-0 cursor-pointer flex-col items-center gap-1.5 outline-none disabled:cursor-not-allowed disabled:opacity-35 focus-visible:ring-2 focus-visible:ring-(--color-accent)/35"
+    >
+      <span
+        className={`grid size-12 place-items-center rounded-2xl transition-[background-color,color,transform] duration-150 group-hover:-translate-y-0.5 group-active:scale-95 ${
+          active
+            ? "bg-(--color-accent)/14 text-(--color-accent)"
+            : "bg-(--dlg-surface) text-(--dlg-text) group-hover:bg-(--dlg-hover)"
+        }`}
+      >
+        <Icon className="size-5" strokeWidth={active ? 2.2 : 1.9} />
+      </span>
+      <span className="max-w-full truncate text-[10.5px] leading-4 text-(--dlg-text-muted)">
+        {label}
+      </span>
+    </button>
+  );
+}
 
 interface DialogueComposerProps {
   isGroup: boolean;
@@ -158,17 +216,22 @@ export default function DialogueComposer({
       return "";
     }
   });
-  const [focused, setFocused] = useState(false);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
   const [approvalOpen, setApprovalOpen] = useState(false);
   /** 素材库选择器 */
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
-  /** 已安装扩展选择器 */
-  const [extensionOpen, setExtensionOpen] = useState(false);
+  /** 窄宽下由右侧「+」展开的微信式操作宫格 */
+  const [compactActionsOpen, setCompactActionsOpen] = useState(false);
+  /** 操作宫格当前页（每页 4×2 格） */
+  const [compactActionPage, setCompactActionPage] = useState(0);
+  /** 按输入区自身宽度切换，侧边浏览器挤压聊天列时也会及时响应。 */
+  const [compactLayout, setCompactLayout] = useState(false);
+  const [composerWidth, setComposerWidth] = useState(0);
   /** 本轮指定要加载的技能 id（空数组交给模型自动匹配） */
   const [selectedSkillIds, setSelectedSkillIds] = useState<number[]>([]);
   const approvalRef = useRef<HTMLDivElement>(null);
+  const composerRootRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dragDepthRef = useRef(0);
@@ -179,6 +242,7 @@ export default function DialogueComposer({
   const submitBlocked = disabled || submitDisabled;
   const allowFileAttachments = !isStory;
   const busy = sending || waitingForInteraction;
+  const hasDraft = Boolean(input.trim() || attachments.length > 0);
 
   /*
    * 草稿读写合并成一个 effect：切换会话时只「载入新草稿」，不把旧会话的
@@ -221,6 +285,33 @@ export default function DialogueComposer({
     attachmentsRef.current = attachments;
   }, [attachments]);
 
+  useEffect(() => {
+    const root = composerRootRef.current;
+    if (!root) return;
+    const update = (width: number) => {
+      if (width <= 0) return;
+      setComposerWidth(width);
+      setCompactLayout((current) =>
+        current
+          ? width < EXPANDED_COMPOSER_WIDTH
+          : width < COMPACT_COMPOSER_WIDTH,
+      );
+    };
+    update(root.getBoundingClientRect().width);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (entry) update(observeBorderBoxWidth(entry));
+    });
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (compactLayout) return;
+    setCompactActionsOpen(false);
+  }, [compactLayout]);
+
   useEffect(
     () => () => {
       attachmentsRef.current.forEach(releaseComposerAttachment);
@@ -250,8 +341,12 @@ export default function DialogueComposer({
     const textarea = textareaRef.current;
     if (!textarea) return;
     textarea.style.height = "auto";
-    textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`;
-  }, [input]);
+    // 换行而不是横向滚动：一行高度起步，内容多了按行往上长，到上限才内部纵向滚。
+    const maxHeight = compactLayout ? 120 : 160;
+    textarea.style.height = `${Math.min(textarea.scrollHeight, maxHeight)}px`;
+    textarea.style.overflowX = "hidden";
+    textarea.style.overflowY = textarea.scrollHeight > maxHeight ? "auto" : "hidden";
+  }, [compactLayout, input]);
 
   /**
    * 打开 / 切换会话后自动聚焦输入框：进来就能直接打字。
@@ -296,6 +391,26 @@ export default function DialogueComposer({
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [approvalOpen]);
+
+  useEffect(() => {
+    if (!compactActionsOpen) return;
+    const handlePointerDown = (event: globalThis.MouseEvent) => {
+      if (composerRootRef.current?.contains(event.target as Node)) return;
+      setCompactActionsOpen(false);
+      setApprovalOpen(false);
+    };
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setCompactActionsOpen(false);
+      setApprovalOpen(false);
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [compactActionsOpen]);
 
   const addFiles = useCallback((files: File[]) => {
     if (!allowFileAttachments) {
@@ -452,6 +567,7 @@ export default function DialogueComposer({
       setInput("");
       setAttachments([]);
       setSelectedSkillIds([]);
+      setCompactActionsOpen(false);
       sentAttachmentsRef.current.push(...nextAttachments);
       if (busy && onBusySend) {
         onBusySend("wait", marker, nextAttachments, nextSkillIds);
@@ -503,6 +619,7 @@ export default function DialogueComposer({
       setInput("");
       setAttachments([]);
       setSelectedSkillIds([]);
+      setCompactActionsOpen(false);
       requestAnimationFrame(() => textareaRef.current?.focus());
       return;
     }
@@ -513,6 +630,7 @@ export default function DialogueComposer({
     setAttachments([]);
     // 技能选择是「本轮」的，发出去就清空，下一轮回到自动匹配。
     setSelectedSkillIds([]);
+    setCompactActionsOpen(false);
     requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
@@ -662,8 +780,144 @@ export default function DialogueComposer({
   /** 模型选择按会话保存：没有会话时不显示入口，避免选了无处可存 */
   const modelPickerKey = conversationModelKey(conversationId);
 
+  /** 「+」宫格的操作项：按屏铺满，每页 4 列 × 2 行 */
+  const compactActionCells: ReactNode[] = [
+    <ComposerActionCell
+      key="attach"
+      icon={Paperclip}
+      label="附件"
+      disabled={disabled || !allowFileAttachments}
+      onClick={() => {
+        setCompactActionsOpen(false);
+        fileInputRef.current?.click();
+      }}
+    />,
+    <ComposerActionCell
+      key="wardrobe"
+      icon={Shirt}
+      label="素材"
+      disabled={disabled || !allowFileAttachments}
+      onClick={() => {
+        setCompactActionsOpen(false);
+        setWardrobeOpen(true);
+      }}
+    />,
+    onToggleProactive ? (
+      <ComposerActionCell
+        key="proactive"
+        icon={BellDot}
+        label="主动"
+        active={proactiveEnabled}
+        disabled={disabled && !proactiveEnabled}
+        title="主动回复：模型自行判断何时接着说话"
+        onClick={() => {
+          setCompactActionsOpen(false);
+          onToggleProactive(!proactiveEnabled);
+        }}
+      />
+    ) : null,
+    onToggleThinking && thinkingAvailable ? (
+      <ComposerActionCell
+        key="thinking"
+        icon={Sparkles}
+        label="思考"
+        active={thinkingEnabled}
+        disabled={disabled}
+        title="思考：开启时模型先思考再回答"
+        onClick={() => {
+          setCompactActionsOpen(false);
+          onToggleThinking();
+        }}
+      />
+    ) : null,
+    isStory ? (
+      <ComposerActionCell
+        key="hints"
+        icon={Lightbulb}
+        label="提示"
+        active={showHints}
+        disabled={disabled}
+        onClick={() => {
+          setCompactActionsOpen(false);
+          onShowHintsChange(!showHints);
+        }}
+      />
+    ) : (
+      <ComposerActionCell
+        key="execution"
+        icon={Zap}
+        label="执行"
+        active={executionFirst}
+        disabled={disabled || !conversationId}
+        title="执行优先：全量下发执行工具并持续推进任务"
+        onClick={() => {
+          setCompactActionsOpen(false);
+          handleToggleExecutionFirst();
+        }}
+      />
+    ),
+    !isStory ? (
+      <ComposerActionCell
+        key="approval"
+        icon={APPROVAL_MODE_ICON[terminalApprovalMode]}
+        label="权限"
+        active={terminalApprovalMode !== "manual"}
+        disabled={disabled}
+        title={`${approvalOption.label} · ${approvalOption.description}`}
+        onClick={() => setApprovalOpen((value) => !value)}
+      />
+    ) : null,
+    <ComposerActionCell
+      key="camera"
+      icon={Camera}
+      label={cameraSessionActive ? "关镜头" : "镜头"}
+      active={cameraSessionActive}
+      disabled={disabled}
+      onClick={() => {
+        setCompactActionsOpen(false);
+        onToggleCameraSession();
+      }}
+    />,
+    <div
+      key="extension"
+      className="flex min-w-0 flex-col items-center gap-1.5"
+    >
+      <ExtensionPickerMenu
+        selectedSkillIds={selectedSkillIds}
+        onChange={setSelectedSkillIds}
+        disabled={disabled}
+        buttonClassName="size-12 rounded-2xl bg-(--dlg-surface) [&_svg]:size-5"
+      />
+      <span className="max-w-full truncate text-[10.5px] leading-4 text-(--dlg-text-muted)">
+        扩展
+      </span>
+    </div>,
+  ].filter(Boolean) as ReactNode[];
+  const actionColumnCount =
+    composerWidth >= FIVE_COLUMN_ACTIONS_WIDTH ? 5 : 4;
+  const actionPageSize = actionColumnCount * 2;
+  const compactActionPages: ReactNode[][] = [];
+  for (let index = 0; index < compactActionCells.length; index += actionPageSize) {
+    compactActionPages.push(
+      compactActionCells.slice(index, index + actionPageSize),
+    );
+  }
+  const visibleActionPage = Math.min(
+    compactActionPage,
+    Math.max(0, compactActionPages.length - 1),
+  );
+  const visibleActionCells = compactActionPages[visibleActionPage] ?? [];
+
   return (
-    <div className="flex justify-center">
+    <div
+      ref={composerRootRef}
+      className={
+        compactLayout
+          ? // 微信式底部输入条：左右几乎不留白，贴边铺满
+            "flex w-full justify-center border-t border-(--dlg-border-soft) bg-(--dlg-panel-solid) px-3 py-2.5"
+          : "mx-auto flex w-full max-w-[780px] justify-center px-6 pb-4"
+      }
+    >
       {/* 整窗拖放提示：文件可以丢在程序任意位置，不止输入框 */}
       {dragging && (
         <div className="pointer-events-none fixed inset-0 z-[70] flex items-center justify-center bg-black/45 backdrop-blur-sm">
@@ -677,34 +931,230 @@ export default function DialogueComposer({
       )}
 
       <div
-        onFocusCapture={() => setFocused(true)}
         // 挂在容器上而不是 textarea：焦点落在「+」等按钮时粘贴文件也要生效
         onPaste={handlePaste}
-        onBlurCapture={(event) => {
-          if (
-            event.relatedTarget instanceof Node &&
-            event.currentTarget.contains(event.relatedTarget)
-          ) {
-            return;
-          }
-          setFocused(false);
-        }}
         className="relative w-full"
       >
         <div
-          className={`relative rounded-2xl border bg-(--dlg-panel) backdrop-blur-xl transition-colors duration-300 ${
-            focused || dragging
-              ? "border-(--color-accent)/60"
-              : "border-(--dlg-border)"
+          className={`relative bg-(--dlg-panel-solid) ${
+            compactLayout
+              ? ""
+              : `rounded-2xl border ${
+                  dragging
+                    ? "border-(--color-accent)/60"
+                    : "border-(--dlg-border) focus-within:border-(--color-accent)/40"
+                }`
           }`}
         >
           {attachments.length > 0 && (
             <ComposerAttachments
               items={attachments}
               onRemove={removeAttachment}
-              className="px-3 pt-3"
+              className={compactLayout ? "px-1 pb-2 pt-1" : "px-3 pt-3"}
             />
           )}
+          {compactLayout ? (
+            <>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={toggleVoiceInput}
+                  disabled={disabled}
+                  aria-label={listening ? "停止语音输入" : "语音输入"}
+                  aria-pressed={listening}
+                  title={listening ? "停止语音输入" : "语音输入"}
+                  className={`grid size-9 shrink-0 cursor-pointer place-items-center rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 disabled:cursor-not-allowed disabled:opacity-40 ${
+                    listening
+                      ? "bg-(--color-accent)/14 text-(--color-accent)"
+                      : "text-(--dlg-text-muted) hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
+                  }`}
+                >
+                  <Mic
+                    className="size-4"
+                    strokeWidth={listening ? 2.1 : 1.8}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                <div
+                  className="flex min-w-0 flex-1 items-end overflow-hidden rounded-[12px] border border-(--dlg-border) bg-(--dlg-surface-strong) transition-colors focus-within:border-(--color-accent)/40"
+                >
+                  <textarea
+                    ref={textareaRef}
+                    data-slot="dialogue-composer-input"
+                    value={input}
+                    disabled={disabled}
+                    onChange={(event) => setInput(event.target.value)}
+                    onKeyDown={handleKeyDown}
+                    rows={1}
+                    placeholder={disabled ? disabledHint : "输入消息"}
+                    title={disabled ? disabledHint : undefined}
+                    aria-label="消息输入框"
+                    className="block min-w-0 flex-1 resize-none overflow-hidden bg-transparent px-3 py-2.5 text-[14px] leading-5 text-(--dlg-text) outline-none [scrollbar-width:none] placeholder:text-(--dlg-text-faint) [&::-webkit-scrollbar]:hidden disabled:cursor-not-allowed disabled:opacity-60"
+                    style={{
+                      minHeight: 40,
+                      maxHeight: 120,
+                      wordBreak: "break-word",
+                    }}
+                  />
+                </div>
+
+                {hasDraft || listening || (sending && !canSubmit) ? (
+                  <button
+                    type="button"
+                    onClick={handlePrimaryAction}
+                    disabled={!canSubmit && !listening && !sending}
+                    aria-label={
+                      listening
+                        ? "停止语音输入"
+                        : sending && !canSubmit
+                          ? "停止生成"
+                          : "发送消息"
+                    }
+                    aria-pressed={listening || sending}
+                    title={
+                      listening
+                        ? "停止语音输入"
+                        : sending && !canSubmit
+                          ? "停止生成"
+                          : "发送消息"
+                    }
+                    className={`grid size-9 shrink-0 animate-in cursor-pointer place-items-center rounded-full transition-all duration-150 outline-none zoom-in-95 fade-in-0 focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${
+                      canSubmit || listening || sending
+                        ? "bg-(--dlg-send-bg) text-(--dlg-send-fg) hover:opacity-90 active:scale-95"
+                        : "cursor-not-allowed bg-(--dlg-surface-strong) text-(--dlg-text-faint)"
+                    }`}
+                  >
+                    {listening || (sending && !canSubmit) ? (
+                      <Square className="size-2.5 fill-current" strokeWidth={1.8} />
+                    ) : (
+                      <ArrowUp className="size-3.5" strokeWidth={2.2} />
+                    )}
+                  </button>
+                ) : null}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setApprovalOpen(false);
+                    setCompactActionPage(0);
+                    setCompactActionsOpen((value) => !value);
+                  }}
+                  aria-label="更多输入操作"
+                  aria-expanded={compactActionsOpen}
+                  aria-haspopup="dialog"
+                  title="更多输入操作"
+                  className={`grid size-9 shrink-0 cursor-pointer place-items-center rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${
+                    compactActionsOpen
+                      ? "bg-(--color-accent)/14 text-(--color-accent)"
+                      : "text-(--dlg-text-muted) hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
+                  }`}
+                >
+                  <Plus
+                    className={`size-4 transition-transform duration-200 ${
+                      compactActionsOpen ? "rotate-45" : ""
+                    }`}
+                    strokeWidth={1.9}
+                    aria-hidden="true"
+                  />
+                </button>
+              </div>
+
+              <div
+                aria-hidden={!compactActionsOpen}
+                inert={!compactActionsOpen}
+                className={`grid transition-[grid-template-rows,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  compactActionsOpen
+                    ? "grid-rows-[1fr] opacity-100"
+                    : "pointer-events-none grid-rows-[0fr] opacity-0"
+                }`}
+              >
+                <div className="min-h-0 overflow-hidden">
+                  <div
+                    role="dialog"
+                    aria-label="更多输入操作"
+                  className="mt-2.5 -mx-3 w-[calc(100%+1.5rem)] border-t border-(--dlg-border) bg-(--dlg-panel-solid) px-4 pb-4 pt-4"
+                  >
+                  <div
+                    className="grid w-full gap-x-1.5 gap-y-3.5"
+                    style={{ gridTemplateColumns: `repeat(${actionColumnCount}, minmax(0, 1fr))` }}
+                  >
+                    {visibleActionCells}
+                  </div>
+
+                  {compactActionPages.length > 1 && (
+                    <div className="mt-3 flex items-center justify-center gap-1.5">
+                      {compactActionPages.map((_, index) => (
+                        <button
+                          key={index}
+                          type="button"
+                          aria-label={`第 ${index + 1} 页`}
+                          onClick={() => setCompactActionPage(index)}
+                          className={`size-1.5 cursor-pointer rounded-full transition-colors ${
+                            index === visibleActionPage
+                              ? "bg-(--dlg-text-muted)"
+                              : "bg-(--dlg-text-faint)"
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {!isStory && approvalOpen && (
+                    <div
+                      role="menu"
+                      aria-label="选择权限模式"
+                      className="mt-3 border-t border-(--dlg-border) pt-2"
+                    >
+                      {TERMINAL_APPROVAL_MODE_OPTIONS.map((option) => {
+                        const Icon = APPROVAL_MODE_ICON[option.value];
+                        const active = option.value === terminalApprovalMode;
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            onClick={() => {
+                              onTerminalApprovalModeChange(option.value);
+                              setApprovalOpen(false);
+                            }}
+                            className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-left text-xs text-(--dlg-text) transition-colors hover:bg-(--dlg-hover)"
+                          >
+                            <Icon
+                              className={`size-4 shrink-0 ${
+                                active
+                                  ? "text-(--color-accent)"
+                                  : "text-(--dlg-text-muted)"
+                              }`}
+                              strokeWidth={1.7}
+                            />
+                            <span className="flex-1">{option.label}</span>
+                            {active && (
+                              <Check
+                                className="size-3.5 shrink-0 text-(--color-accent)"
+                                strokeWidth={2.4}
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  </div>
+                </div>
+              </div>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={handleAttachment}
+              />
+            </>
+          ) : (
+            <>
           <textarea
             ref={textareaRef}
             data-slot="dialogue-composer-input"
@@ -713,21 +1163,9 @@ export default function DialogueComposer({
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={handleKeyDown}
             rows={1}
-            placeholder={
-              disabled
-                ? (disabledHint ??
-                    "该会话来自微信 ClawBot，请直接在微信中发送消息")
-                : waitingForInteraction
-                  ? "等待你完成上方选择…"
-                  : getComposerPlaceholder({
-                    isGroup,
-                    isStory,
-                    identityName: identity.effectiveIdentity.name,
-                    responderName,
-                  })
-            }
-            className="w-full resize-none bg-transparent px-5 pb-1 pt-4 text-sm text-(--dlg-text) outline-none placeholder:text-(--dlg-text-faint) disabled:cursor-not-allowed disabled:opacity-60"
-            style={{ minHeight: 48, maxHeight: 160 }}
+            placeholder={disabled ? disabledHint : "输入消息"}
+            className="w-full resize-none bg-transparent px-5 pb-1 pt-4 text-sm text-(--dlg-text) outline-none [scrollbar-width:none] placeholder:text-(--dlg-text-faint) [&::-webkit-scrollbar]:hidden disabled:cursor-not-allowed disabled:opacity-60"
+            style={{ minHeight: 48, maxHeight: 160, wordBreak: "break-word" }}
           />
 
           <input
@@ -738,7 +1176,7 @@ export default function DialogueComposer({
             onChange={handleAttachment}
           />
 
-          <div className="toolbar flex flex-nowrap items-center justify-between gap-2 px-3 pb-2.5">
+          <div className="toolbar flex flex-nowrap items-center justify-between gap-2 border-t border-(--dlg-border)/70 px-3 py-2">
             {/* 微信式工具条：左侧全图标单行，hover 出 tooltip，开启态用 accent 色 */}
             <div className="flex min-w-0 items-center gap-0.5">
               {modelPickerKey && (
@@ -789,17 +1227,9 @@ export default function DialogueComposer({
                   size="sm"
                 />
               )}
-              <DialogueIconButton
-                icon={Blocks}
-                label={
-                  selectedSkillIds.length > 0
-                    ? `扩展 ${selectedSkillIds.length}`
-                    : "扩展技能"
-                }
-                title="选择本轮要加载的技能"
-                active={selectedSkillIds.length > 0}
-                onClick={() => setExtensionOpen(true)}
-                size="sm"
+              <ExtensionPickerMenu
+                selectedSkillIds={selectedSkillIds}
+                onChange={setSelectedSkillIds}
               />
               {/* 执行优先：会话级开关，全量执行工具 + 持续循环 */}
               {!isStory && (
@@ -930,6 +1360,8 @@ export default function DialogueComposer({
               </button>
             </div>
           </div>
+            </>
+          )}
         </div>
 
         {/* 素材库：右侧抽屉，tags 切维度 + 两列素材，点选即作为图片附件插入 */}
@@ -939,14 +1371,6 @@ export default function DialogueComposer({
           onPick={(asset) => void handlePickWardrobeAsset(asset)}
           selected={wardrobeSelected}
           onRemove={handleRemoveWardrobeType}
-        />
-
-        {/* 扩展选择：勾选本轮要加载的技能 */}
-        <ExtensionPickerDialog
-          open={extensionOpen}
-          onClose={() => setExtensionOpen(false)}
-          selectedSkillIds={selectedSkillIds}
-          onChange={setSelectedSkillIds}
         />
       </div>
     </div>

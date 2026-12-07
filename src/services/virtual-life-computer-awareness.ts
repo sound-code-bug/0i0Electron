@@ -5,10 +5,11 @@ function storageKey(conversationId: string): string {
 }
 
 /**
- * 虚拟生命的「电脑感知」是会话级授权，和桌面控制分开保存。
+ * 虚拟生命的「电脑访问」是会话级总授权，和应用系统权限分开保存。
  *
- * 这只表示用户可以让她主动看一眼屏幕；不包含鼠标、键盘或窗口控制权。
- * 默认关闭，只有当前会话明确开启后才会把只读工具交给模型。
+ * 开启后，文件、终端、浏览器、系统信息和桌面能力在当前会话内全部可用；
+ * 写入、删除、脚本等敏感动作仍必须经过审批。
+ * 默认关闭，关闭虚拟生命时同时撤销。
  */
 export function isVirtualLifeComputerAwarenessEnabled(
   conversationId?: string | null,

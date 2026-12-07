@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  ListChecks,
   Pencil,
   RotateCcw,
   Timer,
@@ -367,24 +368,60 @@ export const ToolChips = memo(function ToolChips({
   }
 
   /*
-   * 折叠态标题按「动作 + 次数」汇总成一句话，而不是「执行记录 N 项」。
-   * 取每个工具标签「：」前的动词（没有就用整条标签），按动词合并计数，
-   * 拼成「读取文件 1 次，搜索文件 2 次」这种能一眼看懂在干什么的摘要。
+   * 折叠态只留一行摘要：先把工具按「它到底在干什么」归成几个大类，
+   * 再拼成「执行 13 步 · 搜索 1 · 脚本 12」。以前按 label 里的动词计次，
+   * 会出现「执行本机脚本（powershell）1 次，执行本机脚本（node）11 次」
+   * 这种又长又碎的一行，扫一眼看不出重点。
    */
-  const actionCounts: Array<{ verb: string; count: number }> = []
-  for (const tool of items) {
-    const full = tool.label || tool.name
-    const sep = full.indexOf('：')
-    const verb = (sep >= 0 ? full.slice(0, sep) : full).trim()
-    if (!verb) continue
-    const hit = actionCounts.find((entry) => entry.verb === verb)
-    if (hit) hit.count += 1
-    else actionCounts.push({ verb, count: 1 })
+  const familyOf = (name: string): string => {
+    if (name === 'web_search' || name === 'browser_search') return '搜索'
+    if (
+      name === 'web_fetch' ||
+      name === 'open_webpage' ||
+      name === 'browser_read' ||
+      name === 'browser_snapshot' ||
+      name === 'browser_eval' ||
+      name === 'browser_click' ||
+      name === 'browser_type'
+    ) {
+      return '网页'
+    }
+    if (
+      name === 'desktop_read_file' ||
+      name === 'desktop_parse_document' ||
+      name === 'desktop_list_dir' ||
+      name === 'desktop_list_roots' ||
+      name === 'desktop_search_files' ||
+      name === 'desktop_active_file'
+    ) {
+      return '文件'
+    }
+    if (name === 'desktop_write_file') return '写入'
+    if (
+      name === 'terminal_exec' ||
+      name === 'run_script' ||
+      name === 'run_server_script' ||
+      name === 'run_as_admin' ||
+      name === 'computer_use'
+    ) {
+      return '脚本'
+    }
+    if (name === 'desktop_peek' || name === 'camera_look') return '查看'
+    if (name === 'generate_image' || name === 'generate_selfie') return '出图'
+    return '工具'
   }
-  const summaryText =
-    actionCounts.length > 0
-      ? actionCounts.map((entry) => `${entry.verb} ${entry.count} 次`).join('，')
-      : `执行记录 ${items.length + lines.length} 项`
+  const familyCounts: Array<{ family: string; count: number }> = []
+  for (const tool of items) {
+    const family = familyOf(tool.name)
+    const hit = familyCounts.find((entry) => entry.family === family)
+    if (hit) hit.count += 1
+    else familyCounts.push({ family, count: 1 })
+  }
+  const totalSteps = items.length + lines.length
+  const summaryText = `执行 ${totalSteps} 步`
+  const summaryDetail = familyCounts
+    .map((entry) => `${entry.family} ${entry.count}`)
+    .join(' · ')
 
   return (
     <div
@@ -399,11 +436,15 @@ export const ToolChips = memo(function ToolChips({
         aria-expanded={expanded}
         aria-busy={live}
         onClick={() => setExpanded((value) => !value)}
-        className="inline-flex max-w-full select-none items-center gap-1 rounded-md px-1 py-0.5 text-[11px] text-(--dlg-text-muted) transition-colors hover:text-(--dlg-text)"
+        className="inline-flex max-w-full select-none items-center gap-1.5 rounded-md py-[3px] pl-1.5 pr-1 text-[10.5px] leading-none text-(--dlg-text-faint) transition-colors hover:bg-(--dlg-hover)/60 hover:text-(--dlg-text-muted)"
       >
-        <span className="truncate">{summaryText}</span>
+        <ListChecks className="size-3 shrink-0 opacity-70" strokeWidth={1.9} aria-hidden="true" />
+        <span className="shrink-0 tabular-nums">{summaryText}</span>
+        {summaryDetail && (
+          <span className="min-w-0 truncate opacity-70">{summaryDetail}</span>
+        )}
         <ChevronRight
-          className={`size-3 shrink-0 opacity-55 transition-transform ${
+          className={`size-3 shrink-0 opacity-50 transition-transform ${
             expanded ? 'rotate-90' : ''
           }`}
         />

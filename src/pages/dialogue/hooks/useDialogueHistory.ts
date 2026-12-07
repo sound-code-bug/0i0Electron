@@ -43,6 +43,13 @@ export interface ConversationHistoryState {
   nextBeforeId: number | null;
   /** 最后一次从接口拉取的时间（本地缓存的新鲜度依据） */
   fetchedAt?: number;
+  /**
+   * 首屏历史连续失败次数。
+   *
+   * 历史接口偶发超时后，页面以前会停在「没有消息、也没有 loading」的状态，
+   * 直到用户发消息触发另一条后台同步才恢复。页面据此做有上限的指数退避重试。
+   */
+  failureCount?: number;
 }
 
 interface HistoryBubbleBatch {
@@ -318,15 +325,12 @@ export function useDialogueHistory({
       );
 
       try {
-        let cachedRawSnapshot: ChatMessage[] = [];
-        let displayedFromCache = false;
-        // 先用本地加密缓存出首屏；缓存还在有效期内就不再请求接口。
+        // 先用本地加密缓存出首屏，再在后台请求服务端校正。
         if (initial) {
           const cached = await loadCachedMessages(conversationId);
           if (historyRequestSeqRef.current[conversationId] !== seq) return false;
           if (cached && cached.messages.length > 0) {
             if (cached.rawMessages?.length) {
-              cachedRawSnapshot = cached.rawMessages;
               rawMessagesByConversationRef.current.set(
                 conversationId,
                 mergeRawMessages(
@@ -343,7 +347,6 @@ export function useDialogueHistory({
                   : conversation,
               ),
             );
-            displayedFromCache = true;
             updateHistoryState(conversationId, {
               loaded: true,
               loading: false,
@@ -374,20 +377,15 @@ export function useDialogueHistory({
           hasMore: page.hasMore,
           nextBeforeId: page.nextBeforeId,
         });
-        const cachedById = new Map(
-          cachedRawSnapshot.map((message) => [
-            message.id,
-            JSON.stringify(message),
-          ]),
-        );
-        const cloudMatchesCache =
-          displayedFromCache &&
-          sourceMessages.length > 0 &&
-          sourceMessages.every(
-            (message) =>
-              cachedById.get(message.id) === JSON.stringify(message),
-          );
-        if (initial && !cloudMatchesCache) {
+        /*
+         * 缓存只用来抢首屏，不能拿它当展示结果的最终依据。
+         *
+         * 原始消息相同并不代表 `messages` 一定仍然正确：旧版本、工具轮合并规则
+         * 变化或一次中断写入，都可能让缓存里的气泡顺序与当前转换逻辑不一致。
+         * 首屏接口回来后始终按服务端原始消息重建一次；尚未落库的本地消息由
+         * mergeLoadedDialogueMessages 按时间戳插回，不会丢掉用户刚发的内容。
+         */
+        if (initial) {
           replaceConversationMessages(conversationId, sourceMessages);
         } else if (sourceMessages.length > 0) {
           setConversations((currentConversations) =>
@@ -421,10 +419,18 @@ export function useDialogueHistory({
           nextBeforeId:
             page.nextBeforeId ??
             (typeof oldestId === "number" ? oldestId : null),
+          failureCount: 0,
           ...(initial ? { fetchedAt: Date.now() } : {}),
         });
         return initial || sourceMessages.length > 0;
       } catch {
+        if (initial) {
+          const latest =
+            historyStatesRef.current[conversationId] ?? EMPTY_HISTORY_STATE;
+          updateHistoryState(conversationId, {
+            failureCount: (latest.failureCount ?? 0) + 1,
+          });
+        }
         return false;
       } finally {
         updateHistoryState(
@@ -517,18 +523,32 @@ export function useDialogueHistory({
     [fetchHistoryBubbleBatch],
   );
 
+  /**
+   * 确保某个会话已经进入历史加载状态。
+   *
+   * 点击会话和按 URL 深链会走两条不同路径；以前只有前者调用
+   * `activateConversation`，后者一旦漏掉这一步，历史请求会被激活门禁静默拦下。
+   */
+  const ensureConversationHistory = useCallback(
+    (conversationId: string): Promise<boolean> => {
+      if (!conversationId) return Promise.resolve(false);
+      activatedHistoryRef.current.add(conversationId);
+      return loadConversationHistory(conversationId);
+    },
+    [loadConversationHistory],
+  );
+
   const activateConversation = useCallback(
     (conversationId: string) => {
       if (!conversationId) return;
 
-      activatedHistoryRef.current.add(conversationId);
       setActiveId(conversationId);
       navigate(`/dialogue?uuid=${encodeURIComponent(conversationId)}`, {
         replace: true,
       });
-      void loadConversationHistory(conversationId);
+      void ensureConversationHistory(conversationId);
     },
-    [loadConversationHistory, navigate, setActiveId],
+    [ensureConversationHistory, navigate, setActiveId],
   );
 
   const loadOlderMessages = useCallback(async (): Promise<boolean> => {
@@ -543,6 +563,7 @@ export function useDialogueHistory({
   return {
     historyStates,
     activateConversation,
+    ensureConversationHistory,
     loadConversationHistory,
     loadOlderMessages,
     appendNewerMessages,

@@ -114,7 +114,7 @@ export default function LifeActivityPanel({
         </div>
       ) : items.length === 0 && !loading ? (
         <div className="rounded-lg border border-(--dlg-border) p-3 text-[11px] text-(--dlg-text-muted)">
-          还没有记录。她每 10 分钟会醒一次，做点自己的事。
+          还没有记录。她每隔几分钟就会醒一次，做点自己的事。
         </div>
       ) : (
         <ul className="-mx-1">

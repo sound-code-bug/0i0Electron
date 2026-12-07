@@ -1,4 +1,3 @@
-import { app } from 'electron'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -49,89 +48,57 @@ function readEnvironmentValue(name: string): string {
 }
 
 /**
- * 写操作禁止进入的敏感目录。
+ * 写操作禁止进入的系统目录。
  *
- * 产品仍然「不限制盘符」，但以下位置是系统 / 凭据 / 开机自启 / 浏览器配置，
- * 不应由模型通过 desktop_write_file、数据导出或 openDesktopTarget 改动：
- * 一旦被写入就会变成持久化后门或凭据泄露。
+ * 用户内容写在哪里由用户逐次审批决定；系统目录是唯一的产品级硬边界。
  */
 function sensitiveWriteRoots(): string[] {
-  const home = os.homedir()
   const windowsRoot = readEnvironmentValue('SystemRoot') || 'C:\\Windows'
   const programFiles = readEnvironmentValue('ProgramFiles') || 'C:\\Program Files'
   const programFilesX86 =
     readEnvironmentValue('ProgramFiles(x86)') || 'C:\\Program Files (x86)'
-  const appData =
-    readEnvironmentValue('APPDATA') ||
-    path.join(home, 'AppData', 'Roaming')
-  const localAppData =
-    readEnvironmentValue('LOCALAPPDATA') ||
-    path.join(home, 'AppData', 'Local')
+  const programData =
+    readEnvironmentValue('ProgramData') || 'C:\\ProgramData'
 
   const roots = [
     windowsRoot,
     programFiles,
     programFilesX86,
     readEnvironmentValue('ProgramW6432'),
-    // 开机自启动：写入这里等于持久化。
-    path.join(
-      appData,
-      'Microsoft',
-      'Windows',
-      'Start Menu',
-      'Programs',
-      'Startup',
-    ),
-    // 本应用自己的状态目录（登录态、缓存、更新包）。
-    (() => {
-      try {
-        return app.getPath('userData')
-      } catch {
-        return ''
-      }
-    })(),
-    // 常见凭据 / 云 CLI 配置目录。
-    path.join(home, '.ssh'),
-    path.join(home, '.aws'),
-    path.join(home, '.config'),
-    // 浏览器配置目录（Cookie、保存的密码）。
-    path.join(localAppData, 'Google', 'Chrome', 'User Data'),
-    path.join(localAppData, 'Microsoft', 'Edge', 'User Data'),
+    programData,
+    'C:\\Recovery',
+    'C:\\Boot',
+    'C:\\System Volume Information',
+    'C:\\$Recycle.Bin',
+    'C:\\Windows.old',
   ]
 
   return roots.filter((item): item is string => Boolean(item && item.trim()))
 }
 
 /**
- * 读操作也禁止进入的凭据目录。
- *
- * 写黑名单防持久化，读黑名单防把 SSH 私钥、云厂商凭据、浏览器 Cookie/密码
- * 读出来发给模型（提示注入最常见的横向移动第一步）。
+ * 读操作同样只禁止系统目录。用户文件、应用数据和浏览器配置均属于
+ * “允许访问电脑”的范围，是否读取由会话总开关控制。
  */
 function sensitiveReadRoots(): string[] {
-  const home = os.homedir()
-  const appData =
-    readEnvironmentValue('APPDATA') ||
-    path.join(home, 'AppData', 'Roaming')
-  const localAppData =
-    readEnvironmentValue('LOCALAPPDATA') ||
-    path.join(home, 'AppData', 'Local')
+  const windowsRoot = readEnvironmentValue('SystemRoot') || 'C:\\Windows'
+  const programFiles = readEnvironmentValue('ProgramFiles') || 'C:\\Program Files'
+  const programFilesX86 =
+    readEnvironmentValue('ProgramFiles(x86)') || 'C:\\Program Files (x86)'
+  const programData =
+    readEnvironmentValue('ProgramData') || 'C:\\ProgramData'
 
   return [
-    path.join(home, '.ssh'),
-    path.join(home, '.aws'),
-    path.join(home, '.config'),
-    path.join(appData, 'Microsoft', 'Credentials'),
-    path.join(localAppData, 'Microsoft', 'Credentials'),
-    path.join(localAppData, 'Google', 'Chrome', 'User Data'),
-    path.join(localAppData, 'Microsoft', 'Edge', 'User Data'),
-    (() => {
-      try {
-        return app.getPath('userData')
-      } catch {
-        return ''
-      }
-    })(),
+    windowsRoot,
+    programFiles,
+    programFilesX86,
+    readEnvironmentValue('ProgramW6432'),
+    programData,
+    'C:\\Recovery',
+    'C:\\Boot',
+    'C:\\System Volume Information',
+    'C:\\$Recycle.Bin',
+    'C:\\Windows.old',
   ].filter((item): item is string => Boolean(item && item.trim()))
 }
 
@@ -261,7 +228,7 @@ export function assertDesktopPathAllowed(
   if (!forWrite) {
     const blockedRead = matchedSensitiveReadRoot(value)
     if (blockedRead) {
-      throw new Error(`禁止读取凭据目录：${blockedRead}`)
+      throw new Error(`禁止访问系统目录：${blockedRead}`)
     }
     return
   }

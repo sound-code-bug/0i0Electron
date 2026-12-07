@@ -16,6 +16,7 @@ import {
   CalendarClock,
   Check,
   ChevronRight,
+  Clapperboard,
   CircleHelp,
   CircleUser,
   ClipboardPaste,
@@ -125,6 +126,7 @@ const ICONS: Record<string, LucideIcon> = {
   Image,
   Picture: Image,
   ImagePlus,
+  Clapperboard,
   Settings,
   Setting: Settings,
   NotebookTabs,
@@ -202,6 +204,13 @@ const DEFAULT_NAV_ITEMS: NavItem[] = [
     section: "create",
   },
   {
+    key: "video",
+    label: "视频生成",
+    path: "/videoGeneration",
+    icon: Clapperboard,
+    section: "create",
+  },
+  {
     key: "voice-profiles",
     label: "我的音色",
     path: "/voice-profiles",
@@ -251,7 +260,8 @@ function sectionForPath(path: string): NavItem["section"] {
     path.startsWith("/chat/characters") ||
     path.startsWith("/extensions") ||
     path === "/scenes" ||
-    path === "/imageGeneration"
+    path === "/imageGeneration" ||
+    path === "/videoGeneration"
   ) {
     return "create";
   }
@@ -267,6 +277,7 @@ function mobileSectionTitle(path: string): string {
   if (path.startsWith("/voice-profiles")) return "我的音色";
   if (path.startsWith("/chat")) return "对话";
   if (path.startsWith("/scenes")) return "我的创作";
+  if (path.startsWith("/videoGeneration")) return "视频生成";
   return "0i0";
 }
 

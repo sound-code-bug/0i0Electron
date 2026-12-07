@@ -813,16 +813,38 @@ app.on('child-process-gone', (_event, details) => {
 
 // 侧边栏 webview 允许页面发起 window.open，但主进程统一接管新窗口请求：
 // target=_blank 的 http(s) 链接转交侧栏新建标签页，其余协议直接拒绝。
+let sidebarDownloadLoggerReady = false
+function ensureSidebarDownloadLogger(): void {
+  if (sidebarDownloadLoggerReady) return
+  sidebarDownloadLoggerReady = true
+  try {
+    session.fromPartition('persist:browser-sidebar').on('will-download', (_e, item) => {
+      appendDiag(`webview will-download url=${item.getURL()} file=${item.getFilename()}`)
+    })
+  } catch {
+    /* 诊断失败不影响主流程 */
+  }
+}
+
 app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() !== 'webview') return
+  ensureSidebarDownloadLogger()
   contents.setWindowOpenHandler(({ url }) => {
+    appendDiag(`webview window-open url=${url}`)
     if (/^https?:\/\//i.test(url) && win && !win.isDestroyed()) {
       win.webContents.send('browser:open-tab', url)
     }
     return { action: 'deny' }
   })
   contents.on('will-navigate', (event, url) => {
+    appendDiag(`webview will-navigate url=${url}`)
     if (!/^https?:\/\//i.test(url)) event.preventDefault()
+  })
+  contents.on('will-redirect', (_event, url) => {
+    appendDiag(`webview will-redirect url=${url}`)
+  })
+  contents.on('did-start-navigation', (_event, url, _isInPlace, isMainFrame) => {
+    if (isMainFrame) appendDiag(`webview did-start-navigation url=${url}`)
   })
 })
 
@@ -2407,6 +2429,48 @@ ipcMain.handle('terminal:cancel', async () => {
   return { ok: true, data: { cancelled: processes.length } }
 })
 
+/**
+ * 终端查看允许覆盖用户内容，但不能借 shell 绕过文件工具的“系统目录不可访问”边界。
+ * 环境变量写法也一并拦截，避免用 %SystemRoot% 等别名绕到系统目录。
+ */
+function blockedTerminalSystemRoot(command: string): string {
+  const normalized = command
+    .replace(/\\\\/g, '\\')
+    .replace(/\//g, '\\')
+    .toLowerCase()
+  const roots = [
+    process.env.SystemRoot || 'C:\\Windows',
+    process.env.ProgramFiles || 'C:\\Program Files',
+    process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+    process.env.ProgramW6432 || '',
+    process.env.ProgramData || 'C:\\ProgramData',
+    'C:\\Recovery',
+    'C:\\Boot',
+    'C:\\System Volume Information',
+    'C:\\$Recycle.Bin',
+    'C:\\Windows.old',
+  ]
+    .map((value) => value.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase())
+    .filter(Boolean)
+  const aliases = [
+    '%systemroot%',
+    '%windir%',
+    '%programfiles%',
+    '%programfiles(x86)%',
+    '%programw6432%',
+    '%programdata%',
+    '$env:systemroot',
+    '$env:windir',
+    '$env:programfiles',
+    '$env:programfiles(x86)',
+    '$env:programw6432',
+    '$env:programdata',
+  ]
+  const matched = roots.find((root) => normalized.includes(root))
+  if (matched) return matched
+  return aliases.find((alias) => normalized.includes(alias)) ?? ''
+}
+
 ipcMain.handle(
   'external-browser:execute',
   async (
@@ -2425,6 +2489,13 @@ ipcMain.handle('terminal:tool', async (event, name: string, args: Record<string,
 
   const command = String(args.command ?? '').trim()
   if (!command) return { ok: false, error: '命令不能为空' }
+  const blockedRoot = blockedTerminalSystemRoot(command)
+  if (blockedRoot) {
+    return {
+      ok: false,
+      error: `系统目录不可访问：${blockedRoot}`,
+    }
+  }
 
   const cwd = args.cwd
     ? String(args.cwd)

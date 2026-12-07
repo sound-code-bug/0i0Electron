@@ -128,7 +128,7 @@ export function PersonalInfo({
       <div
         ref={userAreaRef}
         className={cn(
-          "rounded-[9px] border border-(--color-sidebar-border) bg-white/[0.035] p-1.5",
+          "rounded-[9px] border border-(--color-sidebar-border) bg-white/[0.035] py-1.5 px-4",
           collapsed && "border-transparent bg-transparent",
         )}
       >

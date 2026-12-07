@@ -24,6 +24,13 @@ const READ_ONLY_POWERSHELL_COMMANDS = new Set([
   'get-help',
   'get-module',
   'get-location',
+  'get-childitem',
+  'get-content',
+  'get-item',
+  'get-filehash',
+  'select-string',
+  'resolve-path',
+  'test-path',
 ])
 
 const READ_ONLY_PIPELINE_COMMANDS = new Set([
@@ -31,6 +38,7 @@ const READ_ONLY_PIPELINE_COMMANDS = new Set([
   'select-object',
   'sort-object',
   'measure-object',
+  'select-string',
   'format-list',
   'format-table',
   'format-wide',
@@ -43,6 +51,16 @@ const UNSAFE_NATIVE_PATTERN =
   /\b(?:rm|rmdir|del|erase|diskpart|shutdown|reboot|takeown|icacls|reg\s+(?:add|delete|import)|sc\s+(?:create|delete|config)|curl|wget)\b/i
 const UNSAFE_METHOD_PATTERN =
   /\.(?:kill|stop|delete|remove|set|write|clear|dispose)\s*\(/i
+const READ_ONLY_CMD_COMMANDS = new Set([
+  'dir',
+  'type',
+  'findstr',
+  'tree',
+  'where',
+  'attrib',
+  'fc',
+  'more',
+])
 
 function commandName(stage: string): string {
   return stage.trim().split(/\s+/, 1)[0]?.toLowerCase() ?? ''
@@ -119,6 +137,27 @@ export function reviewTerminalCommand(raw: string): TerminalCommandReview {
   }
 
   const first = commandName(stages[0])
+  /*
+   * cmd 下浏览和读取用户内容同样属于只读操作。
+   * 重定向、多语句和危险命令已在前面被拒绝，这里只放行固定读取命令。
+   */
+  if (
+    stages.length === 1 &&
+    READ_ONLY_CMD_COMMANDS.has(first)
+  ) {
+    return { safe: true, reason: '只读文件与目录命令' }
+  }
+  if (
+    stages.length > 1 &&
+    READ_ONLY_CMD_COMMANDS.has(first) &&
+    stages
+      .slice(1)
+      .every((stage) =>
+        ['findstr', 'more', 'sort'].includes(commandName(stage)),
+      )
+  ) {
+    return { safe: true, reason: '只读文件与目录命令' }
+  }
   if (
     READ_ONLY_POWERSHELL_COMMANDS.has(first) &&
     stages

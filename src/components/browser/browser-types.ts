@@ -2,6 +2,17 @@ import type React from 'react'
 import type { BrowserSidebarState } from '@/types/browser-view'
 import type { BrowserEvalOptions } from '@/services/browser-tools'
 
+interface BrowserCapturedImage {
+  isEmpty(): boolean
+  getSize(): { width: number; height: number }
+  resize(options: {
+    width?: number
+    height?: number
+    quality?: 'good' | 'better' | 'best'
+  }): BrowserCapturedImage
+  toDataURL(): string
+}
+
 /**
  * Electron webview 标签的 JSX 类型声明。
  * react-dom 不内置 webview，需要手动扩展 IntrinsicElements。
@@ -39,6 +50,7 @@ export interface WebviewTag extends HTMLElement {
   getTitle(): string
   isLoading(): boolean
   executeJavaScript(script: string): Promise<unknown>
+  capturePage(): Promise<BrowserCapturedImage>
   addEventListener(
     type:
       | 'did-start-loading'
@@ -90,6 +102,8 @@ export interface BrowserTabHandle {
 /** 浏览器控制接口：在 webview 中执行 JS（供 AI 浏览器操作工具调用） */
 export interface BrowserControlApi {
   evalJs(script: string, options?: BrowserEvalOptions): Promise<unknown>
+  /** 截取当前 webview 的可见区域，返回可直接交给模型识别的 data URL。 */
+  capturePage(): Promise<string>
   open(url: string): Promise<void>
   cancelAction(): Promise<void>
 }

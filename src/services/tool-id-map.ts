@@ -137,6 +137,7 @@ const BUILTIN_TOOL_IDS: Record<string, number> = {
   client_dom_snapshot: 103,
   client_dom_act: 104,
   generate_image: 105,
+  generate_video: 113,
 };
 
 export interface ToolIdsPayload {

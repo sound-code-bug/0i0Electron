@@ -1,0 +1,1 @@
+import{d as e}from"./request-Vfkcew4C.js";function t(t){return e(`/client/upload`,t,{fieldName:`file`})}export{t};

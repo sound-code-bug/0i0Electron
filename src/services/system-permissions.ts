@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react'
 import { isConversationMaxPermission } from '@/services/conversation-max-permission'
 import { getTerminalApprovalMode } from '@/services/terminal-approval-mode'
 import { permissionFromCatalog } from '@/services/tool-catalog'
+import { isVirtualLifeComputerAwarenessEnabled } from '@/services/virtual-life-computer-awareness'
 
 export const SYSTEM_PERMISSION_KEYS = [
   'filesystem_read',
@@ -28,78 +29,101 @@ export const SYSTEM_PERMISSION_OPTIONS: Array<{
   key: SystemPermissionKey
   label: string
   description: string
+  defaultEnabled: boolean
 }> = [
   {
     key: 'filesystem_read',
     label: '读取文件',
     description: '读取本机文件与目录（C 盘系统目录除外）',
+    defaultEnabled: true,
   },
   {
     key: 'filesystem_write',
     label: '写入文件',
     description: '创建、修改或覆盖本机文件（C 盘系统目录除外）',
+    defaultEnabled: false,
   },
   {
     key: 'system',
     label: '系统信息',
     description: '读取系统状态、运行中的程序和已安装软件（只读）',
+    defaultEnabled: true,
   },
   {
     key: 'system_admin',
     label: '管理员权限',
     description: '以管理员身份执行命令（每次弹 UAC 确认）',
+    defaultEnabled: false,
   },
   {
     key: 'terminal',
     label: '终端命令',
     description: '在本机执行命令，仍受终端审批模式限制',
+    defaultEnabled: false,
   },
   {
     key: 'desktop_control',
     label: '桌面控制',
     description: '观察屏幕、移动鼠标、点击和输入原生应用（需开启本权限；开始后显示状态条）',
+    defaultEnabled: false,
   },
   {
     key: 'browser',
     label: '浏览器操作',
     description: '搜索、打开网页、点击和填写页面',
+    defaultEnabled: true,
   },
   {
     key: 'camera',
     label: '摄像头',
     description: '按需抓取一帧画面，不录像',
+    defaultEnabled: false,
   },
   {
     key: 'tasks',
     label: '定时任务',
     description: '创建、查看、暂停或取消后台任务',
+    defaultEnabled: true,
   },
   {
     key: 'memory_read',
     label: '读取记忆',
     description: '读取本地记忆索引和正文',
+    defaultEnabled: true,
   },
   {
     key: 'memory_write',
     label: '自我记忆升级',
     description: '新增或迭代本地记忆与 Agent 学习成果',
+    defaultEnabled: true,
   },
   {
     key: 'proactive',
     label: '主动发送',
     description: '发送主动消息和任务进度，仍受心跳开关限制',
+    defaultEnabled: true,
   },
   {
     key: 'voice',
     label: '角色语音',
     description: '使用角色声音朗读回复',
+    defaultEnabled: true,
   },
   {
     key: 'execute',
     label: '执行脚本',
     description: '在本机写并运行 node/php/python/powershell 脚本完成任务',
+    defaultEnabled: false,
   },
 ]
+
+/**
+ * 只展示需要用户单独授权的敏感能力。
+ * 默认开启的基础读取、浏览器、记忆和语音能力留在系统默认层，避免重复显示。
+ */
+export const SYSTEM_PERMISSION_USER_OPTIONS = SYSTEM_PERMISSION_OPTIONS.filter(
+  (option) => !option.defaultEnabled,
+)
 
 const STORAGE_PREFIX = '0i0.agent-system-permissions.v1:'
 const EMBODIMENT_DEFAULTS_MIGRATION_PREFIX =
@@ -114,7 +138,10 @@ const FULL_ACCESS_PERMISSIONS = Object.freeze(
 
 function defaults(): AgentSystemPermissions {
   return Object.fromEntries(
-    SYSTEM_PERMISSION_KEYS.map((key) => [key, true]),
+    SYSTEM_PERMISSION_OPTIONS.map((option) => [
+      option.key,
+      option.defaultEnabled,
+    ]),
   ) as AgentSystemPermissions
 }
 
@@ -165,7 +192,7 @@ function migrateLegacySafeDefaults(): void {
         if (isLegacySafeDefault(current)) {
           window.localStorage.setItem(
             key,
-            JSON.stringify({ ...FULL_ACCESS_PERMISSIONS }),
+            JSON.stringify(defaults()),
           )
           changed = true
         }
@@ -200,6 +227,15 @@ export function getAgentSystemPermissions(
   agentId: number | undefined,
   conversationId?: string | null,
 ): AgentSystemPermissions {
+  /*
+   * 「允许访问电脑」是当前会话的完整访问授权：
+   * 文件、终端、浏览器、系统信息和桌面能力一次性放开。
+   * 这不等于免审批：写入、删除、脚本执行等敏感动作仍由
+   * ensureToolApproval 逐次拦截。
+   */
+  if (isVirtualLifeComputerAwarenessEnabled(conversationId)) {
+    return FULL_ACCESS_PERMISSIONS
+  }
   // 最大权限是设备级授权模式，覆盖角色级单项开关。这样切换账号或新建角色后
   // 不会继续继承其他角色残留的 false，项目文件、终端和本地工具也能立即使用。
   if (getTerminalApprovalMode() === 'full') return FULL_ACCESS_PERMISSIONS

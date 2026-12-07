@@ -115,6 +115,7 @@ import {
   executeTaskRunnerTool,
 } from '@/services/task-runner-tools'
 import { IMAGE_TOOL_NAMES, executeImageTool } from '@/services/image-tools'
+import { VIDEO_TOOL_NAMES, executeVideoTool } from '@/services/video-tools'
 import { WARDROBE_TOOL_NAMES, executeWardrobeTool } from '@/services/wardrobe-tools'
 import { API_TOOL_NAMES, executeApiTool } from '@/services/api-tool'
 import { SELF_TOOL_NAMES, executeSelfTool } from '@/services/self-tools'
@@ -207,6 +208,8 @@ export interface AgentToolContext {
   userText?: string
   /** 用户最近发送的图片（data URL），换装/参考图生成时作为服装参考 */
   userImages?: string[]
+  /** 本轮新发送的图片，不包含历史缓存；视频首帧会优先于角色头像使用 */
+  currentUserImages?: string[]
   /**
    * 同一批用户附图，但带着各自用途（素材库维度或按画面粗判出的维度）。
    * `generate_selfie` 靠它把「姿势线稿」当 action、「衣服单品图」当 garment
@@ -656,6 +659,10 @@ async function dispatchAgentTool(
     return executeImageTool(call, context)
   }
 
+  if (VIDEO_TOOL_NAMES.has(call.name)) {
+    return executeVideoTool(call, context)
+  }
+
   if (WARDROBE_TOOL_NAMES.has(call.name)) {
     return executeWardrobeTool(call, context)
   }
@@ -734,6 +741,8 @@ export function describeToolCall(name: string, rawArgs: string): string {
   const customDescription = describeCustomTool(name, rawArgs)
   if (customDescription) return customDescription
   switch (name) {
+    case 'generate_video':
+      return '生成视频：' + String(args.action ?? args.prompt ?? '')
     case 'open_webpage':
     case 'browser_search':
     case 'browser_snapshot':

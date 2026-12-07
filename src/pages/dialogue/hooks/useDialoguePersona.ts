@@ -22,6 +22,15 @@ const EMPTY_PERSONA: DialoguePersonaState = {
 const PERSONA_STATE_MARKER =
   /<!--\s*0i0-persona-state:([\s\S]*?)-->/i
 
+/**
+ * 上一次写进本地记忆库的关系快照签名。
+ *
+ * 以前每次载入人设都会重写一遍 relationship_state.md，并连带重建索引，
+ * 内容一个字没变也写：磁盘一直在动，文件改动卡片也会把它们算成「模型编辑」。
+ * 内容相同就不再落盘。
+ */
+const lastSavedPersonaSignatures = new Map<string, string>()
+
 function normalizePersonaState(
   value: unknown,
 ): DialoguePersonaState {
@@ -130,21 +139,27 @@ export function useDialoguePersona(
         )
         commit(nextPersona)
         if (window.memoryNotes) {
-          void window.memoryNotes.save({
-            localId: `${currentAgentId}/relationship_state.md`,
-            memoryKey: 'relationship_state',
-            title: `${requestAgentName || relationshipMemory.agentName || '角色'} · 关系成长`,
-            content:
-              relationshipMemory.content
-              + '\n\n<!-- 0i0-persona-state:'
-              + JSON.stringify(nextPersona)
-              + ' -->',
-            tags: ['relationship', 'relationship_state', '0i0'],
-            agentId: currentAgentId,
-            agentName:
-              requestAgentName || relationshipMemory.agentName || '角色',
-            importance: 5,
-          })
+          const saveKey = `${currentAgentId}/relationship_state.md`
+          const content =
+            relationshipMemory.content
+            + '\n\n<!-- 0i0-persona-state:'
+            + JSON.stringify(nextPersona)
+            + ' -->'
+          const signature = content
+          if (lastSavedPersonaSignatures.get(saveKey) !== signature) {
+            lastSavedPersonaSignatures.set(saveKey, signature)
+            void window.memoryNotes.save({
+              localId: saveKey,
+              memoryKey: 'relationship_state',
+              title: `${requestAgentName || relationshipMemory.agentName || '角色'} · 关系成长`,
+              content,
+              tags: ['relationship', 'relationship_state', '0i0'],
+              agentId: currentAgentId,
+              agentName:
+                requestAgentName || relationshipMemory.agentName || '角色',
+              importance: 5,
+            })
+          }
         }
         // 不在这里 return：会话状态里的 mood 会被脑区（杏仁核）更新，
         // 继续读 stateResponse 才能拿到本轮最新的心情。

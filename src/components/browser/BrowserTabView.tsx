@@ -179,6 +179,29 @@ const BrowserTabView = forwardRef<BrowserTabHandle, BrowserTabViewProps>(
           }
           return wv.executeJavaScript(script)
         },
+        async capturePage() {
+          const wv = webviewRef.current
+          if (!wv || !readyRef.current) {
+            throw new Error('浏览器尚未就绪')
+          }
+          await Promise.race([
+            navigationReadyRef.current,
+            new Promise<void>((_, reject) => {
+              setTimeout(() => reject(new Error('页面加载超时，请重试')), 25000)
+            }),
+          ])
+          const image = await wv.capturePage()
+          if (image.isEmpty()) {
+            throw new Error('当前页面没有可截取的画面')
+          }
+          const { width } = image.getSize()
+          const maxWidth = 1280
+          const output =
+            width > maxWidth
+              ? image.resize({ width: maxWidth, quality: 'good' })
+              : image
+          return output.toDataURL()
+        },
         async open(url: string) {
           await open(url)
         },

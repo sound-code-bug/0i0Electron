@@ -75,6 +75,9 @@ const ENDPOINT_CATALOG = [
   'GET  /client/recharge/options     充值套餐',
   'GET  /client/recharge/records     充值订单记录',
   'GET  /client/image/options        图片生成能力与价格',
+  'GET  /client/video/options        视频生成能力与价格',
+  'POST /client/video/generate       提交视频生成任务',
+  'GET  /client/video/tasks/{id}     查询视频生成任务',
 ].join('\n')
 
 export const API_TOOLS = [
