@@ -1,6 +1,9 @@
 
 import type { ToolResultPayload } from '@/services/api/client-chat'
+import { getConversationOutfitText, saveConversationOutfit } from '@/services/conversation-outfit'
 import { POSE_FULL_BODY_RE, wantsLibraryImage, type ImageStrategy } from '@/services/image-strategy'
+import { identityLockText, identityNegative } from '@/services/identity-override'
+import { composePrompt, quoteLayer, resolveTask } from '@/services/image-task'
 import { generateClientImage, getAgentInfo, type ImageReference } from '@/services/api/client-chat'
 import { getGroupMemberStates } from '@/services/api/client-groups'
 import { getAgents } from '@/services/api/client-characters'
@@ -229,7 +232,57 @@ export const IMAGE_TOOLS = [
           prompt: {
             type: 'string',
             description:
-              '完整、具体的图片提示词。保留用户要求的全部关键内容，可补充有助于成像的构图、光线和细节。',
+              '完整、具体的图片提示词。用户提到的每一项细节都要写进来，不要压缩成一句概括。' +
+              '同时把能拆开的要素填进下面的 subject / action / scene 等字段，工具会按固定顺序拼装；' +
+              '用户原话会自动附在最后兜底，所以不必为了简洁删细节。',
+          },
+          subject: {
+            type: 'string',
+            description: '画面主体：是谁/是什么、几个、外观特征（颜色、材质、年龄、品种）。用户点名的人或物一个都不能少。',
+          },
+          action: {
+            type: 'string',
+            description: '主体在做什么、什么姿势、朝向哪边、视线看哪里。',
+          },
+          scene: {
+            type: 'string',
+            description: '地点、时间、天气、前景/中景/背景里必须出现的陈设。',
+          },
+          wardrobe: {
+            type: 'string',
+            description: '服装与配饰的颜色、款式、材质；没有人物或无指定时留空。',
+          },
+          props: {
+            type: 'string',
+            description: '画面里的关键道具，含数量、颜色、材质、拿在谁手上。',
+          },
+          lighting: {
+            type: 'string',
+            description: '光线方向、色温、明暗关系。用户没说时留空，由工具按场景自动补。',
+          },
+          text_in_image: {
+            type: 'string',
+            description: '画面里要出现的文字（招牌、海报标题、字幕）。逐字照抄用户给的原文，不要翻译、不要补字。',
+          },
+          count: {
+            type: 'string',
+            description: '画面里主体或关键物的数量，例如「3 个猫」「1 杯咖啡」。用户说了数字就照填，没说留空。',
+          },
+          preserve: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              '这次必须保持不变的东西，例如 ["面部","发型","服装","姿势","背景"]。' +
+              '用户说「保持人物不变」「脸不要改」「背景不要动」时逐项填进来。',
+          },
+          avoid: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '用户明确不要出现的东西，例如 ["棚拍感","塑料皮肤","多余的手指"]。只填用户真的说不要的。',
+          },
+          edit_scope: {
+            type: 'string',
+            description: '在原有图片上修改时，本次只改哪一处，例如「背景」「服装颜色」「光线明暗」。新建图片时留空。',
           },
           negative_prompt: {
             type: 'string',
@@ -262,7 +315,7 @@ export const IMAGE_TOOLS = [
             description: '可选，用户明确指定后台已配置的图片模型时传入。',
           },
         },
-        required: ['prompt'],
+        // prompt 不再是必填：可以改用结构化字段，工具会拼装；两者都空时执行层报错。
       },
     },
   },
@@ -601,9 +654,19 @@ export async function executeImageTool(
     }
     // 修图：本轮以用户提供的原图为底，只改指定部分，不套角色身份
     const isRetouch = context?.imageStrategy?.intent === 'retouch'
-    const prompt =
-      String(args.prompt ?? '').trim() ||
-      fallbackImagePrompt(context?.userText, 'image')
+    const rawPrompt = String(args.prompt ?? '').trim()
+    const hasStructuredArgs =
+      String(args.subject ?? '').trim() !== '' ||
+      String(args.action ?? '').trim() !== '' ||
+      String(args.scene ?? '').trim() !== ''
+    if (rawPrompt === '' && !hasStructuredArgs && !isRetouch) {
+      return fail({
+        ok: false,
+        error:
+          '缺少画面描述：prompt 或 subject/action/scene 至少填一项。' +
+          '把用户原话里的主体、数量、动作、地点、道具、画面文字都写清楚，不要用空参数调用。',
+      })
+    }
     const requestedSize = String(args.size ?? '')
       .trim()
       .toLowerCase()
@@ -628,11 +691,29 @@ export async function executeImageTool(
     let sourceImage = isRetouch
       ? String(context?.userImages?.[0] ?? '').trim()
       : ''
+    /*
+     * 「把刚才那张改成…」「上一张的头发换成短发」：本轮没有附图，
+     * 底图在对话历史里。以前这里直接报「请先把图片发给我」，
+     * 用户明明刚看过那张图。现在退回历史里最近一张 AI 生成图。
+     */
+    if (isRetouch && sourceImage === '') {
+      const recent = (context?.historyImages ?? []).find(
+        (ref) => ref.type === 'generated' && ref.url !== '',
+      )
+      if (recent) {
+        try {
+          sourceImage = await urlToDataUrl(attachUrl(recent.url))
+        } catch {
+          sourceImage = ''
+        }
+      }
+    }
     if (isRetouch && sourceImage === '') {
       return fail({
         ok: false,
         error:
-          '这轮要改的是原图，但我这边没有收到你的图片；请先把要修改的图片发给我，不要凭空重画一张。',
+          '这轮要改的是原图，但我这边没有收到你的图片，对话里也没找到可用的上一张；' +
+            '请把要修改的图片发给我，不要凭空重画一张。',
       })
     }
     // 参考图有 5MB 上限：手机原图直接发会被后端 422，先按最长边 1600 压一次
@@ -689,7 +770,7 @@ export async function executeImageTool(
      * 现编的：四人合照出来四个人谁也不像，原因就在这里，不是提示词写得不够细。
      */
     const sceneText = [
-      prompt,
+      rawPrompt,
       String(args.background ?? ''),
       String(args.mood ?? ''),
     ].join(' ')
@@ -742,9 +823,33 @@ export async function executeImageTool(
     const retouchBlock = isRetouch
       ? '【原图修改】只修改用户指定的部分，其余必须与原图一致：人物身份、五官、脸型、发型、肤色、体型、构图、背景和光线都不要变；不要重画成另一个人，不要美颜或改变年龄。'
       : ''
-    const finalPrompt = [retouchBlock, castBlock, prompt]
+
+    /*
+     * 四层流水线：关键词（正则）→ 模型给的结构化参数 → 冲突处理 → 任务对象，
+     * 最后由 composePrompt 按「身份 / 主体 / 动作 / 场景 / 服装 / 道具 / 构图 /
+     * 文字 / 编辑约束 / 保留项 / 用户原话」的顺序拼成提示词。
+     */
+    const task = resolveTask({
+      userText: context?.userText,
+      args,
+      mode: isRetouch ? 'edit' : 'create',
+      framing: context?.imageStrategy?.framing,
+      style: isRetouch
+        ? 'none'
+        : (context?.imageStrategy?.style ?? readGeneralStyle(args.style)),
+      hasReference: castReferences.length > 0,
+    })
+    const composed = composePrompt(task, {
+      hasReference: castReferences.length > 0,
+      userText: context?.userText,
+      editBlock: retouchBlock,
+      identityExtra: castBlock,
+      corePrompt: rawPrompt,
+    })
+    const finalPrompt = composed.prompt
+    const composedNegative = [String(args.negative_prompt ?? '').trim(), composed.negative]
       .filter(Boolean)
-      .join('\n\n')
+      .join('，')
     // 修图时参考图只有原图一张；其余情况才是角色/同框人物
     const references = isRetouch
       ? [{ type: 'source' as const, image: sourceImage, weight: 0.95 }]
@@ -755,10 +860,8 @@ export async function executeImageTool(
         prompt: finalPrompt,
         source: 'conversation',
         size,
-        style: isRetouch
-          ? 'none'
-          : (context?.imageStrategy?.style ?? readGeneralStyle(args.style)),
-        negative_prompt: String(args.negative_prompt ?? '').trim() || undefined,
+        style: task.style,
+        negative_prompt: composedNegative || undefined,
         ...(images.length ? { images } : {}),
         ...(references.length ? { references } : {}),
         ...(args.model ? { model: String(args.model).trim() } : {}),
@@ -1066,7 +1169,20 @@ export async function executeImageTool(
     framingPrompt = FRAMING_PROMPTS[framing]
   }
 
-  const prompt = [
+  /*
+   * 当前穿着：换装/自拍之后这套衣服要延续下去。
+   * 以前只有当轮 prompt 记得衣服，下一轮模型只能凭记忆猜，于是会出现
+   * 图里穿护士裙、嘴上说女仆装这种前后不一致。
+   */
+  const storedOutfit = getConversationOutfitText(context?.conversationId)
+  const isOutfitTurn = strategy?.intent === 'outfit'
+  const savingOutfit = isOutfitTurn || Boolean(garmentRef)
+  const keepOutfitBlock =
+    !savingOutfit && storedOutfit
+      ? `【沿用当前穿着】角色此刻穿着：${storedOutfit}。本轮没有要求换装，必须保持这套衣服，不要换成别的。`
+      : ''
+  const basePrompt = [
+    keepOutfitBlock,
     customPrompt || scene,
     backgroundPrompt,
     framingPrompt,
@@ -1082,12 +1198,12 @@ export async function executeImageTool(
     style === 'realistic'
       ? '真人写实照片：真实皮肤纹理与自然毛孔、真实衣物材质、自然光影和镜头景深，手机/相机实拍质感；参考头像如果是二次元/CG/3D，也要把同一个人转成真人实拍，不要保留插画或游戏建模质感。'
       : '',
-    reference
-      ? '如果有头像参考图：锁定同一张脸——发色、瞳色、发型、五官、肤色完全一致；只改变场景、姿势、服装和光线。' +
-        (companionRefs.length > 0
-          ? '这张脸只属于当前角色，画面中的其他人不得使用同一张脸。'
-          : '')
-      : '保持角色本身的外貌稳定：发色、瞳色、发型、五官、肤色和性别不改变，只改变场景、姿势、服装和光线。',
+    // Layer 1 + Layer 6：外貌锁定，用户明确要改的字段优先于头像和历史设定
+    identityLockText({
+      hasReference: Boolean(reference),
+      hasCompanion: companionRefs.length > 0,
+      userText: context?.userText,
+    }),
     poseImage
       ? '如果有姿势参考图：必须逐点复现参考图的人体姿势——手臂抬起的高度与张开方向、手掌与手指姿势、头部倾角、上身朝向、腿部位置和重心。' +
         '不要改成比耶、剪刀手、叉腰、站直等其它动作，也不要只保留「手在脸旁」这类近似姿势。' +
@@ -1105,6 +1221,10 @@ export async function executeImageTool(
   ]
     .filter(Boolean)
     .join('\n\n')
+  // 原话兜底：模型常把「红毛衣、左手拿咖啡、桌上有蓝色马克杯」压成「喝咖啡」
+  const prompt = [basePrompt, quoteLayer(context?.userText)]
+    .filter(Boolean)
+    .join('\n\n')
 
   const requestedModel = String(args.model ?? '').trim()
   const negativePrompt = [
@@ -1116,9 +1236,7 @@ export async function executeImageTool(
     style === 'realistic'
       ? '动漫、插画、二次元、3D渲染、CG、卡通、塑料皮肤、过度磨皮、绘画感、游戏建模、手办'
       : '',
-    companionRefs.length > 0
-      ? '多人共用同一张脸、所有人的脸完全相同、身份混淆'
-      : '',
+    identityNegative(companionRefs.length > 0),
     poseImage
       ? '姿势偏离参考图、动作被简化、手臂放下、改成比耶、改成剪刀手、改成叉腰、站直、动作被裁切'
       : '',
@@ -1195,6 +1313,22 @@ export async function executeImageTool(
       return fail({ ok: false, error: imageFailureHint(res.info || '') })
     }
 
+    /*
+     * 本轮换了衣服（或用户给了服装参考图）：把「现在穿什么」记到会话上，
+     * 下一轮对话与生图都以它为准，不再靠模型记忆。
+     */
+    if (savingOutfit) {
+      const outfitText = String(customPrompt || scene || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 300)
+      void saveConversationOutfit(context?.conversationId, {
+        description: outfitText,
+        image_url: imageUrl,
+        source: 'generate_selfie',
+      })
+    }
+
     return fail(
       await attachLocalCopy(
         {
@@ -1214,3 +1348,6 @@ export async function executeImageTool(
     })
   }
 }
+
+
+

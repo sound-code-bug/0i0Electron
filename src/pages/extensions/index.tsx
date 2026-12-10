@@ -141,8 +141,13 @@ export default function ExtensionsPage() {
        * 模型自建工具（category=self_built，见 tool-builder.ts）只在本机对
        * 创建者生效，是模型的临时手，不属于可分发的内容，因此合并时剔除。
        */
+      /*
+       * 扩展中心只展示正式可用的内容：模型自建工具（self_built）不进，
+       * 自己还没提交审核的草稿也不进（草稿在「我的创作」里管理）。
+       */
       const isMarketplaceItem = (item: Skill) =>
-        item.category?.trim() !== "self_built";
+        item.category?.trim() !== "self_built" &&
+        item.publish_status !== "draft";
       const merged = new Map(
         [
           ...(publicResponse.data?.data ?? []),

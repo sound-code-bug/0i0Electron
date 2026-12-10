@@ -1,7 +1,7 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Dialog } from '@base-ui/react/dialog'
-import { BookOpen, ChevronLeft, ChevronRight, Flame, Heart, Sparkles, User, X } from 'lucide-react'
+import { BookOpen, ChevronLeft, ChevronRight, Flame, Heart, Mars, MessageCircle, Sparkles, Transgender, User, Venus, X } from 'lucide-react'
 import type { Character, CharacterCategory } from './types'
 import { getAgentDetail, leaveVisit } from '@/services/api/client-characters'
 import { message } from '@/components/ui/message'
@@ -25,6 +25,16 @@ const CATEGORY_META: Record<CharacterCategory, { label: string; icon: React.Reac
     icon: <Sparkles className="size-3.5" />,
     chipClass: 'bg-purple-500/70 text-white',
   },
+}
+
+/** 性别标签 + 图标：在简介下面用小徽章显示（兼容后端存的 male/female 和中文 男/女） */
+const GENDER_META: Record<string, { label: string; icon: React.ComponentType<{ className?: string }> }> = {
+  male: { label: '男', icon: Mars },
+  female: { label: '女', icon: Venus },
+  other: { label: '其他', icon: Transgender },
+  男: { label: '男', icon: Mars },
+  女: { label: '女', icon: Venus },
+  其他: { label: '其他', icon: Transgender },
 }
 
 const cn = (...classes: (string | boolean | undefined)[]) =>
@@ -102,6 +112,19 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
   const rafRef = useRef<number | null>(null)
   const collapseRangePxRef = useRef(200)
   const [isMobile, setIsMobile] = useState(false)
+
+  // 顶栏（程序菜单）下沿：遮罩从这里开始，菜单不会被压暗、也能点
+  const [topInset, setTopInset] = useState(0)
+
+  useEffect(() => {
+    const readTopInset = () => {
+      const bar = document.querySelector('[role="menubar"]')
+      setTopInset(bar instanceof HTMLElement ? Math.max(0, bar.getBoundingClientRect().bottom) : 0)
+    }
+    readTopInset()
+    window.addEventListener('resize', readTopInset)
+    return () => window.removeEventListener('resize', readTopInset)
+  }, [open])
 
   // 检测是否移动端（< lg = 1024px）
   useEffect(() => {
@@ -230,15 +253,13 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
           d.category === 2 ? 'dialogue' : d.character === 'skill' ? 'skill' : 'character'
         setDetail({
           title: d.name,
-          // 角色优先用简介，其次性格、设定；剧情没有简介时仍然回退到原来的字段
-          desc: d.description || d.Personality || d.soul || '',
+          // 简介只能用真正的简介字段，不拿 soul / personality 兜底——那些是角色内部设定
+          desc: d.description || '',
           images: d.cover || d.image ? [d.cover || d.image || ''] : [],
           tags: d.tags || [],
           category,
           stats: { chats: d.chats, likes: d.likes, rating: d.rating },
-          soul: d.soul || '',
-          identity: d.Identity || '',
-          personality: d.Personality || '',
+          gender: d.gender || '',
           narration: d.narration || '',
           openingLines: d.opening_lines || [],
           participants: d.participants || [],
@@ -261,9 +282,6 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
       tags: [],
       category: 'character',
       stats: { chats: 0, likes: 0, rating: 0 },
-      soul: '',
-      identity: '',
-      personality: '',
     })
     : null
 
@@ -288,10 +306,18 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Backdrop className="app-dialog-backdrop fixed inset-0 z-50 bg-black/60 backdrop-blur-sm transition-opacity duration-300 data-starting-style:opacity-0 data-ending-style:opacity-0" />
+        <Dialog.Backdrop
+          className="app-dialog-backdrop fixed inset-x-0 bottom-0 z-50 bg-black/60 backdrop-blur-sm transition-opacity duration-300 data-starting-style:opacity-0 data-ending-style:opacity-0"
+          style={{ top: topInset }}
+        />
 
+        {/* 居中层：弹窗在菜单下方到窗口底部的区域内居中 */}
+        <div
+          className="pointer-events-none fixed inset-x-0 bottom-0 z-50 grid place-items-center p-4"
+          style={{ top: topInset }}
+        >
         <Dialog.Popup
-          className="fixed left-1/2 top-1/2 z-50 w-[78vw] min-w-[min(90vw,760px)] max-w-300 -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl outline-none transition-all duration-300 data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0"
+          className="pointer-events-auto relative z-50 w-[78vw] min-w-[min(90vw,760px)] max-w-300 overflow-hidden rounded-2xl outline-none transition-all duration-300 data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0"
           style={{ backgroundColor: 'var(--character-modal-panel-bg)' }}
         >
           <Dialog.Close
@@ -309,7 +335,7 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
             ref={outerRef}
             onScroll={handleScroll}
             className={cn(
-              'flex max-h-[88vh]',
+              'flex max-h-[88vh] scrollbar-none',
               isMobile ? 'flex-col overflow-y-auto' : 'flex-row overflow-hidden',
             )}
             style={{
@@ -322,7 +348,7 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
               ref={leftRef}
               className={cn(
                 'relative shrink-0 bg-(--character-modal-panel-bg)',
-                isMobile ? 'w-full sticky top-0 z-10' : 'w-[46%]',
+                isMobile ? 'sticky top-0 z-10 w-[calc(100%+1px)]' : 'w-[46%]',
               )}
               style={{
                 height: isMobile ? '65vh' : '88vh',
@@ -370,8 +396,8 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
                 {/* 渐变遮罩 */}
                 <div className="absolute inset-0" style={imageOverlayStyle} />
 
-                {/* TOP CHIPS */}
-                <div className="absolute left-5 right-5 top-5 flex items-center justify-between">
+                {/* TOP CHIPS — 移动端给右上角的关闭按钮让出位置 */}
+                <div className={cn('absolute top-5 flex items-center justify-between', isMobile ? 'right-14 left-5' : 'left-5 right-5')}>
                   <div
                     className={cn(
                       'flex items-center gap-1.5 rounded-full border border-white/20 px-3 py-1.5 text-xs font-medium backdrop-blur-md',
@@ -493,7 +519,7 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
             <div
               className={cn(
                 'flex-1 bg-(--character-modal-panel-bg) px-8 py-12 lg:px-12',
-                !isMobile && 'overflow-y-auto',
+                !isMobile && 'overflow-y-auto scrollbar-none',
               )}
             >
               <div className="mx-auto max-w-180">
@@ -521,42 +547,74 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
                       Introduction
                     </span>
                   </div>
-                  <h2 className="mb-6 text-[34px] font-black leading-[1.15] tracking-tight text-(--character-modal-text-strong) line-clamp-3">
-                    {currentCharacter.title}
-                  </h2>
+                  <div className="mb-6 flex items-center gap-2.5">
+                    <h2 className="text-[34px] font-black leading-[1.15] tracking-tight text-(--character-modal-text-strong) line-clamp-3">
+                      {currentCharacter.title}
+                    </h2>
+                    {currentCharacter.gender && GENDER_META[currentCharacter.gender] && (
+                      <span
+                        className="inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-(--character-modal-divider) text-(--character-modal-text-muted)"
+                        title={GENDER_META[currentCharacter.gender].label}
+                      >
+                        {React.createElement(GENDER_META[currentCharacter.gender].icon, { className: 'size-3.5' })}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[12px] leading-5 text-(--character-modal-text-soft) line-clamp-3">
                     {currentCharacter.desc}
                   </p>
                 </section>
 
-                {currentCharacter.narration && (
-                  <section className="mb-14">
-                    <div className="mb-3 text-[11px] uppercase tracking-[0.18em] text-(--character-modal-text-faint)">
-                      旁白
-                    </div>
-                    <div className="rounded-xl border border-(--character-modal-divider) bg-(--character-modal-chip-bg) px-5 py-4 text-center text-[12px] italic leading-6 text-(--character-modal-text-muted)">
-                      {currentCharacter.narration}
-                    </div>
-                  </section>
-                )}
-
-                {(currentCharacter.openingLines?.length ?? 0) > 0 && (
-                  <section className="mb-14">
-                    <div className="mb-3 text-[11px] uppercase tracking-[0.18em] text-(--character-modal-text-faint)">
-                      开场白
-                    </div>
-                    <div className="space-y-3">
-                      {currentCharacter.openingLines?.map((line, index) => (
-                        <div
-                          key={`${index}-${line.slice(0, 16)}`}
-                          className="rounded-xl border border-(--character-modal-divider) bg-(--character-modal-chip-bg) px-4 py-3 text-[12px] leading-6 text-(--character-modal-text-muted)"
-                        >
-                          {line}
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                )}
+                {/* 角色信息：公开数据，用四张小卡撑起右侧 */}
+                <section className="mb-14">
+                  <div className="mb-4 flex items-center gap-2">
+                    <User className="size-4 text-(--color-accent)" />
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-(--character-modal-text-faint)">
+                      角色信息
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    {[
+                      {
+                        icon: <BookOpen className="size-4" />,
+                        label: '类型',
+                        value: CATEGORY_META[currentCharacter.category].label,
+                      },
+                      {
+                        icon: currentCharacter.gender && GENDER_META[currentCharacter.gender]
+                          ? React.createElement(GENDER_META[currentCharacter.gender].icon, { className: 'size-4' })
+                          : <User className="size-4" />,
+                        label: '性别',
+                        value: currentCharacter.gender && GENDER_META[currentCharacter.gender]
+                          ? GENDER_META[currentCharacter.gender].label
+                          : '未设置',
+                      },
+                      {
+                        icon: <Sparkles className="size-4" />,
+                        label: '标签',
+                        value: `${currentCharacter.tags.length} 个`,
+                      },
+                      {
+                        icon: <MessageCircle className="size-4" />,
+                        label: '对话数',
+                        value: String(currentCharacter.stats.chats ?? 0),
+                      },
+                    ].map((item) => (
+                      <div
+                        key={item.label}
+                        className="flex items-center gap-3 rounded-xl border border-(--character-modal-divider) bg-(--character-modal-chip-bg) px-4 py-3.5"
+                      >
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-(--color-accent) text-(--color-accent-fg)">
+                          {item.icon}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-[10px] text-(--character-modal-text-faint)">{item.label}</span>
+                          <span className="block truncate text-[13px] font-semibold text-(--character-modal-text-strong)">{item.value}</span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
 
                 {(currentCharacter.participants?.length ?? 0) > 0 && (
                   <section className="mb-14">
@@ -593,28 +651,6 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
                     </div>
                   </section>
                 )}
-
-                {/* INFO */}
-                <section className="mb-14">
-                  <div className="space-y-8">
-                    <div>
-                      <div className="mb-3 text-[11px] uppercase tracking-[0.18em] text-(--character-modal-text-faint)">Soul</div>
-                      <div className="text-[12px] leading-5 text-(--character-modal-text-muted) line-clamp-3">{currentCharacter.soul}</div>
-                    </div>
-                    <div className="my-0 h-px bg-(--character-modal-divider)" />
-                    <div>
-                      <div className="mb-3 text-[11px] uppercase tracking-[0.18em] text-(--character-modal-text-faint)">Identity</div>
-                      <div className="text-[12px] leading-5 text-(--character-modal-text-muted) line-clamp-3">{currentCharacter.identity}</div>
-                    </div>
-                    <div className="my-0 h-px bg-(--character-modal-divider)" />
-                    <div>
-                      <div className="mb-3 text-[11px] uppercase tracking-[0.18em] text-(--character-modal-text-faint)">Personality</div>
-                      <div className="max-w-155 text-[12px] leading-5 text-(--character-modal-text-muted) line-clamp-3">
-                        {currentCharacter.personality}
-                      </div>
-                    </div>
-                  </div>
-                </section>
 
                 {/* FOOTER */}
                 {visitOpen && (
@@ -689,6 +725,7 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
             </div>
           </div>
         </Dialog.Popup>
+        </div>
       </Dialog.Portal>
     </Dialog.Root>
   )

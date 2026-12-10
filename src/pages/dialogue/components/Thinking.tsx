@@ -231,16 +231,18 @@ export default function Thinking({
     if (stages.length === 0) {
       return [{ key: "status", label: fallbackLabel, status: "active" }];
     }
-    // 工具阶段不进思考时间线。工具执行统一由气泡上方的「工具执行记录」承载，
-    // 这里再渲染一遍会让同一次调用出现两次；失败的调用（例如 run_script）
-    // 还会变成角色名下面一行独立的红字，看起来像一条聊天消息。
-    const engineStages = stages.filter(
-      (stage) => !stage.key.startsWith("tool:"),
-    );
+    /*
+     * 工具步骤原样进这条时间线。
+     *
+     * 以前它们被整段过滤掉，理由是「执行记录里已经有了」；可等待期间执行记录
+     * 往往还是空的，用户只能看到「理了理前因」这类看不出干了什么的阶段。
+     * 工具阶段的文案本身就是具体动作（联网搜索：东京天气 / 读取文件：…），
+     * 按时间顺序排进去才像一份真实的操作日志。
+     */
     if (waitingForUser && pendingTool) {
       // 等用户确认时必须保留这一行：它解释了这一轮为什么停下来。
       return [
-        ...engineStages,
+        ...stages,
         {
           key: `tool:${pendingTool.id}`,
           label: waitingLabel,
@@ -249,7 +251,7 @@ export default function Thinking({
         },
       ];
     }
-    return engineStages;
+    return stages;
   }, [
     stages,
     waitingForUser,
@@ -264,11 +266,13 @@ export default function Thinking({
     .reverse()
     .find((row) => row.key.split(":")[0] === "think")?.key;
   // 思考区保持简洁：只显示当前步骤、异常和决策结果。
-  // 已完成的准备/思考/回复步骤由最终答案和工具卡片承载。
+  // 已完成的准备/思考/回复步骤由最终答案和工具卡片承载；
+  // 工具步骤是「这一步做了什么」的唯一线索，全部保留。
   const compactRows = useMemo(
     () =>
       rows.filter(
         (row) =>
+          row.key.startsWith("tool:") ||
           row.key === "request_wait" ||
           row.key === "understand" ||
           row.key === "memory" ||

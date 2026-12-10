@@ -1,4 +1,7 @@
-import type { LocalSkillPayload } from '@/types/skill-tools'
+import type {
+  LocalSkillPayload,
+  SystemPluginSkillPayload,
+} from '@/types/skill-tools'
 import { getActiveSkillUserUid } from '@/services/local-skill-identity'
 
 export interface LocalSkillSaveResult {
@@ -40,6 +43,51 @@ export async function deleteLocalSkill(skillId: number): Promise<string> {
   }
 }
 
+/**
+ * 把后端启用的系统插件同步成本地 plugins/<key>/plugin.json 与 tools/<name>.json。
+ *
+ * 后端停用或删除插件后，下一次同步会把对应的系统副本删掉（source: system /
+ * managed_by: system-plugin），桌面端就不会继续显示后台已经下线的能力。
+ */
+export async function syncLocalSystemPlugins(
+  plugins: SystemPluginSkillPayload[],
+): Promise<string> {
+  if (typeof window === 'undefined' || !window.skillTools) return ''
+  const userUid = getActiveSkillUserUid()
+  if (!userUid) return ''
+  try {
+    const result = await window.skillTools.syncSystemPlugins(
+      Array.isArray(plugins) ? plugins : [],
+      userUid,
+    )
+    return result.ok ? '' : result.error || '同步系统插件失败'
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+/**
+ * 按服务端返回的技能 ID 清掉本地残留副本。
+ *
+ * 后台把技能删掉时本地不会收到通知，文件会一直留着；
+ * 每次拉「已安装技能」后对齐一次，桌面上就不再出现后台已经删掉的内容。
+ */
+export async function pruneLocalSkills(keepSkillIds: number[]): Promise<string> {
+  if (typeof window === 'undefined' || !window.skillTools) {
+    return ''
+  }
+  const userUid = getActiveSkillUserUid()
+  if (!userUid) return ''
+  try {
+    const result = await window.skillTools.pruneLocal(keepSkillIds, userUid)
+    if (!result.ok) return result.error || '清理本地 Skill 失败'
+    if ((result.data?.removed ?? []).length > 0) {
+      await refreshLocalSkillRegistry()
+    }
+    return ''
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
 /**
  * 写入/删除后主动让主进程重扫。
  *

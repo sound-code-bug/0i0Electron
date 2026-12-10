@@ -44,6 +44,7 @@ import {
 } from './terminal-invocation'
 import {
   deleteLocalSkill,
+  pruneLocalSkills,
   syncSystemPluginSkills,
   writeLocalSkill,
   type LocalSkillPayload,
@@ -2394,6 +2395,28 @@ ipcMain.handle(
   },
 )
 
+ipcMain.handle(
+  'skill:prune-local',
+  async (_, keepSkillIds: number[], userUid: string) => {
+    try {
+      const root = await ensureLocalSkillRoot(userUid)
+      const removed = await pruneLocalSkills(
+        path.join(root, 'skills'),
+        Array.isArray(keepSkillIds) ? keepSkillIds : [],
+      )
+      if (removed.length > 0) {
+        appendDiag(`skill:prune-local removed=${removed.length}`)
+        await skillRegistries.get(normalizeSkillUserUid(userUid))?.refresh()
+      }
+      return { ok: true, data: { removed } }
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  },
+)
 ipcMain.handle(
   'web:tool',
   async (_, name: string, args: Record<string, unknown> = {}) => {

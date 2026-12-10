@@ -3,6 +3,7 @@ import type {
   InstalledSkill,
 } from "@/services/api/client-characters";
 import {
+  getClientSystemPlugins,
   getExtensions,
   getInstalledClientTools,
   getMyCreatedExtensions,
@@ -14,6 +15,7 @@ import {
 } from "@/services/api/client-characters";
 import type { Skill } from "@/services/skill-catalog";
 import { loadCustomToolRegistry } from "@/services/custom-tool-registry";
+import { pruneLocalSkills, syncLocalSystemPlugins } from "@/services/local-skills";
 
 export type ExtensionType = "skill" | "tool";
 
@@ -190,6 +192,11 @@ export async function loadInstallSnapshot(): Promise<InstallSnapshot> {
     if (response.status === 200) {
       skills = response.data?.data ?? [];
       skillStateReady = true;
+      // 后台删掉的技能、停用的插件，本地还留着副本，这里对齐一次
+      void pruneLocalSkills(skills.map((item) => item.skill_id));
+      void getClientSystemPlugins()
+        .then((response) => syncLocalSystemPlugins(response.data?.data ?? []))
+        .catch(() => undefined);
     } else {
       errors.push(response.info || "已安装技能状态读取失败");
     }

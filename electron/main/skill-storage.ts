@@ -271,6 +271,44 @@ export async function deleteLocalSkill(
 }
 
 /**
+ * 清理本地残留的技能目录。
+ *
+ * 后台删除技能（不是用户自己卸载）时，本地 `skills/<id>-xxx` 不会收到删除通知，
+ * 文件会一直留着并被注册表当成「可用」。这里按服务端返回的技能 ID 列表做对齐，
+ * 不在列表里的本地副本直接删掉。
+ */
+export async function pruneLocalSkills(
+  root: string,
+  keepSkillIds: number[],
+): Promise<string[]> {
+  const keep = new Set(
+    (Array.isArray(keepSkillIds) ? keepSkillIds : [])
+      .map((id) => Math.max(0, Math.trunc(Number(id) || 0)))
+      .filter((id) => id > 0),
+  )
+
+  let entries: Dirent[]
+  try {
+    entries = await fs.readdir(root, { withFileTypes: true })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
+
+  const removed: string[] = []
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const matched = /^(\d+)-/.exec(entry.name)
+    if (!matched) continue
+    const id = Number(matched[1])
+    if (keep.has(id)) continue
+    const target = path.join(root, entry.name)
+    await fs.rm(target, { recursive: true, force: true })
+    removed.push(target)
+  }
+  return removed
+}
+/**
  * 同步系统插件清单与工具定义。
  *
  * plugin.json 描述插件能力、权限和生命周期；tools/*.json 只声明工具，

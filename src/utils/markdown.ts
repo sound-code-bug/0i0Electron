@@ -110,3 +110,30 @@ export function normalizeStandaloneImageMarkdown(source: string): string {
     (_match, url: string) => `![图片](${url})`,
   )
 }
+
+/**
+ * 从正文里摘掉指定地址的 Markdown 图片。
+ *
+ * 出图工具把 `![图片](url)` 交给模型写进正文，客户端自己也会补一份成品图；
+ * 模型经常两处都写，同一张图就在气泡里上下出现两次。按地址去掉正文里那份，
+ * 只留客户端认领的那一张；摘完留下的空行一并收紧，别让气泡多出空白段。
+ */
+export function stripImageMarkdownByUrl(source: string, url: string): string {
+  const target = String(url ?? '').trim()
+  if (target === '' || !source.includes(target)) return source
+  const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const pattern = `!\\[[^\\]]*\\]\\(\\s*${escaped}\\s*\\)`
+  const globalRe = new RegExp(pattern, 'g')
+  const probeRe = new RegExp(pattern)
+  const kept: string[] = []
+  for (const line of source.split('\n')) {
+    if (!probeRe.test(line)) {
+      kept.push(line)
+      continue
+    }
+    // 整行只有这张图：连行一起拿掉，别留下一条空行把正文隔开
+    if (line.replace(globalRe, '').trim() === '') continue
+    kept.push(line.replace(globalRe, '').trimEnd())
+  }
+  return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}

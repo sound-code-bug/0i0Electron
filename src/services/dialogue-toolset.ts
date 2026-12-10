@@ -33,6 +33,7 @@ import { getApiToolDefs } from '@/services/api-tool'
 import { getSoulToolDefs } from '@/services/soul-tools'
 import { getVisitToolDefs } from '@/services/visit-tools'
 import { getCustomToolDefinitions } from '@/services/custom-tool-registry'
+import { PLAN_TASK_TOOL } from '@/services/task-orchestrator'
 
 export const CAPABILITY_SELECTOR_TOOL = {
   type: 'function',
@@ -205,6 +206,9 @@ export function getDialogueToolDefs(
     LIST_CAPABILITIES_TOOL as unknown,
     LOAD_CAPABILITY_TOOL as unknown,
     LOAD_SKILL_TOOL as unknown,
+    // 任务编排：把多步目标登记成可追踪、可验证的任务。
+    // 服务端只在 task 轮保留它（闲聊轮会被裁掉），这里照常上报。
+    PLAN_TASK_TOOL as unknown,
     ...getCustomToolDefinitions(),
   ]
 

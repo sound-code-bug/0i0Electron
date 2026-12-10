@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { stagger, createTimeline, animate } from "animejs";
 import {
   ArrowRight,
@@ -51,7 +51,7 @@ function gradientFor(seed) {
 /* ============================================================
  *  统一的封面组件
  * ============================================================ */
-export function Cover({ src, seed, name, objectPosition = "center" }) {
+export function Cover({ src, seed, name, objectPosition = "center", initialClassName = "text-[140px]", initialColor = "rgba(255,255,255,0.15)" }) {
   const [failed, setFailed] = useState(false);
   const g = gradientFor(seed);
   const char = (name || "?").trim().charAt(0) || "?";
@@ -59,11 +59,11 @@ export function Cover({ src, seed, name, objectPosition = "center" }) {
   return (
     <div className="absolute inset-0 overflow-hidden" style={{ background: g }}>
       <div
-        className="absolute font-black tracking-tighter text-[140px] select-none pointer-events-none"
+        className={`absolute font-black tracking-tighter select-none pointer-events-none ${initialClassName}`}
         style={{
           right: "-0.05em",
           bottom: "-0.2em",
-          color: "rgba(255,255,255,0.15)",
+          color: initialColor,
           lineHeight: 1,
         }}
       >
@@ -271,9 +271,8 @@ export function StoriesView({
         </div>
       )}
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_300px]">
-        <main className="min-w-0">
-          <div
+      <div className="min-w-0">
+        <div
             className="
               mb-4
               rounded-2xl border border-(--color-border)
@@ -339,23 +338,7 @@ export function StoriesView({
               加载更多剧情…
             </div>
           )}
-        </main>
-
-        <aside className="grid h-fit gap-5 sm:grid-cols-2 xl:sticky xl:top-[4.5rem] xl:grid-cols-1">
-          {continueStory && (
-            <ContinueReading story={continueStory} onOpen={openStory} />
-          )}
-          <TrendingStories
-            stories={rankedStories.slice(0, 5)}
-            onOpen={openStory}
-          />
-          <StoryTags
-            stories={stories}
-            onSelect={setCategory}
-            active={category}
-          />
-        </aside>
-      </div>
+        </div>
 
       <CharacterDetailModal
         open={activeStory !== null}
@@ -431,7 +414,7 @@ function FeaturedStory({ story, onOpen }) {
         <h2 className="max-w-xl text-[28px] font-black leading-[1.08] tracking-tight text-white sm:text-[36px]">
           {story.title}
         </h2>
-        <p className="mt-3 line-clamp-2 max-w-xl text-[12.5px] leading-relaxed text-white/70 sm:text-[13.5px]">
+        <p className="mt-3 line-clamp-3 max-w-xl text-[12.5px] leading-relaxed text-white/75 sm:text-[13.5px]">
           {story.excerpt}
         </p>
 
@@ -596,7 +579,7 @@ function StoryPosterCard({
             {String(index + 1).padStart(2, "0")}
           </span>
         </div>
-        <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-(--color-text-secondary)">
+        <p className="mt-2 line-clamp-4 text-[11.5px] leading-relaxed text-(--color-text-secondary)">
           {story.excerpt}
         </p>
         <div className="mt-auto flex items-center justify-between gap-3 pt-3 text-[10px] text-(--color-text-secondary)">
@@ -823,6 +806,8 @@ export default function Agents() {
   });
   const [loadingMoreTab, setLoadingMoreTab] = useState<string | null>(null);
   const loadedTabsRef = useRef<Set<string>>(new Set());
+  /** 当前搜索词，供 loadMore 追加页沿用（搜索结果分页也要带 keyword） */
+  const searchKeywordRef = useRef("");
   /** 后端统计接口数据（顶部 tabs 栏计数 + 角色分类计数） */
   const [agentStats, setAgentStats] = useState<AgentStats | null>(null);
   const [agentCategories, setAgentCategories] = useState<
@@ -841,6 +826,7 @@ export default function Agents() {
             category: 1,
             page,
             pageSize: LIST_PAGE_SIZE,
+            keyword: searchKeywordRef.current,
           });
           const rows = response.data?.data ?? [];
           setApiAgents((current) => append ? [...current, ...rows] : rows);
@@ -911,35 +897,41 @@ export default function Agents() {
   const agentCards = apiAgents.map((agent) => ({
     id: agent.id,
     name: agent.name,
-    title: agent.business_keywords || "AI 角色",
+    title: agent.category_name || "AI 角色",
     image: agent.image ?? "",
     category: agent.category_name || String(agent.category ?? ""),
     tags: agent.tags ?? [],
     hot: agent.total_chats ?? agent.chat_count ?? agent.usage_count ?? 0,
     description: agent.description ?? "",
+    gender: agent.gender ?? "",
   }));
 
-  const storyCards = apiStories.map((story) => {
-    const tags =
-      story.tags?.length
-        ? story.tags
-        : [story.business_keywords || "剧情"];
-    return {
-      id: story.id,
-      title: story.name,
-      excerpt: story.description ?? "",
-      image: story.image ?? "",
-      tag: tags[0],
-      category: story.category_name || tags[0] || "剧情",
-      tags,
-      length: "连载",
-      background: story.description ?? "",
-      worldview: "",
-      characters: [],
-      chapters: [],
-      stats: { chapters: 0, views: story.usage_count ?? 0, likes: 0 },
-    };
-  });
+  // 剧情复用角色卡片结构，让两个 tab 走同一套 AgentsView 布局
+  const storyCards = apiStories.map((story) => ({
+    id: story.id,
+    name: story.name,
+    title: story.category_name || "连载剧情",
+    image: story.image ?? "",
+    category: story.category_name || "剧情",
+    tags: story.tags?.length ? story.tags : [story.business_keywords || "剧情"],
+    hot: story.total_chats ?? story.usage_count ?? 0,
+    description: story.description ?? "",
+    gender: "",
+  }));
+
+  // 剧情分类：后端 categories 接口只统计角色，这里从剧情 tags 本地聚合
+  const storyCategories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const story of storyCards) {
+      for (const tag of story.tags) {
+        const name = String(tag).trim();
+        if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [storyCards]);
 
   const tabs = [
     {
@@ -998,6 +990,111 @@ export default function Agents() {
           description: "从一段世界观出发，走进属于你的分支故事",
         };
 
+  const [agentSearch, setAgentSearch] = useState("");
+
+  // 搜索走后端接口：输入防抖后带 keyword 重新拉第一页，替换角色列表
+  const searchTimerRef = useRef<number | null>(null);
+  const searchInitRef = useRef(true);
+  useEffect(() => {
+    if (activeTab !== "agents") return;
+    // 首次挂载由下面的 loadTab 加载全部，这里跳过，避免重复请求
+    if (searchInitRef.current) {
+      searchInitRef.current = false;
+      return;
+    }
+    if (searchTimerRef.current) window.clearTimeout(searchTimerRef.current);
+    searchTimerRef.current = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const keyword = agentSearch.trim();
+          searchKeywordRef.current = keyword;
+          const response = await getAgents({
+            category: 1,
+            keyword,
+            page: 1,
+            pageSize: LIST_PAGE_SIZE,
+          });
+          const rows = response.data?.data ?? [];
+          setApiAgents(rows);
+          const total = response.data?.total ?? rows.length;
+          setPagination((current) => ({
+            ...current,
+            agents: {
+              page: 1,
+              total,
+              hasMore: LIST_PAGE_SIZE < total,
+            },
+          }));
+        } catch {
+          // 搜索失败保持现有列表
+        }
+      })();
+    }, 300);
+    return () => {
+      if (searchTimerRef.current) window.clearTimeout(searchTimerRef.current);
+    };
+  }, [agentSearch, activeTab]);
+
+  const headerNode = (
+    <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+      <header className="flex flex-col gap-1.5">
+        <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.28em] text-(--color-text-secondary)">
+          <span className="h-px w-6 bg-(--color-border)" />
+          <span>{pageMeta.eyebrow}</span>
+        </div>
+        <h1 className="text-[26px] font-bold tracking-tight text-(--color-text-primary) md:text-[32px]">
+          {pageMeta.title}
+        </h1>
+        <p className="text-[13px] text-(--color-text-secondary)">
+          {pageMeta.description}
+        </p>
+      </header>
+
+      <div className="flex shrink-0 items-center gap-3 self-start">
+        {activeTab === "agents" && (
+          <div className="flex h-[34px] w-[190px] shrink-0 items-center rounded-full border border-(--color-border) bg-(--color-surface-raised) px-3">
+            <input
+              value={agentSearch}
+              onChange={(event) => setAgentSearch(event.target.value)}
+              placeholder="搜索角色、标签"
+              className="w-full bg-transparent text-[13px] text-(--color-text-primary) outline-none placeholder:text-(--color-text-secondary)"
+            />
+          </div>
+        )}
+        <div className="inline-flex shrink-0 items-center rounded-full border border-(--color-border) bg-(--color-surface-raised)/85 p-1.5 shadow-[var(--shadow-panel)] backdrop-blur-2xl">
+          {tabs.map((t) => {
+            const active = activeTab === t.key;
+            return (
+              <button
+                key={t.key}
+                onClick={() => {
+                  setActiveTab(t.key);
+                  void loadTab(t.key);
+                }}
+                className={`inline-flex h-9 items-center gap-2 rounded-full px-4 text-[12.5px] font-medium transition-all duration-300
+                  ${
+                    active
+                      ? "bg-(--color-accent-strong) text-(--color-accent-fg)"
+                      : "text-(--color-text-secondary) hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
+                  }
+                `}
+              >
+                <span>{t.label}</span>
+                <span
+                  className={`tabular-nums text-[10.5px] ${
+                    active ? "opacity-70" : "opacity-60"
+                  }`}
+                >
+                  {t.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+
   useEffect(() => {
     const root = contentRef.current;
     if (!root) return;
@@ -1018,79 +1115,27 @@ export default function Agents() {
   return (
     <div className="min-h-full p-4 text-(--color-text-primary) sm:p-6 lg:p-8">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-6">
-        <div className="pointer-events-none sticky top-3 z-30 flex justify-center">
-          <div
-            className="pointer-events-auto inline-flex items-center rounded-full border border-(--color-border) bg-(--color-surface-raised)/85 p-1.5 shadow-[var(--shadow-panel)] backdrop-blur-2xl"
-          >
-            {tabs.map((t) => {
-              const active = activeTab === t.key;
-              return (
-                <button
-                  key={t.key}
-                  onClick={() => {
-                    setActiveTab(t.key);
-                    void loadTab(t.key);
-                  }}
-                  className={`inline-flex h-10 items-center gap-2 rounded-full px-5 text-[12.5px] font-medium transition-all duration-300
-                    ${
-                      active
-                        ? "bg-(--color-accent-strong) text-(--color-accent-fg)"
-                        : "text-(--color-text-secondary) hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
-                    }
-                  `}
-                >
-                  <span>{t.label}</span>
-                  <span
-                    className={`tabular-nums text-[10.5px] ${
-                      active ? "opacity-70" : "opacity-60"
-                    }`}
-                  >
-                    {t.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <header className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.28em] text-(--color-text-secondary)">
-            <span className="h-px w-6 bg-(--color-border)" />
-            <span>{pageMeta.eyebrow}</span>
-          </div>
-          <h1 className="text-[26px] font-bold tracking-tight text-(--color-text-primary) md:text-[32px]">
-            {pageMeta.title}
-          </h1>
-          <p className="text-[13px] text-(--color-text-secondary)">
-            {pageMeta.description}
-          </p>
-        </header>
-
         <div ref={contentRef} className="flex flex-col gap-6">
-          {activeTab === "agents" && (
+          {(activeTab === "agents" || activeTab === "stories") && (
             <AgentsView
-              agents={agentCards}
+              header={headerNode}
+              agents={activeTab === "agents" ? agentCards : storyCards}
+              categoryId={activeTab === "agents" ? 1 : 2}
               onOpen={openAgent}
               favoriteIds={favoriteIds}
               onToggleFavorite={(id) => void toggleFavorite(id)}
-              total={pagination.agents.total}
-              hasMore={pagination.agents.hasMore}
-              loadingMore={loadingMoreTab === "agents"}
-              onLoadMore={() => loadMore("agents")}
+              total={pagination[activeTab].total}
+              hasMore={pagination[activeTab].hasMore}
+              loadingMore={loadingMoreTab === activeTab}
+              onLoadMore={() => loadMore(activeTab as "agents" | "stories")}
               stats={{
-                roleplay: agentStats?.roleplay ?? agentCards.length,
-                categories: agentCategories,
+                roleplay:
+                  activeTab === "agents"
+                    ? agentStats?.roleplay ?? agentCards.length
+                    : agentStats?.story ?? storyCards.length,
+                categories:
+                  activeTab === "agents" ? agentCategories : storyCategories,
               }}
-            />
-          )}
-          {activeTab === "stories" && (
-            <StoriesView
-              stories={storyCards}
-              favoriteIds={favoriteIds}
-              onToggleFavorite={(id) => void toggleFavorite(id)}
-              hasMore={pagination.stories.hasMore}
-              loadingMore={loadingMoreTab === "stories"}
-              onLoadMore={() => loadMore("stories")}
             />
           )}
         </div>

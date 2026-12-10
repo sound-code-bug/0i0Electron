@@ -1176,7 +1176,7 @@ export default function DialogueComposer({
             onChange={handleAttachment}
           />
 
-          <div className="toolbar flex flex-nowrap items-center justify-between gap-2 border-t border-(--dlg-border)/70 px-3 py-2">
+          <div className="toolbar flex flex-nowrap items-center justify-between gap-2 px-3 py-2">
             {/* 微信式工具条：左侧全图标单行，hover 出 tooltip，开启态用 accent 色 */}
             <div className="flex min-w-0 items-center gap-0.5">
               {modelPickerKey && (

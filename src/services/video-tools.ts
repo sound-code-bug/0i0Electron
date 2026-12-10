@@ -137,6 +137,39 @@ function text(args: Record<string, unknown>, key: string): string {
   return String(args[key] ?? '').trim()
 }
 
+/**
+ * 用户原话兜底。
+ *
+ * 视频参数是分字段填的，主模型容易只填主体、动作、场景三样，把用户提到的
+ * 服装、道具、光线和口播内容丢掉。原话随请求带上，由后端拼进【核心内容】，
+ * 填得再简也不会漏掉用户说过的东西。
+ */
+function userQuoteBlock(userText: unknown): string {
+  let value = String(userText ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  // 语气词和寒暄不是视频内容
+  value = value
+    .replace(/^(?:哈+|嗯+|呃+|哦+|啊+|对了|谢谢|好的|行|ok|OK)[，,。！!～~\s]*/u, '')
+    .trim()
+  if (value === '') return ''
+  // 「再来一个视频」这类口令没有画面信息
+  if (value.length < 4) return ''
+  if (/^(?:再来(?:一个|一条)?|再发(?:一个|一条)?|生成(?:一个|一条)?|拍(?:一个|一条)?|来个)[^，。]{0,4}(?:视频|短片)?[。！!？?～~\s]*$/u.test(value)) {
+    return ''
+  }
+  // 关键细节常在句尾，长原话保留首尾
+  if (value.length > 600) {
+    value = `${value.slice(0, 400)}……${value.slice(-160)}`
+  }
+
+  return (
+    `【用户原话】${value}\n`
+    + '原话里提到的每一项（人物、服装、道具、动作顺序、台词或环境声）都要体现出来；'
+    + '以「不要/别」开头的部分是禁止内容。'
+  )
+}
+
 async function resolveReferenceImage(
   args: Record<string, unknown>,
   context?: {
@@ -203,6 +236,8 @@ export async function executeVideoTool(
     conversationId?: string
     agentId?: number
     agentAvatar?: string
+    /** 本轮用户原文：随请求带去兜底，避免分字段填漏用户提过的细节 */
+    userText?: string
     currentUserImages?: string[]
     userImages?: string[]
     signal?: AbortSignal
@@ -256,6 +291,7 @@ export async function executeVideoTool(
   }
 
   const request: VideoGenerateRequest = {
+    prompt: userQuoteBlock(context?.userText) || undefined,
     subject,
     action,
     scene,

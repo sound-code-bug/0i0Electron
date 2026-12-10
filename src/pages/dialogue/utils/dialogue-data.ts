@@ -340,6 +340,16 @@ function toToolRecords(
     // 这时按完成渲染，避免出现「明明有结果却标已中断」。
     const hasResult =
       typeof tool.result === "string" && tool.result.trim() !== "";
+    const needsCity = (() => {
+      if (tool.name !== "weather_now" || !hasResult) return false;
+      try {
+        return (
+          JSON.parse(tool.result as string) as { need_city?: unknown }
+        ).need_city === true;
+      } catch {
+        return false;
+      }
+    })();
     // 人机交互不依赖客户端 Promise 本身。历史里仍在 running 的选择/审批
     // 可以通过原 tool_call_id 恢复并回传结果，不能提前标成“已中断”。
     const interrupted =
@@ -351,7 +361,7 @@ function toToolRecords(
       label: describeToolCall(tool.name, tool.arguments),
       status: interrupted
         ? ("error" as const)
-        : tool.status === "error" && !finishedWithExitCode
+        : tool.status === "error" && !finishedWithExitCode && !needsCity
           ? ("error" as const)
           : ("done" as const),
       result: interrupted
@@ -906,6 +916,7 @@ export function dialogueMessageText(message?: DialogueMessage): string {
 /** 结束会话中所有未完成的气泡，避免请求异常后光标或生成态一直停留。 */
 export function endDialogueStreaming(
   messages: DialogueMessage[],
+  preserveRunningTools = false,
 ): DialogueMessage[] {
   let changed = false;
   const next = messages.map((message) => {
@@ -918,7 +929,7 @@ export function endDialogueStreaming(
     return {
       ...message,
       streaming: false,
-      ...(hasRunningTools
+      ...(hasRunningTools && !preserveRunningTools
         ? {
             tools: tools?.map((tool) =>
               tool.status === "running"

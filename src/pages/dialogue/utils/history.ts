@@ -129,3 +129,70 @@ export function mergeLoadedDialogueMessages(
 
   return merged;
 }
+
+/**
+ * 修复“工具轮跑到本轮用户消息前面”的时间线错位。
+ *
+ * 历史缓存、实时流和后台校正可能在不同时刻提交：工具消息已经落进数组，
+ * 对应的用户气泡却晚一步补回。只移动时间戳不早于紧随用户消息的工具轮，
+ * 这样不会把上一轮因中断留下的旧工具记录搬到新用户消息下面。
+ */
+export function repairToolTurnOrder(
+  messages: DialogueMessage[],
+): DialogueMessage[] {
+  const result = [...messages];
+
+  for (let index = 0; index < result.length; index += 1) {
+    const first = result[index];
+    if (first.role !== "ai") continue;
+
+    let runEnd = index;
+    while (runEnd < result.length && result[runEnd].role === "ai") {
+      runEnd += 1;
+    }
+
+    const user = result[runEnd];
+    if (user?.role !== "user") {
+      index = Math.max(index, runEnd - 1);
+      continue;
+    }
+    const userTimestamp =
+      typeof user.timestamp === "number" && Number.isFinite(user.timestamp)
+        ? user.timestamp
+        : undefined;
+    if (userTimestamp === undefined) {
+      index = Math.max(index, runEnd - 1);
+      continue;
+    }
+
+    const run = result.slice(index, runEnd);
+    const belongsToUser = run.filter(
+      (message) =>
+        message.role === "ai" &&
+        typeof message.timestamp === "number" &&
+        Number.isFinite(message.timestamp) &&
+        message.timestamp >= userTimestamp,
+    );
+    if (
+      belongsToUser.length === 0 ||
+      !belongsToUser.some(
+        (message) => message.role === "ai" && (message.tools?.length ?? 0) > 0,
+      )
+    ) {
+      index = Math.max(index, runEnd - 1);
+      continue;
+    }
+
+    const earlier = run.filter((message) => !belongsToUser.includes(message));
+    result.splice(
+      index,
+      runEnd - index + 1,
+      ...earlier,
+      user,
+      ...belongsToUser,
+    );
+    index += earlier.length + belongsToUser.length;
+  }
+
+  return result;
+}

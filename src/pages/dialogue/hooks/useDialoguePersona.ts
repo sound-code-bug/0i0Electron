@@ -4,6 +4,7 @@ import {
   type DialoguePersonaState,
 } from '@/services/api/client-chat'
 import { getAgentMemories } from '@/services/api/client-settings'
+import { setConversationOutfit } from '@/services/conversation-outfit'
 import type { LocalMemoryNote } from '@/types/memory-notes'
 
 const EMPTY_PERSONA: DialoguePersonaState = {
@@ -170,6 +171,10 @@ export function useDialoguePersona(
       if (!isLatestRequest()) return
       if (stateResponse.status === 200 && stateResponse.data?.persona_state) {
         commit(normalizePersonaState(stateResponse.data.persona_state))
+      }
+      // 会话里记着的「当前穿着」，进会话就恢复，避免换装后又退回旧记忆
+      if (stateResponse.status === 200) {
+        setConversationOutfit(id, stateResponse.data?.outfit_state ?? null)
       }
     } catch {
       // 成长状态是增强信息，失败不影响对话。

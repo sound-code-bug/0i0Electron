@@ -61,6 +61,8 @@ export interface Agent {
   total_chats?: number
   /** 分类：1=角色，2=剧情 */
   category?: number
+  /** 性别：male / female / other，空字符串表示未设置 */
+  gender?: string
   /** 文本风格标签（后端 formatAgent 从 agents.tags 返回，如 ["古风","治愈"]） */
   tags?: string[]
 }
@@ -72,6 +74,8 @@ export interface AgentDetail {
   category?: number
   category_name?: string
   description?: string
+  /** 性别：male / female / other，空字符串表示未设置 */
+  gender?: string
   narration?: string
   opening_lines?: string[]
   /** 角色头像（剧情通常为空） */
@@ -134,7 +138,7 @@ export interface Skill {
 }
 
 /** 专家/角色列表（data 内层包裹 { data: [...] }）
- * 参数：category(1=角色 2=剧情) / tag(文本风格标签，如"古风") / keyword / page / pageSize
+ * 参数：category(1=角色 2=剧情) / group(大类，如"修仙玄幻") / tag(文本风格标签) / keyword / page / pageSize
  */
 export function getAgents(
   params?: Record<string, unknown>,
@@ -146,7 +150,7 @@ export function getAgents(
  * - roleplay：启用角色数（category=1）
  * - story：启用剧情数（category=2）
  * - skills：启用技能数
- * - categories：按 tags 展开聚合的文本分类计数（如 [{name:"古风", count:3}]）
+ * - categories：按大类 group_name 聚合的分类计数（如 [{name:"修仙玄幻", count:9}]）
  */
 export interface AgentStats {
   total: number
@@ -317,6 +321,12 @@ export function getExtensions(
   return get('/client/extensions', params, { repeatable: true })
 }
 
+/** 客户端可用的系统插件清单（key / 名称 / 工具名），用于同步本地插件副本 */
+export function getClientSystemPlugins(): Promise<
+  ApiResp<{ data: { description: string; key: string; label: string; tools: string[] }[] }>
+> {
+  return get('/client/plugins', undefined, { repeatable: true })
+}
 export function getExtensionCategories(): Promise<ApiResp<string[]>> {
   return get('/client/extensions/categories', undefined, { repeatable: true })
 }

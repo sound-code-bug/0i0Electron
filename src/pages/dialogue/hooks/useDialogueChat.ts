@@ -45,6 +45,7 @@ import {
 import {
   formatImageStrategy,
   refineImageStrategy,
+  resolveImageEdit,
   resolveImageFollowUp,
   resolveImageStrategy,
 } from "@/services/image-strategy";
@@ -79,6 +80,7 @@ import {
   splitDsmlText,
 } from "@/utils/dsml";
 import { extractToolHistoryReply } from "../utils/tool-history";
+import { stripImageMarkdownByUrl } from "@/utils/markdown";
 import { mergeLoadedDialogueMessages } from "../utils/history";
 import {
   applyStageEvent,
@@ -142,6 +144,10 @@ import {
   claimsUnverifiedVideoWork,
   isExplicitVideoRequest,
 } from "../utils/video-intent";
+import {
+  buildSupervisionEvent,
+  type SupervisionEvent,
+} from "@/services/supervision";
 
 /*
  * 技能目录（Level 0）：本地技能注册表是磁盘目录，服务端看不到，
@@ -302,6 +308,8 @@ export function collectHistoryReferenceImages(
 ): Array<{ type: string; url: string }> {
   const found: Array<{ type: string; url: string }> = []
   const seen = new Set<string>()
+  /* 最近一张 AI 生成图单独记一份：用户说「把刚才那张改成…」时它就是修图底图 */
+  let latestGenerated = ''
   for (let i = messages.length - 1; i >= 0 && found.length < 4; i -= 1) {
     const message = messages[i]
     const lines =
@@ -315,13 +323,21 @@ export function collectHistoryReferenceImages(
         const url = match[1];
         // 素材库路径自带维度：attach/reference/<type>/xxx.webp
         const type = (/\/reference\/([a-z]+)\//i.exec(url)?.[1] ?? "").toLowerCase();
-        if (!type || seen.has(type)) continue;
+        if (!type) {
+          // AI 自己出过的图（attach/... 或外链）：修图时用作底图
+          if (message.role === "ai" && latestGenerated === "") latestGenerated = url;
+          continue;
+        }
+        if (seen.has(type)) continue;
         seen.add(type);
         found.push({ type, url });
         if (found.length >= 4) break;
       }
       if (found.length >= 4) break;
     }
+  }
+  if (latestGenerated !== "" && !seen.has("generated")) {
+    found.push({ type: "generated", url: latestGenerated });
   }
   return found;
 }
@@ -812,6 +828,18 @@ export function useDialogueChat({
   const suppressedFailedRepliesRef = useRef<Map<string, Set<string>>>(
     new Map(),
   );
+  /**
+   * 工具执行结果缓存：key 为 tool_call_id，value 为已产出的结果。
+   *
+   * 用户点「继续执行」时 resumePendingTools 会把中断的工具按原参数再跑一遍。
+   * 写文件、桌面点击这类有副作用的动作跑第二遍是有害的，而第一次的结果
+   * 其实已经拿到、只是没随续轮请求送上去。这里按 id 记住本轮已执行的结果，
+   * resume 时命中缓存直接复用，不再真正执行。
+   * 工具轮结束（服务端历史回来）就清掉对应条目，避免跨轮串结果。
+   */
+  const executedToolResultsRef = useRef<Map<string, ToolResultPayload>>(
+    new Map(),
+  );
   const sendRef = useRef<
     | ((
         textArg?: string,
@@ -1193,6 +1221,13 @@ export function useDialogueChat({
           },
         ]
       : [...(options.resumeToolResults ?? [])];
+    /*
+     * 工具执行缓存只服务「中断后继续执行」这一个场景：新一轮真正开始时
+     * 上一轮的缓存已经没有消费者，整体清空，防止跨回合串进旧结果。
+     * 注意位置：resumeToolResults 本身在上面已经拷进 initialToolResults，
+     * 清空不影响本次续传。
+     */
+    executedToolResultsRef.current.clear();
     // 非图片附件已在输入框内上传完成，这里只传文件 ID；图片走 images 字段。
     const attachmentNames = attachments
       .filter((item) => !item.isImage)
@@ -1574,17 +1609,18 @@ export function useDialogueChat({
             // 旧记录参数不可解析时按半身处理。
           }
           return {
+            // 自拍也是可编辑的底图：多轮修改要带上「上一轮是自拍」这个信息
             intent:
               tool.name === "generate_image"
                 ? ("image" as const)
-                : undefined,
+                : ("selfie" as const),
             framing: framing || "upper_body",
             size,
           };
         }
         if (item.imageUrl) {
           return {
-            intent: undefined,
+            intent: "selfie" as const,
             framing: "upper_body",
             size: "",
           };
@@ -1597,7 +1633,13 @@ export function useDialogueChat({
     const imageStrategy =
       baseImageStrategy ??
       (lastImageContext
-        ? resolveImageFollowUp(
+        ? // 上一轮出过图时先看是不是「单点修改」，再看是不是比例/重试类追问
+          resolveImageEdit(
+            text,
+            lastImageContext.intent,
+            hasUserImage,
+          ) ??
+          resolveImageFollowUp(
             text,
             lastImageContext.intent,
             lastImageContext.framing,
@@ -1996,6 +2038,13 @@ export function useDialogueChat({
         };
         /** 下一次请求是否要带推动标记（发出后立即消费掉） */
         let nudgePending = false;
+        /**
+         * 下一次推动请求要带的结构化触发原因（发出后立即消费掉）。
+         *
+         * 只描述「为什么推」，不改变任何推动逻辑：原有的上限、去重和收尾行为
+         * 全部照旧。服务端落进 agent_task_events 供统计与排查。
+         */
+        let supervisionPending: SupervisionEvent | null = null;
         /** 最近一句只说不做的旁白：推动无效时作为兜底正文，避免空气泡 */
         let lastNarration = "";
         /** 和上一次被推回去的旁白是不是同一句（模型卡住复读的判据）。 */
@@ -2051,14 +2100,30 @@ export function useDialogueChat({
         // 收尾时兜底补上，保证「让我看效果」一定能看到图。
         let generatedSelfie: { markdown: string; fileName: string } | null = null;
         /**
-         * 待并入下一条消息的成品图 markdown。
+         * 成品图 markdown / 图片地址 / 它归属的那条气泡。
          *
          * 出图后不能等到整个回合结束才补：中间的续轮里图片占位已经消失、正文
          * 又还没到，界面就退回「思考中」，看起来像白等一场，甚至像在重复生成。
          * 这里在工具结果落库的那次提交里就把它并进气泡，图片立刻顶替占位槽。
-         * 用「消费一次」而不是常驻变量，避免每一轮都往新消息里再贴一张。
+         *
+         * 归属必须记下来，不能「消费一次」：同一轮收尾还有一次提交，那次只带
+         * 本轮的模型文本，一次性变量已经被清空，图片就被覆盖掉，只剩占位上
+         * 再闪一次、图片最后才到。按气泡 id 认领之后，这条气泡的每次提交都
+         * 会重新贴上图片，收尾提交和续轮都抹不掉它。
          */
-        let pendingSelfieMarkdown = "";
+        let generatedImageMarkdown = "";
+        let generatedImageUrl = "";
+        let generatedImageMessageId: number | null = null;
+        /**
+         * 成品视频和它归属的气泡。
+         *
+         * 视频地址在 generate_video 的工具结果里就有，不用等回合收尾 done 里
+         * 那一份：那段等待里视频占位已经淡出、正文又还没到，界面会退回「思考中」，
+         * 视频要等最后一轮 done 才出现，看着就是「占位删掉、又出一次占位、最后才出视频」。
+         * 和图片一样按气泡 id 认领，出完视频就把播放器顶到占位的位置上。
+         */
+        let generatedVideoSettled: DialogueVideo | undefined;
+        let generatedVideoMessageId: number | null = null;
         // 同一用户回合内是否已经成功出过图。出图后的续轮里模型容易因为
         // 「本轮图片策略」仍在提示词里、或被回注的成品图触发，反复再调一次
         // generate_selfie，表现为「一直在生成图片」。这里做一次性闸门。
@@ -2174,21 +2239,31 @@ export function useDialogueChat({
             // 分支且不发任何 story_* 事件，此时必须放行，否则用户只会看到空气泡。
             if (storyMode && !force) return;
             // 模型若复述工具日志，只把「本轮答复：」之后的台词放进气泡。
-            const text = extractToolHistoryReply(
-              visibleAssistantText || assistantText,
+            const text = stripImageMarkdownByUrl(
+              extractToolHistoryReply(visibleAssistantText || assistantText),
+              generatedImageUrl,
             );
-            // 刚出好的图片：这一次提交就把成品并进气泡，不等回合收尾。
-            // 模型偶尔已经自己把同一张图的 markdown 写进正文了，那就不要重复贴。
-            const selfieMarkdown = pendingSelfieMarkdown.trim();
+            /*
+             * 刚出好的图片：这一次提交就把成品并进气泡，不等回合收尾。
+             * 只贴在「出图的那条气泡」上，并且每次提交都重新贴 —— 同一条气泡
+             * 会被收尾提交覆盖成「本轮模型文本」，图片不带上的话就会被抹掉，
+             * 于是占位消失、又冒出一次占位、图片最后才到。
+             * 模型自己也常常把同一张图的 markdown 写进正文，上面已经按地址
+             * 从正文里摘掉了，这里补回去的就是唯一一份。
+             */
+            const selfieMarkdown = generatedImageMarkdown.trim();
+            const imageOwnsThisBubble =
+              selfieMarkdown !== "" &&
+              generatedImageMessageId !== null &&
+              generatedImageMessageId === streamingMessageId;
             const composed =
-              selfieMarkdown && !text.includes(selfieMarkdown)
+              imageOwnsThisBubble && !text.includes(selfieMarkdown)
                 ? [text, selfieMarkdown].filter(Boolean).join("\n\n")
                 : text;
             // 不再因为「只有推理文本」就创建气泡（推理过程不展示）
             if (!composed && roundTools.length === 0) {
               return;
             }
-            if (pendingSelfieMarkdown) pendingSelfieMarkdown = "";
             // 思考过程：推理始终记录到消息上（是否展示由页面按思考模式决定），
             // 流式期间交给实时面板展示，收尾时才挂到气泡上，
             // 避免同一段推理在面板和气泡里各出现一次。
@@ -2212,7 +2287,12 @@ export function useDialogueChat({
                   tools: roundTools.length
                     ? roundTools.map((tool) => ({ ...tool }))
                     : undefined,
-                  video: settledVideo,
+                  video:
+                    settledVideo ??
+                    (generatedVideoMessageId !== null &&
+                    generatedVideoMessageId === streamingMessageId
+                      ? generatedVideoSettled
+                      : undefined),
                   streaming,
                   memoryUsed: memoryUsed > 0 ? memoryUsed : undefined,
                   pointsConsumed: pointsSettled ? chargedPoints : undefined,
@@ -2483,12 +2563,17 @@ export function useDialogueChat({
               virtualLifeEnabled: lifeEnabledNow,
               // 推动标记只对紧接着的这一次请求有效，发出去就消费掉。
               ...(nudgePending ? { taskNudge: true } : {}),
+              // 结构化触发原因：只随推动轮上报，服务端落库供统计与排查。
+              ...(nudgePending && supervisionPending
+                ? { supervisionEvent: supervisionPending }
+                : {}),
               // 续轮显式声明：message 为空时服务端据此走「同一轮继续」。
               ...(round > 0 ? { toolContinuation: true } : {}),
             },
             abortController.signal,
           );
           if (nudgePending) nudgePending = false;
+          supervisionPending = null;
 
           reportClientTiming('sse_open', {
             round,
@@ -2755,7 +2840,14 @@ export function useDialogueChat({
                   const generatedVideoUrl = String(
                     generatedVideo?.url ?? "",
                   ).trim();
-                  if (generatedVideoUrl) {
+                  /*
+                   * 同一个视频已经在出视频那条气泡上挂着时，不要在这里再挂一份：
+                   * 续轮的 done 会把同一条记录再带一次，两处都渲染就是上下两个播放器。
+                   */
+                  const videoAlreadyShown =
+                    generatedVideoUrl !== "" &&
+                    generatedVideoSettled?.url === generatedVideoUrl;
+                  if (generatedVideoUrl && !videoAlreadyShown) {
                     settledVideo = {
                       url: generatedVideoUrl,
                       cover_url: String(generatedVideo?.cover_url ?? "").trim(),
@@ -3239,6 +3331,17 @@ export function useDialogueChat({
             ) {
               videoNudgeRound += 1;
               nudgePending = true;
+              supervisionPending = buildSupervisionEvent({
+                trigger: "unverified_video_claim",
+                expectedAction: "generate_video",
+                actualAction: "claims_submitted",
+                attempt: videoNudgeRound,
+                maxAttempts: MAX_VIDEO_NUDGES,
+                toolRounds: usedToolRounds,
+                toolNames: usedToolNames,
+                executionMode,
+                narration: assistantText,
+              });
               lastNarration = assistantText.trim();
               assistantText = "";
               visibleAssistantText = "";
@@ -3260,6 +3363,19 @@ export function useDialogueChat({
               nudgeRound += 1;
               if (cannotAccess) cannotAccessNudgeRound += 1;
               nudgePending = true;
+              supervisionPending = buildSupervisionEvent({
+                trigger: cannotAccess ? "cannot_access" : "process_narration",
+                expectedAction: "any_tool",
+                actualAction: "none",
+                attempt: cannotAccess ? cannotAccessNudgeRound : nudgeRound,
+                maxAttempts: cannotAccess
+                  ? MAX_CANNOT_ACCESS_NUDGES
+                  : MAX_NUDGE_ROUNDS,
+                toolRounds: usedToolRounds,
+                toolNames: usedToolNames,
+                executionMode,
+                narration: assistantText,
+              });
               /*
                * 这一句旁白已经上屏，记下来当作「推动失败时的兜底正文」：
                * 推两次仍然只有旁白，就直接把最后一句当作最终答复收尾，
@@ -3295,6 +3411,17 @@ export function useDialogueChat({
             ) {
               postToolNudgeRound += 1;
               nudgePending = true;
+              supervisionPending = buildSupervisionEvent({
+                trigger: "task_abandoned",
+                expectedAction: "any_tool",
+                actualAction: "text_only",
+                attempt: postToolNudgeRound,
+                maxAttempts: MAX_POST_TOOL_NUDGES,
+                toolRounds: usedToolRounds,
+                toolNames: usedToolNames,
+                executionMode,
+                narration: assistantText,
+              });
               lastNarration = assistantText.trim();
               assistantText = "";
               visibleAssistantText = "";
@@ -3349,6 +3476,8 @@ export function useDialogueChat({
             userImageRefs: userImageRefsForTools,
             historyImages: collectHistoryReferenceImages(active?.messages ?? []),
             imageStrategy: effectiveImageStrategy ?? undefined,
+            // create_task_plan 登记任务时带上本轮执行模式，供服务端统计。
+            executionMode,
             signal: abortController.signal,
             supportsInteraction: true,
           });
@@ -3560,6 +3689,9 @@ export function useDialogueChat({
             lastToolCallSignature = callSignature;
             lastToolCallFailed = toolResultFailed(result.content);
             lastToolCallFailure = lastToolCallFailed ? result.content : "";
+            // 已执行过的调用记进缓存：续轮请求失败后用户点「继续执行」时，
+            // resumePendingTools 用它复用结果，不再把有副作用的工具跑第二遍。
+            executedToolResultsRef.current.set(call.tool_call_id, result);
             // 回传模型的工具结果做压缩：网页正文/搜索结果只保留前段，
             // 否则下一轮会把几万字的页面重新塞进 prompt。
             results.push({
@@ -3601,7 +3733,11 @@ export function useDialogueChat({
                     fileName: parsed.image_url.split("/").pop() || "",
                   };
                   // 立刻并进本轮气泡：图片占位槽由成品图顶替，不用等回合收尾。
-                  pendingSelfieMarkdown = parsed.markdown;
+                  // 记下归属气泡和地址：这条气泡后续的每次提交都带上这张图，
+                  // 续轮里模型再写一遍同一张图也能按地址去掉，只留一份。
+                  generatedImageMarkdown = parsed.markdown;
+                  generatedImageUrl = parsed.image_url;
+                  generatedImageMessageId = streamingMessageId;
                   imageGeneratedThisTurn = true;
                   // 记到 hook 级别的 ref 上：即使客户端把同一句当成新轮重发，
                   // 也不会再画第二张。
@@ -3621,6 +3757,34 @@ export function useDialogueChat({
             }
             if (result.name === "generate_video" && toolResultSucceeded(result.content)) {
               videoGeneratedThisTurn = true;
+              // 视频已经在工具结果里了：马上挂到出视频这条气泡上，
+              // 占位槽由播放器直接顶替。等 done 里那份要晚好几轮。
+              try {
+                const parsed = JSON.parse(result.content) as {
+                  video_url?: unknown;
+                  cover_url?: unknown;
+                  duration?: unknown;
+                  aspect_ratio?: unknown;
+                  resolution?: unknown;
+                  task_id?: unknown;
+                  points_consumed?: unknown;
+                };
+                const videoUrl = String(parsed?.video_url ?? "").trim();
+                if (videoUrl) {
+                  generatedVideoSettled = {
+                    url: videoUrl,
+                    cover_url: String(parsed.cover_url ?? "").trim(),
+                    duration: Number(parsed.duration) || undefined,
+                    aspect_ratio: String(parsed.aspect_ratio ?? "").trim(),
+                    resolution: String(parsed.resolution ?? "").trim(),
+                    task_id: Number(parsed.task_id) || undefined,
+                    points_consumed: Number(parsed.points_consumed) || undefined,
+                  };
+                  generatedVideoMessageId = streamingMessageId;
+                }
+              } catch {
+                // 结果不是 JSON 时交给 done 里的 payload 兜底
+              }
             }
             for (const image of result.clientImages ?? []) {
               if (pendingCameraImages.length >= 4) break;
@@ -4072,6 +4236,14 @@ export function useDialogueChat({
     const results: ToolResultPayload[] = [];
     for (const tool of tools) {
       if (!tool.id) continue;
+      // 本回合已经真正执行过的调用：直接复用当时的结果。
+      // 中断只发生在「结果没送回服务端」，不在「没执行」——重跑写文件、
+      // 桌面点击这类副作用动作等于把同一件事做两遍。
+      const cached = executedToolResultsRef.current.get(tool.id);
+      if (cached) {
+        results.push({ ...cached });
+        continue;
+      }
       try {
         results.push(
           await executeAgentTool(

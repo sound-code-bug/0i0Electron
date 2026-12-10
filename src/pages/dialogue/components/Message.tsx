@@ -934,12 +934,10 @@ export default function Message({
     "",
   );
   /** 从工具参数里取尺寸，让占位槽和成品同比例，出图时不跳动 */
-  const imagePlaceholderAspect = (() => {
-    if (!pendingImageTool) return 3 / 4;
+  const imageAspectFromArgs = (args: string | undefined) => {
+    if (!args) return 3 / 4;
     try {
-      const parsed = JSON.parse(pendingImageTool.args || "{}") as {
-        size?: unknown;
-      };
+      const parsed = JSON.parse(args) as { size?: unknown };
       const matched = /^(\d+)\s*[x×]\s*(\d+)$/i.exec(
         String(parsed.size ?? "").trim(),
       );
@@ -953,7 +951,28 @@ export default function Message({
 
     // 两个生图工具的默认尺寸都是 3:4 竖图
     return 3 / 4;
-  })();
+  };
+  const imagePlaceholderAspect = imageAspectFromArgs(pendingImageTool?.args);
+  /*
+   * 出图结果的地址 → 画面比例。
+   *
+   * 占位槽按工具参数里的 size 开框，图片落地后如果从默认 3:4 重新开框、
+   * 等 onLoad 再撑成真实比例，中间就是一次可见的换尺寸。这里把占位槽用的
+   * 同一个比例交给 ImageMessage 当初始值，出图前后是同一个框，只在里面换内容。
+   */
+  const imageAspectByUrl = new Map<string, number>();
+  for (const tool of toolList) {
+    if (!IMAGE_TOOL_NAMES.has(tool.name) || !tool.result) continue;
+    const raw = String(tool.result).trim();
+    if (!raw.startsWith("{")) continue;
+    try {
+      const parsed = JSON.parse(raw) as { image_url?: unknown };
+      const url = String(parsed.image_url ?? "").trim();
+      if (url) imageAspectByUrl.set(attachIdentity(url), imageAspectFromArgs(tool.args));
+    } catch {
+      // 结果不是 JSON 时忽略：没有比例也只会退回默认值
+    }
+  }
 
   /*
    * 视频生成占位与图片保持同一套视觉语言。generate_video 在客户端等待
@@ -1262,6 +1281,7 @@ export default function Message({
                   <ImageMessage
                     key={`${item.id}-${index}-img-${imageIndex}`}
                     imageUrl={image.url}
+                    initialRatio={imageAspectByUrl.get(attachIdentity(image.url))}
                     plain
                   />
                 ))}
@@ -1327,7 +1347,11 @@ export default function Message({
               </div>
             )}
             {item.imageUrl && !inlineImageSources.has(attachIdentity(item.imageUrl)) && (
-              <ImageMessage imageUrl={item.imageUrl} plain />
+              <ImageMessage
+                imageUrl={item.imageUrl}
+                initialRatio={imageAspectByUrl.get(attachIdentity(item.imageUrl))}
+                plain
+              />
             )}
             {item.video && (
               <VideoMessage

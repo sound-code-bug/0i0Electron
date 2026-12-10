@@ -138,6 +138,8 @@ const BUILTIN_TOOL_IDS: Record<string, number> = {
   client_dom_act: 104,
   generate_image: 105,
   generate_video: 113,
+  // 任务编排：登记计划（服务端 2026-12-09 登记）
+  create_task_plan: 114,
 };
 
 export interface ToolIdsPayload {

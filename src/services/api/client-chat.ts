@@ -26,6 +26,7 @@ import { clientFetch } from "./index";
 import type { ApiResult } from "./index";
 import type { ApiResp } from "./client-characters";
 import type { ClientRuntimeContext } from "@/services/client-context";
+import type { SupervisionEvent } from "@/services/supervision";
 
 /** API 基地址：Web 走同源 /Api，Electron 自动使用正式域名。 */
 const API_BASE_URL = resolveApiBaseURL();
@@ -321,6 +322,13 @@ export interface ChatRequest {
    * 服务端据此跳过从裁剪后的 tools 反推能力组，避免二次裁剪。
    */
   prefetchedCapabilityKeys?: string[];
+  /**
+   * 本次推动轮的结构化触发原因。
+   *
+   * 只在 taskNudge 为 true 时带。服务端据此把「为什么推」落进
+   * agent_task_events，用于统计和排查；不参与任何决策。
+   */
+  supervisionEvent?: SupervisionEvent;
 }
 
 /** 本地工具调用结果（回传给后端继续工具循环） */
@@ -988,6 +996,7 @@ export function getConversationState(uuid: string): Promise<
     };
     persona_state?: DialoguePersonaState | null;
     persona_version?: number;
+    outfit_state?: null | ConversationOutfitState;
   }>
 > {
   return get(`/client/conversations/${uuid}/state`, undefined, {
@@ -1002,6 +1011,21 @@ export function updateConversationIdentity(
   return put(`/client/conversations/${uuid}/identity`, identity);
 }
 
+/** 当前穿着：换装/自拍后回写，之后每轮对话与生图以此为准 */
+export interface ConversationOutfitState {
+  description: string
+  image_url?: string
+  reference?: string
+  saved_at?: string
+  source?: string
+}
+
+export function updateConversationOutfit(
+  uuid: string,
+  outfit: { description: string; image_url?: string; reference?: string; source?: string },
+): Promise<ApiResp<ConversationOutfitState | null>> {
+  return put(`/client/conversations/${uuid}/outfit`, outfit)
+}
 export function resetConversationIdentity(
   uuid: string,
 ): Promise<ApiResp<null>> {
@@ -1537,6 +1561,9 @@ export async function streamChat(
       ...(params.toolContinuation ? { tool_continuation: 1 } : {}),
       ...(params.prefetchedCapabilityKeys && params.prefetchedCapabilityKeys.length
         ? { prefetched_capability_keys: params.prefetchedCapabilityKeys }
+        : {}),
+      ...(params.supervisionEvent
+        ? { supervision_event: params.supervisionEvent }
         : {}),
     }),
     signal: effectiveSignal,

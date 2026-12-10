@@ -67,9 +67,9 @@ export default function ComposerAttachments({
   return (
     <>
     {/* 附件上限放宽到 12 后，一屏能选很多张：限制可视高度，超出滚动，
-        避免输入框被缩略图撑到半屏高。 */}
+        避免输入框被缩略图撑到半屏高。竖版小卡：图在上，名称压在图内下方，体积在图下居中。 */}
     <div
-      className={`grid max-h-[152px] grid-cols-[repeat(auto-fill,minmax(180px,1fr))] items-start gap-2 overflow-y-auto pb-2 ${className}`}
+      className={`flex max-h-[184px] flex-wrap items-start gap-2 overflow-y-auto pb-2 ${className}`}
     >
       {items.map((item) => {
         const { Icon, tone } = fileIcon(item.name);
@@ -83,23 +83,23 @@ export default function ComposerAttachments({
               : typeLabel
                 ? `${item.name}（素材库 · ${typeLabel}）`
                 : item.name;
-        // 文件名本身带扩展名，副标题只留体积和素材分类，紧凑卡片里才放得下
+        // 文件名本身带扩展名，图下只留体积
         const metaText =
           state === "error"
             ? "上传失败"
             : state === "uploading"
               ? "上传中…"
-              : `${formatFileSize(item.size)}${typeLabel ? ` · ${typeLabel}` : ""}`;
+              : formatFileSize(item.size);
         return (
           <div
             key={item.id}
             title={title}
-            className="group relative flex w-full min-w-0 items-center gap-2 rounded-lg border border-(--color-border) bg-(--color-bg-secondary) py-1 pl-1.5 pr-1"
+            className="group relative w-[92px] shrink-0"
           >
-            <span className="grid size-7 shrink-0 place-items-center">
+            <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-(--color-border) bg-(--color-bg-secondary)">
               {state === "uploading" ? (
                 <span
-                  className="size-3.5 animate-spin rounded-full border-2 border-(--color-border) border-t-(--color-accent)"
+                  className="absolute left-1/2 top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 animate-spin rounded-full border-2 border-(--color-border) border-t-(--color-accent)"
                   aria-hidden="true"
                 />
               ) : item.isImage && item.previewUrl ? (
@@ -110,7 +110,7 @@ export default function ComposerAttachments({
                   }
                   aria-label={`放大预览 ${item.name}`}
                   title="点击放大预览"
-                  className="size-7 cursor-zoom-in overflow-hidden rounded-md border border-(--color-border) p-0 outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/50"
+                  className="block size-full cursor-zoom-in p-0 outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/50"
                 >
                   <img
                     src={item.previewUrl}
@@ -121,41 +121,41 @@ export default function ComposerAttachments({
                 </button>
               ) : state === "error" ? (
                 <AlertCircle
-                  className="size-6 text-red-500"
+                  className="absolute left-1/2 top-1/2 size-6 -translate-x-1/2 -translate-y-1/2 text-red-500"
                   strokeWidth={1.8}
                   aria-hidden="true"
                 />
               ) : (
                 <Icon
-                  className={`size-6 ${tone}`}
+                  className={`absolute left-1/2 top-1/2 size-7 -translate-x-1/2 -translate-y-1/2 ${tone}`}
                   strokeWidth={1.8}
                   aria-hidden="true"
                 />
               )}
-            </span>
 
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-xs leading-[15px] text-(--color-text-primary)">
+              {/* 名称压在图内下方 */}
+              <span className="pointer-events-none absolute inset-x-0 bottom-0 line-clamp-2 break-words bg-gradient-to-t from-black/80 via-black/45 to-transparent px-1.5 pb-1 pt-3 text-center text-[10px] leading-[13px] text-white">
                 {item.name}
-              </p>
-              <p
-                className={`truncate text-[10px] leading-[13px] ${
-                  state === "error" ? "text-red-500" : "text-(--color-text-secondary)"
-                }`}
+              </span>
+
+              <button
+                type="button"
+                onClick={() => onRemove(item.id)}
+                aria-label={`移除 ${item.name}`}
+                title="移除附件"
+                className="absolute right-1 top-1 flex size-5 cursor-pointer items-center justify-center rounded-full bg-black/45 text-white/85 opacity-0 backdrop-blur-sm transition-colors hover:bg-red-500 hover:text-white focus-visible:opacity-100 group-hover:opacity-100"
               >
-                {metaText}
-              </p>
+                <X className="size-3" strokeWidth={2.2} />
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onRemove(item.id)}
-              aria-label={`移除 ${item.name}`}
-              title="移除附件"
-              className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-(--color-text-secondary) opacity-0 transition-colors hover:bg-red-500/10 hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100"
+            <p
+              className={`mt-1 truncate text-center text-[10px] leading-[13px] ${
+                state === "error" ? "text-red-500" : "text-(--color-text-secondary)"
+              }`}
             >
-              <X className="size-3.5" strokeWidth={2.2} />
-            </button>
+              {metaText}
+            </p>
           </div>
         );
       })}

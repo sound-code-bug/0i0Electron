@@ -84,8 +84,41 @@ export function wantsLibraryImage(text: string): boolean {
   return WANTS_LIBRARY_IMAGE_RE.test(value)
 }
 
-const GENERIC_IMAGE_RE =
-  /(?:画|绘制|描画)(?:一|个|张|幅|只|位)[^，。！？\n]{0,80}|(?:生成|制作|设计|做|来|输出)(?:一|个|张|幅|套)?[^，。！？\n]{0,40}(?:图片|图像|照片|摄影|插画|原画|海报|壁纸|封面|图标|logo|角色图|场景图|产品图|视觉图|漫画|分镜)|(?:图片|图像|插画|海报|壁纸|封面|图标|logo)生成|文生图|合照|合影|合拍|集体照/i
+/**
+ * 通用出图意图。
+ *
+ * 用户很少说「生成一张图片」，更多是「帮我画个猫」「来一张赛博朋克街景」
+ * 「我想要一张卧室的图」。以前只认「画+量词」和「生成……图片」，
+ * 换个说法就整轮不出图。这里把常见说法都收进来。
+ *
+ * 图片类名词单独抽成一段：「的图」算，「表格」「地图」不算。
+ */
+const IMAGE_NOUNS =
+  '(?:图片|图像|照片|摄影|插画|原画|海报|壁纸|封面|图标|logo|角色图|场景图|'
+  + '产品图|视觉图|漫画|分镜|画面|风景|街景|头像|立绘|示意图|(?:的|张|幅)图(?![案表书]))'
+
+const GENERIC_IMAGE_RE = new RegExp(
+  [
+    // 画 / 绘制 + 量词
+    '(?:画|绘制|描画)(?:一|个|张|幅|只|位)[^，。！？\\n]{0,80}',
+    // 画个 / 画张 / 画出 / 帮我画
+    '画(?:个|张|出|下)[^，。！？\\n]{0,60}',
+    '(?:帮我|替我|给我|麻烦你|能不能|可以)画[^，。！？\\n]{0,60}',
+    // 生成 / 制作 / 设计 / 做 / 来 / 输出 …… + 图片类名词
+    '(?:生成|制作|设计|做|来|输出|整|弄|搞)(?:一|个|张|幅|套)?[^，。！？\\n]{0,40}' + IMAGE_NOUNS,
+    // 帮我 / 给我 + 出图动词 + 图片类名词（「帮我做一张表格」不算）
+    '(?:帮我|替我|麻烦你|给我)(?:生成|做一张|做一个|设计|整|弄|搞)[^，。！？\\n]{0,30}' + IMAGE_NOUNS,
+    // 想要 / 想看 …… + 图片类名词
+    '(?:想要|想看|我需要|要一张|来一张)[^，。！？\\n]{0,20}' + IMAGE_NOUNS,
+    // 画成 / 转成某种风格（风格转换）
+    '画成[^，。！？\\n]{0,12}(?:风格|风|的样子|样子|版)',
+    '(?:转成|变成)[^，。！？\\n]{0,8}(?:风格|画风)',
+    // 名词 + 生成
+    '(?:图片|图像|插画|海报|壁纸|封面|图标|logo)生成',
+    '文生图|出图|作图|做图|合照|合影|合拍|集体照',
+  ].join('|'),
+  'i',
+)
 
 /** 图片追问：改比例、重试、重拍、调整，不重复说“自拍/照片”也要继承图片意图 */
 const FOLLOW_UP_RE =
@@ -153,6 +186,25 @@ function detectSelfieFraming(text: string): ImageFraming {
   return CLOSE_UP_RE.test(text) ? 'close_up' : 'upper_body'
 }
 
+/**
+ * 通用图默认比例。
+ *
+ * 以前一律 3:4 竖图，结果「来一张城市街道」被塞进竖图，左右全裁掉。
+ * 按题材给一个更贴合的默认，用户明确说了比例就以用户为准。
+ */
+function guessImageSizeHint(text: string): string {
+  if (/风景|全景|城市|街道|街景|建筑|山脉|高山|山上|海边|大海|湖泊|湖面|日落|天空|桌面|壁纸|横幅|横版/i.test(text)) {
+    return '1344x768'
+  }
+  if (/产品|商品|logo|图标|头像|包装|香水|球鞋|手表|美食|食物|菜|餐|咖啡|蛋糕|甜品|插画封面/i.test(text)) {
+    return '1024x1024'
+  }
+  if (/多人|合照|合影|两个人|三个人|房间|室内|客厅|卧室|家具|沙发/i.test(text)) {
+    return '1024x768'
+  }
+  return '768x1024'
+}
+
 /** 由类型 + 画风构造完整策略，本地规则和 决策模型 校正共用 */
 function makeStrategy(
   intent: ImageIntent,
@@ -171,7 +223,8 @@ function makeStrategy(
       style,
       tool: 'generate_image',
       directive:
-        '本轮是修图：保留原图人物、构图、光线和背景关系，只修改用户指定的部分；不要重新生成一个不同的人。',
+        '本轮是在原图上修改：只改用户点名的那一处，其余（人物身份、五官、发型、体型、构图）保持不变；' +
+        '用户没点名的地方不要动，不要整体重画。',
     }
   }
 
@@ -259,8 +312,16 @@ export function resolveImageStrategy(
   const wantsFull = FULL_BODY_RE.test(intentText)
   // 坐/蹲/跪/趴等姿势必须全身入镜，否则取景会把姿势整个裁掉
   const wantsPoseFull = POSE_FULL_BODY_RE.test(intentText)
+  const wantsGeneric = GENERIC_IMAGE_RE.test(intentText)
 
-  if (OUTFIT_RE.test(intentText)) {
+  /*
+   * 「画一件蓝色衬衫」「生成一套西装」是在要图，不是在换装。
+   * 以前衣服类词先命中换装，结果给用户画了一张穿着它的人像。
+   * 有明确出图说法、又没有自拍/照片说法时，按通用图片走。
+   */
+  const outfitButWantsPicture = wantsGeneric && !wantsSelfie && !wantsFull
+
+  if (OUTFIT_RE.test(intentText) && !outfitButWantsPicture) {
     return makeStrategy(
       'outfit',
       style,
@@ -292,11 +353,42 @@ export function resolveImageStrategy(
       detectExplicitStyle(intentText) ?? 'none',
       hasUserImage,
       undefined,
-      sizeHint,
+      sizeHint ?? guessImageSizeHint(intentText),
     )
   }
 
   return null
+}
+
+/**
+ * 多轮连续编辑。
+ *
+ * 「保持人物不变，把背景换成海边」「光线亮一点」「衣服换成灰色卫衣」这类
+ * 单点修改，上一轮已经出过图，用户不会重新描述整个画面。以前这些话既不命中
+ * 换装也不命中追问，模型只能回一段文字，用户得把整段需求重说一遍。
+ *
+ * 命中条件：上一轮出过图 + 这一轮是简短修改指令。
+ */
+const EDIT_VERBS_RE =
+  /换成|改成|换个|改为|调亮|调暗|亮一点|暗一点|更亮|更暗|清晰一点|更清晰|再清晰|模糊一点|虚化一点|去掉|删掉|拿掉|加个|再加|改一下|修一下|换个角度|换个背景|换个表情/u
+
+/** 比例/尺寸/张数类追问不是画面修改，交给 follow-up 处理 */
+const SIZE_OR_RATIO_RE =
+  /比例|尺寸|竖图|横图|方形|张数|再来一版|再生成|重新生成|1\s*[:：比]\s*1|3\s*[:：比]\s*4|4\s*[:：比]\s*3|9\s*[:：比]\s*16|16\s*[:：比]\s*9/u
+
+export function resolveImageEdit(
+  text: string,
+  lastIntent: string | undefined,
+  hasUserImage: boolean,
+): ImageStrategy | null {
+  const raw = String(text ?? '').trim()
+  if (raw === '' || raw.length > 80) return null
+  if (SIZE_OR_RATIO_RE.test(raw)) return null
+  if (!EDIT_VERBS_RE.test(raw)) return null
+  // 上一轮没有出过图，就没有可编辑的底图，当普通聊天处理
+  if (String(lastIntent ?? '').trim() === '') return null
+
+  return makeStrategy('retouch', detectStyle(raw), hasUserImage)
 }
 
 /**

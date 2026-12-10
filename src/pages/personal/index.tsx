@@ -77,27 +77,6 @@ function formatDate(value?: null | string) {
   return Number.isNaN(d.getTime()) ? value : d.toLocaleDateString("zh-CN");
 }
 
-/** 近 7 天兜底序列：接口失败或返回空时也能画出坐标轴，而不是一片空白 */
-const WEEKDAY_LABELS = ["日", "一", "二", "三", "四", "五", "六"];
-
-function buildWeekFallback(): UsageStats["use_series"] {
-  const today = new Date();
-  return Array.from({ length: 7 }, (_, index) => {
-    const day = new Date(
-      today.getFullYear(),
-      today.getMonth(),
-      today.getDate() - (6 - index),
-    );
-    const month = String(day.getMonth() + 1).padStart(2, "0");
-    const date = String(day.getDate()).padStart(2, "0");
-    return {
-      date: `${day.getFullYear()}-${month}-${date}`,
-      label: WEEKDAY_LABELS[day.getDay()],
-      value: 0,
-    };
-  });
-}
-
 function formatTime(value?: null | string) {
   if (!value) return "—";
   const d = new Date(value);
@@ -280,87 +259,12 @@ function toSkillWorkItem(skill: CreatedSkill): WorkItem {
   };
 }
 
-/* __PREVIEW_MOCK_START__ */
-const PREVIEW_USER: any = { id: 1, account: "qingzhuke" };
-const PREVIEW_USER_INFO: any = {
-  id: 1,
-  uid: 10086,
-  account: "qingzhuke",
-  user_nickname: "青竹客",
-  member_level: 3,
-  points: 24800,
-  created_at: "2024-01-01T00:00:00Z",
-  avatar: null,
-  mobile: "138****8888",
-  email: "hi@0i0.studio",
-  wechat_bound: true,
-  wechat_nickname: "青竹客",
-  last_login_at: "2026-11-20T09:30:00Z",
-};
-const PREVIEW_OVERVIEW: any = {
-  total_agents: 12,
-  total_messages: 3820,
-  conversation_count: 246,
-  total_recharged: 32000,
-  total_consumed: 7200,
-};
-const PREVIEW_PROFILE: any = {
-  expire_at: "2027-12-31",
-  points_expire_at: "长期有效",
-  last_login_at: "2026-11-20T09:30:00Z",
-};
-const PREVIEW_STATS: any = {
-  use_series: [
-    { date: "2026-11-14", label: "六", value: 18 },
-    { date: "2026-11-15", label: "日", value: 32 },
-    { date: "2026-11-16", label: "一", value: 24 },
-    { date: "2026-11-17", label: "二", value: 46 },
-    { date: "2026-11-18", label: "三", value: 38 },
-    { date: "2026-11-19", label: "四", value: 58 },
-    { date: "2026-11-20", label: "五", value: 41 },
-  ],
-  agent_use_rank: [
-    { name: "墨羽的复仇之路", value: 1280 },
-    { name: "星瑶的命运占卜", value: 860 },
-    { name: "霜月", value: 642 },
-    { name: "雾姬的情报交易", value: 380 },
-  ],
-};
-const PREVIEW_AGENTS: any[] = [
-  { id: 1, name: "墨羽的复仇之路", category: 2, category_name: "古风剧情" },
-  { id: 2, name: "星瑶的命运占卜", category: 1, category_name: "奇幻" },
-  { id: 3, name: "霜月", category: 1, category_name: "治愈" },
-  { id: 4, name: "夜影", category: 1, category_name: "悬疑" },
-];
-const PREVIEW_SKILLS: any[] = [
-  { skill_id: 1, name: "剧情分支生成器", installed_count: 128, tags: ["剧情"] },
-  { skill_id: 2, name: "古风对白润色", installed_count: 86, tags: ["古风"] },
-];
-const PREVIEW_FAVORITES: any[] = [
-  { id: 1, name: "霜月", category: 1, category_name: "治愈", image: "" },
-  { id: 2, name: "凌霄", category: 1, category_name: "机关", image: "" },
-  { id: 3, name: "星瑶", category: 1, category_name: "占卜", image: "" },
-];
-const PREVIEW_INVITE: any = {
-  invited_count: 12,
-  recharged_count: 5,
-  pending_count: 7,
-  earned_points: 1500,
-  reward_points_per_recharge: 300,
-  code: "QZK2026",
-  share_url: "https://0i0.studio/invite/QZK2026",
-  bound_invite_code: null,
-  records: [
-    { id: 1, invitee_name: "墨白", registered_at: "2026-11-18T10:00:00Z", recharge_status: "recharged", reward_points: 300 },
-    { id: 2, invitee_name: "听雪", registered_at: "2026-11-19T15:20:00Z", recharge_status: "pending", reward_points: 0 },
-  ],
-};
-/* __PREVIEW_MOCK_END__ */
-
 export default function Personal() {
   const navigate = useNavigate();
-  const user = PREVIEW_USER;
-  const userInfo = PREVIEW_USER_INFO;
+  // 身份一律取当前登录态：以前这里读的是设计稿留下的假数据，
+  // 结果个人中心写着「青竹客」，左下角却是当前登录的账号。
+  const user = useAuthStore((s) => s.user);
+  const userInfo = useAuthStore((s) => s.userInfo);
   const fetchUserInfo = useAuthStore((s) => s.fetchUserInfo);
   const clearSession = useAuthStore((s) => s.clearSession);
 
@@ -368,6 +272,9 @@ export default function Personal() {
   const [tab, setTab] = useState<"all" | WorkItem["type"]>("all");
   const [tag, setTag] = useState<string | null>(null);
   const [personalLoading, setPersonalLoading] = useState(true);
+  /** 加载失败就整页报错并给重试入口：不拿 0 或假数据把这页糊过去 */
+  const [loadError, setLoadError] = useState("");
+  const [reloadToken, setReloadToken] = useState(0);
   const [overviewData, setOverviewData] = useState<UserOverview | null>(null);
   const [pointsData, setPointsData] = useState<PointsOverview | null>(null);
   const [personalProfile, setPersonalProfile] = useState<UserProfile | null>(
@@ -390,18 +297,19 @@ export default function Personal() {
     if (!user || !userInfo) return;
     let active = true;
     setPersonalLoading(true);
+    setLoadError("");
 
-    Promise.resolve([
-      { data: PREVIEW_OVERVIEW },
-      { data: { total_recharged: 32000, total_consumed: 7200 } },
-      { data: PREVIEW_PROFILE },
-      { data: PREVIEW_STATS },
-      { data: { records: [] } },
-      { data: { data: PREVIEW_AGENTS } },
-      { data: { data: PREVIEW_SKILLS } },
-      { data: { data: [1, 2, 3] } },
-      { data: { data: PREVIEW_FAVORITES } },
-    ] as any)
+    Promise.all([
+      getUserOverview(),
+      getUserPoints(),
+      getUserProfile(),
+      getUsageStats("week"),
+      getUsageHistory(),
+      getMyAgents(),
+      getMyCreatedSkills(),
+      getMySkills(),
+      getFavoriteAgents(),
+    ])
       .then(
         ([
           overviewResponse,
@@ -426,6 +334,12 @@ export default function Personal() {
           setFavorites(favoritesResponse?.data?.data ?? []);
         },
       )
+      .catch((error: unknown) => {
+        // 有一项拿不到就整页报错：缺口填 0 或假数据只会让人以为账号就是这样。
+        if (active) {
+          setLoadError(error instanceof Error ? error.message : "请求失败");
+        }
+      })
       .finally(() => {
         if (active) setPersonalLoading(false);
       });
@@ -433,7 +347,7 @@ export default function Personal() {
     return () => {
       active = false;
     };
-  }, [user, userInfo?.id]);
+  }, [user, userInfo?.id, reloadToken]);
 
   if (!user) {
     return (
@@ -448,6 +362,21 @@ export default function Personal() {
       <div className="flex min-h-80 items-center justify-center gap-2 text-sm text-(--color-text-secondary)">
         <LoaderCircle className="size-4 animate-spin" />
         加载中
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="flex min-h-80 flex-col items-center justify-center gap-3 text-sm text-(--color-text-secondary)">
+        <p className="m-0">个人中心数据加载失败：{loadError}</p>
+        <button
+          type="button"
+          onClick={() => setReloadToken((value) => value + 1)}
+          className="rounded-lg border border-(--color-border) px-3 py-1.5 text-[12px] text-(--color-text-primary) transition-colors hover:border-(--color-accent)"
+        >
+          重试
+        </button>
       </div>
     );
   }
@@ -489,26 +418,9 @@ export default function Personal() {
     1,
     ...interestCounts.map((item) => item.count),
   );
-  const usageSeries = (() => {
-    const fallback = buildWeekFallback();
-    const remote = usageStats?.use_series ?? [];
-    if (!remote.length) return fallback;
-    const byDate = new Map(
-      remote.filter((point) => point.date).map((point) => [point.date, point]),
-    );
-    // 新接口带 date：按自然日对齐，避免服务端时区/缺天导致错位
-    if (byDate.size > 0) {
-      return fallback.map((day) => ({
-        ...day,
-        value: byDate.get(day.date)?.value ?? 0,
-      }));
-    }
-    // 老接口没有 date：按返回顺序一一对应
-    return fallback.map((day, index) => ({
-      ...day,
-      value: remote[index]?.value ?? 0,
-    }));
-  })();
+  // 趋势直接照接口返回画：服务端已经把本周每天补齐（含 0），
+  // 客户端再合成一份 7 天骨架只会和真实数据对不上。
+  const usageSeries = usageStats?.use_series ?? [];
   const agentRank = usageStats?.agent_use_rank ?? [];
   const activities: ActivityItem[] = notifications.slice(0, 4).map((item) => ({
     id: item.id,
@@ -553,7 +465,8 @@ export default function Personal() {
   };
 
   const heroStats = [
-    { label: "创作作品", value: overviewData?.total_agents ?? allWorks.length },
+    // 只认接口的统计口径：拿本地作品数代替「创作作品」会把两个不一样的数混成一个
+    { label: "创作作品", value: overviewData?.total_agents ?? 0 },
     { label: "累计对话", value: overviewData?.conversation_count ?? 0 },
     { label: "累计被使用", value: overviewData?.total_messages ?? 0 },
     { label: "我的收藏", value: favorites.length },
@@ -638,13 +551,13 @@ export default function Personal() {
               <div className="flex items-center justify-between gap-2">
                 <dt className="text-(--color-text-secondary)">会员到期</dt>
                 <dd className="truncate font-medium text-(--color-text-primary)">
-                  {personalProfile?.expire_at || "长期有效"}
+                  {personalProfile?.expire_at || "—"}
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-2">
                 <dt className="text-(--color-text-secondary)">积分到期</dt>
                 <dd className="truncate font-medium text-(--color-text-primary)">
-                  {personalProfile?.points_expire_at || "长期有效"}
+                  {personalProfile?.points_expire_at || "—"}
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-2 border-t border-(--color-border) pt-2">
@@ -723,7 +636,7 @@ export default function Personal() {
                 )}
                 uid={uid}
                 membershipExpireAt={
-                  personalProfile?.expire_at || "长期有效"
+                  personalProfile?.expire_at || "—"
                 }
                 securityItems={securityItems}
                 onRecharge={() => navigate("/recharge")}
@@ -1050,7 +963,7 @@ function OverviewPanel({
       {/* 积分 + 趋势 */}
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
         <PanelCard
-          title="近 7 天使用趋势"
+          title="本周使用趋势"
           extra={
             <span className="text-[11.5px] text-(--color-text-secondary)">
               合计{" "}
@@ -1105,7 +1018,7 @@ function OverviewPanel({
           </div>
           {weekTotal === 0 ? (
             <p className="mt-2 text-[10.5px] text-(--color-text-secondary)">
-              近 7 天暂无使用记录，聊几句后这里会显示趋势
+              本周还没有使用记录，聊几句后这里会显示趋势
             </p>
           ) : null}
         </PanelCard>
@@ -1358,16 +1271,25 @@ function InvitePanel({
   const [overview, setOverview] = useState<InviteOverview | null>(null);
   const [inviteCode, setInviteCode] = useState("");
   const [binding, setBinding] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
     let active = true;
-    void Promise.resolve(PREVIEW_INVITE as any).then((data) => {
-      if (active) setOverview(data);
-    });
+    setLoadError("");
+    void getInviteOverview(identity)
+      .then((data) => {
+        if (active) setOverview(data);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setLoadError(error instanceof Error ? error.message : "请求失败");
+        }
+      });
     return () => {
       active = false;
     };
-  }, [identity.id, identity.uid]);
+  }, [identity.id, identity.uid, reloadToken]);
 
   const handleBind = async () => {
     if (!inviteCode.trim() || binding) return;
@@ -1400,6 +1322,21 @@ function InvitePanel({
     }
     await copyText(overview.share_url, "邀请链接已复制");
   };
+
+  if (loadError) {
+    return (
+      <div className="flex min-h-64 flex-col items-center justify-center gap-3 text-sm text-(--color-text-secondary)">
+        <p className="m-0">邀请信息加载失败：{loadError}</p>
+        <button
+          type="button"
+          onClick={() => setReloadToken((value) => value + 1)}
+          className="rounded-lg border border-(--color-border) px-3 py-1.5 text-[12px] text-(--color-text-primary) transition-colors hover:border-(--color-accent)"
+        >
+          重试
+        </button>
+      </div>
+    );
+  }
 
   if (!overview) {
     return (

@@ -139,6 +139,12 @@ export interface SkillToolsApi {
     error?: string
   }>
   /** 返回客户端安装目录下的 Skill 根目录 */
+  /** 按服务端返回的技能 ID 清理本地残留副本 */
+  pruneLocal(keepSkillIds: number[], userUid: string): Promise<{
+    ok: boolean
+    data?: { removed: string[] }
+    error?: string
+  }>
   getRoot(userUid: string): Promise<{
     ok: boolean
     data?: { path: string }

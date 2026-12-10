@@ -114,6 +114,11 @@ type ContentMenuState =
   | { kind: "text"; x: number; y: number; text: string };
 
 const CONVERSATION_PAGE_SIZE = 20;
+/**
+ * 首屏缓存延迟绘制时长（毫秒）。
+ * 接口在这个时间内回来就只画接口结果，不画缓存，避免列表顺序先旧后新地跳一下。
+ */
+const CACHE_FIRST_PAINT_DELAY = 250;
 
 export default function Dialogue() {
   const [searchParams] = useSearchParams();
@@ -600,28 +605,49 @@ export default function Dialogue() {
     bootLoadKeyRef.current = bootLoadKey;
     let active = true;
     let activatedFromCache = false;
+    /** 接口第 1 页是否已经成功返回，决定还要不要拿缓存兜底。 */
+    let freshLoaded = false;
+    let cachePaintTimer: ReturnType<typeof setTimeout> | null = null;
 
     // 首屏先用本地加密缓存填充列表，避免等接口时左侧一片空白。
     // 带 uuid / 待创建会话参数时交给接口结果决定选中项，防止缓存与路由打架。
-    void loadCachedConversationList(token)
+    const cachedListPromise = loadCachedConversationList(token)
       .then((cached) => {
-        if (!active || !cached || cached.items.length === 0) return;
-        if (conversationUuidParam || pendingAgentId || pendingAgentsId) return;
-        mergeServerConversations(cached.items);
-        const first = cached.items[0]?.uuid;
+        if (!cached || cached.items.length === 0) return null;
+        if (conversationUuidParam || pendingAgentId || pendingAgentsId) return null;
+        return cached.items;
+      })
+      .catch(() => {
+        // 缓存损坏 / 不支持加密时静默跳过，走接口
+        return null;
+      });
+
+    /*
+     * 缓存里是上一次的顺序，接口回来的顺序可能已经把别的会话顶到最前
+     * （比如期间有会话收到新消息）。先画缓存再换成真列表，列表就会
+     * 「先显示旧顺序、再整体跳一下」。
+     * 所以缓存延迟一点再画：接口在 CACHE_FIRST_PAINT_DELAY 内回来就只画真列表，
+     * 回来慢才用缓存顶住空白。
+     */
+    void cachedListPromise.then((cachedItems) => {
+      if (!active || !cachedItems) return;
+      cachePaintTimer = setTimeout(() => {
+        cachePaintTimer = null;
+        if (!active || freshLoaded) return;
+        mergeServerConversations(cachedItems);
+        const first = cachedItems[0]?.uuid;
         if (first) {
           activatedFromCache = true;
           bootLoadKeyRef.current = `${first}||`;
           activateConversation(first);
         }
-      })
-      .catch(() => {
-        // 缓存损坏 / 不支持加密时静默跳过，走接口
-      });
+      }, CACHE_FIRST_PAINT_DELAY);
+    });
 
     void loadConversationPage(1)
       .then(async (firstPage) => {
         if (!active) return;
+        freshLoaded = true;
         const requested = conversationUuidParam;
         let items = firstPage.items;
         let hasMore = firstPage.hasMore;
@@ -664,6 +690,8 @@ export default function Dialogue() {
       });
     return () => {
       active = false;
+      if (cachePaintTimer) clearTimeout(cachePaintTimer);
+      cachePaintTimer = null;
     };
   }, [
     activateConversation,

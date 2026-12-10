@@ -1,5 +1,6 @@
 /** 随聊天请求上报的最小客户端事实，不包含本地文件路径或凭据。 */
 import { isBrowserAvailable } from '@/services/browser-tools'
+import { getConversationOutfitText } from '@/services/conversation-outfit'
 import { hasClientUiBridge } from '@/services/client-ui-tools'
 import { isConversationMaxPermission } from '@/services/conversation-max-permission'
 import { isExecutionFirstMode } from '@/services/execution-first-mode'
@@ -18,6 +19,8 @@ export interface ClientRuntimeContext {
   attach_base_url?: string
   /** 用户给当前角色设置的体型/身高，出全身照时作为硬约束 */
   body_profile?: string
+  /** 角色此刻的穿着（会话级状态，换装后回写） */
+  current_outfit?: string
   /** 策略层本轮判定的图片策略摘要（只读决策，Agent 只执行） */
   image_strategy?: string
   /** 当前是本次用户回合里的第几轮工具续轮（0 表示首轮），用于提示模型别把轮次耗在侦察上 */
@@ -140,6 +143,8 @@ export function getClientRuntimeContext(
       typeof navigator !== 'undefined'
         ? navigator.platform || navigator.userAgent
         : 'unknown',
+    // 换装后的穿着：后端据此写进系统提示，避免嘴上说的和图里穿的不是一套
+    current_outfit: getConversationOutfitText(conversationId) || undefined,
     local_time: localIsoString(now),
     timezone:
       Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',

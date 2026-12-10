@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import { animate } from "animejs";
-import { Heart, Loader2 } from "lucide-react";
+import { Heart, Loader2, Mars, Transgender, Venus } from "lucide-react";
 import { Cover, IMAGE_URL } from "./agents";
 import { getAgents } from "@/services/api/client-characters";
 
@@ -17,11 +18,20 @@ interface AgentCard {
   tags?: string[]
   hot?: number
   description?: string
+  gender?: string
 }
 
 interface CategoryStat {
   name: string
   count: number
+}
+
+/** 性别小图标：男 ♂ / 女 ♀ / 其他 */
+function GenderIcon({ gender, className }: { gender?: string; className?: string }) {
+  if (gender === "male" || gender === "男") return <Mars className={className} />;
+  if (gender === "female" || gender === "女") return <Venus className={className} />;
+  if (gender === "other" || gender === "其他") return <Transgender className={className} />;
+  return null;
 }
 
 export function AgentsView({
@@ -34,6 +44,10 @@ export function AgentsView({
   hasMore: parentHasMore = false,
   loadingMore: parentLoadingMore = false,
   onLoadMore,
+  header,
+  search = "",
+  /** 接口 category：1=角色，2=剧情。切 tab 时由父级传入，共用同一套布局 */
+  categoryId = 1,
 }: {
   agents?: AgentCard[]
   stats?: { roleplay?: number; categories?: CategoryStat[] }
@@ -44,9 +58,12 @@ export function AgentsView({
   hasMore?: boolean
   loadingMore?: boolean
   onLoadMore?: () => void
+  header?: ReactNode
+  search?: string
+  categoryId?: number
 }) {
+  const isStory = categoryId === 2;
   const [category, setCategory] = useState("全部");
-  const [search, setSearch] = useState("");
   /** 当前展示列表：初始为父级全量数据，点击分类 tag 时由后端筛选结果替换 */
   const [displayAgents, setDisplayAgents] = useState<AgentCard[]>(agents);
   /** 分类筛选请求中标记（保留旧列表避免闪烁，布局不变） */
@@ -55,6 +72,14 @@ export function AgentsView({
   const [hasMore, setHasMore] = useState(parentHasMore);
   const [loadingMore, setLoadingMore] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement>(null);
+
+  // 切 tab 时父级换了 categoryId，分类状态回到「全部」，避免沿用上一个 tab 的分类
+  useEffect(() => {
+    setCategory("全部");
+    setDisplayAgents(agents);
+    setPage(1);
+    setHasMore(parentHasMore);
+  }, [categoryId]);
 
   // 父级数据更新时同步展示列表；已按分类筛选时保留筛选结果，避免被全量数据覆盖
   useEffect(() => {
@@ -95,7 +120,24 @@ export function AgentsView({
       .slice(0, 5);
   }, [stats.categories, stats.roleplay, agents.length]);
 
-  /** 点击分类：全部恢复父级全量，其余调用后端 tag 筛选重新拉取 */
+  /**
+   * 侧边栏只列主要分类：数量为 1 的长尾标签先收起来，否则标签一多
+   * 左栏会比右侧卡片高出好几屏，滚到底全是空白。
+   */
+  const [showAllCategories, setShowAllCategories] = useState(false);
+  const listedCategories = useMemo(() => {
+    if (showAllCategories) return categories;
+    const main = categories.filter(
+      (item, index) => index === 0 || (counts[item] ?? 0) >= 2,
+    );
+    return main.length > 1 ? main : categories.slice(0, 12);
+  }, [categories, counts, showAllCategories]);
+  const hiddenCategoryCount = categories.length - listedCategories.length;
+
+  /** 分类筛选参数：角色按 group_name，剧情按 tags；后端剧情 group_name 为空 */
+  const groupField = isStory ? "tag" : "group";
+
+  /** 点击分类：全部恢复父级全量，其余调用后端筛选重新拉取 */
   const handleCategoryChange = (item: string) => {
     setCategory(item);
     if (item === "全部") {
@@ -103,7 +145,7 @@ export function AgentsView({
       return;
     }
     setLoading(true);
-    getAgents({ category: 1, tag: item, page: 1, pageSize: PAGE_SIZE })
+    getAgents({ category: categoryId, [groupField]: item, page: 1, pageSize: PAGE_SIZE })
       .then((res) => {
         const rows = (res?.data?.data ?? []) as AgentCard[];
         setDisplayAgents(rows);
@@ -130,8 +172,8 @@ export function AgentsView({
     const nextPage = page + 1;
     setLoadingMore(true);
     getAgents({
-      category: 1,
-      tag: category,
+      category: categoryId,
+      [groupField]: category,
       page: nextPage,
       pageSize: PAGE_SIZE,
     })
@@ -181,121 +223,151 @@ export function AgentsView({
   });
 
   const heroAgent = filtered[0] ?? displayAgents[0];
+  /** 精选旁边两张：跳过主格那一位，取后面两位 */
+  const featuredAgents = filtered.filter((item) => item.id !== heroAgent?.id).slice(0, 2);
 
   return (
-    <div className="min-h-full text-(--color-text-primary)">
-      {/* ============ 顶部 ============ */}
-      <header className="mb-6 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-        <div className="min-w-0">
-          <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.3em] text-(--color-accent-text)">
-            0i0 · Characters
-          </div>
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[188px_minmax(0,1fr)] lg:gap-8">
+      {/* 左侧：分类目录
+          独立于右侧内容滚动：整页往下翻时这一列吸在滚动容器顶部，
+          分类多到放不下时在自己容器里滚，不会把右栏一起顶走。
+          高度留出顶部菜单栏与页面上下内边距，避免底部贴在视口外。 */}
+      <aside className="hidden lg:sticky lg:top-4 lg:block lg:self-start">
+        <div className="max-h-[calc(100dvh-6rem)] overflow-y-auto overscroll-contain pr-1">
+          <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.3em] text-(--color-accent-text)">
+            0i0 · {isStory ? "Narrative" : "Characters"}
+          </p>
+          <nav className="flex flex-col gap-0.5" aria-label={isStory ? "剧情分类" : "角色分类"}>
+            {listedCategories.map((item) => {
+              const active = category === item;
+              const count = counts?.[item];
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => handleCategoryChange(item)}
+                  aria-current={active ? "true" : undefined}
+                  className={`flex h-8 shrink-0 items-center justify-between rounded-lg px-2.5 text-[13px] transition-colors ${
+                    active
+                      ? "bg-(--color-surface-raised) font-semibold text-(--color-text-primary) shadow-[inset_2px_0_0_var(--color-accent)]"
+                      : "text-(--color-text-secondary) hover:bg-(--color-surface-muted)"
+                  }`}
+                >
+                  <span className="truncate">{item}</span>
+                  <span
+                    className={`ml-2 shrink-0 text-[11px] tabular-nums ${
+                      active
+                        ? "text-(--color-accent-text)"
+                        : "text-(--color-text-secondary)/70"
+                    }`}
+                  >
+                    {typeof count === "number" ? count : ""}
+                  </span>
+                </button>
+              );
+            })}
 
-          {/* <h1 className="text-[26px] font-black tracking-tight md:text-[32px]">
-            发现角色
-          </h1>
+            {hiddenCategoryCount > 0 && !showAllCategories && (
+              <button
+                type="button"
+                onClick={() => setShowAllCategories(true)}
+                className="mt-1 flex h-8 shrink-0 items-center rounded-lg px-2.5 text-[12px] text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
+              >
+                显示全部 {categories.length} 个分类
+              </button>
+            )}
+            {showAllCategories && (
+              <button
+                type="button"
+                onClick={() => setShowAllCategories(false)}
+                className="mt-1 flex h-8 shrink-0 items-center rounded-lg px-2.5 text-[12px] text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
+              >
+                收起
+              </button>
+            )}
+          </nav>
+        </div>
+      </aside>
 
-          <p className="mt-1.5 text-[13px] text-(--color-text-secondary)">
-            找一个聊得来的人，开始一段对话
-          </p> */}
+      <div className="min-w-0 space-y-6">
+        {header}
+        {/* 窄宽时分类收成一行横排 */}
+        <div className="-mt-1 flex gap-1.5 overflow-x-auto pb-1 scrollbar-none lg:hidden">
+          {categories.map((item) => {
+            const active = category === item;
+            return (
+              <button
+                key={item}
+                type="button"
+                onClick={() => handleCategoryChange(item)}
+                className={`shrink-0 rounded-full border px-3 py-1.5 text-[12px] font-medium transition-colors ${
+                  active
+                    ? "border-(--color-accent) bg-(--color-accent) text-(--color-accent-fg)"
+                    : "border-(--color-border) text-(--color-text-secondary) hover:bg-(--color-surface-muted)"
+                }`}
+              >
+                {item}
+              </button>
+            );
+          })}
         </div>
 
-        {/* <div className="relative w-full md:w-[300px]">
-          <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-(--color-text-secondary)">
-            ⌕
-          </span>
-
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜索角色..."
-            className="
-              h-10 w-full rounded-xl
-              border border-(--color-border)
-              bg-(--color-surface-muted)
-              pl-10 pr-4
-              text-[12px] text-(--color-text-primary)
-              outline-none
-              placeholder:text-(--color-text-secondary)/60
-              transition-all
-              focus:border-(--color-accent)/50
-            "
-          />
-        </div> */}
-      </header>
-
-      {/* ============ 主布局 ============ */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_260px] xl:grid-cols-[minmax(0,1fr)_300px] xl:gap-8">
-        <main className="min-w-0 space-y-6">
-          {/* Hero */}
-          {heroAgent && (
-            <div data-anim>
+        {/* 精选：主格 + 右侧两张，右侧总高度与主格对齐 */}
+        {heroAgent && (
+          <section
+            className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_minmax(0,1fr)]"
+            data-anim
+          >
+            <div className="h-full min-w-0 sm:col-span-2 lg:col-span-1">
               <HeroAgent
                 agent={heroAgent}
                 total={agents.length}
                 onOpen={onOpen}
               />
             </div>
-          )}
-
-          {/* 全部角色 */}
-          <section>
-            <div
-              className=" mb-4 rounded-2xl border border-(--color-border) bg-(--color-bg-secondary)/85 px-3 pt-3 shadow-[var(--shadow-panel)] backdrop-blur-xl overflow-hidden"
-            >
-              <SectionTitle
-                title="全部角色"
-                count={filtered.length}
-                extra={
-                  <span className="hidden shrink-0 text-[11px] tabular-nums text-(--color-text-secondary) sm:inline">
-                    共 {agents.length} 位
-                  </span>
-                }
-              />
-
-              <div className="mt-2.5">
-                <CategoryTabs
-                  items={categories}
-                  active={category}
-                  onChange={handleCategoryChange}
-                  counts={counts}
-                  total={stats.roleplay ?? agents.length}
-                />
-              </div>
+            <div className="flex min-w-0 flex-col gap-3 sm:col-span-2 sm:grid sm:grid-cols-2 lg:col-span-1 lg:flex lg:flex-col">
+              {featuredAgents.map((agent) => (
+                <div key={agent.id} className="h-full min-h-0 lg:flex-1">
+                  <FeaturedAgentTile agent={agent} onOpen={onOpen} />
+                </div>
+              ))}
             </div>
-
-            {loading ? (
-              <div className="flex min-h-64 flex-col items-center justify-center gap-3 rounded-2xl border border-(--color-border) bg-(--color-bg-secondary)/50">
-                <Loader2 className="size-5 animate-spin text-(--color-accent)" />
-                <span className="text-[12px] text-(--color-text-secondary)">
-                  正在加载分类数据…
-                </span>
-              </div>
-            ) : (
-              <AllAgentsGrid
-                agents={filtered}
-                onOpen={onOpen}
-                favoriteIds={favoriteIds}
-                onToggleFavorite={onToggleFavorite}
-              />
-            )}
-            <div ref={loadMoreRef} className="h-1" aria-hidden="true" />
-            {(loadingMore || parentLoadingMore) && (
-              <div className="py-5 text-center text-[11px] text-(--color-text-secondary)">
-                加载更多角色…
-              </div>
-            )}
           </section>
-        </main>
+        )}
 
-        {/* 排行榜 + 分类占比 */}
-        <aside className="hidden h-fit gap-6 lg:sticky lg:top-[4.5rem] lg:grid lg:grid-cols-1">
-          <RankSidebar ranked={ranked} />
-          <CategoryStats
-            stats={categoryStatsList}
-            total={stats.roleplay ?? agents.length}
-          />
-        </aside>
+        {/* 全部剧情 / 全部角色 */}
+        <section>
+          <div className="mb-3 flex items-baseline justify-between gap-3">
+            <h3 className="text-[14px] font-bold tracking-tight text-(--color-text-primary)">
+              {isStory ? "全部剧情" : "全部角色"}
+            </h3>
+            <span className="text-[11px] tabular-nums text-(--color-text-secondary)">
+              共 {agents.length} {isStory ? "篇" : "位"}
+            </span>
+          </div>
+
+          {loading ? (
+            <div className="flex min-h-64 flex-col items-center justify-center gap-3 rounded-2xl border border-(--color-border) bg-(--color-bg-secondary)/50">
+              <Loader2 className="size-5 animate-spin text-(--color-accent)" />
+              <span className="text-[12px] text-(--color-text-secondary)">
+                正在加载分类数据…
+              </span>
+            </div>
+          ) : (
+            <AllAgentsGrid
+              agents={filtered}
+              onOpen={onOpen}
+              favoriteIds={favoriteIds}
+              onToggleFavorite={onToggleFavorite}
+            />
+          )}
+          <div ref={loadMoreRef} className="h-1" aria-hidden="true" />
+          {(loadingMore || parentLoadingMore) && (
+            <div className="py-5 text-center text-[11px] text-(--color-text-secondary)">
+              加载更多{isStory ? "剧情" : "角色"}…
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );
@@ -460,13 +532,13 @@ function HeroAgent({ agent, total, onOpen }) {
   return (
     <article
       className="
-        group/hero relative overflow-hidden
+        group/hero relative h-full overflow-hidden
         rounded-3xl border border-(--color-border)
         bg-(--color-surface-raised)
         shadow-[var(--shadow-panel)]
       "
     >
-      <div className="grid grid-cols-1 sm:grid-cols-[190px_minmax(0,1fr)] lg:grid-cols-[230px_minmax(0,1fr)]">
+      <div className="grid h-full grid-cols-1 sm:grid-cols-[190px_minmax(0,1fr)] lg:grid-cols-[230px_minmax(0,1fr)]">
         {/* ---------- 图 ---------- */}
         <div
           ref={imageRef}
@@ -621,7 +693,7 @@ function AllAgentsGrid({
 
   return (
     <div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-3.5 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
         {agents.map((agent) => (
           <div key={agent.id} data-anim>
             <AgentCard
@@ -639,6 +711,53 @@ function AllAgentsGrid({
 }
 
 /* ============================================================
+ * 精选小卡 —— 图铺满，分类 + 名称压在图上
+ * ============================================================ */
+function FeaturedAgentTile({
+  agent,
+  onOpen,
+}: {
+  agent: AgentCard
+  onOpen?: (id: number) => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen?.(agent.id)}
+      className="group/tile relative block h-full min-h-[168px] w-full overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-surface-muted) text-left transition-colors duration-300 hover:border-(--color-accent)/50"
+    >
+      <Cover src={agent.image} seed={String(agent.id)} name={agent.name} />
+
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "linear-gradient(to top, rgba(0,0,0,.82) 0%, rgba(0,0,0,.18) 48%, transparent 76%)",
+        }}
+      />
+
+      {agent.tags?.[0] && (
+        <span className="absolute left-2.5 top-2.5 rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[10px] font-semibold text-white/90 backdrop-blur-md">
+          {agent.tags[0]}
+        </span>
+      )}
+
+      {agent.gender && (
+        <span
+          className="absolute right-2.5 top-2.5 inline-flex size-6 items-center justify-center rounded-full border border-white/15 bg-black/40 text-white/90 backdrop-blur-md"
+          title={agent.gender === "male" || agent.gender === "男" ? "男" : agent.gender === "female" || agent.gender === "女" ? "女" : "其他"}
+        >
+          <GenderIcon gender={agent.gender} className="size-3.5" />
+        </span>
+      )}
+
+      <span className="absolute inset-x-3 bottom-2.5 truncate text-[14px] font-bold text-white">
+        {agent.name}
+      </span>
+    </button>
+  );
+}
+/* ============================================================
  * 角色卡 —— 竖版印刷卡
  * ============================================================ */
 function AgentCard({
@@ -653,6 +772,7 @@ function AgentCard({
   onToggleFavorite?: (id: number) => void
 }) {
   const ref = useRef(null);
+  const navigate = useNavigate();
 
   useEffect(() => {
     const el = ref.current;
@@ -692,26 +812,36 @@ function AgentCard({
       "
     >
       <div className="relative aspect-[3/4] overflow-hidden">
-        <Cover src={agent.image} seed={String(agent.id)} name={agent.name} />
+        <Cover src={agent.image} seed={String(agent.id)} name={agent.name} initialClassName="text-[84px]" initialColor="rgba(255,255,255,0.22)" />
 
         {/* Hover 遮罩 */}
         <div className="absolute inset-0 bg-black/0 transition-all duration-300 group-hover/card:bg-black/35" />
 
         {/* 底部渐变 */}
         <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-2/3"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-3/4"
           style={{
             background:
-              "linear-gradient(to top, rgba(0,0,0,.92) 0%, rgba(0,0,0,.3) 45%, transparent 100%)",
+              "linear-gradient(to top, rgba(0,0,0,.94) 0%, rgba(0,0,0,.55) 32%, rgba(0,0,0,.12) 62%, transparent 100%)",
           }}
         />
 
-        {/* 左上：分类 */}
-        {agent.tags && (
-          <span className="absolute left-2.5 top-2.5 rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[9.5px] font-semibold text-white/90 backdrop-blur-md">
-            {agent.tags[0]}
-          </span>
-        )}
+        {/* 左上：分类 + 性别 */}
+        <div className="absolute left-2.5 top-2.5 flex flex-wrap items-center gap-1">
+          {agent.tags && (
+            <span className="rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[9.5px] font-semibold text-white/90 backdrop-blur-md">
+              {agent.tags[0]}
+            </span>
+          )}
+          {agent.gender && (
+            <span
+              className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[9.5px] font-semibold text-white/90 backdrop-blur-md"
+              title={agent.gender === "male" || agent.gender === "男" ? "男" : agent.gender === "female" || agent.gender === "女" ? "女" : "其他"}
+            >
+              <GenderIcon gender={agent.gender} className="size-3" />
+            </span>
+          )}
+        </div>
 
         {/* 右上：喜欢 */}
         <button
@@ -730,28 +860,45 @@ function AgentCard({
           <Heart className={`size-3.5 ${isFavorited ? "fill-current" : ""}`} />
         </button>
 
-        {/* 底部：名字 + 类型 + 热度 */}
-        <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-3.5 transition-transform duration-300 group-hover/card:-translate-y-9">
-          <div className="min-w-0">
-            <h4 className="truncate text-[15px] font-bold leading-tight tracking-tight text-white">
-              {agent.name}
-            </h4>
-            <div className="mt-0.5 truncate text-[10px] font-medium uppercase tracking-[0.16em] text-white/60">
-              {agent.title}
+        {/* 底部：名字 + 职业 + 三行描述 + 热度（压在图上，描述占满整行宽度） */}
+        <div className="absolute inset-x-0 bottom-0 p-3.5 transition-transform duration-300 group-hover/card:-translate-y-9">
+          <div className="flex items-end justify-between gap-2">
+            <div className="min-w-0">
+              <h4 className="truncate text-[15px] font-bold leading-tight tracking-tight text-white">
+                {agent.name}
+              </h4>
+              {agent.title && (
+                <div className="mt-0.5 truncate text-[10px] font-medium text-white/65">
+                  {agent.title}
+                </div>
+              )}
             </div>
+
+            <span className="shrink-0 rounded-full border border-white/15 bg-black/35 px-2 py-0.5 text-[9.5px] font-semibold tabular-nums text-white/85 backdrop-blur-md">
+              {agent.hot ?? 9999} 🔥
+            </span>
           </div>
 
-          <span className="shrink-0 rounded-full border border-white/15 bg-black/35 px-2 py-0.5 text-[9.5px] font-semibold tabular-nums text-white/85 backdrop-blur-md">
-            {agent.hot ?? 9999} 🔥
-          </span>
+          {agent.description && (
+            <p className="mt-1.5 line-clamp-3 w-full text-[10.5px] leading-[1.5] text-white/70">
+              {agent.description}
+            </p>
+          )}
         </div>
 
         {/* Hover：底部滑出操作条 */}
         <div className="absolute inset-x-0 bottom-0 translate-y-full transition-transform duration-300 group-hover/card:translate-y-0">
-          <div className="flex h-9 items-center justify-center gap-1.5 bg-(--color-accent-strong) text-[11.5px] font-bold text-(--color-accent-fg)">
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              navigate(`/dialogue?agent=${agent.id}`);
+            }}
+            className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 bg-(--color-accent-strong) text-[11.5px] font-bold text-(--color-accent-fg)"
+          >
             开始对话
             <span>→</span>
-          </div>
+          </button>
         </div>
       </div>
     </div>
@@ -891,3 +1038,6 @@ function CategoryStats({ stats, total }) {
     </div>
   );
 }
+
+
+

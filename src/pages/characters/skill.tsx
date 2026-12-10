@@ -1,20 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   BadgeCheck,
-  ChevronLeft,
-  ChevronRight,
   Code2,
   Database,
   Download,
   FileText,
   Globe2,
   Image as ImageIcon,
-  Link2,
   Loader2,
-  PackageCheck,
   Palette,
   Pencil,
+  Plus,
   Power,
   Search,
   Sparkles,
@@ -22,8 +19,6 @@ import {
   Terminal,
   Trash2,
   Users,
-  Wrench,
-  Zap,
   type LucideIcon,
 } from "lucide-react";
 import { formatCount, skillCallName, skillLabel, type Skill } from "@/services/skill-catalog";
@@ -122,9 +117,6 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
   const [keyword, setKeyword] = useState("");
   const [category, setCategory] = useState("all");
   const [sort, setSort] = useState<SortKey>("default");
-  const [ownedOnly, setOwnedOnly] = useState(false);
-  const [shelfOverflow, setShelfOverflow] = useState(false);
-  const shelfRef = useRef<HTMLDivElement>(null);
 
   const reloadInstalled = () =>
     Promise.all([
@@ -150,17 +142,6 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
   useEffect(() => {
     void reloadInstalled();
   }, []);
-
-  useEffect(() => {
-    const element = shelfRef.current;
-    if (!element) return;
-    const measure = () =>
-      setShelfOverflow(element.scrollWidth - element.clientWidth > 4);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [skills]);
 
   const toggleInstall = async (extension: Skill) => {
     const isTool = extension.extension_type === "tool";
@@ -203,10 +184,21 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
       ? installSnapshot.tools.has(skill.id)
       : installSnapshot.skills.has(skill.id);
 
-  /** 分类统计：目录顶部的「专题卡」和下方标签共用 */
+  /** 当前类型下可用的扩展（草稿不进这个页面） */
+  const scoped = useMemo(
+    () =>
+      skills.filter((skill) => {
+        if (skill.publish_status === "draft") return false;
+        return filter === "tool"
+          ? skill.extension_type === "tool"
+          : skill.extension_type !== "tool";
+      }),
+    [skills, filter],
+  );
+
   const categories = useMemo(() => {
     const map = new Map<string, { key: string; label: string; count: number }>();
-    for (const skill of skills) {
+    for (const skill of scoped) {
       const key = skill.category?.trim() || "other";
       const label = categoryLabel(skill.extension_type, skill.category);
       const current = map.get(key);
@@ -214,15 +206,13 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
       else map.set(key, { key, label, count: 1 });
     }
     return [...map.values()].sort((a, b) => b.count - a.count);
-  }, [skills]);
+  }, [scoped]);
 
   const visible = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
-    const list = skills.filter((skill) => {
-      if (filter === "tool" && skill.extension_type !== "tool") return false;
-      if (filter === "skill" && skill.extension_type === "tool") return false;
-      if (category !== "all" && (skill.category?.trim() || "other") !== category) return false;
-      if (ownedOnly && !skill.owned) return false;
+    const list = scoped.filter((skill) => {
+      if (category !== "all" && (skill.category?.trim() || "other") !== category)
+        return false;
       if (!kw) return true;
       return [skillLabel(skill), skillCallName(skill), skill.description, skill.remark]
         .filter(Boolean)
@@ -234,7 +224,7 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
       );
     if (sort === "latest") return [...list].sort((a, b) => b.id - a.id);
     return list;
-  }, [skills, filter, keyword, category, sort, ownedOnly]);
+  }, [scoped, keyword, category, sort]);
 
   const sortOptions: { key: SortKey; label: string }[] = [
     { key: "default", label: "综合" },
@@ -242,189 +232,124 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
     { key: "latest", label: "最新" },
   ];
 
-  // 扩展中心只有两个分类：工具、技能。专家/角色是独立的页面，不在这里。
-  const typeTabs: {
-    key: ExtensionFilter;
-    label: string;
-    icon: LucideIcon;
-  }[] = [
-    { key: "tool", label: "工具", icon: Link2 },
-    { key: "skill", label: "技能", icon: Wrench },
+  const typeTabs: { key: ExtensionFilter; label: string; count: number }[] = [
+    {
+      key: "skill",
+      label: "技能",
+      count: skills.filter(
+        (skill) =>
+          skill.extension_type !== "tool" && skill.publish_status !== "draft",
+      ).length,
+    },
+    {
+      key: "tool",
+      label: "工具",
+      count: skills.filter(
+        (skill) =>
+          skill.extension_type === "tool" && skill.publish_status !== "draft",
+      ).length,
+    },
   ];
-
-  const shelves = categories.slice(0, 6).map((entry) => ({
-    ...entry,
-    items: skills
-      .filter((skill) => (skill.category?.trim() || "other") === entry.key)
-      .sort((a, b) => (b.installed_count ?? 0) - (a.installed_count ?? 0))
-      .slice(0, 3),
-  }));
-
-  const scrollShelves = (direction: number) => {
-    shelfRef.current?.scrollBy({ left: direction * 300, behavior: "smooth" });
-  };
 
   return (
     <div className="text-(--color-text-primary)">
-      {/* 顶部：类型导航 + 搜索 */}
-      <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-7">
-          {typeTabs.map(({ key, label, icon: Icon }) => {
-            const active = filter === key;
+      {/* 工具条：类型 + 搜索 + 操作 */}
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <div className="flex items-center gap-1">
+          {typeTabs.map((tab) => {
+            const active = filter === tab.key;
             return (
               <button
-                key={key}
+                key={tab.key}
                 type="button"
                 aria-pressed={active}
-                onClick={() => setFilter(key)}
-                className={`inline-flex cursor-pointer items-center gap-2 text-[16px] transition-colors ${
+                onClick={() => {
+                  setFilter(tab.key);
+                  setCategory("all");
+                }}
+                className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[13px] transition-colors ${
                   active
-                    ? "font-semibold text-(--color-text-primary)"
+                    ? "bg-(--color-surface-muted) font-semibold text-(--color-text-primary)"
                     : "text-(--color-text-secondary) hover:text-(--color-text-primary)"
                 }`}
               >
-                <Icon className="size-[19px]" strokeWidth={1.7} />
-                {label}
+                {tab.label}
+                <span className="text-[11px] font-normal text-(--color-text-secondary) tabular-nums">
+                  {tab.count}
+                </span>
               </button>
             );
           })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <label className="relative block w-full sm:w-[248px]">
-            <span className="sr-only">搜索技能</span>
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-(--color-text-secondary)" />
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <label className="relative block w-full sm:w-[220px]">
+            <span className="sr-only">搜索扩展</span>
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-(--color-text-secondary)" />
             <input
               value={keyword}
               onChange={(event) => setKeyword(event.target.value)}
               placeholder="搜索扩展"
-              className="h-9 w-full rounded-xl border border-(--color-border) bg-(--color-bg-secondary) pr-3 pl-9 text-[12.5px] text-(--color-text-primary) outline-none transition-colors placeholder:text-(--color-text-secondary) focus:border-(--color-accent)/55"
+              className="h-8 w-full rounded-md border border-(--color-border) bg-(--color-bg-secondary) pr-2.5 pl-8 text-[12.5px] text-(--color-text-primary) outline-none transition-colors placeholder:text-(--color-text-secondary) focus:border-(--color-accent)/55"
             />
           </label>
           <button
             type="button"
             onClick={() => navigate("/extensions/installed")}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-(--color-border) bg-(--color-bg-secondary) px-3.5 text-[12.5px] font-medium text-(--color-text-primary) transition-colors hover:bg-(--color-surface-raised)"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-(--color-border) bg-(--color-bg-secondary) px-2.5 text-[12.5px] text-(--color-text-primary) transition-colors hover:border-(--color-text-primary)/20"
           >
-            <PackageCheck className="size-4" />
             我安装的
-            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--color-text-primary)_8%,transparent)] px-1.5 text-[11px] font-semibold tabular-nums">
+            <span className="text-[11px] text-(--color-text-secondary) tabular-nums">
               {installSnapshot.skills.size + installSnapshot.tools.size}
             </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate("/extensions/create")}
+            className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md bg-(--color-accent-strong) px-3 text-[12.5px] font-medium text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
+          >
+            <Plus className="size-3.5" />
+            创建
           </button>
         </div>
       </div>
 
-      {/* 专题卡：分类横滑 */}
-      {shelves.length > 0 && (
-        <div className="relative mb-9">
-          <div
-            ref={shelfRef}
-            className="scrollbar-none flex gap-3.5 overflow-x-auto scroll-smooth pb-1"
-          >
-            {shelves.map((shelf, index) => {
-              const Icon = categoryIcon(shelf.key);
-              return (
-                <div
-                  key={shelf.key}
-                  className="w-[320px] shrink-0 overflow-hidden rounded-2xl bg-(--color-bg-secondary) max-[640px]:w-[268px]"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setCategory(shelf.key)}
-                    className="relative flex h-[128px] w-full cursor-pointer items-end overflow-hidden p-5 text-left"
-                  >
-                    <span
-                      className="absolute inset-0"
-                      style={{ background: SHELF_TONES[index % SHELF_TONES.length] }}
-                    />
-                    <span
-                      className="absolute inset-0"
-                      style={{
-                        background:
-                          "radial-gradient(120% 95% at 88% 8%, rgba(255,255,255,0.14), transparent 62%)",
-                      }}
-                    />
-                    <Icon
-                      className="pointer-events-none absolute top-1/2 right-2 size-28 -translate-y-1/2 text-white/[0.14]"
-                      strokeWidth={1.1}
-                      aria-hidden="true"
-                    />
-                    <span className="relative text-[20px] leading-7 font-bold tracking-[-0.01em] text-white">
-                      {shelf.label}
-                    </span>
-                  </button>
-
-                  <ul className="px-2.5 py-2">
-                    {shelf.items.map((item) => (
-                      <li key={item.id}>
-                        <button
-                          type="button"
-                          onClick={() => setCategory(shelf.key)}
-                          className="flex h-10 w-full cursor-pointer items-center gap-1 rounded-lg px-2.5 text-left text-[13.5px] text-(--color-text-secondary) transition-colors hover:bg-[color-mix(in_srgb,var(--color-text-primary)_6%,transparent)] hover:text-(--color-text-primary)"
-                        >
-                          <span className="truncate">{skillLabel(item)}</span>
-                          <ChevronRight className="size-3.5 shrink-0 opacity-45" />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              );
-            })}
-          </div>
-
-          {shelfOverflow && (
-            <>
-              <button
-                type="button"
-                aria-label="向左查看更多"
-                onClick={() => scrollShelves(-1)}
-                className="absolute top-1/2 left-0 z-10 grid size-9 -translate-y-1/2 cursor-pointer place-items-center rounded-full border border-(--color-border) bg-(--color-surface-raised)/90 text-(--color-text-secondary) shadow-(--shadow-panel) backdrop-blur transition-colors hover:text-(--color-text-primary)"
-              >
-                <ChevronLeft className="size-4" />
-              </button>
-              <button
-                type="button"
-                aria-label="向右查看更多"
-                onClick={() => scrollShelves(1)}
-                className="absolute top-1/2 right-0 z-10 grid size-9 -translate-y-1/2 cursor-pointer place-items-center rounded-full border border-(--color-border) bg-(--color-surface-raised)/90 text-(--color-text-secondary) shadow-(--shadow-panel) backdrop-blur transition-colors hover:text-(--color-text-primary)"
-              >
-                <ChevronRight className="size-4" />
-              </button>
-            </>
-          )}
-        </div>
-      )}
-
-      {/* 列表标题 + 排序 */}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-5">
+      {/* 分类 + 排序 */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-(--color-border) pb-2">
+        <div className="flex items-center gap-1 overflow-x-auto">
           <button
             type="button"
-            onClick={() => setOwnedOnly(false)}
-            className={`cursor-pointer text-[18px] font-bold tracking-[-0.01em] transition-colors ${
-              ownedOnly
-                ? "text-(--color-text-secondary)/70 hover:text-(--color-text-primary)"
-                : "text-(--color-text-primary)"
+            onClick={() => setCategory("all")}
+            className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[12.5px] transition-colors ${
+              category === "all"
+                ? "font-semibold text-(--color-text-primary)"
+                : "text-(--color-text-secondary) hover:text-(--color-text-primary)"
             }`}
           >
             全部
+            <span className="text-[11px] font-normal tabular-nums">{scoped.length}</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setOwnedOnly(true)}
-            className={`cursor-pointer text-[18px] font-bold tracking-[-0.01em] transition-colors ${
-              ownedOnly
-                ? "text-(--color-text-primary)"
-                : "text-(--color-text-secondary)/70 hover:text-(--color-text-primary)"
-            }`}
-          >
-            我创建的
-          </button>
+          {categories.map((entry) => {
+            const active = category === entry.key;
+            return (
+              <button
+                key={entry.key}
+                type="button"
+                onClick={() => setCategory(entry.key)}
+                className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[12.5px] whitespace-nowrap transition-colors ${
+                  active
+                    ? "font-semibold text-(--color-text-primary)"
+                    : "text-(--color-text-secondary) hover:text-(--color-text-primary)"
+                }`}
+              >
+                {entry.label}
+                <span className="text-[11px] font-normal tabular-nums">{entry.count}</span>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="flex items-center gap-0.5 rounded-xl bg-[color-mix(in_srgb,var(--color-text-primary)_6%,transparent)] p-0.5">
+        <div className="ml-auto flex items-center gap-3">
           {sortOptions.map((option) => {
             const active = sort === option.key;
             return (
@@ -433,9 +358,9 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
                 type="button"
                 aria-pressed={active}
                 onClick={() => setSort(option.key)}
-                className={`h-8 cursor-pointer rounded-[10px] px-4 text-[13px] transition-colors ${
+                className={`inline-flex h-7 cursor-pointer items-center text-[12px] transition-colors ${
                   active
-                    ? "bg-[color-mix(in_srgb,var(--color-text-primary)_11%,transparent)] font-medium text-(--color-text-primary)"
+                    ? "font-medium text-(--color-text-primary)"
                     : "text-(--color-text-secondary) hover:text-(--color-text-primary)"
                 }`}
               >
@@ -446,82 +371,39 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
         </div>
       </div>
 
-      {/* 分类标签 */}
-      <div className="scrollbar-none mb-5 flex items-center gap-1 overflow-x-auto pb-1">
-        <button
-          type="button"
-          onClick={() => setCategory("all")}
-          className={`h-9 shrink-0 cursor-pointer rounded-lg px-3.5 text-[13px] transition-colors ${
-            category === "all"
-              ? "bg-[color-mix(in_srgb,var(--color-text-primary)_10%,transparent)] font-medium text-(--color-text-primary)"
-              : "text-(--color-text-secondary) hover:text-(--color-text-primary)"
-          }`}
-        >
-          全部
-        </button>
-        {categories.map((entry) => {
-          const active = category === entry.key;
-          return (
-            <button
-              key={entry.key}
-              type="button"
-              onClick={() => setCategory(entry.key)}
-              className={`h-9 shrink-0 cursor-pointer rounded-lg px-3.5 text-[13px] whitespace-nowrap transition-colors ${
-                active
-                  ? "bg-[color-mix(in_srgb,var(--color-text-primary)_10%,transparent)] font-medium text-(--color-text-primary)"
-                  : "text-(--color-text-secondary) hover:text-(--color-text-primary)"
-              }`}
-            >
-              {entry.label}
-            </button>
-          );
-        })}
-      </div>
-
       {visible.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl bg-(--color-bg-secondary) px-6 py-16 text-center">
-          <span className="grid size-12 place-items-center rounded-2xl bg-(--color-surface-raised) text-(--color-text-secondary)">
-            <Sparkles className="size-5" />
-          </span>
-          <p className="mt-4 text-[14px] font-semibold text-(--color-text-primary)">
-            {keyword.trim() || category !== "all" || ownedOnly
-              ? "没有匹配的扩展"
-              : "还没有可用的扩展"}
+        <div className="mt-4 flex flex-col items-center justify-center rounded-lg border border-(--color-border) px-6 py-12 text-center">
+          <p className="text-[13px] font-medium text-(--color-text-primary)">
+            {keyword.trim() || category !== "all" ? "没有匹配的扩展" : "还没有可用的扩展"}
           </p>
-          <p className="mt-1.5 max-w-[42ch] text-[12.5px] leading-6 text-(--color-text-secondary)">
-            {keyword.trim() || category !== "all" || ownedOnly
-              ? "换个关键词或分类，或者切回「全部」看看。"
+          <p className="mt-1 max-w-[40ch] text-[12px] leading-5 text-(--color-text-secondary)">
+            {keyword.trim() || category !== "all"
+              ? "换个关键词或分类试试。"
               : "创建一个属于自己的技能扩展。"}
           </p>
           <button
             type="button"
             onClick={() => {
-              if (keyword.trim() || category !== "all" || ownedOnly) {
+              if (keyword.trim() || category !== "all") {
                 setKeyword("");
                 setCategory("all");
-                setOwnedOnly(false);
               } else {
                 navigate("/extensions/create");
               }
             }}
-            className="mt-5 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-(--color-accent-strong) px-4 text-[12.5px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
+            className="mt-3 inline-flex h-7 cursor-pointer items-center rounded-md border border-(--color-border) px-3 text-[12px] font-medium text-(--color-text-primary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
           >
-            {keyword.trim() || category !== "all" || ownedOnly ? "清除筛选" : "创建扩展"}
+            {keyword.trim() || category !== "all" ? "清除筛选" : "创建扩展"}
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(216px,1fr))] gap-3">
           {visible.map((skill) => (
-            <CatalogCard
-              key={skill.id}
+            <ExtensionCard
+              key={`${skill.extension_type}:${skill.id}`}
               skill={skill}
               installed={isInstalled(skill)}
               onToggleInstall={() => void toggleInstall(skill)}
-              onEdit={
-                skill.owned && skill.extension_type !== "tool"
-                  ? () => navigate(`/extensions/create?id=${skill.id}`)
-                  : undefined
-              }
             />
           ))}
         </div>
@@ -530,104 +412,75 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
   );
 }
 
-/* ───────── 目录卡片（专家式：头像 + 简介 + 标签 + 使用量） ───────── */
+/* ───────── 目录卡片：图标 + 名称 + 简介 + 安装 ───────── */
 
-function CatalogCard({
+function ExtensionCard({
   skill,
   installed,
   onToggleInstall,
-  onEdit,
 }: {
   skill: Skill;
   installed: boolean;
   onToggleInstall: () => void;
-  onEdit?: () => void;
 }) {
   const icon = skill.icon?.trim();
-  const tags = (skill.tags ?? []).filter((tag) => Boolean(tag?.trim()));
-  const description = (skill.remark || skill.description || "").trim();
   const CategoryIcon = categoryIcon(skill.category);
+  const isTool = skill.extension_type === "tool";
   const tone = toneFor(skill.category?.trim() || String(skill.id));
+  const description = (skill.remark || skill.description || "").trim();
+  const version = skill.version?.replace(/^v/i, "");
 
   return (
-    <article
-      className={`flex h-full flex-col rounded-2xl border bg-(--color-bg-secondary) p-4 transition-colors hover:bg-(--color-surface-raised) ${
-        installed ? "border-(--color-accent)/30" : "border-transparent"
-      }`}
-    >
-      <div className="flex items-start gap-3.5">
+    <article className="flex h-full flex-col rounded-[10px] border border-(--color-border) bg-(--color-bg-secondary) p-3 transition-colors hover:border-(--color-text-primary)/20">
+      <div className="flex items-start gap-2.5">
         <span
-          className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-2xl"
+          className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg"
           style={icon ? undefined : { background: tone }}
         >
           {icon ? (
-            <img
-              src={attachUrl(icon)}
-              alt=""
-              className="size-full object-cover"
-              loading="lazy"
-            />
+            <img src={attachUrl(icon)} alt="" className="size-full object-cover" loading="lazy" />
           ) : (
-            <CategoryIcon className="size-7 text-white/80" strokeWidth={1.7} />
+            <CategoryIcon className="size-[18px] text-white/85" strokeWidth={1.7} />
           )}
         </span>
-
-        <div className="min-w-0 flex-1 pt-0.5">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <h3 className="truncate text-[16px] leading-6 font-semibold text-(--color-text-primary)">
-              {skillLabel(skill)}
-            </h3>
-            {installed && (
-              <span className="shrink-0 rounded-full bg-(--color-accent)/12 px-1.5 py-0.5 text-[10px] font-bold text-(--color-accent-text)">
-                已安装
-              </span>
-            )}
-          </div>
-          <p className="mt-1 truncate text-[13px] text-(--color-text-secondary)">
-            {description || "这个扩展还没有填写描述"}
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-[13px] leading-5 font-medium text-(--color-text-primary)">
+            {skillLabel(skill)}
+          </h3>
+          <p className="truncate text-[11px] text-(--color-text-secondary)">
+            {isTool ? "工具" : "技能"} · {categoryLabel(skill.extension_type, skill.category)}
+            {version ? ` · v${version}` : ""}
           </p>
         </div>
       </div>
 
-      <div className="mt-3.5 flex min-h-[26px] flex-wrap items-center gap-1.5">
-        {tags.slice(0, 3).map((tag) => (
-          <span
-            key={tag}
-            className="max-w-[140px] truncate rounded-md bg-[color-mix(in_srgb,var(--color-text-primary)_8%,transparent)] px-2 py-1 text-[12px] text-(--color-text-secondary)"
-          >
-            {tag}
-          </span>
-        ))}
-      </div>
+      <p className="mt-2.5 mb-0 line-clamp-2 min-h-[34px] text-[12px] leading-[1.6] text-(--color-text-secondary)">
+        {description || "还没有填写描述"}
+      </p>
 
-      <div className="mt-auto flex items-center gap-1.5 pt-4 text-[12.5px] text-(--color-text-secondary)">
-        <Zap className="size-3.5" />
-        <span className="tabular-nums">{formatCount(skill.installed_count ?? 0)}</span>
-
-        <span className="ml-auto flex items-center gap-1.5">
-          {onEdit && (
-            <button
-              type="button"
-              title="编辑"
-              onClick={onEdit}
-              className="grid size-7 cursor-pointer place-items-center rounded-full border border-(--color-border) text-(--color-text-secondary) transition-colors hover:text-(--color-text-primary)"
-            >
-              <Pencil className="size-3" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onToggleInstall}
-            className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium transition-colors ${
-              installed
-                ? "border border-(--color-border) text-(--color-text-secondary) hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
-                : "bg-(--color-accent-strong) text-(--color-accent-fg) hover:bg-(--color-accent-hover)"
-            }`}
-          >
-            {installed ? <Trash2 className="size-3" /> : <Download className="size-3" />}
-            {installed ? "卸载" : "安装"}
-          </button>
+      <div className="mt-auto flex items-center justify-between gap-2 border-t border-(--color-border) pt-2.5">
+        <span className="text-[11px] text-(--color-text-secondary) tabular-nums">
+          {formatCount(skill.installed_count ?? 0)} 人安装
         </span>
+        <button
+          type="button"
+          onClick={onToggleInstall}
+          aria-pressed={installed}
+          className={`group inline-flex h-7 w-[64px] cursor-pointer items-center justify-center rounded-md border text-[12px] transition-colors ${
+            installed
+              ? "border-(--color-border) text-(--color-text-secondary) hover:border-red-300/70 hover:text-red-600"
+              : "border-(--color-border) text-(--color-text-primary) hover:border-(--color-accent)/45 hover:text-(--color-accent-text)"
+          }`}
+        >
+          {installed ? (
+            <>
+              <span className="group-hover:hidden">已安装</span>
+              <span className="hidden group-hover:inline">卸载</span>
+            </>
+          ) : (
+            "安装"
+          )}
+        </button>
       </div>
     </article>
   );

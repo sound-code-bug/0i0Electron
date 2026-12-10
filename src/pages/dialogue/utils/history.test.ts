@@ -1,0 +1,139 @@
+import { describe, expect, it } from "vitest";
+
+import type { DialogueMessage } from "../data";
+import {
+  mergeLoadedDialogueMessages,
+  repairToolTurnOrder,
+} from "./history";
+
+describe("mergeLoadedDialogueMessages", () => {
+  it("keeps a newly sent user bubble and its running tool when cache arrives late", () => {
+    const cached: DialogueMessage[] = [
+      {
+        id: 1,
+        role: "ai",
+        charId: "su",
+        lines: ["旧消息"],
+        timestamp: 500,
+      },
+    ];
+    const current: DialogueMessage[] = [
+      {
+        id: -1,
+        role: "user",
+        text: "今天什么天气",
+        timestamp: 1_000,
+      },
+      {
+        id: 2,
+        role: "ai",
+        charId: "su",
+        lines: [],
+        streaming: true,
+        timestamp: 1_050,
+        tools: [
+          {
+            id: "weather-call",
+            name: "weather_now",
+            args: "{}",
+            status: "running",
+          },
+        ],
+      },
+    ];
+
+    const merged = mergeLoadedDialogueMessages(cached, current);
+
+    expect(merged.map((message) => message.role)).toEqual([
+      "ai",
+      "user",
+      "ai",
+    ]);
+    expect(merged[1]).toMatchObject({ text: "今天什么天气" });
+    expect(merged[2]).toMatchObject({
+      tools: [{ id: "weather-call", status: "running" }],
+    });
+  });
+});
+
+describe("repairToolTurnOrder", () => {
+  it("moves a same-turn tool message from before the user back below it", () => {
+    const messages: DialogueMessage[] = [
+      {
+        id: 1,
+        role: "ai",
+        charId: "su",
+        lines: ["我看看天气。"],
+        timestamp: 1_040,
+      },
+      {
+        id: 3,
+        role: "ai",
+        charId: "su",
+        lines: [],
+        timestamp: 1_050,
+        tools: [
+          {
+            id: "weather-call",
+            name: "weather_now",
+            args: "{}",
+            status: "done",
+          },
+        ],
+      },
+      {
+        id: 2,
+        role: "user",
+        text: "今天什么天气",
+        timestamp: 1_000,
+      },
+      {
+        id: 4,
+        role: "ai",
+        charId: "su",
+        lines: ["郑州今天多云。"],
+        timestamp: 1_100,
+      },
+    ];
+
+    const repaired = repairToolTurnOrder(messages);
+
+    expect(repaired.map((message) => message.role)).toEqual([
+      "user",
+      "ai",
+      "ai",
+      "ai",
+    ]);
+    expect(repaired[0]).toMatchObject({ text: "今天什么天气" });
+    expect(repaired[1]).toMatchObject({ lines: ["我看看天气。"] });
+    expect(repaired[2]).toMatchObject({ tools: [{ id: "weather-call" }] });
+  });
+
+  it("keeps an older interrupted tool turn before the new user message", () => {
+    const messages: DialogueMessage[] = [
+      {
+        id: 1,
+        role: "ai",
+        charId: "su",
+        lines: [],
+        timestamp: 500,
+        tools: [
+          {
+            id: "old-call",
+            name: "browser_snapshot",
+            args: "{}",
+            status: "error",
+          },
+        ],
+      },
+      {
+        id: 2,
+        role: "user",
+        text: "继续",
+        timestamp: 1_000,
+      },
+    ];
+
+    expect(repairToolTurnOrder(messages)).toEqual(messages);
+  });
+});

@@ -13,9 +13,13 @@ export function formatTime(raw: string): string {
     // 非法日期（Invalid Date）直接返回原值，避免输出 NaN
     if (Number.isNaN(d.getTime())) return raw
     const now = new Date()
-    const diffDays = Math.floor((now.getTime() - d.getTime()) / 86400000)
+    // 按自然日计算：昨天 23:50 到今天 00:10 只差 20 分钟，用毫秒差除以一天
+    // 会被判成「今天」，列表里昨天的时间就会伪装成今天，和排序读起来冲突。
+    const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+    const diffDays = Math.round((startOfDay(now) - startOfDay(d)) / 86400000)
     const time = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-    if (diffDays === 0) return time
+    // 负数表示未来时间（时钟偏差），同样按「今天」展示
+    if (diffDays <= 0) return time
     if (diffDays === 1) return `昨天 ${time}`
     if (diffDays < 7) return `${['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()]} ${time}`
     return `${d.getMonth() + 1}/${d.getDate()} ${time}`

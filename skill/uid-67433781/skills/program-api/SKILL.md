@@ -93,3 +93,15 @@ load_skill(skill_id="program-api", path="references/endpoints.md")
 ```
 
 说明按路径给，同一个路径有 GET 和 PUT 时，GET 读、PUT 改。
+
+## 能力清单（最新）
+
+工具、技能、插件、可用接口会随后台维护变化，`references/endpoints.md` 可能已经过期。
+需要确认「现在到底能用什么」时，先拉一次现算的清单：
+
+```
+call_api({ method: "GET", path: "/client/api-doc" })
+```
+
+返回 markdown：工具（调用名、分类、风险、参数）、技能（调用名、分类、触发词、依赖工具）、
+插件（key、工具数）、客户端接口（方法、路径、备注）。以这份为准，别照过期文档猜。

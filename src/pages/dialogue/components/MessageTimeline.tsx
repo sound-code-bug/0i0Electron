@@ -25,7 +25,6 @@ import { useTurnFileChanges } from "@/services/recent-file-changes";
 import ReasoningBlock from "./ReasoningBlock";
 import Thinking, { ProcessStageRows } from "./Thinking";
 import {
-  ToolChips,
   isInternalTool,
   isSupersededTool,
 } from "./MessageBubble";
@@ -46,6 +45,7 @@ import {
   dialogueMessageText,
   isPunctuationOnlyRepeat,
 } from "../utils/dialogue-data";
+import { repairToolTurnOrder } from "../utils/history";
 import { useChatScroll } from "../hooks/useChatScroll";
 import MessageRail, { type MessageRailItem } from "./MessageRail";
 import { IMAGE_TOOL_NAMES } from "@/services/image-tools";
@@ -530,7 +530,7 @@ export default function MessageTimeline({
     [],
   );
   const visibleMessages = useMemo(
-    () => mergeAdjacentToolMessages(messages),
+    () => mergeAdjacentToolMessages(repairToolTurnOrder(messages)),
     [messages],
   );
   /** 只用来驱动「自动补页」重新评估，不参与渲染。 */
@@ -790,6 +790,17 @@ export default function MessageTimeline({
     lastDisplayMessage.streaming === true &&
     lastDisplayMessage.lines.join("").trim() !== "";
   /*
+   * 正文首字到达后，模型往往还在继续输出推理；这些推理要等整轮收尾才会
+   * 挂到气泡上。若首字一到就把等待占位整块撤掉，中间这段推理就完全没有
+   * 落点，用户只能等回复结束才看到「思考过程」。所以只要还有没被任何消息
+   * 承载的实时推理，就让等待占位继续存在，把 ReasoningBlock 一直显示到
+   * 收尾移交为止。去重由 filterThinkingReasoningByMessages 保证，收尾后
+   * 消息带上 reasoning，这里自动变空、占位自然收起，不会重复显示。
+   */
+  const hasLiveReasoning = unrepresentedThinkingReasoning.trim() !== "";
+  /* 正文已经在流式输出：占位不再重复头像和名字，只保留仍在继续的实时推理块。 */
+  const placeholderReasoningOnly = hasStreamingText && hasLiveReasoning;
+  /*
    * 最后一条可渲染的 AI 消息已经带了「头像 + 名称」，占位不能再重复一遍，
    * 否则视觉上会出现两个角色名。这里只看角色、不看有没有工具卡：只要这条
    * 消息实际渲染出了消息头，占位就只出缩进气泡。空壳消息已在 renderedMessages
@@ -810,23 +821,42 @@ export default function MessageTimeline({
     [thinkingStages, runningPlaceholderTools],
   );
   /*
-   * 等待气泡把本轮真实完成的每一步向下列出来：用户在等首字时能看到
-   * 「读消息 → 翻记忆 → 理前因」走到哪一步、每步花了多久。
-   * 工具阶段由上方「执行记录」承载，这里排除掉避免同一件事说两遍；
-   * 进行中的步骤已由上方状态行展示；pending 只是首包前的猜测，
-   * 不渲染，等真实阶段回来后再逐行向下追加。
+   * 等待气泡把本轮真实走过的每一步按时间顺序列出来：
+   * 「读消息 → 联网搜索：东京天气 → 读网页：… → 理前因」，
+   * 每步写清做了什么、花了多久，和常见的 Agent 运行日志一个读法。
+   *
+   * 工具步骤也进这条列表：以前它们只在上方「执行记录」里，等待期间那块是空的，
+   * 用户只能看到「理了理前因」这种看不出干了什么的引擎阶段。
+   * 静默的观察类工具、图片 / 视频生成有自己的槽位，仍然不进列表；
+   * 进行中的那一步由上方状态行（带呼吸点的那行）展示，不重复占一行；
+   * pending 只是首包前的猜测，等真实阶段回来再逐行追加。
    */
+  const placeholderToolStageKeys = useMemo(
+    () =>
+      new Set(
+        placeholderTools
+          // 内部编排工具（选能力/列能力）和被新消息取代的调用不是用户能理解的一步
+          .filter(
+            (tool) => !isInternalTool(tool) && !isSupersededTool(tool),
+          )
+          .map((tool) => `tool:${tool.id || tool.name}`),
+      ),
+    [placeholderTools],
+  );
   const placeholderStages = useMemo(
     () =>
       mergeRepeatedDoneStages(
-        thinkingStages.filter(
-          (stage) =>
-            !stage.key.startsWith("tool:") &&
-            stage.status !== "active" &&
-            stage.status !== "pending",
-        ),
+        thinkingStages.filter((stage) => {
+          if (stage.status === "active" || stage.status === "pending") {
+            return false;
+          }
+          if (stage.key.startsWith("tool:")) {
+            return placeholderToolStageKeys.has(stage.key);
+          }
+          return true;
+        }),
       ),
-    [thinkingStages],
+    [thinkingStages, placeholderToolStageKeys],
   );
   const thinkingPlaceholderLabel = placeholderActivity.label;
   const thinkingPlaceholderHeadline = thinkingPlaceholderLabel.replace(
@@ -851,7 +881,7 @@ export default function MessageTimeline({
     );
   const showThinkingPlaceholder =
     (Boolean(thinking) || sending) &&
-    !hasStreamingText &&
+    (!hasStreamingText || hasLiveReasoning) &&
     !showThinking &&
     !hasUnrepresentedInteraction &&
     !hasRunningImageTool &&
@@ -1347,8 +1377,8 @@ export default function MessageTimeline({
                 thinkingPlaceholderTrail ? `，已完成：${thinkingPlaceholderTrail}` : ""
               }`}
             >
-              {/* 头像与 AI 消息保持一致；已有执行记录块时不再重复头像和名称 */}
-              {!lastMessageHasToolBlock &&
+              {/* 正文流式期间只留推理块，头像和名字由正在打字的消息气泡承载，避免重复 */}
+              {!placeholderReasoningOnly && !lastMessageHasToolBlock &&
                 !storyMode &&
                 (placeholderCharacter?.avatarUrl ? (
                   <img
@@ -1372,7 +1402,7 @@ export default function MessageTimeline({
                   </span>
                 ))}
               <div className={lastMessageHasToolBlock ? "" : "min-w-0 flex-1"}>
-                {!lastMessageHasToolBlock && (
+                {!placeholderReasoningOnly && !lastMessageHasToolBlock && (
                   <div className="thinking-placeholder-header">
                     {/* 名字颜色跟角色走，与 Message.tsx 的名字行一致；
                         没配颜色时退回 CSS 里的默认色。 */}
@@ -1401,34 +1431,26 @@ export default function MessageTimeline({
                       : "mt-0.5 w-full max-w-[75%]"
                   }
                 >
-                  {placeholderTools.length > 0 && (
-                    /* 与消息里的执行记录用同一个组件，但默认展开：
-                        等待期间用户要看的就是「刚才跑了哪些操作」。 */
-                    <ToolChips
-                      tools={placeholderTools}
-                      live
-                      defaultExpanded
-                    />
-                  )}
-                  <div
-                    className={
-                      placeholderTools.length > 0 ? "mt-1.5" : undefined
-                    }
-                  >
-                    <div className="thinking-placeholder-status">
-                      <span
-                        className="thinking-placeholder-status-dot"
-                        aria-hidden="true"
-                      />
-                      <span
-                        key={thinkingPlaceholderHeadline}
-                        className="thinking-placeholder-label dialogue-stage-push"
-                      >
-                        {thinkingPlaceholderHeadline}
-                        <WaveEllipsis />
-                      </span>
+                  {/* 工具步骤已经并进下方那条步骤列表（带具体目标与耗时），
+                      这里不再单独摆一排「执行记录」，同一件事只出现一次。 */}
+                  {/* 正文已经在输出时不再显示「让我想想…」状态行，只留实时推理块 */}
+                  {!placeholderReasoningOnly && (
+                    <div>
+                      <div className="thinking-placeholder-status">
+                        <span
+                          className="thinking-placeholder-status-dot"
+                          aria-hidden="true"
+                        />
+                        <span
+                          key={thinkingPlaceholderHeadline}
+                          className="thinking-placeholder-label dialogue-stage-push"
+                        >
+                          {thinkingPlaceholderHeadline}
+                          <WaveEllipsis />
+                        </span>
+                      </div>
                     </div>
-                  </div>
+                  )}
                   {/*
                    * 模型在准备阶段就可能在输出 reasoning；把它直接放出来，
                    * 用户等待时能看到「它正在想什么」，而不是只盯着一行「让我想想…」。

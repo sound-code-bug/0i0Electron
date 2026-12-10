@@ -56,12 +56,3 @@ export const MAX_TOKENS_OPTIONS = [
   { value: 4096, label: '长篇 4K' },
 ] as const
 
-/** 当前账户信息（脱敏展示） */
-export const ACCOUNT_INFO = {
-  nickname: '青竹客',
-  id: '12345678',
-  phone: '138****5678',
-  email: 'qzk***@example.com',
-  member: '年度会员',
-  memberExpire: '2026-12-31',
-}

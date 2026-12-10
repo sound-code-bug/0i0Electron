@@ -104,6 +104,7 @@ const ALLOWED_INVOKE = new Set<string>([
   'skill-registry:refresh',
   'skill:delete-local',
   'skill:get-root',
+  'skill:prune-local',
   'skill:run',
   'skill:save-local',
   'skill:sync-system-plugins',
@@ -416,6 +417,8 @@ contextBridge.exposeInMainWorld('skillTools', {
   deleteLocal: (skillId: number, userUid: string) =>
     invokeChannel('skill:delete-local', skillId, userUid),
   getRoot: (userUid: string) => invokeChannel('skill:get-root', userUid),
+  pruneLocal: (keepSkillIds: number[], userUid: string) =>
+    invokeChannel('skill:prune-local', keepSkillIds, userUid),
   run: (request: unknown) => invokeChannel('skill:run', request),
   getRegistry: (userUid: string) =>
     invokeChannel('skill-registry:get', userUid),

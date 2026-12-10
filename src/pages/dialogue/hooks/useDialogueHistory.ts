@@ -324,6 +324,7 @@ export function useDialogueHistory({
         initial ? { loading: true } : { loadingOlder: true },
       );
 
+      let showedCachedMessages = false;
       try {
         // 先用本地加密缓存出首屏，再在后台请求服务端校正。
         if (initial) {
@@ -339,11 +340,31 @@ export function useDialogueHistory({
                 ),
               );
             }
-            const cachedMessages = endDialogueStreaming(cached.messages);
+            /*
+             * 缓存是首屏快照，服务端历史还在后台请求。
+             * 此时不能把 running 工具立即判成“已中断”：用户上一秒刚看到工具
+             * 正在执行，下一秒缓存恢复却先闪一条失败，而服务端结果通常马上
+             * 就会把这条状态纠正回来。这里只结束流式光标，工具状态等服务端
+             * 历史校正；只有校正请求失败时才在 catch 里统一收口。
+             */
+            const cachedMessages = endDialogueStreaming(cached.messages, true);
+            showedCachedMessages = true;
             setConversations((currentConversations) =>
               currentConversations.map((conversation) =>
                 conversation.id === conversationId
-                  ? { ...conversation, messages: cachedMessages }
+                  ? {
+                      ...conversation,
+                      /*
+                       * 缓存回来时页面可能已经发出了新消息并开始执行工具。
+                       * 这里直接覆盖会把本轮用户气泡和流式工具轮暂时抹掉：
+                       * 等历史同步重新带回内容时，工具轮就可能落在用户消息前面。
+                       * 缓存只负责补首屏，仍需保留尚未落库的本地气泡。
+                       */
+                      messages: mergeLoadedDialogueMessages(
+                        cachedMessages,
+                        conversation.messages,
+                      ),
+                    }
                   : conversation,
               ),
             );
@@ -425,6 +446,18 @@ export function useDialogueHistory({
         return initial || sourceMessages.length > 0;
       } catch {
         if (initial) {
+          if (showedCachedMessages) {
+            setConversations((currentConversations) =>
+              currentConversations.map((conversation) =>
+                conversation.id === conversationId
+                  ? {
+                      ...conversation,
+                      messages: endDialogueStreaming(conversation.messages),
+                    }
+                  : conversation,
+              ),
+            );
+          }
           const latest =
             historyStatesRef.current[conversationId] ?? EMPTY_HISTORY_STATE;
           updateHistoryState(conversationId, {

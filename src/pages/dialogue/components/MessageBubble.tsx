@@ -161,8 +161,10 @@ function effectiveToolStatus(tool: ToolRecord): 'running' | 'error' | 'done' {
       const parsed = JSON.parse(tool.result) as {
         ok?: unknown
         interrupted?: unknown
+        need_city?: unknown
       }
       if (parsed?.interrupted === true) return 'error'
+      if (parsed?.need_city === true) return 'done'
       if (parsed?.ok === true) return 'done'
       if (parsed?.ok === false) return 'error'
     } catch {

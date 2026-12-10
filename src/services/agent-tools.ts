@@ -116,6 +116,10 @@ import {
 } from '@/services/task-runner-tools'
 import { IMAGE_TOOL_NAMES, executeImageTool } from '@/services/image-tools'
 import { VIDEO_TOOL_NAMES, executeVideoTool } from '@/services/video-tools'
+import {
+  PLAN_TASK_TOOL_NAME,
+  executePlanTaskTool,
+} from '@/services/task-orchestrator'
 import { WARDROBE_TOOL_NAMES, executeWardrobeTool } from '@/services/wardrobe-tools'
 import { API_TOOL_NAMES, executeApiTool } from '@/services/api-tool'
 import { SELF_TOOL_NAMES, executeSelfTool } from '@/services/self-tools'
@@ -224,6 +228,8 @@ export interface AgentToolContext {
   historyImages?: Array<{ type: string; url: string }>
   /** 策略层本轮判定的图片策略：决定取景/模板/约束，Agent 只负责执行 */
   imageStrategy?: ImageStrategy
+  /** 本轮服务端下发的执行模式（fast_chat / context_chat / task / tool_round） */
+  executionMode?: string
   /** 中止信号：对话停止时让挂起的审批/选择立即结束 */
   signal?: AbortSignal
   /** 当前界面是否能渲染审批/选择卡片；无 UI 的入口必须拒绝敏感工具 */
@@ -375,9 +381,16 @@ async function executeWeatherTool(call: {
       data?: unknown
     }
     const failureReason = String(payload.info ?? payload.message ?? '').trim()
-    result =
-      payload.status === 200 && payload.data
+    const data =
+      payload.data && typeof payload.data === 'object'
         ? (payload.data as Record<string, unknown>)
+        : null
+    result =
+      payload.status === 200 && data
+        ? data.need_city === true
+          // “缺少城市”是正常的下一步输入请求，不是接口故障。
+          ? { ...data, ok: true, status: 'need_city' }
+          : data
         : {
             ok: false,
             error: failureReason || '天气接口没有返回结果',
@@ -431,6 +444,18 @@ async function dispatchAgentTool(
    */
   if (rawCall.name === FINISH_TURN_TOOL_NAME) {
     return finishTurnCall(rawCall)
+  }
+
+  /*
+   * create_task_plan 同 finish_turn 一样不需要权限门禁：它只把计划登记到
+   * 服务端，不碰本机、不改外部状态。放在权限检查之前，避免它被当成需要
+   * 审批的敏感工具。
+   */
+  if (rawCall.name === PLAN_TASK_TOOL_NAME) {
+    return executePlanTaskTool(rawCall, {
+      conversationId: context?.conversationId,
+      executionMode: context?.executionMode,
+    })
   }
 
   if (PROGRESSIVE_TOOL_NAME_SET.has(rawCall.name)) {
