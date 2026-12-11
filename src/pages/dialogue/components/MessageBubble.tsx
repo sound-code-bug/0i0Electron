@@ -318,7 +318,23 @@ export const ToolChips = memo(function ToolChips({
   inline?: boolean
   onOpenToolLink?: (tool: ToolRecord) => void
 }) {
-  const [expanded, setExpanded] = useState(defaultExpanded)
+  const [expanded, setExpanded] = useState(defaultExpanded || live)
+  /*
+   * 执行过程要「先展开、完成后折叠」：
+   * 请求发出、工具在跑时（live=true）自动铺开，用户能盯着每一步；
+   * 这一轮生成完（live 翻成 false）自动收起，长任务的几十条明细不再占满对话。
+   *
+   * 挂载时 live 已经是 true 的情况（正在执行的消息第一次渲染）由上面的
+   * useState 初值覆盖；这里只处理挂载之后的 live 翻转。用 ref 记住上一次的
+   * live，只在翻转那一刻改状态，不去覆盖用户在稳定态里的手动选择。
+   */
+  const prevLiveRef = useRef(live)
+  useEffect(() => {
+    if (prevLiveRef.current !== live) {
+      prevLiveRef.current = live
+      setExpanded(live)
+    }
+  }, [live])
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({})
   /*
    * 长任务会攒出几十个条目，一次全铺开会把整段对话压没。
@@ -508,9 +524,14 @@ export const ToolChips = memo(function ToolChips({
                       [group.key]: !detailOpen,
                     }))
                   }
-                  className="flex w-full items-start gap-2 rounded-md px-1.5 py-1 text-left text-[11px] leading-[1.6] text-(--dlg-text-muted) transition-colors hover:text-(--dlg-text)"
+                  /*
+                   * 明细行与上方折叠头保持同一套字号/颜色（10.5px + faint）。
+                   * 之前这里是 11px + muted，展开后每个工具名都比折叠头更沉、
+                   * 更显眼，整块看着像两块不同层级的组件拼在一起。
+                   */
+                  className="flex w-full items-start gap-1.5 rounded-md px-1.5 py-[3px] text-left text-[10.5px] leading-[1.5] text-(--dlg-text-faint) transition-colors hover:text-(--dlg-text-muted)"
                 >
-                  <span className={`mt-[7px] size-1 shrink-0 rounded-full ${statusDot}`} />
+                  <span className={`mt-[5px] size-1 shrink-0 rounded-full opacity-70 ${statusDot}`} />
                   <span
                     className={`min-w-0 flex-1 ${
                       isCommandGroup ? 'break-all' : 'truncate'
@@ -524,7 +545,7 @@ export const ToolChips = memo(function ToolChips({
                     )}
                   </span>
                   {!isCommandGroup && (
-                    <span className="mt-[1px] ml-1 max-w-[45%] shrink-0 truncate font-mono text-[10px] leading-[1.6] text-(--dlg-text-faint)">
+                    <span className="ml-1 mt-px max-w-[45%] shrink-0 truncate font-mono text-[10px] leading-[1.5] text-(--dlg-text-faint) opacity-70">
                       {group.tools[0].name}
                     </span>
                   )}
@@ -545,9 +566,9 @@ export const ToolChips = memo(function ToolChips({
           {lines.map((line, index) => (
             <li
               key={`process-${index}-${line.slice(0, 12)}`}
-              className="flex items-start gap-2 px-1.5 py-1 text-[11px] leading-[1.6] text-(--dlg-text-muted)"
+              className="flex items-start gap-1.5 px-1.5 py-[3px] text-[10.5px] leading-[1.5] text-(--dlg-text-faint)"
             >
-              <span className="mt-[7px] size-1 shrink-0 rounded-full bg-(--dlg-text-muted)/40" />
+              <span className="mt-[5px] size-1 shrink-0 rounded-full bg-(--dlg-text-muted)/40" />
               <span className="min-w-0 flex-1 break-words">{line}</span>
             </li>
           ))}

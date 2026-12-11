@@ -28,6 +28,7 @@ import {
   describeToolCall,
   executeAgentTool,
 } from '@/services/agent-tools'
+import { canSendPrivateImages } from '@/services/private-image-policy'
 import { getDialogueToolDefs } from '@/services/dialogue-toolset'
 import { finishComputerUseTask } from '@/services/computer-use-recorder'
 import {
@@ -487,6 +488,7 @@ export default function GroupChatPanel({
     toolResults?: ToolResultPayload[]
     assistantReasoningContent?: string
     images?: string[]
+    privateImages?: string[]
     fileIds?: number[]
     localFiles?: Array<{
       name: string
@@ -551,6 +553,7 @@ export default function GroupChatPanel({
         assistantReasoningContent:
           input.assistantReasoningContent,
         images: input.images,
+        privateImages: input.privateImages,
         fileIds: input.fileIds,
         localFiles: input.localFiles,
         clientContext: input.clientContext,
@@ -777,9 +780,14 @@ export default function GroupChatPanel({
       atAgentId: responderAgentId,
       toolResults: results,
       assistantReasoningContent: reasoning,
-      images: toolImages.length
-        ? [...(input.images ?? []), ...toolImages]
-        : input.images,
+      images: input.images,
+      // 群聊走的也是同一条 chat 入口：工具画面必须走私有通道，
+      // 否则会被服务端当成普通图片落盘。
+      privateImages: toolImages.length
+        ? canSendPrivateImages()
+          ? toolImages
+          : undefined
+        : undefined,
       round: round + 1,
     })
   }
@@ -935,22 +943,35 @@ export default function GroupChatPanel({
     includeTools = false,
   ): DialogueMessage => {
     if (message.role === 'user') {
+      const userImages = Array.isArray(message.images)
+        ? message.images.filter((url) => typeof url === 'string' && url !== '')
+        : []
       return {
         id: message.id,
         role: 'user',
         text: message.content,
         timestamp: message.ts,
-        ...(message.is_image
+        // 用户发的图走 metadata.images（私有路径），由 Message 里的
+        // UserAttachmentImage 带登录态解析；旧数据没有 images 时保持原样。
+        ...(userImages.length > 0
           ? {
-              attachments: [
-                {
-                  name: '图片',
-                  url: message.content,
-                  isImage: true,
-                },
-              ],
+              attachments: userImages.map((url, index) => ({
+                name: `图片${index + 1}`,
+                url,
+                isImage: true,
+              })),
             }
-          : {}),
+          : message.is_image
+            ? {
+                attachments: [
+                  {
+                    name: '图片',
+                    url: message.content,
+                    isImage: true,
+                  },
+                ],
+              }
+            : {}),
       }
     }
 

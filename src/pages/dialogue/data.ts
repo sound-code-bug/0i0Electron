@@ -7,6 +7,8 @@ export interface DialogueCharacter {
   avatar: string;
   color: string;
   tagline: string;
+  /** 角色简介（服务端 agents.description）。侧栏角色卡片展示用。 */
+  description?: string;
   status: string;
   emotion: string;
   avatarUrl?: string;

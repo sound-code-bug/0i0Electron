@@ -43,7 +43,7 @@
 - `GET` `/client/conversations` — 当前用户的会话列表
 - `POST` `/client/conversations/start` — 会话相关数据
 - `PUT` `/client/conversations/{uuid}/identity` — 会话相关数据
-- `GET` `/client/conversations/{uuid}/messages` — 指定会话的历史消息
+- `GET` `/client/conversations/{uuid}/messages` — 指定会话的历史消息。默认倒序取最近 20 条；`order=asc` 从头正序，`after_id` 向后翻页，`next_after_id` 为下一页游标
 - `GET` `/client/conversations/{uuid}/state` — 指定会话的状态（好感度、阶段等）
 - `PUT` `/client/conversations/{uuid}/virtual-life` — 会话相关数据
 - `GET` `/client/extensions` — 扩展列表

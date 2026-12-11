@@ -117,7 +117,22 @@ export async function executeWechatGatewayTool(call: {
       result = { ok: true, data: await api.listChats() }
     } else if (call.name === 'wechat_gateway_start_polling') {
       await api.startPolling()
-      result = { ok: true, data: await api.getStatus() }
+      const status = await api.getStatus()
+      /*
+       * 主进程 startPollingInternal 在「未绑定 / 已交给服务端托管」时直接 return，
+       * 不会报错。原样返回 ok:true，模型会告诉用户「已经恢复了接收」，
+       * 实际一条都不会收。这里按状态如实回报。
+       */
+      if (!status?.polling) {
+        throw new Error(
+          status?.serverManaged
+            ? '微信网关当前由服务端托管，客户端不需要也不应该启动本地轮询'
+            : status?.bound
+              ? '微信网关未能启动轮询，请稍后重试或查看网关状态'
+              : '微信网关还没有绑定微信账号，先在设置里扫码绑定',
+        )
+      }
+      result = { ok: true, data: status }
     } else if (call.name === 'wechat_gateway_stop_polling') {
       await api.stopPolling()
       result = { ok: true, data: await api.getStatus() }
@@ -140,7 +155,19 @@ export async function executeWechatGatewayTool(call: {
         if (!token) token = match.contextToken
       }
       if (!to) throw new Error('缺少收件人 to 或 chat')
-      await api.sendMessage(to, text, token || undefined)
+      /*
+       * 主进程不会对发送失败抛错，它在 wechat:send 里 catch 后返回
+       * { success: false, error }。这里不检查就等于把失败当成功上报，
+       * 模型会据此对用户说「已经发了」，而微信那边一条都没出去。
+       */
+      const sent = await api.sendMessage(to, text, token || undefined)
+      if (!sent || sent.success === false) {
+        throw new Error(
+          sent?.error
+            ? `微信发送失败：${sent.error}`
+            : '微信发送失败：网关没有返回成功',
+        )
+      }
       result = { ok: true, data: { sent: true, to } }
     } else {
       throw new Error(`不支持的微信网关工具：${call.name}`)

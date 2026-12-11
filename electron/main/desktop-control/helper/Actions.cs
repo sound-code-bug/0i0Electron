@@ -100,7 +100,10 @@ namespace DesktopHelper
                         "Unsupported action: " + action);
             }
 
-            int waitMs = GetInt(parameters, "wait_ms", 150);
+            // 动作后默认只等很短时间。点击/输入/按键走 SendInput，本身就即时生效；
+            // 长等待（150ms+）是为了等 UI 稳定后截图，但现在动作后默认不截图，
+            // 不需要这段。需要等界面加载时用 desktop_wait，或显式传 wait_ms。
+            int waitMs = GetInt(parameters, "wait_ms", 40);
             if (waitMs < 0)
             {
                 waitMs = 0;
@@ -127,9 +130,13 @@ namespace DesktopHelper
 
             if (observeAfter)
             {
+                // 动作后默认只刷新元素树，不截图。
+                // 截图（全屏捕获 + base64 编码 + 回传 + 模型读图）是操作慢的主因；
+                // 模型按 element_id 定位只需要元素树。要看画面时显式调用
+                // desktop_observe(include_screenshot=true)，或传 include_screenshot=true。
                 var observeParameters = new Dictionary<string, object>
                 {
-                    { "include_screenshot", true },
+                    { "include_screenshot", GetBool(parameters, "include_screenshot", false) },
                     { "max_elements", 120 },
                     { "max_depth", 6 },
                     { "raw_walker", GetBool(parameters, "raw_walker", false) }
@@ -143,8 +150,9 @@ namespace DesktopHelper
                 {
                     // A search popup or window transition can leave
                     // GetForegroundWindow empty for a moment. Retry once so
-                    // the next act gets a usable observation id.
-                    Thread.Sleep(250);
+                    // the next act gets a usable observation id. No screenshot
+                    // needed here either: element tree is enough to get an id.
+                    Thread.Sleep(120);
                     observation = Observe(observeParameters);
                 }
 

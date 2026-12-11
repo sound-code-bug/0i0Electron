@@ -1461,6 +1461,7 @@ export default function MessageTimeline({
                       <ReasoningBlock
                         reasoning={unrepresentedThinkingReasoning}
                         streaming
+                        expanded
                         messageId="live-thinking"
                       />
                     </div>

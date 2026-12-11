@@ -55,6 +55,7 @@ import {
   stabilizeStreamingMarkdown,
 } from "@/utils/markdown";
 import { attachIdentity, attachUrl } from "@/utils/attach";
+import { useChatImageUrl } from "@/services/chat-images";
 import { copyText } from "@/utils/clipboard";
 import { formatTimeSeconds } from "../utils/format";
 import { extractToolHistoryReply } from "../utils/tool-history";
@@ -233,6 +234,50 @@ function MemoryBadge({ count }: { count?: number }) {
   );
 }
 
+/**
+ * 用户附图。
+ *
+ * metadata.images 里可能是私有路径（attach/private-chat/...），要带登录态
+ * 才读得到；这里解析成 blob URL 再交给 <img>。取不到时只显示「图片」占位，
+ * 不显示破图图标，也不影响后面的文字。
+ */
+function UserAttachmentImage({
+  source,
+  name,
+  maxWidthClass,
+  onOpen,
+}: {
+  source: string;
+  name: string;
+  maxWidthClass: string;
+  onOpen: (url: string) => void;
+}) {
+  const url = useChatImageUrl(source);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [url]);
+  if (!url || failed) {
+    return (
+      <span
+        className={`flex ${maxWidthClass} aspect-square min-w-0 flex-1 items-center justify-center rounded-xl border border-(--dlg-border) bg-(--dlg-surface) text-[11px] text-(--dlg-text-faint)`}
+      >
+        图片
+      </span>
+    );
+  }
+  return (
+    <img
+      src={url}
+      alt={name}
+      title="点击查看大图"
+      onClick={() => onOpen(url)}
+      onError={() => setFailed(true)}
+      className={`min-w-0 flex-1 ${maxWidthClass} aspect-square cursor-zoom-in rounded-xl object-cover`}
+    />
+  );
+}
+
 export default function Message({
   item,
   isLatest,
@@ -297,8 +342,23 @@ export default function Message({
   const [textOverflowing, setTextOverflowing] = useState(false);
   /** 用户消息正文的真正高度（不受折叠裁剪影响），用来判断要不要给展开按钮 */
   const userTextRef = useRef<HTMLParagraphElement>(null);
-  // 思考过程默认折叠：需要时用户点开「思考过程」即可，避免回复被推理文本撑长
-  const [reasoningExpanded, setReasoningExpanded] = useState(false);
+  /*
+   * 思考过程：生成期间展开，生成完自动折叠。
+   *
+   * 开着思考时用户确实想看推理过程，所以一开始（和流式期间）铺开；
+   * 但一轮答完之后那一大段推理还占着屏幕，正文被压到很下面，翻起来累。
+   * 收尾时折成一行「思考过程」，想看再点开。
+   *
+   * 只在 streaming 翻转的那一刻改状态，不覆盖用户在稳定态里手动展开/折叠。
+   */
+  const [reasoningExpanded, setReasoningExpanded] = useState(itemStreaming);
+  const prevReasoningStreamingRef = useRef(itemStreaming);
+  useEffect(() => {
+    if (prevReasoningStreamingRef.current !== itemStreaming) {
+      prevReasoningStreamingRef.current = itemStreaming;
+      setReasoningExpanded(itemStreaming);
+    }
+  }, [itemStreaming]);
   const [narrationExpanded, setNarrationExpanded] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   /** 点开的大图（Markdown 正文里的图片） */
@@ -545,13 +605,12 @@ export default function Message({
             <div className="mb-2 flex justify-end gap-2">
               {item.attachments.map((attachment, index) =>
                 attachment.isImage && attachment.url ? (
-                  <img
+                  <UserAttachmentImage
                     key={`${attachment.name}-${index}`}
-                    src={attachUrl(attachment.url)}
-                    alt={attachment.name}
-                    title="点击查看大图"
-                    onClick={() => setPreviewImage(attachUrl(attachment.url ?? ""))}
-                    className={`min-w-0 flex-1 ${attachmentMaxWidth} aspect-square cursor-zoom-in rounded-xl object-cover`}
+                    source={attachment.url}
+                    name={attachment.name}
+                    maxWidthClass={attachmentMaxWidth}
+                    onOpen={setPreviewImage}
                   />
                 ) : (
                   <span
@@ -1180,7 +1239,10 @@ export default function Message({
         <ToolChips
           tools={chipTools}
           extraLines={processLines}
-          live={item.streaming}
+          // 工具执行轮里消息自身不在流式输出（item.streaming=false），
+          // 但整个回合还在进行（turnActive=true）。用 turnActive 才能在
+          // 「让我想想…+执行 N 步」阶段自动展开，完成后自动折叠。
+          live={turnActive || itemStreaming}
           inline
         />
       )}

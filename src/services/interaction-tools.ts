@@ -1009,6 +1009,25 @@ export async function ensureToolApproval(
   context?: ToolContext,
 ): Promise<ToolResultPayload | null> {
   if (!isApprovalRequiredTool(call.name)) return null
+  /*
+   * 完全访问优先。
+   *
+   * 以前 full 模式的短路被写成 `if (!mustConfirm && ... === 'full')`，
+   * 而「允许访问电脑」一开，mustConfirm 就恒为真，短路永远进不去，
+   * 于是 full 模式下 desktop_control_start、desktop_act 这些仍然逐条弹卡
+   * （会话里出现过 7 连弹，用户以为授权没生效）。
+   *
+   * 现在把「完全访问」提到最前面判断：它本身就是用户明确做过的会话级授权，
+   * 不该再被下层开关否决。唯一的例外是 run_server_script——它跑在应用服务器上、
+   * 能改线上数据，仍然必须逐次确认。
+   */
+  const fullPermission =
+    getTerminalApprovalMode() === 'full' ||
+    isConversationMaxPermission(context?.conversationId)
+  if (fullPermission && !ALWAYS_CONFIRM_TOOL_NAMES.has(call.name)) {
+    return null
+  }
+
   const computerAccessEnabled = isVirtualLifeComputerAwarenessEnabled(
     context?.conversationId,
   )
@@ -1034,10 +1053,6 @@ export async function ensureToolApproval(
   if (!mustConfirm && computerAccessEnabled && call.name === 'desktop_read_file') {
     return null
   }
-  // “最大权限”是客户端的全局授权模式：所有本地敏感工具都不再逐次弹窗。
-  if (!mustConfirm && getTerminalApprovalMode() === 'full') return null
-  // 「最大权限」把同等放行范围收窄到当前对话，换会话即失效。
-  if (!mustConfirm && isConversationMaxPermission(context?.conversationId)) return null
   if (!mustConfirm && isConversationApproved(call.name, context?.conversationId)) return null
   if (call.name === 'terminal_exec') {
     const mode = getTerminalApprovalMode()

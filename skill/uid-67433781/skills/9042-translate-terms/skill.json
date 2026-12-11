@@ -1,0 +1,24 @@
+{
+  "skillId": 9042,
+  "name": "translate-terms",
+  "description": "中英互译并保持术语一致。",
+  "whenToUse": "译得准、术语统一、语气符合用途",
+  "category": "text",
+  "version": "1.0.0",
+  "body": "# 翻译与术语统一\n\n## 目标\n译得准、术语统一、语气符合用途\n\n## 步骤\n1. 确认用途与读者\n2. 先建术语表\n3. 逐句翻译并保持原意\n4. 标出不确定处\n\n## 输出\n译文 + 术语表 + 需要确认的地方\n\n## 边界\n不编造事实与数字；不确定的标「需核实」；涉及法律、财务、人事处分的结论提醒用户复核。",
+  "allowedTools": [],
+  "tags": [
+    "翻译",
+    "术语",
+    "润色"
+  ],
+  "source": "custom",
+  "resources": [],
+  "entrypoints": [],
+  "skill_id": 9042,
+  "local_path": "H:\\0i0\\0i0Electron\\skill\\uid-67433781\\skills\\9042-translate-terms\\SKILL.md",
+  "files": [
+    "SKILL.md"
+  ],
+  "saved_at": "2026-12-11T06:54:46.908Z"
+}

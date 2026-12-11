@@ -136,20 +136,22 @@ export default function Dialogue() {
   >([]);
   const [speaking, setSpeaking] = useState<DialogueCharacterId>("su");
   const [showHints, setShowHints] = useState(true);
-  // 流式固定开启；思考模式可在输入框工具条切换，选择记在本机
+  // 流式固定开启；思考模式可在输入框工具条切换，选择记在本机，默认关闭
   const streamMode = true;
   const [thinkingMode, setThinkingMode] = useState<boolean>(() => {
     try {
-      const saved = window.localStorage.getItem("dialogue.thinking-mode");
-      return saved === null ? true : saved === "1";
+      // 换 key：旧版默认开启且挂载时无条件写回，区分不出用户是否主动开过；
+      // 新 key 让所有人从关闭开始，主动开启后才记住。
+      const saved = window.localStorage.getItem("dialogue.thinking-mode-v2");
+      return saved === "1";
     } catch {
-      return true;
+      return false;
     }
   });
   useEffect(() => {
     try {
       window.localStorage.setItem(
-        "dialogue.thinking-mode",
+        "dialogue.thinking-mode-v2",
         thinkingMode ? "1" : "0",
       );
     } catch {
@@ -1658,7 +1660,19 @@ export default function Dialogue() {
   return (
     <DialogueIdentityProvider activeId={activeId}>
       <DialogueCharactersProvider
-        members={active?.type === "roleplay" ? [] : sessionMembers}
+        /*
+         * 单角色会话也要按数字 id 拉一次角色详情：
+         * 侧栏角色卡片要展示简介（agents.description），只靠会话列表拿不到；
+         * 会话里的 charId 是 "agent-1077" 这种带前缀的 id，接口只认数字，
+         * 所以这里统一换回 agentId 再交给详情加载器。
+         */
+        members={
+          active?.type === "roleplay"
+            ? active.agentId
+              ? [String(active.agentId)]
+              : []
+            : sessionMembers
+        }
         initialCharacters={
           active?.type === "story" ? storyParticipantCharacters : undefined
         }

@@ -17,12 +17,7 @@ import {
   type InteractionResult,
 } from '@/services/interaction-tools'
 import { getTerminalApprovalMode } from '@/services/terminal-approval-mode'
-
-const RISK_META = {
-  low: { label: '低风险', className: 'text-emerald-600' },
-  medium: { label: '中风险', className: 'text-amber-600' },
-  high: { label: '高风险', className: 'text-red-500' },
-} as const
+import { isConversationMaxPermission } from '@/services/conversation-max-permission'
 
 const FALLBACK_CHOICE_PREFIX = '0i0:fallback-choice:'
 
@@ -140,10 +135,15 @@ export default function InteractionCard({
   const request = live?.request ?? fallbackRequest
   const result = live?.result ?? fallbackResult ?? persistedResult
   const resumable = Boolean(!live && !fallbackResult && tool.status === 'running')
-  // 完全访问下审批必然被自动批准，不存在真正的等待态。
-  // 结果回填前的那一瞬间也不该渲染确认卡，否则会误导用户以为卡住了。
+  /*
+   * 完全访问下不存在真正的等待态。这里必须和 ensureToolApproval 用同一套判定：
+   * 只认设备级 full 的话，会话级「最大权限」仍会渲染一张等待确认卡，
+   * 而服务端其实早就放行了，用户点了也没意义。
+   */
   const autoApprovedMode =
-    request?.kind === 'approval' && getTerminalApprovalMode() === 'full'
+    request?.kind === 'approval' &&
+    (getTerminalApprovalMode() === 'full' ||
+      isConversationMaxPermission(request.conversationId))
   const pending = Boolean(
     request && !result && !autoApprovedMode && (live ? !live.result : resumable),
   )
@@ -328,7 +328,6 @@ export default function InteractionCard({
   }
   if (!live && request.kind !== 'choice' && tool.status !== 'running') return null
 
-  const risk = request.risk ? RISK_META[request.risk] : null
   const optionCount = request.options.length
   const question = request.question || request.title
   const description =
@@ -394,11 +393,6 @@ export default function InteractionCard({
         <span className="min-w-0 flex-1 truncate text-[11.5px] text-(--dlg-text-faint)">
           {cardLabel}
         </span>
-        {risk && (
-          <span className={`shrink-0 text-[10px] font-medium ${risk.className}`}>
-            {risk.label}
-          </span>
-        )}
         <button
           type="button"
           aria-expanded={!collapsed}

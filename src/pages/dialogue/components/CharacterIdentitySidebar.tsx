@@ -189,8 +189,14 @@ export default function CharacterIdentitySidebar({
               </div>
             )}
             {members.map((memberId) => {
+              // 会话里的成员 id 是 "agent-1077" 这种带前缀的写法，
+              // 角色详情按数字 id 缓存，两种都要能命中。
+              const numericMemberId = String(memberId).replace(/^agent-/i, "");
               const resolvedCharacter =
-                loadedCharacters[memberId] || characters[memberId];
+                loadedCharacters[memberId] ||
+                loadedCharacters[numericMemberId] ||
+                characters[memberId] ||
+                characters[numericMemberId];
               const character =
                 resolvedCharacter ||
                 roleplayCharacter || {
@@ -202,6 +208,13 @@ export default function CharacterIdentitySidebar({
                   status: "",
                   emotion: "",
                 };
+              // 卡片第二行写角色简介；拿不到简介时退回 tagline，
+              // 但 tagline 常常就是名字本身（会话标题兜底），那样宁可不显示。
+              const intro =
+                character.description?.trim() ||
+                (character.tagline && character.tagline !== character.name
+                  ? character.tagline.trim()
+                  : "");
               const characterAvatarUrl =
                 resolvedCharacter?.avatarUrl ||
                 (roleplayCharacter
@@ -247,9 +260,14 @@ export default function CharacterIdentitySidebar({
                     <div className="truncate text-[12px] text-(--dlg-text)">
                       {character.name}
                     </div>
-                    <div className="truncate text-[10px] text-(--dlg-text-muted)">
-                      {character.tagline}
-                    </div>
+                    {intro ? (
+                      <p
+                        className="mt-0.5 line-clamp-2 break-words text-[10px] leading-[1.45] text-(--dlg-text-muted)"
+                        title={intro}
+                      >
+                        {intro}
+                      </p>
+                    ) : null}
                   </div>
                   {isSpeaking && (
                     <span

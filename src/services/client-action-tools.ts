@@ -19,6 +19,7 @@ import { createAgentMemory, forgetAgentMemory } from '@/services/api/client-sett
 import { sendMessageNotification } from '@/services/notification'
 import type { AgentToolContext } from '@/services/agent-tools'
 import { captureCameraFrame } from '@/services/camera-tools'
+import { canSendPrivateImages } from '@/services/private-image-policy'
 import {
   captureCameraSessionFrame,
   getCameraSessionSnapshot,
@@ -743,6 +744,16 @@ export async function executeClientActionTool(
   }
 
   if (call.name === 'camera_look') {
+    // 默认策略下画面不出本机：直接说明，不为了一次空调用去开摄像头。
+    if (!canSendPrivateImages()) {
+      return result(call, {
+        ok: false,
+        privacy_blocked: true,
+        error:
+          '用户关闭了「允许模型查看本机画面」，摄像头画面不会上传。' +
+          '请如实告诉用户需要在设置里打开该开关后才能看画面。',
+      })
+    }
     try {
       const frame =
         getCameraSessionSnapshot().status === 'active'

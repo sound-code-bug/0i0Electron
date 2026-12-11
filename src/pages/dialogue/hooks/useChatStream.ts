@@ -22,6 +22,7 @@ import { sendMessageNotification } from '@/services/notification'
 import { attachUrl } from '@/utils/attach'
 import { urlToDataUrl } from '@/utils/image-reference'
 import { getActiveConversationUuid } from '@/components/ProactivePollPump'
+import { canSendPrivateImages } from '@/services/private-image-policy'
 import { createStreamReducer } from '../utils/sse-reducer'
 import { formatTime, nowTime, parseTime } from '../utils/format'
 import { getClientRuntimeContext } from '@/services/client-context'
@@ -358,10 +359,16 @@ export function useChatStream({
               tools: forceFinal ? undefined : routedToolDefs,
               useAgentTools: shouldSendTools ? true : undefined,
               toolResults: pendingToolResults,
-              images:
-                pendingToolImages.length > 0
-                  ? pendingToolImages.splice(0, 4)
-                  : undefined,
+              // 工具产生的画面一律不进 images（那张通道会落盘），
+              // 只有用户显式允许时才作为本轮私有输入发送。
+              privateImages: (() => {
+                if (!canSendPrivateImages()) {
+                  pendingToolImages.length = 0
+                  return undefined
+                }
+                const next = pendingToolImages.splice(0, 4)
+                return next.length ? next : undefined
+              })(),
               assistantReasoningContent: assistantReasoningContent || undefined,
               clientContext: getClientRuntimeContext(
                 undefined,

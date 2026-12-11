@@ -96,6 +96,8 @@ export interface PlatformPickerModel {
   modelIdentifier: string
   label: string
   provider: string
+  /** 模型图标地址（服务端给，可能为空，界面回落到品牌预设） */
+  icon?: string
   isDefault: boolean
   /** 每 1M tokens 的积分，用来在弹层里标价 */
   inputPrice: number
@@ -273,6 +275,7 @@ export const useModelStore = create<ModelStoreState>()(
                 modelIdentifier: String(model.model_identifier ?? ''),
                 label: String(model.label ?? model.model_identifier ?? ''),
                 provider: String(model.provider ?? ''),
+                icon: typeof model.icon === 'string' && model.icon ? model.icon : undefined,
                 isDefault: Boolean(model.is_default),
                 inputPrice: Number(model.input_price ?? 0),
                 outputPrice: Number(model.output_price ?? 0),

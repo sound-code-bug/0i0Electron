@@ -75,6 +75,8 @@ export interface ApiAvailableModel {
   /** 平台模型：是否为全局默认 */
   is_default?: boolean
   billable: boolean
+  /** 平台模型图标地址；没配时服务端回落到供应商图标 */
+  icon?: string
   /** 每 1M tokens 的积分（平台模型才有），客户端用来标价 */
   input_price?: number
   output_price?: number

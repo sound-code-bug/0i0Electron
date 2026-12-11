@@ -1,6 +1,10 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
 import { recordDesktopObservation } from '@/services/desktop-control-tools'
 import { touchDesktopSession } from '@/services/desktop-session-keepalive'
+import {
+  canSendPrivateImages,
+  redactInlineImagesInPayload,
+} from '@/services/private-image-policy'
 import type { DesktopControlSessionInfo } from '@/types/desktop-control'
 
 /**
@@ -64,7 +68,9 @@ function result(
     tool_call_id: call.tool_call_id,
     name: call.name,
     arguments: call.arguments || '{}',
-    content: JSON.stringify(payload),
+    // 截图只允许以 clientImages 形式进入本轮请求；正文必须保持纯文本，
+    // 否则会被服务端写进 agent_messages.tools 永久留存。
+    content: JSON.stringify(redactInlineImagesInPayload(payload)),
     ...(image ? { clientImages: [image] } : {}),
   }
 }
@@ -98,7 +104,9 @@ export async function executeComputerUseTool(
     60,
     Math.max(1, Math.trunc(Number(args.duration_minutes) || 10)),
   )
-  const includeScreenshot = args.include_screenshot !== false
+  // 私有画面默认不出本机：连采集都不做，模型只看 UI 元素树。
+  const includeScreenshot =
+    args.include_screenshot !== false && canSendPrivateImages()
 
   let session: DesktopControlSessionInfo | undefined
   let openedSession = false
@@ -182,7 +190,9 @@ export async function executeComputerUseTool(
             '接下来每次只做一个动作：desktop_act（带上 observation_id，缺了就先用 desktop_observe）。' +
             '每次调用 desktop_act / desktop_focus 都必须填 intent：一句中文说明这一步要做什么' +
             '（例如“点击开始菜单”“在搜索框输入记事本”），用户会在桌面顶部状态条实时看到「第 N 步」。' +
-            '动作结果会返回新的 observation_id 和截图，再决定下一步。' +
+            (includeScreenshot
+              ? '动作结果会返回新的 observation_id 和截图，再决定下一步。'
+              : '用户关闭了「允许模型查看本机画面」：截图不会发给你，请只看 elements 里的控件名称与类型定位目标，再决定下一步。') +
             '不要重复调用 computer_use；目标完成后调用 desktop_control_stop 收起红框和状态条。',
       },
       includeScreenshot && typeof data.image === 'string'

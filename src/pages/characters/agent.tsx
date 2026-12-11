@@ -26,6 +26,14 @@ interface CategoryStat {
   count: number
 }
 
+/** 性别配色：男蓝、女粉、其他中性紫 */
+function genderColorOf(gender?: string): string {
+  if (gender === "male" || gender === "男") return "text-sky-400";
+  if (gender === "female" || gender === "女") return "text-pink-400";
+  if (gender === "other" || gender === "其他") return "text-violet-400";
+  return "text-white/90";
+}
+
 /** 性别小图标：男 ♂ / 女 ♀ / 其他 */
 function GenderIcon({ gender, className }: { gender?: string; className?: string }) {
   if (gender === "male" || gender === "男") return <Mars className={className} />;
@@ -134,8 +142,14 @@ export function AgentsView({
   }, [categories, counts, showAllCategories]);
   const hiddenCategoryCount = categories.length - listedCategories.length;
 
-  /** 分类筛选参数：角色按 group_name，剧情按 tags；后端剧情 group_name 为空 */
-  const groupField = isStory ? "tag" : "group";
+  /**
+   * 分类筛选参数：一律用 tag。
+   *
+   * 左侧目录来自 /client/agents/categories，后端是把每条 tags 拆开聚合的，
+   * 里面全是「妹妹」「同事」这种细分标签。之前角色走 group（后端拿它比
+   * group_name 大类），点任何分类都查不到人，页面显示「没找到符合条件的角色」。
+   */
+  const groupField = "tag";
 
   /** 点击分类：全部恢复父级全量，其余调用后端筛选重新拉取 */
   const handleCategoryChange = (item: string) => {
@@ -321,7 +335,7 @@ export function AgentsView({
             <div className="h-full min-w-0 sm:col-span-2 lg:col-span-1">
               <HeroAgent
                 agent={heroAgent}
-                total={agents.length}
+                total={filtered.length}
                 onOpen={onOpen}
               />
             </div>
@@ -342,7 +356,7 @@ export function AgentsView({
               {isStory ? "全部剧情" : "全部角色"}
             </h3>
             <span className="text-[11px] tabular-nums text-(--color-text-secondary)">
-              共 {agents.length} {isStory ? "篇" : "位"}
+              共 {category === "全部" ? agents.length : filtered.length} {isStory ? "篇" : "位"}
             </span>
           </div>
 
@@ -624,7 +638,7 @@ function HeroAgent({ agent, total, onOpen }) {
             {agent.name}
           </h2>
 
-          <p className="line-clamp-2 max-w-xl text-[13.5px] leading-[1.8] text-(--color-text-secondary)">
+          <p className="line-clamp-3 max-w-xl text-[13.5px] leading-[1.8] text-(--color-text-secondary)">
             {agent.description}
           </p>
 
@@ -744,7 +758,7 @@ function FeaturedAgentTile({
 
       {agent.gender && (
         <span
-          className="absolute right-2.5 top-2.5 inline-flex size-6 items-center justify-center rounded-full border border-white/15 bg-black/40 text-white/90 backdrop-blur-md"
+          className={`absolute right-2.5 top-2.5 inline-flex size-6 items-center justify-center rounded-full border border-white/15 bg-black/40 backdrop-blur-md ${genderColorOf(agent.gender)}`}
           title={agent.gender === "male" || agent.gender === "男" ? "男" : agent.gender === "female" || agent.gender === "女" ? "女" : "其他"}
         >
           <GenderIcon gender={agent.gender} className="size-3.5" />
@@ -835,7 +849,7 @@ function AgentCard({
           )}
           {agent.gender && (
             <span
-              className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[9.5px] font-semibold text-white/90 backdrop-blur-md"
+              className={`inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[9.5px] font-semibold backdrop-blur-md ${genderColorOf(agent.gender)}`}
               title={agent.gender === "male" || agent.gender === "男" ? "男" : agent.gender === "female" || agent.gender === "女" ? "女" : "其他"}
             >
               <GenderIcon gender={agent.gender} className="size-3" />

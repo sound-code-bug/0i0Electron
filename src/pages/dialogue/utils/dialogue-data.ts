@@ -267,6 +267,12 @@ export function toDialogueCharacter(
       detail.Identity?.trim() ||
       detail.category_name?.trim() ||
       "",
+    // 角色卡片要展示「这个人是谁」，描述比 tagline 更完整；
+    // tagline 有时只是会话标题（甚至是名字本身），不能当简介用。
+    description:
+      detail.description?.trim() ||
+      detail.Identity?.trim() ||
+      "",
     status: "在线",
     emotion: "自然",
     avatarUrl: image || undefined,

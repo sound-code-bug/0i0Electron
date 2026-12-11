@@ -69,6 +69,7 @@ export interface DesktopControlActOptions {
   app?: string
   wait_ms?: number
   observe_after?: boolean
+  include_screenshot?: boolean
   raw_walker?: boolean
 }
 

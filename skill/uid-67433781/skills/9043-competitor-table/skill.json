@@ -1,0 +1,24 @@
+{
+  "skillId": 9043,
+  "name": "competitor-table",
+  "description": "把竞品资料整理成对比表并给结论。",
+  "whenToUse": "用一张表看出差距在哪",
+  "category": "search",
+  "version": "1.0.0",
+  "body": "# 竞品对比\n\n## 目标\n用一张表看出差距在哪\n\n## 步骤\n1. 先定对比维度\n2. 逐项找事实\n3. 查不到的标「未查到」\n4. 给三条结论\n\n## 输出\n对比表 + 三条结论 + 建议下一步查什么\n\n## 边界\n不编造事实与数字；不确定的标「需核实」；涉及法律、财务、人事处分的结论提醒用户复核。",
+  "allowedTools": [],
+  "tags": [
+    "竞品",
+    "对比",
+    "调研"
+  ],
+  "source": "custom",
+  "resources": [],
+  "entrypoints": [],
+  "skill_id": 9043,
+  "local_path": "H:\\0i0\\0i0Electron\\skill\\uid-67433781\\skills\\9043-competitor-table\\SKILL.md",
+  "files": [
+    "SKILL.md"
+  ],
+  "saved_at": "2026-12-11T06:54:45.909Z"
+}

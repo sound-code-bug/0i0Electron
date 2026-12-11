@@ -1,4 +1,5 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
+import { canSendPrivateImages } from '@/services/private-image-policy'
 import { isVirtualLifeComputerAwarenessEnabled } from '@/services/virtual-life-computer-awareness'
 
 export const DESKTOP_VISION_TOOL_NAME = 'desktop_peek'
@@ -152,10 +153,11 @@ export async function executeDesktopVisionTool(call: {
 
   const args = parseArgs(call.arguments)
   try {
+    const allowPixels = canSendPrivateImages()
     const response = (await api.peek({
       reason:
         typeof args.reason === 'string' ? args.reason.trim() : undefined,
-      include_screenshot: true,
+      include_screenshot: allowPixels,
     })) as {
       ok?: boolean
       error?: string
@@ -175,6 +177,7 @@ export async function executeDesktopVisionTool(call: {
 
     const data = response.data ?? {}
     const screenshot =
+      allowPixels &&
       typeof data.screenshot === 'string' &&
       /^data:image\//i.test(data.screenshot)
         ? data.screenshot
@@ -185,9 +188,11 @@ export async function executeDesktopVisionTool(call: {
       ok: true,
       read_only: true,
       screenshot_included: Boolean(screenshot),
-      note:
-        '这是一次只读观察。截图已作为视觉输入附在本轮工具结果中。' +
-        '不要把看到的一切逐项汇报；只在自然、且与当前关系或话题有关时提一句。',
+      note: screenshot
+        ? '这是一次只读观察。截图已作为视觉输入附在本轮工具结果中。' +
+          '不要把看到的一切逐项汇报；只在自然、且与当前关系或话题有关时提一句。'
+        : '用户关闭了「允许模型查看本机画面」：这次只做了只读观察，没有画面传给你。' +
+          '可以依据前台窗口信息简短回应，不要假装看见了屏幕内容。',
     }
     return {
       tool_call_id: call.tool_call_id,

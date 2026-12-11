@@ -57,6 +57,18 @@ GET  /client/scheduled-tasks      定时任务
 
 本地清单里没有的接口，先查 `GET /client/agent/api-catalog`，或者读本技能的 `references/endpoints.md`。
 
+## 查会话历史：分清「最近几条」和「会话开头」
+
+`GET /client/conversations/{uuid}/messages` 默认倒序，只给最近 20 条。用户问「我们这段对话第一句话是什么」「最早那条消息」时，默认那一页里根本没有开头，别把页内最早的一条当成会话首条。
+
+查真正的第一条，用正序模式从头翻：
+
+```
+call_api({ method: "GET", path: "/client/conversations/{uuid}/messages", query: { order: "asc", limit: 100 } })
+```
+
+返回带 `next_after_id`。`has_more` 为 true 就把它当 `after_id` 再查一页，直到 `has_more` 为 false，那时第一条才是会话真正的第一条。只问「最近聊了什么」才用默认倒序。
+
 ## 能调到哪
 
 只有 `/client/` 开头的客户端接口，都是当前账号自己的数据。管理端那一批（`/client-users`、`/recharge-orders`、`/users`、`/roles`、`/system-logs`）客户端直接拒，账号是不是超管都一样，别去试。

@@ -13,6 +13,7 @@ export interface Character {
     likes: number
     rating: number
   }
+  soul: string
   /** 性别：male / female / other，空字符串表示未设置 */
   gender?: string
   /** 第三人称旁白 */

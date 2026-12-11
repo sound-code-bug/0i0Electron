@@ -3,6 +3,7 @@ import { isBrowserAvailable } from '@/services/browser-tools'
 import { getConversationOutfitText } from '@/services/conversation-outfit'
 import { hasClientUiBridge } from '@/services/client-ui-tools'
 import { isConversationMaxPermission } from '@/services/conversation-max-permission'
+import { canSendPrivateImages } from '@/services/private-image-policy'
 import { isExecutionFirstMode } from '@/services/execution-first-mode'
 import { getAgentSystemPermissions } from '@/services/system-permissions'
 import { getTerminalApprovalMode } from '@/services/terminal-approval-mode'
@@ -48,6 +49,8 @@ export interface ClientRuntimeContext {
   casual_fast?: boolean
   /** 终端与本地工具的审批模式：full 表示完全访问，不需要逐项确认 */
   approval_mode?: 'manual' | 'auto' | 'full'
+  /** 私有画面是否允许随请求发给模型（关闭时完全没有像素） */
+  private_images_allowed?: boolean
   /** 当前对话是否被单独授予了最大权限 */
   max_permission?: boolean
   /**
@@ -135,6 +138,7 @@ export function getClientRuntimeContext(
     // 审批模式要让后端知道：完全访问下模型不必再调 request_user_approval，
     // 否则每次都多一轮工具往返，用户还会看到一张莫名其妙的确认卡。
     approval_mode: getTerminalApprovalMode(),
+    private_images_allowed: canSendPrivateImages(),
     max_permission: isConversationMaxPermission(conversationId),
     execution_first: isExecutionFirstMode(conversationId),
     kind:

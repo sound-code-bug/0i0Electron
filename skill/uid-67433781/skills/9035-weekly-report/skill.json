@@ -1,0 +1,24 @@
+{
+  "skillId": 9035,
+  "name": "weekly-report",
+  "description": "把一周零散记录整理成有重点的周报。",
+  "whenToUse": "把一周的工作碎片整理成对上级有价值、能看出结果的周报",
+  "category": "text",
+  "version": "1.0.0",
+  "body": "# 周报生成\n\n## 目标\n把一周的工作碎片整理成对上级有价值、能看出结果的周报\n\n## 步骤\n1. 归并同类事项\n2. 区分结果与过程\n3. 能量化的量化\n4. 写清下周计划与需要的支持\n\n## 输出\n分「本周结果」「进行中」「风险与需要支持」「下周计划」四块，每块不超过五条\n\n## 边界\n不编造事实与数字；不确定的标「需核实」；涉及法律、财务、人事处分的结论提醒用户复核。",
+  "allowedTools": [],
+  "tags": [
+    "周报",
+    "汇报",
+    "总结"
+  ],
+  "source": "custom",
+  "resources": [],
+  "entrypoints": [],
+  "skill_id": 9035,
+  "local_path": "H:\\0i0\\0i0Electron\\skill\\uid-67433781\\skills\\9035-weekly-report\\SKILL.md",
+  "files": [
+    "SKILL.md"
+  ],
+  "saved_at": "2026-12-11T06:54:47.697Z"
+}

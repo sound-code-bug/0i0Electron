@@ -7,6 +7,7 @@ import {
   providerInitials,
 } from "@/components/settings/model-data";
 import ProviderIcon from "@/components/settings/components/ProviderIcon";
+import { attachUrl } from "@/utils/attach";
 import { fetchConversationMembers } from "@/services/api/client-models";
 import { clearAgentCapabilitiesCache } from "@/services/api/client-chat";
 import {
@@ -25,6 +26,10 @@ interface PickerItem {
   /** 自定义模型的图标兜底字 */
   presetId?: string;
   fallbackIcon?: string;
+  /** 服务端给的模型图标地址（优先于本地品牌预设） */
+  iconUrl?: string;
+  /** 倍率：以每 1M 输出 2000 积分为 1 倍 */
+  ratioHint?: string;
   /** 价格标签：平台模型按积分标，自建模型标「我的 Key」 */
   priceHint?: string;
 }
@@ -37,17 +42,43 @@ interface PickerGroup {
 }
 
 /**
- * 价格标签：每 1M tokens 的积分。
- *
- * 两个都没配就不显示（说明这个模型还没定价）；只配了一个就把另一个按 0 显示。
+ * 模型图标：服务端给了地址就渲染图片，加载失败或没给就退回品牌预设/首字。
+ * 后端图标是后台手填的地址，填错一个也不该让整行看起来像坏图。
  */
-function formatPriceHint(inputPrice?: number, outputPrice?: number): string | undefined {
-  const input = Number(inputPrice ?? 0)
+function ModelIcon({
+  iconUrl,
+  presetId,
+  fallback,
+}: {
+  iconUrl?: string;
+  presetId?: string;
+  fallback?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  const src = iconUrl ? attachUrl(iconUrl) : "";
+  if (!src || failed) {
+    return <ProviderIcon presetId={presetId} size={13} fallback={fallback} />;
+  }
+
+  return (
+    <img
+      src={src}
+      alt=""
+      className="size-4 rounded-[3px] object-cover"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+/**
+ * 倍率：以「每 1M 输出 tokens 2000 积分」为 1 倍。
+ * 输出价没配就不显示，避免出现「×0」。
+ */
+function formatRatioHint(outputPrice?: number): string | undefined {
   const output = Number(outputPrice ?? 0)
-  if (!Number.isFinite(input) || !Number.isFinite(output)) return undefined
-  if (input <= 0 && output <= 0) return undefined
-  const compact = (value: number) => String(Number(value.toFixed(4)))
-  return `${compact(input)}/${compact(output)} 积分·百万 tokens`
+  if (!Number.isFinite(output) || output <= 0) return undefined
+  const ratio = Number((output / 2000).toFixed(2))
+  return `×${ratio}`
 }
 
 /** 平台模型的品牌图标：先按模型标识认预设，认不出来再按供应商名认 */
@@ -199,8 +230,10 @@ export default function ModelPickerButton({
       label: model.label,
       presetId: resolvePlatformPresetId(model.modelIdentifier, model.provider),
       fallbackIcon: providerInitials(model.provider),
-      // 不同模型单价不一样，选之前先让用户看见
-      priceHint: formatPriceHint(model.inputPrice, model.outputPrice),
+      iconUrl: model.icon,
+      // 只显示倍率，不再把每百万 token 的积分摊在弹层里；
+      // 具体扣多少积分在「积分」页看，这里只需要让人一眼分出贵贱
+      ratioHint: formatRatioHint(model.outputPrice),
     }))
 
     const result: PickerGroup[] = [
@@ -376,14 +409,19 @@ export default function ModelPickerButton({
                     >
                       {item.selection && (
                         <span className="flex size-4 shrink-0 items-center justify-center text-(--dlg-text-muted)">
-                          <ProviderIcon
+                          <ModelIcon
+                            iconUrl={item.iconUrl}
                             presetId={item.presetId}
-                            size={13}
                             fallback={item.fallbackIcon}
                           />
                         </span>
                       )}
                       <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                      {item.ratioHint && (
+                        <span className="shrink-0 rounded bg-(--color-accent)/10 px-1 text-[10px] font-medium text-(--color-accent)">
+                          {item.ratioHint}
+                        </span>
+                      )}
                       {item.priceHint && (
                         <span className="shrink-0 text-[10px] text-(--dlg-text-faint)">
                           {item.priceHint}

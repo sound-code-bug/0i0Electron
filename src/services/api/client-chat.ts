@@ -196,6 +196,10 @@ export interface ConversationMessagesResponse {
     has_more?: boolean;
     /** 下一页应传入的 before_id（当前页最旧消息 id） */
     next_before_id?: number | null;
+    /** 正序模式（order=asc）下，下一页应传入的 after_id（当前页最新消息 id） */
+    next_after_id?: number | null;
+    /** 本页的排序方式 */
+    order?: 'asc' | 'desc';
     total_messages?: number;
     limit?: number;
   };
@@ -264,6 +268,13 @@ export interface ChatRequest {
   contextBindings?: HomeContextBinding[];
   /** 用户上传的图片：http(s) URL 或 data:image base64（可选，最多 4 张） */
   images?: string[];
+  /**
+   * 私有画面（桌面截图 / 摄像头 / 浏览器可见区域）。
+   *
+   * 只作为本轮模型输入，服务端禁止落盘、禁止写入消息 metadata 或 tools。
+   * 默认策略是根本不上传，由 private-image-policy 在组装请求时挡住。
+   */
+  privateImages?: string[];
   /** 图片只作为本轮模型输入，不写入会话附件或历史元数据。 */
   ephemeralImages?: boolean;
   /** 已通过 /client/files/upload 上传的文件 ID（可选，最多 4 个） */
@@ -1060,13 +1071,24 @@ export function getConversations(
 /** 对话消息历史 */
 export function getConversationMessages(
   uuid: string,
-  params?: { limit?: number; before_id?: number },
+  params?: {
+    limit?: number;
+    before_id?: number;
+    /**
+     * asc：从会话最早一条往后正序读。查「这段对话的第一句话」时必须用它，
+     * 默认倒序那一页里根本看不到开头。翻页用返回的 next_after_id 传 after_id。
+     */
+    order?: 'asc' | 'desc';
+    after_id?: number;
+  },
 ): Promise<ConversationMessagesResponse> {
   return get(
     `/client/conversations/${uuid}/messages`,
     {
       limit: params?.limit ?? 20,
       ...(params?.before_id ? { before_id: params.before_id } : {}),
+      ...(params?.after_id ? { after_id: params.after_id } : {}),
+      ...(params?.order === 'asc' ? { order: 'asc' } : {}),
       // History is mutable (tool results, edits, interruption recovery). Prevent
       // browser/proxy caches from reusing an older ordering after refresh.
       _ts: Date.now(),
@@ -1535,6 +1557,9 @@ export async function streamChat(
         ? { context_bindings: params.contextBindings }
         : {}),
       ...(params.images && params.images.length ? { images: params.images } : {}),
+      ...(params.privateImages && params.privateImages.length
+        ? { private_images: params.privateImages }
+        : {}),
       ...(params.ephemeralImages ? { ephemeral_images: 1 } : {}),
       ...(params.fileIds && params.fileIds.length
         ? { file_ids: params.fileIds }

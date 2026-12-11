@@ -2,6 +2,10 @@ import { ShieldCheck } from 'lucide-react'
 
 import { Switch } from '@/components/ui/switch'
 import {
+  setPrivateImagePolicy,
+  useCanSendPrivateImages,
+} from '@/services/private-image-policy'
+import {
   SYSTEM_PERMISSION_USER_OPTIONS,
   setAgentSystemPermission,
   useAgentSystemPermissions,
@@ -15,6 +19,7 @@ export default function AgentSystemPermissions({
   agentId,
 }: AgentSystemPermissionsProps) {
   const permissions = useAgentSystemPermissions(agentId)
+  const allowPrivateImages = useCanSendPrivateImages()
 
   return (
     <div className="mt-4 border-t border-(--dlg-border-soft) pt-4">
@@ -53,6 +58,24 @@ export default function AgentSystemPermissions({
             />
           </div>
         ))}
+      </div>
+
+      <div className="mt-3 flex items-center justify-between gap-3 border-t border-(--dlg-border-soft) pt-3">
+        <div className="min-w-0">
+          <div className="text-[10.5px] font-medium text-(--dlg-text-mid)">
+            允许模型查看本机画面
+          </div>
+          <div className="mt-0.5 text-[9.5px] leading-relaxed text-(--dlg-text-faint)">
+            关闭时截图只留在本机，模型只能依据界面元素操作。打开后画面仅用于当前一轮推理，服务端不保存。
+          </div>
+        </div>
+        <Switch
+          checked={allowPrivateImages}
+          onCheckedChange={(enabled) =>
+            setPrivateImagePolicy(enabled ? 'model-ephemeral' : 'local-only')
+          }
+          aria-label="允许模型查看本机画面"
+        />
       </div>
     </div>
   )

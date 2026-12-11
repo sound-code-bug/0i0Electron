@@ -38,6 +38,7 @@ import {
 } from "@/services/capability-router";
 import { toToolIdsPayloadAsync } from "@/services/tool-id-map";
 import { DESKTOP_CONTROL_TOOL_NAMES } from "@/services/desktop-control-tools";
+import { canSendPrivateImages } from "@/services/private-image-policy";
 import { isExecutionFirstMode } from "@/services/execution-first-mode";
 import {
   isSilentDesktopVisionTool,
@@ -140,6 +141,10 @@ import {
 } from "@/services/capability-groups";
 import { getActiveSkillUserUid } from "@/services/local-skill-identity";
 import { urlToDataUrl } from "@/utils/image-reference";
+import {
+  isPrivateChatImage,
+  loadChatImageDataUrl,
+} from "@/services/chat-images";
 import {
   claimsUnverifiedVideoWork,
   isExplicitVideoRequest,
@@ -371,7 +376,11 @@ async function recoverRecentUserImages(
       await Promise.all(
         urls.map(async (url) => {
           try {
-            const dataUrl = await urlToDataUrl(url);
+            // 私有聊天图片（attach/private-chat）要带登录态取；
+            // 公开附件仍然走原来的直链转换。
+            const dataUrl = isPrivateChatImage(url)
+              ? await loadChatImageDataUrl(url)
+              : await urlToDataUrl(url);
             return dataUrl.startsWith("data:image/") ? dataUrl : null;
           } catch {
             // 单张加载失败（文件被清理、代理不可达）不影响其余
@@ -2472,16 +2481,30 @@ export function useDialogueChat({
               ...(round === 0 && editMessageId ? { editMessageId } : {}),
               stream: streamMode,
               splitReply: true,
+              /*
+               * 两类图片都只在内存里参与本轮推理，服务端不落盘、不入库：
+               * - images 是用户主动发的图；
+               * - private_images 是桌面截图 / 摄像头 / 浏览器画面。
+               * 后者的传输还受本机隐私开关控制，默认根本不发送。
+               */
               images:
-                round === 0
-                  ? [
-                      ...images,
-                      ...(conversationKeyframe
-                        ? [conversationKeyframe]
-                        : []),
-                    ].slice(0, 4)
-                  : pendingCameraImages.splice(0, 4),
-              ephemeralImages: false,
+                round === 0 && images.length
+                  ? images.slice(0, 4)
+                  : undefined,
+              privateImages: (() => {
+                if (!canSendPrivateImages()) {
+                  // 本机模式下把待发画面丢弃，避免下一轮又带上来
+                  if (round > 0) pendingCameraImages.length = 0
+                  return undefined
+                }
+                const next =
+                  round === 0
+                    ? conversationKeyframe
+                      ? [conversationKeyframe]
+                      : []
+                    : pendingCameraImages.splice(0, 4)
+                return next.length ? next : undefined
+              })(),
               fileIds: round === 0 && fileIds.length ? fileIds : undefined,
               localFiles:
                 localFiles.length ? localFiles : undefined,

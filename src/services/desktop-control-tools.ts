@@ -3,6 +3,11 @@ import {
   clearDesktopSessionWatchdog,
   touchDesktopSession,
 } from '@/services/desktop-session-keepalive'
+import {
+  canSendPrivateImages,
+  redactInlineImageData,
+  redactInlineImagesInPayload,
+} from '@/services/private-image-policy'
 import type {
   DesktopControlActOptions,
   DesktopControlObserveOptions,
@@ -216,12 +221,14 @@ export const DESKTOP_CONTROL_TOOLS = [
     function: {
       name: 'desktop_act',
       description:
-        '对最近一次 desktop_observe 的结果执行一个动作。一次只做一个动作；动作后默认返回新的 observation。' +
+        '对最近一次 desktop_observe 的结果执行一个动作。一次只做一个动作；动作后默认只返回新的元素树（不含截图），够你按 element_id 继续下一步。' +
+        '要快：熟悉界面直接按 element_id 连着做，不必每步都截图确认；只在需要看画面、元素树找不到目标、或核对视觉效果时，传 include_screenshot=true 或单独调用 desktop_observe(include_screenshot=true)。' +
         '每次调用都必须填 intent：用一句中文说明这一步要做什么（例如“点击开始菜单”），用户会在桌面顶部状态条实时看到。' +
         '优先传 element_id；没有可交互元素时才用 x/y 坐标。' +
         '打开或启动应用时使用 action=launch，app 传应用显示名、可执行文件名或路径；' +
         '已运行的微信、夸克等应用会优先聚焦现有窗口，成功结果会返回目标窗口 observation。' +
         '切换已打开窗口到前台时使用 action=focus（activate / bring_to_front 会作为兼容别名处理），并传 hwnd 或 app。' +
+        '需要等界面加载完成时用 desktop_wait，别靠加大 wait_ms 反复试。' +
         '不要猜坐标；不要输入密码、验证码或支付信息，除非用户明确要求并确认。' +
         '没有收到成功的工具结果时，禁止声称已经打开、点击或输入。',
       parameters: {
@@ -317,11 +324,15 @@ export const DESKTOP_CONTROL_TOOLS = [
             type: 'integer',
             minimum: 0,
             maximum: 5000,
-            description: '动作后等待毫秒数，默认 150',
+            description: '动作后等待毫秒数，默认 40；一般不用改，等界面加载用 desktop_wait',
           },
           observe_after: {
             type: 'boolean',
-            description: '动作后是否自动返回新 observation，默认 true',
+            description: '动作后是否返回新 observation（元素树），默认 true；默认不含截图',
+          },
+          include_screenshot: {
+            type: 'boolean',
+            description: '动作后是否附带截图；默认 false。需要看画面或元素树定位不到时才设 true',
           },
           raw_walker: {
             type: 'boolean',
@@ -391,7 +402,9 @@ function toResult(
     name: call.name,
     arguments: call.arguments || '{}',
     content:
-      typeof payload === 'string' ? payload : JSON.stringify(payload),
+      typeof payload === 'string'
+        ? redactInlineImageData(payload)
+        : JSON.stringify(redactInlineImagesInPayload(payload)),
   }
 }
 
@@ -502,6 +515,14 @@ export async function executeDesktopControlTool(call: {
   }
 
   const args = parseArgs(call.arguments)
+  /*
+   * 本机模式下不采集画面：既不进入模型请求，也不会在内存里多留一份
+   * 桌面像素。模型仍然拿得到 observation 的 UI 元素树，足以定位控件。
+   * 用户在设置里显式允许后，才按调用参数正常截图。
+   */
+  if (!canSendPrivateImages()) {
+    args.include_screenshot = false
+  }
   let result: unknown
   markToolActivity(call.name)
 
@@ -578,10 +599,11 @@ export async function executeDesktopControlTool(call: {
                   ? args.title_contains
                   : undefined,
               hwnd: typeof args.hwnd === 'string' ? args.hwnd : undefined,
+              // 动作后默认不截图：元素树够模型继续定位，截图留到确实要看画面时。
               include_screenshot:
-                typeof args.observe_after === 'boolean'
-                  ? args.observe_after
-                  : true,
+                typeof args.include_screenshot === 'boolean'
+                  ? args.include_screenshot
+                  : false,
             })
             rememberObservationId(result)
             break

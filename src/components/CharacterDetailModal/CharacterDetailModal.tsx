@@ -1,7 +1,7 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Dialog } from '@base-ui/react/dialog'
-import { BookOpen, ChevronLeft, ChevronRight, Flame, Heart, Mars, MessageCircle, Sparkles, Transgender, User, Venus, X } from 'lucide-react'
+import { BookOpen, ChevronLeft, ChevronRight, Flame, Heart, Mars, Sparkles, Transgender, User, Venus, X } from 'lucide-react'
 import type { Character, CharacterCategory } from './types'
 import { getAgentDetail, leaveVisit } from '@/services/api/client-characters'
 import { message } from '@/components/ui/message'
@@ -27,18 +27,31 @@ const CATEGORY_META: Record<CharacterCategory, { label: string; icon: React.Reac
   },
 }
 
-/** 性别标签 + 图标：在简介下面用小徽章显示（兼容后端存的 male/female 和中文 男/女） */
-const GENDER_META: Record<string, { label: string; icon: React.ComponentType<{ className?: string }> }> = {
-  male: { label: '男', icon: Mars },
-  female: { label: '女', icon: Venus },
-  other: { label: '其他', icon: Transgender },
-  男: { label: '男', icon: Mars },
-  女: { label: '女', icon: Venus },
-  其他: { label: '其他', icon: Transgender },
+/** 性别图标：兼容 male/female 与中文 男/女 */
+const GENDER_ICON: Record<string, React.ComponentType<{ className?: string }>> = {
+  male: Mars,
+  female: Venus,
+  other: Transgender,
+  男: Mars,
+  女: Venus,
+  其他: Transgender,
 }
 
 const cn = (...classes: (string | boolean | undefined)[]) =>
   classes.filter(Boolean).join(' ')
+
+/** 性别配色：男蓝、女粉、其他中性紫 */
+const GENDER_COLOR: Record<string, string> = {
+  male: 'text-sky-400 border-sky-400/40',
+  female: 'text-pink-400 border-pink-400/40',
+  other: 'text-violet-400 border-violet-400/40',
+  男: 'text-sky-400 border-sky-400/40',
+  女: 'text-pink-400 border-pink-400/40',
+  其他: 'text-violet-400 border-violet-400/40',
+}
+const genderColorOf = (gender?: string) =>
+  (gender && GENDER_COLOR[gender]) ||
+  'text-(--character-modal-text-muted) border-(--character-modal-divider)'
 
 const imageOverlayStyle = {
   background:
@@ -253,12 +266,13 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
           d.category === 2 ? 'dialogue' : d.character === 'skill' ? 'skill' : 'character'
         setDetail({
           title: d.name,
-          // 简介只能用真正的简介字段，不拿 soul / personality 兜底——那些是角色内部设定
-          desc: d.description || '',
+          // 角色优先用简介，其次性格、设定；剧情没有简介时仍然回退到原来的字段
+          desc: d.description || d.Personality || d.soul || '',
           images: d.cover || d.image ? [d.cover || d.image || ''] : [],
           tags: d.tags || [],
           category,
           stats: { chats: d.chats, likes: d.likes, rating: d.rating },
+          soul: d.soul || '',
           gender: d.gender || '',
           narration: d.narration || '',
           openingLines: d.opening_lines || [],
@@ -282,6 +296,7 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
       tags: [],
       category: 'character',
       stats: { chats: 0, likes: 0, rating: 0 },
+      soul: '',
     })
     : null
 
@@ -435,7 +450,7 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
                     {currentCharacter.title}
                   </h1>
 
-                  <p className="mt-4 line-clamp-3 max-w-180 text-xs leading-5 text-white">
+                  <p className="mt-4 max-w-180 whitespace-pre-wrap text-xs leading-5 text-white">
                     {currentCharacter.desc}
                   </p>
 
@@ -551,69 +566,21 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
                     <h2 className="text-[34px] font-black leading-[1.15] tracking-tight text-(--character-modal-text-strong) line-clamp-3">
                       {currentCharacter.title}
                     </h2>
-                    {currentCharacter.gender && GENDER_META[currentCharacter.gender] && (
+                    {currentCharacter.gender && GENDER_ICON[currentCharacter.gender] && (
                       <span
-                        className="inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-(--character-modal-divider) text-(--character-modal-text-muted)"
-                        title={GENDER_META[currentCharacter.gender].label}
+                        className={cn(
+                          'inline-flex size-6 shrink-0 items-center justify-center rounded-full border',
+                          genderColorOf(currentCharacter.gender),
+                        )}
+                        title={currentCharacter.gender}
                       >
-                        {React.createElement(GENDER_META[currentCharacter.gender].icon, { className: 'size-3.5' })}
+                        {React.createElement(GENDER_ICON[currentCharacter.gender], { className: 'size-3.5' })}
                       </span>
                     )}
                   </div>
-                  <p className="text-[12px] leading-5 text-(--character-modal-text-soft) line-clamp-3">
+                  <p className="text-[12px] leading-5 text-(--character-modal-text-soft) whitespace-pre-wrap">
                     {currentCharacter.desc}
                   </p>
-                </section>
-
-                {/* 角色信息：公开数据，用四张小卡撑起右侧 */}
-                <section className="mb-14">
-                  <div className="mb-4 flex items-center gap-2">
-                    <User className="size-4 text-(--color-accent)" />
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-(--character-modal-text-faint)">
-                      角色信息
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    {[
-                      {
-                        icon: <BookOpen className="size-4" />,
-                        label: '类型',
-                        value: CATEGORY_META[currentCharacter.category].label,
-                      },
-                      {
-                        icon: currentCharacter.gender && GENDER_META[currentCharacter.gender]
-                          ? React.createElement(GENDER_META[currentCharacter.gender].icon, { className: 'size-4' })
-                          : <User className="size-4" />,
-                        label: '性别',
-                        value: currentCharacter.gender && GENDER_META[currentCharacter.gender]
-                          ? GENDER_META[currentCharacter.gender].label
-                          : '未设置',
-                      },
-                      {
-                        icon: <Sparkles className="size-4" />,
-                        label: '标签',
-                        value: `${currentCharacter.tags.length} 个`,
-                      },
-                      {
-                        icon: <MessageCircle className="size-4" />,
-                        label: '对话数',
-                        value: String(currentCharacter.stats.chats ?? 0),
-                      },
-                    ].map((item) => (
-                      <div
-                        key={item.label}
-                        className="flex items-center gap-3 rounded-xl border border-(--character-modal-divider) bg-(--character-modal-chip-bg) px-4 py-3.5"
-                      >
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-(--color-accent) text-(--color-accent-fg)">
-                          {item.icon}
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block text-[10px] text-(--character-modal-text-faint)">{item.label}</span>
-                          <span className="block truncate text-[13px] font-semibold text-(--character-modal-text-strong)">{item.value}</span>
-                        </span>
-                      </div>
-                    ))}
-                  </div>
                 </section>
 
                 {(currentCharacter.participants?.length ?? 0) > 0 && (
@@ -651,6 +618,12 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
                     </div>
                   </section>
                 )}
+
+                {/* SOUL */}
+                <section className="mb-14">
+                  <div className="mb-3 text-[11px] uppercase tracking-[0.18em] text-(--character-modal-text-faint)">Soul</div>
+                  <div className="text-[12px] leading-5 text-(--character-modal-text-muted) line-clamp-3">{currentCharacter.soul}</div>
+                </section>
 
                 {/* FOOTER */}
                 {visitOpen && (

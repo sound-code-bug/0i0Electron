@@ -44,6 +44,8 @@ export interface GroupMessage {
   content: string
   /** 是否为图片消息（content 为图片地址） */
   is_image?: boolean
+  /** 用户自己发的图（私有路径），历史回显用；AI 生成的图走 is_image */
+  images?: string[]
   points_consumed?: number
   created_at?: string
   ts?: number
@@ -146,6 +148,8 @@ export interface GroupChatOptions {
   assistantReasoningContent?: string
   /** 摄像头等工具产生的参考图 */
   images?: string[]
+  /** 桌面/摄像头画面：只用于本轮推理，服务端不落盘 */
+  privateImages?: string[]
   /** 与单聊一致的本地 Function Calling 定义 */
   tools?: unknown[]
   clientSoul?: string
@@ -199,6 +203,9 @@ export async function streamGroupChat(
           }
         : {}),
       ...(options?.images?.length ? { images: options.images } : {}),
+      ...(options?.privateImages?.length
+        ? { private_images: options.privateImages }
+        : {}),
       ...(options?.tools?.length ? { tools: options.tools } : {}),
       ...(options?.clientSoul
         ? { client_soul: options.clientSoul }
