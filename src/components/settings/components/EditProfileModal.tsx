@@ -91,20 +91,34 @@ export default function EditProfileModal({
     }
     setSubmitting(true)
     try {
+      // 对话里的头像字默认取昵称首字；只有它仍是旧昵称首字时才跟着改，
+      // 不覆盖用户在对话身份里单独设置过的头像字。
+      const previousInitial = Array.from(user.user_nickname || user.username || '')[0] || ''
+      const nextInitial = Array.from(trimmed)[0] || ''
+      const avatarText = (user.profile_avatar_text || '').trim()
+      const syncAvatarText =
+        nextInitial !== '' && (avatarText === '' || avatarText === previousInitial)
+
       // 将上传接口返回的图片地址提交给服务器
-      await updateProfile({
+      const response = await updateProfile({
         user_nickname: trimmed,
         ...(avatarPath ? { user_pic: avatarPath } : {}),
+        ...(syncAvatarText ? { profile_avatar_text: nextInitial } : {}),
         gender,
       })
+      if (response.status !== 200 || !response.data) {
+        notify(response.info || '资料更新失败，请稍后重试', 'error')
+        if (mountedRef.current) setSubmitting(false)
+        return
+      }
+      // 接口已经返回完整的用户资料：立即写回全局 store，让侧边栏、个人中心、
+      // 对话身份、群头像等所有读取用户资料的地方同步更新，不再依赖二次请求。
+      useAuthStore.getState().applyUserProfile(response.data)
       notify('资料更新成功')
       // 立即关闭弹窗并退出 loading
       setSubmitting(false)
+      onSuccess(response.data)
       onClose()
-      // 通过 store 刷新用户信息（所有组件共享，避免重复请求）
-      useAuthStore.getState().fetchUserInfo().then((updated) => {
-        if (updated) onSuccess(updated)
-      }).catch(() => { })
     } catch {
       notify('请求失败，请稍后重试', 'error')
       if (mountedRef.current) setSubmitting(false)

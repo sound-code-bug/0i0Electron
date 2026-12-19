@@ -19,6 +19,9 @@ export interface ToolRecord {
   label?: string
   status: 'running' | 'done' | 'error'
   result?: string
+  startedAt?: number
+  durationMs?: number
+  speakerAgentId?: number
 }
 
 /** 生成过程的单个阶段（准备 / 思考 / 组织回复 / 工具 / 检查内容） */
@@ -34,6 +37,8 @@ export interface ProcessStage {
   durationMs?: number
   /** 前端记录的开始时间，进行中的阶段据此显示实时秒数 */
   startedAt?: number
+  /** 群聊接话时标记阶段属于哪位发言人 */
+  speakerAgentId?: number
 }
 
 /** 回复版本（重新生成时保留的历史版本） */

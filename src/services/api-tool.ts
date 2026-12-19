@@ -25,6 +25,7 @@ const BLOCKED_METHODS = new Set(['DELETE'])
 const BLOCKED_MODEL_CHAT_PATHS = [
   /^\/client\/chat(?:\/|$)/i,
   /^\/client\/groups\/[^/]+\/chat(?:\/|$)/i,
+  /^\/client\/groups\/[^/]+\/relay(?:\/|$)/i,
   /^\/client\/skills\/test-chat(?:\/|$)/i,
   /^\/client\/soul\/distill(?:\/|$)/i,
   /^\/client\/agents\/\d+\/chat(?:\/|$)/i,

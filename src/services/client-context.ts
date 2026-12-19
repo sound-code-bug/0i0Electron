@@ -36,7 +36,7 @@ export interface ClientRuntimeContext {
   /**
    * 语音通话的纯聊天快速轮。
    *
-   * 客户端预路由已判定这轮不需要任何工具时置 true，后端据此跳过决策模型
+   * 客户端确定性快速路径判定这轮不需要任何工具时置 true，后端据此跳过决策模型
    * 与记忆召回这两项固定开销。工具轮必须保持 false。
    */
   voice_call_fast?: boolean

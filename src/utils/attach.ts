@@ -41,6 +41,8 @@ export function attachUrl(raw: string): string {
   if (!raw) return ''
   if (/^(blob:|data:|file:)/i.test(raw)) return raw
   if (/^https?:/i.test(raw)) return normalizeAbsoluteAttachUrl(raw)
+  // 内置图标位于打包资源的 /icons 下，不属于附件服务，直接走同源静态资源。
+  if (/^\/?icons\//i.test(raw)) return raw.startsWith('/') ? raw : `/${raw}`
 
   const base = (import.meta.env.VITE_ATTACH_BASE_URL ?? '').replace(/\/$/, '')
   const path = normalizeAttachPath(raw)

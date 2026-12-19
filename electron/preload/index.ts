@@ -33,6 +33,7 @@ const ALLOWED_INVOKE = new Set<string>([
   'admin:elevate',
   'admin:status',
   'app:get-version',
+  'auth:user-profile:sync',
   'browser:clear-session',
   'cache:clear',
   'clipboard:write-image',
@@ -146,6 +147,7 @@ const ALLOWED_SEND = new Set<string>([
 
 /** 主进程 → 渲染进程的事件通道（on/off 只允许订阅这些）。 */
 const ALLOWED_EVENT_CHANNELS = new Set<string>([
+  'auth:user-profile:changed',
   'browser:open-tab',
   'main-process-message',
   'notification:clicked',

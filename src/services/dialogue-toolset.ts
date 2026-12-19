@@ -35,79 +35,12 @@ import { getVisitToolDefs } from '@/services/visit-tools'
 import { getCustomToolDefinitions } from '@/services/custom-tool-registry'
 import { PLAN_TASK_TOOL } from '@/services/task-orchestrator'
 
-export const CAPABILITY_SELECTOR_TOOL = {
-  type: 'function',
-  function: {
-    name: 'select_capability',
-    description:
-      '这是你的“手”：当任务需要操作插件、Skill 或 Tool 时，先用它选择所有必需的能力组和 Skill。' +
-      '选择结果返回后，下一步会提供对应的实际工具；多步骤任务要一次选齐，不要只选其中一步。' +
-      '不要在没有实际工具结果时声称已经执行。',
-    parameters: {
-      type: 'object',
-      properties: {
-        capability_keys: {
-          type: 'array',
-          items: {
-            type: 'string',
-          },
-          description:
-            '任务需要的插件 Key，可选择多个；Key 由服务端插件注册表下发，纯聊天可传空数组。兼容别名 capability_groups',
-        },
-        capability_groups: {
-          type: 'array',
-          items: {
-            type: 'string',
-          },
-          description:
-            'capability_keys 的兼容别名，例如 ["desktop","terminal"]',
-        },
-        skill_ids: {
-          type: 'array',
-          items: { type: 'integer' },
-          description: '需要使用的已启用 Skill ID，可选',
-        },
-        reason: {
-          type: 'string',
-          description: '一句话说明为什么选择这些能力',
-        },
-      },
-      required: [],
-    },
-  },
-} as const
-
-/**
- * 能力目录查询器：只返回本机工具的名称与一句话描述，不含任何参数 schema。
- * 服务端默认只下发达份目录 + select_capability，模型看完目录自己决定选什么。
- */
-export const CAPABILITY_DIRECTORY_TOOL = {
-  type: 'function',
-  function: {
-    name: 'list_capabilities',
-    description:
-      '列出这台电脑上现有的工具与能力（只有名称和一句话描述，不含参数）。' +
-      '不确定有哪些能力、或想确认某个能力是否存在时先调用它，再调用 select_capability 选择；' +
-      '拿到实际工具结果之前不要声称已经完成操作。',
-    parameters: {
-      type: 'object',
-      properties: {
-        filter: {
-          type: 'string',
-          description: '可选关键词过滤，例如「文件」「浏览器」「微信」',
-        },
-      },
-      required: [],
-    },
-  },
-} as const
-
 /**
  * 构建当前客户端可用的工具目录。
  *
- * 客户端负责上报“系统插件已启用且本机可执行”的工具，后端决策模型负责
- * 选择一个插件，再把该插件的 schema 交给主模型。关键词裁剪只能留在
- * 后端路由层，不能在候选目录阶段提前删除工具。
+ * 客户端负责上报“系统插件已启用且本机可执行”的工具，主模型在同一个
+ * Agent Loop 中按需调用 list_capabilities / load_capability / load_skill。
+ * 不存在另一条能力预路由来替它选择插件。
  */
 /**
  * 仅用于客户端维护“当前是否存在桌面任务”的会话状态。
@@ -166,9 +99,6 @@ export function getDialogueToolDefs(
     // 高层“手”：模型给一个目标，客户端循环观察、规划、执行并验证。
     // 之前执行器支持 computer_use，但 schema 没有注册，模型永远看不到它。
     COMPUTER_USE_TOOL as unknown,
-    CAPABILITY_SELECTOR_TOOL as unknown,
-    // 能力目录：只给名称 + 一句话描述，服务端默认真的是靠它让模型自己选。
-    CAPABILITY_DIRECTORY_TOOL as unknown,
     // 客户端界面操作：真正把侧边浏览器 / 侧栏 / 页面摆到用户眼前。
     // 只有对话页挂载、注册了渲染层回调时才下发。
     ...(getClientUiToolDefs() as unknown[]),
@@ -202,7 +132,7 @@ export function getDialogueToolDefs(
     SKILL_SCRIPT_TOOL as unknown,
     // 渐进式能力目录：不再一股脑下发全部 schema，改为
     //   list_capabilities（有哪些组）→ load_capability（展开该组）→ 真实工具
-    // LOAD_SKILL_TOOL 取代了旧的 load_local_skill 并支持 references/ 子文件。
+    // LOAD_SKILL_TOOL 支持 references/ 子文件，是 Skill 的唯一加载入口。
     LIST_CAPABILITIES_TOOL as unknown,
     LOAD_CAPABILITY_TOOL as unknown,
     LOAD_SKILL_TOOL as unknown,

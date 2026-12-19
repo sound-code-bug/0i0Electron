@@ -7,20 +7,8 @@ import {
 import { withoutErrorToast } from '@/utils/request'
 import type { ImageStrategy } from '@/services/image-strategy'
 
-/**
- * 每个会话最近一次 select_capability 的签名与次数。
- *
- * 模型一旦误以为「工具没到手」，就会反复申请同一组能力，
- * 每次都成功返回却一个动作都不做。用次数戳破它，把循环掐断。
- */
-const recentCapabilitySelections = new Map<
-  string,
-  { key: string; count: number; at: number }
->()
-
 import { executeDesktopTool } from '@/services/desktop-tools'
 import { executeSkillScript } from '@/services/skill-runtime'
-import { executeLoadLocalSkillTool } from '@/services/local-skill-router'
 import {
   executeProgressiveTool,
   PROGRESSIVE_TOOL_NAMES,
@@ -200,6 +188,8 @@ export interface AgentToolContext {
    * 渐进式能力目录用它标注「哪些能力组已经展开」。
    */
   exposedTools?: unknown[]
+  /** 本机当前权限允许使用的完整工具定义，用于安全展开能力组。 */
+  availableTools?: unknown[]
   /** 当前对话主 Agent ID，用于隔离 Agent 级别的客户端配置 */
   agentId?: number
   /** 当前对话角色名，写本地记忆时作为归档名 */
@@ -462,7 +452,11 @@ async function dispatchAgentTool(
     const currentTools = Array.isArray(context?.exposedTools)
       ? context.exposedTools
       : []
-    const result = await executeProgressiveTool(rawCall, currentTools)
+    const result = await executeProgressiveTool(
+      rawCall,
+      currentTools,
+      context?.availableTools,
+    )
     if (result) return result
   }
 
@@ -506,7 +500,7 @@ async function dispatchAgentTool(
 
   if (call.name === 'list_capabilities') {
     // 只读：把本机现有工具的名称与一句话描述交给模型，不含任何参数 schema。
-    // 服务端会在 select_capability 的描述里注入同一份目录，这里作为模型主动查询的兜底通道。
+    // 模型需要参数时继续调用 load_capability。
     const args = parseArgs(call.arguments)
     const filter = String(args.filter ?? '').trim().toLowerCase()
     let items: Array<{ name: string; description: string }> = []
@@ -546,112 +540,8 @@ async function dispatchAgentTool(
         count: items.length,
         tools: items,
         note:
-          '以上是本机可执行工具的名称与一句话描述。能力组 key 与技能清单由服务端目录给出；' +
-          '确定要做什么之后调用 select_capability 选择能力，拿到实际工具结果后再行动。',
-      }),
-    }
-  }
-
-  if (call.name === 'select_capability') {
-    const args = parseArgs(call.arguments)
-    const rawCapabilityKeys =
-      args.capability_keys ?? args.capability_groups ?? args.capabilities
-    const capabilityKeys = Array.isArray(rawCapabilityKeys)
-      ? rawCapabilityKeys
-          .map((value) => String(value).trim())
-          .filter(Boolean)
-      : typeof rawCapabilityKeys === 'string'
-        ? rawCapabilityKeys.split(/[\s,，]+/).map((value) => value.trim()).filter(Boolean)
-        : []
-    const skillIds = Array.isArray(args.skill_ids)
-      ? args.skill_ids
-          .map((value) => Number(value))
-          .filter((value) => Number.isFinite(value) && value > 0)
-      : []
-    // 选择必须立刻生效：把能力组展开成本机工具名并入路由缓存，
-    // 续轮重新裁剪工具时才真的能把这批工具交给模型。
-    // 之前只回传选择结果，服务端只能过滤客户端已上报的工具，
-    // 预路由判定为闲聊的轮次里 desktop/terminal 整组都没上报，
-    // 于是模型反复看到「批了，但手里还是没有」。
-    let expandedCount = 0
-    let readyTools: string[] = []
-    try {
-      const [{ capabilityToolNames }, { getDialogueToolDefs }, { expandRoutedCapabilities }] =
-        await Promise.all([
-          import('@/services/capability-groups'),
-          import('@/services/dialogue-toolset'),
-          import('@/services/capability-router'),
-        ])
-      // 只补「本机确实有 + 权限允许」的工具：能力组是服务端口径，
-      // 客户端的实际可用集合还要过一遍 getDialogueToolDefs 的过滤。
-      const available = new Set(
-        (getDialogueToolDefs(context?.agentId, context?.conversationId) as unknown[])
-          .map((tool) => {
-            const fn = (tool as { function?: { name?: unknown } }).function
-            return String(fn?.name ?? '').trim()
-          })
-          .filter(Boolean),
-      )
-      readyTools = capabilityToolNames(capabilityKeys).filter((name) =>
-        available.has(name),
-      )
-      expandedCount = expandRoutedCapabilities(
-        String(context?.conversationId ?? ''),
-        readyTools,
-      )
-    } catch {
-      expandedCount = 0
-      readyTools = []
-    }
-    // 重复申请检测：模型一旦以为「没拿到工具」就会把 select_capability
-    // 当救命稻草反复调，每次都成功返回却什么也不做。这里明确告诉它
-    // 工具早就在手里，并给出具体工具名，把循环掐断。
-    const convId = String(context?.conversationId ?? '')
-    const selectionKey = [...capabilityKeys].sort().join('|')
-    const now = Date.now()
-    const recent = recentCapabilitySelections.get(convId)
-    const repeatCount =
-      recent && recent.key === selectionKey && now - recent.at < 3 * 60 * 1000
-        ? recent.count + 1
-        : 1
-    recentCapabilitySelections.set(convId, {
-      key: selectionKey,
-      count: repeatCount,
-      at: now,
-    })
-    const sample = readyTools.slice(0, 6).join('、')
-    const hasSkillSelection = skillIds.length > 0
-    const readyNote =
-      readyTools.length > 0
-        ? `这组能力对应的 ${readyTools.length} 个工具${expandedCount > 0 ? '已补进' : '已经在'}你手里（${sample} 等），直接调用它们执行，不要再调用 select_capability 申请，也不要复述申请过程。`
-        : hasSkillSelection
-          ? `已选择 ${skillIds.length} 个 Skill，服务端会在下一轮提供其依赖工具。直接继续任务，不要再重复调用 select_capability。`
-        : '本机没有这些能力组的可用工具（可能未安装或系统权限未开启），换一组能力或改用已有工具完成。'
-    const repeatNote =
-      repeatCount > 1
-        ? `这是本次会话第 ${repeatCount} 次选择同一组能力，工具一直可用，禁止再申请：${sample}。立即用这些工具继续任务。`
-        : ''
-    return {
-      tool_call_id: call.tool_call_id,
-      name: call.name,
-      arguments: JSON.stringify({
-        ...args,
-        capability_keys: capabilityKeys,
-        skill_ids: skillIds,
-      }),
-      content: JSON.stringify({
-        ok: true,
-        type: 'capability_selection',
-        capability_keys: capabilityKeys,
-        skill_ids: skillIds,
-        // Skill 依赖工具由服务端 Registry 注入，客户端本地没有同名能力组
-        // 也仍然是有效选择；不能把它误报成“本机没有可用工具”。
-        ready: readyTools.length > 0 || hasSkillSelection,
-        ready_tools: readyTools.slice(0, 12),
-        expanded_tool_count: expandedCount,
-        repeat_count: repeatCount,
-        note: [readyNote, repeatNote].filter(Boolean).join(' '),
-        reason: String(args.reason ?? ''),
+          '以上是本机可执行工具的名称与一句话描述。需要完整参数时调用 '
+          + 'load_capability；需要 Skill 方法时调用 load_skill。',
       }),
     }
   }
@@ -710,9 +600,6 @@ async function dispatchAgentTool(
 
   if (call.name === 'run_skill_script') {
     return executeSkillScript(call)
-  }
-  if (call.name === 'load_local_skill') {
-    return executeLoadLocalSkillTool(call)
   }
   if (VOICE_TOOL_NAMES.has(call.name)) {
     return executeVoiceTool(call, context?.signal)
@@ -912,8 +799,6 @@ export function describeToolCall(name: string, rawArgs: string): string {
       return '生成图片：' + String(args.prompt ?? '').slice(0, 40)
     case 'call_api':
       return `调用接口：${String(args.method ?? 'GET').toUpperCase()} ${String(args.path ?? '')}`
-    case 'load_local_skill':
-      return '加载本地技能：' + String(args.skill_id ?? '')
     case 'record_self_growth':
       return '记录变化：' + String(args.note ?? '').slice(0, 40)
     case 'update_self_soul':
@@ -943,11 +828,11 @@ export function describeToolCall(name: string, rawArgs: string): string {
     case 'request_user_approval':
       return '等待确认：' + String(args.title ?? '')
     case 'list_capabilities':
-      return '查看可用能力：' + String(args.filter ?? '全部')
-    case 'select_capability': {
-      const keys = args.capability_keys ?? args.capability_groups
-      return '选择能力：' + (Array.isArray(keys) ? keys.map(String).join('、') : '自动')
-    }
+      return '查看可用能力：' + String(args.capability ?? args.filter ?? '全部')
+    case 'load_capability':
+      return '加载能力组：' + String(args.key ?? '')
+    case 'load_skill':
+      return '加载技能：' + String(args.skill_id ?? '')
     default:
       return name
   }

@@ -13,6 +13,7 @@ import type {
   DialogueCharacter,
   DialogueCharacterId,
   DialogueConversation,
+  DialogueGroupMember,
   DialogueIdentity,
   DialogueMessage,
   NarrationMessage,
@@ -221,6 +222,32 @@ function toDialogueMemberIds(members: Conversation["members"]): string[] {
   });
 
   return Array.from(new Set(ids));
+}
+
+function toDialogueGroupMemberProfiles(
+  members: Conversation["members"],
+): DialogueGroupMember[] {
+  const seen = new Set<string>();
+  const profiles: DialogueGroupMember[] = [];
+  for (const member of members ?? []) {
+    if (typeof member === "number" || typeof member === "string") {
+      const id = String(member).trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      profiles.push({ id, name: "", icon: "" });
+      continue;
+    }
+    if (!member || typeof member !== "object") continue;
+    const id = String(member.id ?? member.agent_id ?? "").trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    profiles.push({
+      id,
+      name: (member.name ?? "").trim(),
+      icon: (member.icon ?? "").trim(),
+    });
+  }
+  return profiles;
 }
 
 const CHARACTER_COLORS = [
@@ -536,6 +563,7 @@ export function toDialogueConversation(
   item: Conversation,
 ): DialogueConversation {
   if (item.conv_type === 2) {
+    const memberProfiles = toDialogueGroupMemberProfiles(item.members);
     return {
       id: item.uuid,
       agentId: item.agent_id,
@@ -545,7 +573,8 @@ export function toDialogueConversation(
       subtitle: `${item.members?.length ?? 0} 位角色`,
       avatar: item.agent_icon || "群",
       color: "#60A5FA",
-      members: toDialogueMemberIds(item.members),
+      members: memberProfiles.map((member) => member.id),
+      memberProfiles,
       last: item.last_message_content ?? "",
       time: item.last_message_at ?? "",
       unread: item.unread_count ?? 0,
@@ -738,19 +767,28 @@ export function toDialogueMessages(
       const visitAvatar = String(
         message.metadata?.visit_from_avatar ?? "",
       ).trim();
+      /*
+       * 同一个本地文件会被落库两次：正文里的「[附件] 名」标记（发送时给模型看的）
+       * 和 metadata.local_files（桌面工具拿去读的路径）。两处都还原成卡片，
+       * 气泡上就会出现两个一模一样的文件，像是传了两遍。这里按文件名去重。
+       */
+      const attachmentFileNames = [...files];
+      const seenAttachmentNames = new Set(attachmentFileNames);
+      if (Array.isArray(message.metadata?.local_files)) {
+        for (const file of message.metadata.local_files) {
+          const name = String(file?.name ?? "").trim();
+          if (!name || seenAttachmentNames.has(name)) continue;
+          seenAttachmentNames.add(name);
+          attachmentFileNames.push(name);
+        }
+      }
       const attachments = [
         ...images.map((path) => ({
           name: path.split("/").pop() || "图片",
           url: attachUrl(path),
           isImage: true,
         })),
-        ...files.map((name) => ({ name, isImage: false })),
-        ...(Array.isArray(message.metadata?.local_files)
-          ? message.metadata.local_files
-              .map((file) => String(file?.name ?? "").trim())
-              .filter(Boolean)
-              .map((name) => ({ name, isImage: false }))
-          : []),
+        ...attachmentFileNames.map((name) => ({ name, isImage: false })),
       ];
       return [
         {

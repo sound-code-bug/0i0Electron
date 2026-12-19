@@ -10,9 +10,7 @@
  */
 import { get, post, getRequestConfig } from '@/utils/request'
 import {
-  clearClientRefreshToken,
-  setClientRefreshToken,
-  setClientToken,
+  setClientAuthSession,
 } from './index'
 
 export interface RegisterRequest {
@@ -54,6 +52,7 @@ export interface AuthResult {
     token: string
     refresh_token?: string
     expires_in?: number
+    expires_at?: number
     is_new_user?: boolean
     user?: unknown
   }
@@ -100,6 +99,8 @@ export async function getCaptcha(): Promise<CaptchaResult> {
   const res = await get<CaptchaResult>('/client/captchaImage', undefined, {
     repeatable: true,
     skipErrorToast: true,
+    skipAuth: true,
+    _skipAuthRefresh: true,
   })
   if (res.data?.captchaUrl) {
     res.data.captchaUrl = resolveCaptchaUrl(res.data.captchaUrl)
@@ -109,42 +110,36 @@ export async function getCaptcha(): Promise<CaptchaResult> {
 
 /** 用户注册：成功后自动存储 token 到本地（注册即登录，与登录行为一致） */
 export async function register(params: RegisterRequest): Promise<AuthResult> {
-  const result = await post<AuthResult>('/client/register', params)
+  const result = await post<AuthResult>('/client/register', params, {
+    skipAuth: true,
+    _skipAuthRefresh: true,
+  })
   if (result.status === 200) {
-    setClientToken(result.data.token)
-    if (result.data.refresh_token) {
-      setClientRefreshToken(result.data.refresh_token)
-    } else {
-      clearClientRefreshToken()
-    }
+    setClientAuthSession(result.data)
   }
   return result
 }
 
 /** 用户登录：成功后自动存储 token 到本地 */
 export async function login(params: LoginRequest): Promise<AuthResult> {
-  const result = await post<AuthResult>('/client/login', params)
+  const result = await post<AuthResult>('/client/login', params, {
+    skipAuth: true,
+    _skipAuthRefresh: true,
+  })
   if (result.status === 200) {
-    setClientToken(result.data.token)
-    if (result.data.refresh_token) {
-      setClientRefreshToken(result.data.refresh_token)
-    } else {
-      clearClientRefreshToken()
-    }
+    setClientAuthSession(result.data)
   }
   return result
 }
 
 /** Google 登录：后端校验 ID Token，并返回平台 access token */
 export async function loginWithGoogle(params: GoogleLoginRequest): Promise<AuthResult> {
-  const result = await post<AuthResult>('/client/login/google', params)
+  const result = await post<AuthResult>('/client/login/google', params, {
+    skipAuth: true,
+    _skipAuthRefresh: true,
+  })
   if (result.status === 200) {
-    setClientToken(result.data.token)
-    if (result.data.refresh_token) {
-      setClientRefreshToken(result.data.refresh_token)
-    } else {
-      clearClientRefreshToken()
-    }
+    setClientAuthSession(result.data)
   }
   return result
 }

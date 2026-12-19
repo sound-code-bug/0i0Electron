@@ -5,8 +5,48 @@ import path from 'node:path'
 export type DesktopPathOptions = {
   allowedCDriveRoots?: string[]
   defaultRoot?: string
+  /** 当前用户主目录，默认 os.homedir()；仅用于解析占位用户名路径和测试。 */
+  homeDirectory?: string
   /** 写操作（落盘 / 启动外部程序）传 true，会额外拦截系统与凭据目录。 */
   forWrite?: boolean
+}
+
+/**
+ * 模型常把用户显示名或示例里的占位符当成 Windows 账户名，
+ * 拼出 C:\Users\用户\Desktop、C:\Users\用户名\Documents、C:\Users\user3077\... 这类
+ * 实际不存在的路径。这里只替换明确的占位账户名，真实存在的其他用户目录不动。
+ */
+function isPlaceholderWindowsProfileName(name: string): boolean {
+  const normalized = name.trim().toLowerCase()
+  if (!normalized) return true
+  if (/^[<{].*[>}]$/.test(normalized)) return true
+  return /^(?:用户\d*|使用者|用户名\d*|你的用户名|本机用户|系统用户|user(?:_?name)?\d*|your[_-]?(?:user)?_?name|xxx+|测试用户|testuser)$/i.test(
+    normalized,
+  )
+}
+
+export function normalizeWindowsUserPlaceholder(
+  value: string,
+  homeDirectory: string = os.homedir(),
+  desktopRoot?: string,
+): string {
+  const input = String(value ?? '').trim()
+  const match = /^([a-zA-Z]:[\\/]+Users[\\/]+)([^\\/]+)(?:[\\/]+(.*))?$/i.exec(
+    input,
+  )
+  if (!match) return input
+  const profileName = match[2]
+  const rest = match[3] ?? ''
+  const home = path.resolve(homeDirectory)
+  const homeName = path.basename(home)
+  if (profileName.toLowerCase() === homeName.toLowerCase()) return input
+  if (!isPlaceholderWindowsProfileName(profileName)) return input
+
+  if (desktopRoot && /^Desktop(?:[\\/]+.*)?$/i.test(rest)) {
+    const subPath = rest.replace(/^Desktop[\\/]*/i, '')
+    return subPath ? path.join(path.resolve(desktopRoot), subPath) : path.resolve(desktopRoot)
+  }
+  return rest ? path.join(home, rest) : home
 }
 
 /** 展开模型常见的 Windows 路径写法；未知变量保持原样，由文件系统准确报错。 */
@@ -333,7 +373,17 @@ export async function resolveDesktopPath(
   environment: NodeJS.ProcessEnv = process.env,
   options: DesktopPathOptions = {},
 ): Promise<string> {
-  const rawValue = expandDesktopPathInput(String(input ?? ''), environment)
+  const homeDirectory = options.homeDirectory ?? os.homedir()
+  const expandedValue = expandDesktopPathInput(
+    String(input ?? ''),
+    environment,
+    homeDirectory,
+  )
+  const rawValue = normalizeWindowsUserPlaceholder(
+    expandedValue,
+    homeDirectory,
+    options.defaultRoot,
+  )
   const fallbackRoot =
     options.defaultRoot?.trim() ||
     (await desktopWorkspaceRoot(environment, options.allowedCDriveRoots))

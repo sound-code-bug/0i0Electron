@@ -394,7 +394,7 @@ export function permissionForTool(
     toolName === 'desktop_search_files' ||
     toolName === 'desktop_list_roots' ||
     toolName === 'desktop_get_skill_workspace' ||
-    toolName === 'load_local_skill'
+    toolName === 'load_skill'
   ) {
     return 'filesystem_read'
   }

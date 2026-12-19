@@ -1,5 +1,6 @@
 import { cn } from "@/lib/utils";
 import { attachUrl } from "@/utils/attach";
+import GroupAvatar from "@/components/groups/GroupAvatar";
 import type { DialogueConversation } from "../data";
 import { getConversationDisplay } from "../utils/conversation-display";
 
@@ -8,6 +9,13 @@ const SIZE_CLASSES = {
   sm: "size-7 text-[11px]",
   md: "size-9 text-xs",
   lg: "size-10 text-sm",
+} as const;
+
+const SIZE_PX = {
+  xs: 24,
+  sm: 28,
+  md: 36,
+  lg: 40,
 } as const;
 
 interface ConversationAvatarProps {
@@ -19,8 +27,8 @@ interface ConversationAvatarProps {
 }
 
 /**
- * 会话头像：角色会话用圆形，群聊 / 剧情用圆角方形，
- * 有图片用图片，没有图片用服务端给的首字 + 身份色。
+ * 会话头像：角色会话用圆形；群聊用成员头像拼图（含当前用户）；
+ * 剧情用圆角方形，有图片用图片，没有图片用服务端给的首字 + 身份色。
  */
 export default function ConversationAvatar({
   conversation,
@@ -29,6 +37,23 @@ export default function ConversationAvatar({
   active = false,
 }: ConversationAvatarProps) {
   const display = getConversationDisplay(conversation);
+
+  if (conversation.type === "group") {
+    const members = conversation.memberProfiles?.length
+      ? conversation.memberProfiles
+      : conversation.members.map((id) => ({ id, name: "", icon: "" }));
+    return (
+      <GroupAvatar
+        members={members}
+        size={SIZE_PX[size]}
+        className={cn(
+          active &&
+            "ring-2 ring-(--color-accent)/55 ring-offset-2 ring-offset-(--dlg-panel)",
+          className,
+        )}
+      />
+    );
+  }
 
   return (
     <span

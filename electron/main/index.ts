@@ -83,6 +83,7 @@ import {
   registerReferencePickerWindowHandlers,
 } from './reference-picker-window'
 import { registerVoiceCallWindowHandlers } from './voice-call-window'
+import { registerUserProfileSyncHandlers } from './user-profile-sync'
 import { registerNotificationHandlers } from './notifications'
 import { searchDesktopFiles } from './file-search'
 import { readLocalDocument } from './document-reader'
@@ -774,6 +775,7 @@ app.whenReady().then(async () => {
   registerPaymentWindowHandlers()
   registerWechatLoginWindowHandlers()
   registerSettingsWindowHandlers()
+  registerUserProfileSyncHandlers()
   registerReferencePickerWindowHandlers()
   registerVoiceCallWindowHandlers()
   registerMessageCacheHandlers()
@@ -1221,7 +1223,10 @@ function normalizeOpenableName(name: string): string {
  * 「完全同名 → 前缀 → 包含 → 反向包含」匹配，并优先常见文档扩展名。
  * 同分候选不止一个时返回候选名，让模型改用完整文件名，避免打开错文件。
  */
-async function resolveOpenableDesktopPath(target: string): Promise<string> {
+async function resolveExistingDesktopFile(
+  target: string,
+  action = '打开',
+): Promise<string> {
   try {
     await fs.access(target)
     return target
@@ -1236,7 +1241,7 @@ async function resolveOpenableDesktopPath(target: string): Promise<string> {
     entries = await fs.readdir(dir, { withFileTypes: true })
   } catch {
     throw new Error(
-      `找不到要打开的文件：${path.basename(target)}（目录 ${dir} 不存在或不可读）`,
+      `找不到要${action}的文件：${path.basename(target)}（目录 ${dir} 不存在或不可读；可先用 desktop_workspace_map 或 desktop_list_dir 确认真实路径）`,
     )
   }
   const matches = entries
@@ -1260,7 +1265,7 @@ async function resolveOpenableDesktopPath(target: string): Promise<string> {
     .sort((a, b) => b.tier - a.tier || Number(b.preferred) - Number(a.preferred))
   if (matches.length === 0) {
     throw new Error(
-      `找不到要打开的文件：${path.basename(target)}（可先用 desktop_search_files 在 ${dir} 里搜索）`,
+      `找不到要${action}的文件：${path.basename(target)}（目录 ${dir} 已做同目录模糊匹配；可先用 desktop_search_files 搜索真实文件名）`,
     )
   }
   const topTier = matches[0].tier
@@ -1455,6 +1460,12 @@ ipcMain.handle('desktop:tool', async (event, name: string, args: Record<string, 
       }
     }
 
+    // 工作区地图：模型查文件前先照这张清单定位，不必一层层 desktop_list_dir 去猜。
+    if (name === 'desktop_workspace_map') {
+      const { buildWorkspaceMap } = await import('./workspace-map')
+      return { ok: true, data: await buildWorkspaceMap() }
+    }
+
     if (name === 'desktop_system_info') {
       return {
         ok: true,
@@ -1531,16 +1542,20 @@ ipcMain.handle('desktop:tool', async (event, name: string, args: Record<string, 
     }
 
     if (name === 'desktop_read_file') {
-      const target = await resolveAllowedPath(args.path)
+      const requested = await resolveAllowedPath(args.path)
+      const target = await resolveExistingDesktopFile(requested, '读取')
       await rememberActiveDesktopFile(target)
+      const stat = await fs.stat(target)
+      if (!stat.isFile()) {
+        return {
+          ok: false,
+          error: `目标不是文件：${path.basename(target)} 是目录；请改用 desktop_list_dir 查看目录里的文件。`,
+        }
+      }
       // 图片不能按文本读：直接读成 data URL 交给渲染层，由它作为多模态
       // 图片随工具结果回传，模型才真正「看见」这张图。
       const imageMime = desktopImageMime(target)
       if (imageMime) {
-        const stat = await fs.stat(target)
-        if (!stat.isFile()) {
-          return { ok: false, error: '目标不是文件' }
-        }
         if (stat.size > MAX_INLINE_IMAGE_BYTES) {
           return {
             ok: false,
@@ -1655,14 +1670,15 @@ ipcMain.handle('desktop:tool', async (event, name: string, args: Record<string, 
       // 打开文件会启动外部程序（例如 notepad / 系统关联），按写级别校验：
       // 不允许从系统目录、开机启动目录或浏览器配置目录里启动目标。
       const requested = await resolveWritablePath(args.path)
-      const target = await resolveOpenableDesktopPath(requested)
+      const target = await resolveExistingDesktopFile(requested, '打开')
       const opened = await openDesktopTarget(target)
       await rememberActiveDesktopFile(target)
       return { ok: true, data: opened }
     }
 
     if (name === 'desktop_parse_document') {
-      const target = await resolveAllowedPath(args.path)
+      const requested = await resolveAllowedPath(args.path)
+      const target = await resolveExistingDesktopFile(requested, '解析')
       const document = await readLocalDocument(target)
       await rememberActiveDesktopFile(target)
       return { ok: true, data: { path: target, ...document } }

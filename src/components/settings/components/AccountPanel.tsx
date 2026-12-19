@@ -134,10 +134,14 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
     if (savingGender || (user?.gender ?? "unknown") === value) return;
     setSavingGender(true);
     try {
-      await updateProfile({ gender: value });
+      const response = await updateProfile({ gender: value });
+      if (response.status !== 200 || !response.data) {
+        throw new Error(response.info || "性别更新失败");
+      }
+      // 直接用保存接口返回的完整资料同步全局状态，避免二次请求竞态导致旧值回写
+      useAuthStore.getState().applyUserProfile(response.data);
+      setUser(response.data);
       notify("性别已更新");
-      const updated = await fetchUserInfo();
-      if (updated) setUser(updated);
     } catch {
       notify("性别更新失败，请稍后重试", "error");
     } finally {

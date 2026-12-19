@@ -152,6 +152,10 @@ setTokenRefreshHandler(async () => {
 
 刷新请求自身应配置 `_skipAuthRefresh: true`，避免刷新接口返回 401 时递归调用刷新逻辑。
 
+客户端 API 还注册了 `setTokenFreshnessHandler()`：access token 到期前 5 分钟会
+主动续签，正常 Axios 请求和 SSE/fetch 请求都会先检查。网络异常、5xx 或限流
+只保留会话并稍后重试；只有 refresh token 明确失效或账号停用时才触发登出。
+
 ### 全局错误提示定制
 
 默认 `console.warn`，接入 UI toast：

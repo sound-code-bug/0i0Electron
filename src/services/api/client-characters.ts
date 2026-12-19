@@ -4,6 +4,7 @@
  * 对应后端路由（需要 customerAuth token）：
  * - GET /client/agents           专家/角色列表
  * - GET /client/agents/{id}      专家/角色详情
+ * - GET /client/agents/contacts  聊过的角色（联系人，清空会话后仍保留）
  * - GET /client/agents/featured  精选角色（随机）
  * - GET /client/agents/top       热度排名
  * - GET /client/skill            技能列表
@@ -144,6 +145,63 @@ export function getAgents(
   params?: Record<string, unknown>,
 ): Promise<ApiResp<{ data: Agent[]; total?: number }>> {
   return get('/client/agents', params, { repeatable: true })
+}
+
+const ALL_AGENTS_PAGE_SIZE = 100
+
+/**
+ * 拉取某个筛选条件下的全部角色。
+ * 后端 /client/agents 默认每页 20 条、单页最多 100 条，弹窗/选择器必须翻完所有页，
+ * 否则只能拿到第一页，搜索也会漏掉后面的角色。
+ */
+export async function getAllAgents(
+  params?: Record<string, unknown>,
+): Promise<Agent[]> {
+  const all: Agent[] = []
+  const seen = new Set<number>()
+  let page = 1
+  let fetched = 0
+
+  while (true) {
+    const response = await getAgents({
+      ...params,
+      page,
+      pageSize: ALL_AGENTS_PAGE_SIZE,
+    })
+    const rows = response.data?.data ?? []
+    let added = 0
+    for (const row of rows) {
+      if (seen.has(row.id)) continue
+      seen.add(row.id)
+      all.push(row)
+      added += 1
+    }
+    fetched += rows.length
+
+    const total =
+      typeof response.data?.total === 'number'
+        ? response.data.total
+        : undefined
+    if (rows.length === 0 || added === 0) break
+    if (total !== undefined) {
+      if (fetched >= total) break
+    } else if (rows.length < ALL_AGENTS_PAGE_SIZE) {
+      break
+    }
+    page += 1
+  }
+
+  return all
+}
+
+/**
+ * 当前用户聊过的角色（联系人）。
+ * 联系人单独持久化：清空聊天记录或删除会话后仍然保留。
+ */
+export function getContactAgents(): Promise<
+  ApiResp<{ data: Agent[]; total?: number }>
+> {
+  return get('/client/agents/contacts', undefined, { repeatable: true })
 }
 
 /** 角色/剧情/技能统计（GET /client/agents/stats，供页面顶部 tabs 栏计数）

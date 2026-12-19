@@ -59,7 +59,7 @@ export default function LoginPage() {
           setProfileError(result.info || '资料保存失败，请稍后重试')
           return
         }
-        useAuthStore.getState().setUserInfo(result.data)
+        useAuthStore.getState().applyUserProfile(result.data)
         message.success('资料已保存')
         setProfileSetupOpen(false)
         navigate('/', { replace: true })

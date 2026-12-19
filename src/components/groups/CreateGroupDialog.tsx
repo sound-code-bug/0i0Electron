@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronDown,
   ChevronRight,
@@ -15,13 +15,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { getAgents, type Agent } from '@/services/api/client-characters'
+import { getContactAgents, type Agent } from '@/services/api/client-characters'
 import {
   createGroup,
   getGroups,
   type GroupConversation,
 } from '@/services/api/client-groups'
 import { attachUrl } from '@/utils/attach'
+import {
+  comparePinyin,
+  getNameIndexLetter,
+  INDEX_LETTERS,
+} from '@/utils/pinyin-index'
 
 interface CreateGroupDialogProps {
   open: boolean
@@ -46,23 +51,38 @@ export default function CreateGroupDialog({
   const [groupsOpen, setGroupsOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [loading, setLoading] = useState(false)
+  const viewportRef = useRef<HTMLDivElement | null>(null)
+  const groupRefs = useRef<Record<string, HTMLDivElement | null>>({})
+  const portalContainer =
+    typeof document !== 'undefined'
+      ? (document.querySelector<HTMLElement>('.app-window') ?? undefined)
+      : undefined
 
   useEffect(() => {
     if (!open) return
+    let cancelled = false
     setSelected([])
     setKeyword('')
     setName('')
     setGroupsOpen(false)
     setLoading(true)
-    void Promise.all([getAgents({ category: 1 }), getGroups()])
-      .then(([agents, groups]) => {
-        setCharacters(agents.data?.data ?? [])
+    viewportRef.current?.scrollTo({ top: 0 })
+    void Promise.all([getContactAgents(), getGroups()])
+      .then(([contacts, groups]) => {
+        if (cancelled) return
+        setCharacters(contacts.data?.data ?? [])
         setExistingGroups(groups.data ?? [])
       })
       .catch(() => {
+        if (cancelled) return
         message.error('角色列表加载失败')
       })
-      .finally(() => setLoading(false))
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [open])
 
   const filtered = useMemo(() => {
@@ -83,19 +103,41 @@ export default function CreateGroupDialog({
     [characters, selected],
   )
 
-  const grouped = useMemo(
-    () =>
-      filtered.reduce<Record<string, Agent[]>>((result, character) => {
-        const key = /^[A-Za-z]/.test(character.name)
-          ? character.name[0].toUpperCase()
-          : '角色'
-        const bucket = result[key] ?? []
+  const grouped = useMemo(() => {
+    const buckets = new Map<string, Agent[]>()
+    for (const character of filtered) {
+      const key = getNameIndexLetter(character.name)
+      const bucket = buckets.get(key)
+      if (bucket) {
         bucket.push(character)
-        result[key] = bucket
-        return result
-      }, {}),
-    [filtered],
+      } else {
+        buckets.set(key, [character])
+      }
+    }
+    return [...INDEX_LETTERS, '#']
+      .filter((letter) => buckets.has(letter))
+      .map((letter) => {
+        const agents = buckets.get(letter) ?? []
+        agents.sort((a, b) => comparePinyin(a.name, b.name))
+        return [letter, agents] as const
+      })
+  }, [filtered])
+
+  const indexLetters = useMemo(
+    () => grouped.map(([letter]) => letter),
+    [grouped],
   )
+
+  const jumpToLetter = (letter: string) => {
+    const viewport = viewportRef.current
+    const target = groupRefs.current[letter]
+    if (!viewport || !target) return
+    const top =
+      target.getBoundingClientRect().top -
+      viewport.getBoundingClientRect().top +
+      viewport.scrollTop
+    viewport.scrollTo({ top: Math.max(0, top - 6), behavior: 'smooth' })
+  }
 
   const toggle = (id: number) => {
     setSelected((current) => {
@@ -147,7 +189,10 @@ export default function CreateGroupDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="!block !h-0 !max-w-none !gap-0 !border-0 !bg-transparent !p-0 !shadow-none [&>button]:hidden">
+      <DialogContent
+        portalContainer={portalContainer}
+        className="!block !h-0 !max-w-none !gap-0 !border-0 !bg-transparent !p-0 !shadow-none [&>button]:hidden"
+      >
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-7">
           <div
             className="flex h-[min(84vh,780px)] w-full max-w-[980px] overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) shadow-[0_40px_140px_-45px_rgba(0,0,0,0.85)]"
@@ -181,8 +226,12 @@ export default function CreateGroupDialog({
                 </div>
               </div>
 
-              <ScrollArea className="min-h-0 flex-1">
-                <div className="px-4 py-3">
+              <div className="relative flex min-h-0 flex-1">
+                <ScrollArea
+                  viewportRef={viewportRef}
+                  className="min-h-0 min-w-0 flex-1"
+                >
+                  <div className="py-3 pl-4 pr-10">
                   <button
                     type="button"
                     onClick={() => setGroupsOpen((value) => !value)}
@@ -237,15 +286,31 @@ export default function CreateGroupDialog({
 
                   {loading ? (
                     <div className="py-16 text-center text-[12px] text-(--color-text-secondary)">
-                      加载角色中…
+                      加载联系人中…
                     </div>
                   ) : filtered.length === 0 ? (
                     <div className="py-16 text-center text-[12px] text-(--color-text-secondary)">
-                      没有匹配的角色
+                      <p>
+                        {characters.length === 0
+                          ? '还没有聊过的角色'
+                          : '没有匹配的角色'}
+                      </p>
+                      {characters.length === 0 ? (
+                        <p className="mt-1.5 text-[11px] opacity-70">
+                          和角色聊过天后会出现在这里
+                        </p>
+                      ) : null}
                     </div>
                   ) : (
-                    Object.entries(grouped).map(([letter, agents]) => (
-                      <div key={letter} className="mb-2">
+                    grouped.map(([letter, agents]) => (
+                      <div
+                        key={letter}
+                        ref={(node) => {
+                          groupRefs.current[letter] = node
+                        }}
+                        data-letter={letter}
+                        className="mb-2"
+                      >
                         <p className="px-3 py-2 text-[11px] text-(--color-text-secondary)">
                           {letter}
                         </p>
@@ -298,8 +363,27 @@ export default function CreateGroupDialog({
                       </div>
                     ))
                   )}
-                </div>
-              </ScrollArea>
+                  </div>
+                </ScrollArea>
+                {indexLetters.length > 0 ? (
+                  <nav
+                    aria-label="角色索引"
+                    className="absolute right-3.5 top-1/2 z-10 flex -translate-y-1/2 select-none flex-col items-center gap-px"
+                  >
+                    {indexLetters.map((letter) => (
+                      <button
+                        key={letter}
+                        type="button"
+                        onClick={() => jumpToLetter(letter)}
+                        title={`跳转到 ${letter}`}
+                        className="grid h-3.5 w-4 place-items-center rounded text-[10px] font-medium leading-none text-(--color-text-secondary) transition hover:bg-(--color-accent) hover:text-white"
+                      >
+                        {letter}
+                      </button>
+                    ))}
+                  </nav>
+                ) : null}
+              </div>
             </aside>
 
             <section className="flex min-w-0 flex-1 flex-col bg-(--color-bg-primary)">

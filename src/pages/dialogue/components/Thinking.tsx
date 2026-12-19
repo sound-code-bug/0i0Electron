@@ -26,7 +26,12 @@ interface ThinkingProps {
   hideAvatar?: boolean;
 }
 
-/** 生成中每 250ms 刷新一次计时；没有开始时间时不做任何事。 */
+/** 工具执行中的实时耗时。 */
+function ToolElapsed({ startedAt }: { startedAt?: number }) {
+  const now = useNow(startedAt !== undefined);
+  if (startedAt === undefined) return null;
+  return <>{formatStageDuration(Math.max(0, now - startedAt))}</>;
+}
 function useNow(enabled: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -146,7 +151,7 @@ export function ProcessStageRows({
             </span>
             <span
               className={`min-w-0 wrap-break-word ${row.status === "active"
-                  ? "font-medium text-(--dlg-text)"
+                  ? "dialogue-thinking-shimmer font-medium"
                   : row.status === "pending"
                     ? "text-(--dlg-text-faint)"
                     : row.status === "error"
@@ -227,8 +232,25 @@ export default function Thinking({
           ? "让我想想…"
           : "正在打字…";
 
+  const toolRows = useMemo<ProcessStage[]>(
+    () =>
+      uniqueTools.map((tool) => ({
+        key: `tool:${tool.id || `${tool.name}:${tool.args}`}`,
+        label: tool.label || describeToolActivity(tool.name),
+        detail: undefined,
+        status: tool.status === "running" ? "active" : "done",
+        startedAt: tool.startedAt,
+        durationMs: tool.durationMs,
+        speakerAgentId: tool.speakerAgentId,
+      })),
+    [uniqueTools],
+  );
+  const mergedStages = useMemo(
+    () => [...stages, ...toolRows],
+    [stages, toolRows],
+  );
   const rows = useMemo<ProcessStage[]>(() => {
-    if (stages.length === 0) {
+    if (mergedStages.length === 0) {
       return [{ key: "status", label: fallbackLabel, status: "active" }];
     }
     /*
@@ -242,7 +264,7 @@ export default function Thinking({
     if (waitingForUser && pendingTool) {
       // 等用户确认时必须保留这一行：它解释了这一轮为什么停下来。
       return [
-        ...stages,
+        ...mergedStages,
         {
           key: `tool:${pendingTool.id}`,
           label: waitingLabel,
@@ -251,9 +273,9 @@ export default function Thinking({
         },
       ];
     }
-    return stages;
+    return mergedStages;
   }, [
-    stages,
+    mergedStages,
     waitingForUser,
     pendingTool,
     waitingLabel,
@@ -268,22 +290,7 @@ export default function Thinking({
   // 思考区保持简洁：只显示当前步骤、异常和决策结果。
   // 已完成的准备/思考/回复步骤由最终答案和工具卡片承载；
   // 工具步骤是「这一步做了什么」的唯一线索，全部保留。
-  const compactRows = useMemo(
-    () =>
-      rows.filter(
-        (row) =>
-          row.key.startsWith("tool:") ||
-          row.key === "request_wait" ||
-          row.key === "understand" ||
-          row.key === "memory" ||
-          row.key === "context" ||
-          row.key === "decision" ||
-          row.status === "active" ||
-          row.status === "error" ||
-          (row.key === latestThinkKey && Boolean(reasoning)),
-      ),
-    [rows, latestThinkKey, reasoning],
-  );
+  const compactRows = toolRows;
   // 等待用户选择/确认时，模型已经停了；时间不应继续往上走，否则会误以为还在生成。
   const waitingOnUser =
     waitingForUser ||
@@ -317,7 +324,7 @@ export default function Thinking({
   const hasInteractionCard = uniqueTools.some((tool) =>
     isInteractionTool(tool.name),
   );
-  if (compactRows.length === 0 && !hasInteractionCard) return null;
+  if (compactRows.length === 0) return null;
 
   const avatarNode = hideAvatar ? null : character.avatarUrl && !avatarFailed ? (
       <img
@@ -415,16 +422,6 @@ export default function Thinking({
               }
             />
           </div>
-          {uniqueTools.length > 0 && (
-            <div className="mt-3 flex flex-col gap-2">
-              {uniqueTools.map((tool) => (
-                <InteractionCard
-                  key={tool.id || `${tool.name}:${tool.args}`}
-                  tool={tool}
-                />
-              ))}
-            </div>
-          )}
         </div>
       </div>
     </div>

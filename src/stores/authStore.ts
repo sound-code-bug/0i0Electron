@@ -3,8 +3,7 @@ import { persist } from 'zustand/middleware'
 import type { SessionUser } from '@/pages/login/components/types'
 import { getUserInfo, type UserInfo } from '@/services/api/client-user'
 import {
-  clearClientRefreshToken,
-  clearClientToken,
+  clearClientAuthSession,
   getClientToken,
 } from '@/services/api/index'
 import { clearCachedMessages } from '@/services/message-cache'
@@ -120,10 +119,40 @@ interface AuthState {
   fetchUserInfo: () => Promise<UserInfo | null>
   /** 直接设置用户信息（外部已获取数据时使用） */
   setUserInfo: (info: UserInfo | null) => void
+  /**
+   * 用资料保存接口的返回值同步账号资料。
+   * 只覆盖资料字段，避免把并发更新过的积分等字段回退成旧快照。
+   */
+  applyUserProfile: (
+    info: UserInfo,
+    options?: { broadcast?: boolean },
+  ) => void
 }
 
 /** 正在进行的 fetchUserInfo Promise（模块级，防止并发重复请求） */
 let fetchUserInfoPromise: Promise<UserInfo | null> | null = null
+
+/**
+ * 用户信息本地写入版本。
+ *
+ * 资料保存会直接把接口返回的用户信息写进 store；保存前发出的 /users/info
+ * 请求如果晚到，不能再用旧值把刚保存的昵称、头像、性别覆盖回去。
+ */
+let userInfoRevision = 0
+
+/** 作废进行中的用户信息请求（切换账号 / 退出登录时使用） */
+function invalidateUserInfoFetch(): void {
+  userInfoRevision += 1
+  fetchUserInfoPromise = null
+}
+
+/** 把资料变更广播给其它窗口（设置窗口 / 主窗口共用同一个账号） */
+function broadcastUserProfile(profile: UserInfo): void {
+  if (typeof window === 'undefined' || !window.ipcRenderer) return
+  void window.ipcRenderer
+    .invoke('auth:user-profile:sync', profile)
+    .catch(() => {})
+}
 
 /** 全局登录会话 store：自动持久化到 localStorage */
 export const useAuthStore = create<AuthState>()(
@@ -131,17 +160,20 @@ export const useAuthStore = create<AuthState>()(
     (set, get) => ({
       user: null,
       setSession: (user) => {
+        // 上一个账号还在途中的资料请求不能沿用到新账号
+        invalidateUserInfoFetch()
         set({ user })
         // 登录成功后立即拉取用户信息：侧边栏等组件以 userInfo 判断登录态，
         // 不主动拉取会一直显示未登录（鸡生蛋问题）。
         void get().fetchUserInfo()
       },
       clearSession: () => {
-        clearClientToken()
-        clearClientRefreshToken()
+        clearClientAuthSession()
         // 先清用户态再清会话：避免其它订阅者在 user 变 null 时读到旧账号数据
         clearUserScopedState()
-        set({ user: null, userInfo: null })
+        // 退出时作废在途请求，避免它回来后把旧账号资料写回 store
+        invalidateUserInfoFetch()
+        set({ user: null, userInfo: null, userInfoLoading: false })
       },
 
       userInfo: null,
@@ -156,27 +188,63 @@ export const useAuthStore = create<AuthState>()(
         // 已有进行中的请求 → 复用同一个 Promise，避免并发重复
         if (fetchUserInfoPromise) return fetchUserInfoPromise
 
+        const requestRevision = userInfoRevision
         set({ userInfoLoading: true })
-        fetchUserInfoPromise = getUserInfo()
+
+        let request: Promise<UserInfo | null>
+        request = getUserInfo()
           .then((res) => {
             if (res.status === 200 && res.data) {
+              // 请求期间资料已被保存/修改：以本地新值为准，丢弃这份旧数据
+              if (requestRevision !== userInfoRevision) return get().userInfo
+              userInfoRevision += 1
               set({ userInfo: res.data, userInfoLoading: false })
               return res.data
             }
-            set({ userInfoLoading: false })
+            if (requestRevision === userInfoRevision) {
+              set({ userInfoLoading: false })
+            }
             return null
           })
           .catch(() => {
-            set({ userInfoLoading: false })
+            if (requestRevision === userInfoRevision) {
+              set({ userInfoLoading: false })
+            }
             return null
           })
           .finally(() => {
-            fetchUserInfoPromise = null
+            // 请求被作废后可能已有新请求，不能把新 Promise 一起清掉
+            if (fetchUserInfoPromise === request) fetchUserInfoPromise = null
           })
 
-        return fetchUserInfoPromise
+        fetchUserInfoPromise = request
+        return request
       },
-      setUserInfo: (info) => set({ userInfo: info }),
+      setUserInfo: (info) => {
+        // 保存资料后的本地写入立即生效，并让更早发出的请求结果失效
+        userInfoRevision += 1
+        set({ userInfo: info, userInfoLoading: false })
+      },
+      applyUserProfile: (info, options) => {
+        const current = get().userInfo
+        const next = current
+          ? {
+              ...current,
+              user_nickname: info.user_nickname,
+              username: info.username,
+              avatar: info.avatar,
+              user_pic: info.user_pic,
+              profile_avatar_text: info.profile_avatar_text,
+              profile_description: info.profile_description,
+              gender: info.gender,
+            }
+          : info
+        userInfoRevision += 1
+        set({ userInfo: next, userInfoLoading: false })
+        // 设置窗口和主窗口各自持有一份 authStore：保存方广播给主进程，
+        // 其他窗口收到后直接更新；接收方不能再广播，避免来回死循环。
+        if (options?.broadcast !== false) broadcastUserProfile(info)
+      },
     }),
     {
       name: SESSION_KEY,
@@ -194,6 +262,35 @@ export const useAuthStore = create<AuthState>()(
 
 /** 非 hook 场景读取当前用户（如路由守卫、请求层） */
 export const getAuthUser = (): SessionUser | null => useAuthStore.getState().user
+
+/**
+ * token 静默轮换后同步持久化会话里的 token。
+ * 请求层使用独立存储键，但部分页面会从 session.user 读取 token 做缓存隔离，
+ * 不同步会让 UI 会话与真实凭证长期不一致。
+ */
+if (typeof window !== 'undefined') {
+  window.addEventListener('0i0:auth-token-refreshed', (event) => {
+    const token = String(
+      (event as CustomEvent<{ token?: string }>).detail?.token ?? '',
+    ).trim()
+    if (!token) return
+    const current = useAuthStore.getState().user
+    if (!current || !('token' in current) || current.token === token) return
+    useAuthStore.setState({ user: { ...current, token } })
+  })
+
+  // 另一个窗口保存了资料：接收主进程转发的完整用户信息，更新本地 store。
+  // 不再广播回去，避免两个窗口互相触发。
+  window.ipcRenderer?.on(
+    'auth:user-profile:changed',
+    (_event: unknown, payload: unknown) => {
+      if (!payload || typeof payload !== 'object') return
+      useAuthStore
+        .getState()
+        .applyUserProfile(payload as UserInfo, { broadcast: false })
+    },
+  )
+}
 
 /**
  * 401 登录失效（token 已被请求层清除）必须视为登出。

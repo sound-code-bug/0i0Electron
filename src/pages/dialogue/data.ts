@@ -74,6 +74,14 @@ export interface GroupConversation extends DialogueConversationBase {
   avatar: string;
   color: string;
   members: DialogueCharacterId[];
+  /** 群成员展示资料（姓名 / 头像），会话列表拼群头像用 */
+  memberProfiles?: DialogueGroupMember[];
+}
+
+export interface DialogueGroupMember {
+  id: DialogueCharacterId;
+  name: string;
+  icon: string;
 }
 
 export interface StoryConversation extends DialogueConversationBase {

@@ -5,13 +5,14 @@ import { ScrollArea } from "@/layout";
 import GroupAvatar from "@/components/groups/GroupAvatar";
 import WeChatCreateGroupDialog from "@/components/groups/CreateGroupDialog";
 
-import { getAgents, type Agent } from "@/services/api/client-characters";
+import { getContactAgents, type Agent } from "@/services/api/client-characters";
 import {
   createGroup,
   getGroups,
   type GroupConversation,
 } from "@/services/api/client-groups";
 import { attachUrl } from "@/utils/attach";
+import { getNameIndexLetter } from "@/utils/pinyin-index";
 import {
   Dialog,
   DialogContent,
@@ -395,6 +396,10 @@ function LegacyCreateGroupDialog({
   const [stories] = useState<Agent[]>([]);
   const [storyAgentId, setStoryAgentId] = useState<number | null>(null);
   const [storyKeyword, setStoryKeyword] = useState("");
+  const portalContainer =
+    typeof document !== "undefined"
+      ? (document.querySelector<HTMLElement>(".app-window") ?? undefined)
+      : undefined;
 
   useEffect(() => {
     if (!open) return;
@@ -402,9 +407,9 @@ function LegacyCreateGroupDialog({
     setSelected([]);
     setCharKeyword("");
     setGroupsOpen(false);
-    void Promise.all([getAgents({ category: 1 }), getGroups()])
-      .then(([c, groups]) => {
-        setCharacters(c.data?.data ?? []);
+    void Promise.all([getContactAgents(), getGroups()])
+      .then(([contacts, groups]) => {
+        setCharacters(contacts.data?.data ?? []);
         setExistingGroups(groups.data ?? []);
       })
       .catch(() => {});
@@ -448,9 +453,7 @@ function LegacyCreateGroupDialog({
   const groupedCharacters = filteredCharacters.reduce<
     Record<string, Agent[]>
   >((groups, character) => {
-    const key = /^[A-Za-z]/.test(character.name)
-      ? character.name[0].toUpperCase()
-      : "角色";
+    const key = getNameIndexLetter(character.name);
     (groups[key] ??= []).push(character);
     return groups;
   }, {});
@@ -485,6 +488,7 @@ function LegacyCreateGroupDialog({
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       {/* DialogContent 只做 portal 容器，所有布局由内部 fixed wrapper 完成 */}
       <DialogContent
+        portalContainer={portalContainer}
         className="
   !block !p-0 !gap-0 !bg-transparent !border-0 !shadow-none !max-w-none w-0 h-0
   [&>button]:hidden

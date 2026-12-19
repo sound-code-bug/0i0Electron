@@ -1846,9 +1846,13 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
             </div>
           )}
 
-          <ScrollArea className="flex-1">
-            <main className="h-full">{children}</main>
-          </ScrollArea>
+          {hideSidebar ? (
+            <main className="h-full min-h-0 overflow-hidden">{children}</main>
+          ) : (
+            <ScrollArea className="flex-1">
+              <main className="h-full">{children}</main>
+            </ScrollArea>
+          )}
         </div>
       </div>
 

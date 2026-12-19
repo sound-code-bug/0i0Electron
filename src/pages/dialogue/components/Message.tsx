@@ -217,6 +217,14 @@ interface MessageProps {
   turnActive?: boolean;
   /** 是否渲染底部的耗时/积分行；一个回合只在最后一条上显示 */
   showCostMeta?: boolean;
+  /**
+   * 本回合的过程正由时间线末尾的状态区（思考中 / 执行中）统一承载。
+   *
+   * 等待期间那条状态区已经把「现在在做什么」和走过的步骤列清楚了，
+   * 消息里再摆一遍执行记录就是同一件事说两遍，这里让位；回合收尾后
+   * 状态区收起，执行记录照常回到消息里供复盘。
+   */
+  statusAreaActive?: boolean;
   /** 重发一条失败的发言（后端 5 分钟内同句会复用上一轮，不会重复落库） */
   onRetryMessage?: (text: string, messageId: number) => void;
 }
@@ -295,6 +303,7 @@ export default function Message({
   liveStatus,
   turnActive = false,
   showCostMeta = true,
+  statusAreaActive = false,
   onRetryMessage,
 }: MessageProps) {
   const dialogueCharacters = useDialogueCharactersContext();
@@ -1218,11 +1227,19 @@ export default function Message({
   const workingOnlyShell =
     item.role === "ai" &&
     !hasVisibleTurnBody &&
+    !statusAreaActive &&
     (chipTools.length > 0 || processLines.length > 0);
+  /*
+   * 状态区接管本回合过程时，只有执行记录、还没有正文的中间态整条不渲染：
+   * 过程已经在状态区里说了，这里再留一个「名字 + 空行」只是重复占高度。
+   * 带交互卡、图片占位这类实质内容的（hasVisibleTurnBody）照常渲染。
+   */
+  if (statusAreaActive && !hasVisibleTurnBody && !item.voiceCall) return null;
   const hasChipsRow =
-    Boolean(item.reasoning && !continued) ||
-    chipTools.length > 0 ||
-    processLines.length > 0;
+    !statusAreaActive &&
+    (Boolean(item.reasoning && !continued) ||
+      chipTools.length > 0 ||
+      processLines.length > 0);
   const chipsRow = (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
       {item.reasoning && !continued && (

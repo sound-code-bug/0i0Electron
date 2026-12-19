@@ -5,7 +5,7 @@
  * 没有登记 id 的工具（同步失败、新建未同步）回退传完整 schema。
  */
 import { getDialogueToolDefs } from "@/services/dialogue-toolset";
-import { toolNameOf } from "@/services/capability-router";
+import { toolNameOf } from "@/services/agent-loop-tools";
 
 let toolIdByName = new Map<string, number>();
 let toolIdMapAt = 0;
@@ -63,6 +63,7 @@ const BUILTIN_TOOL_IDS: Record<string, number> = {
   browser_forward: 20,
   browser_reload: 21,
   desktop_list_roots: 22,
+  desktop_workspace_map: 200,
   desktop_active_file: 23,
   desktop_search_files: 24,
   desktop_open_path: 25,
@@ -95,7 +96,6 @@ const BUILTIN_TOOL_IDS: Record<string, number> = {
   // 修改 / 删除模型自己创建的技能（服务端 2026-12-03 登记 id 111）
   manage_client_skill: 111,
   run_skill_script: 52,
-  load_local_skill: 53,
   // 渐进式能力目录（服务端 2026-12-02 登记 id 108-109；list_capabilities 复用 88）
   load_capability: 108,
   load_skill: 109,
@@ -113,7 +113,6 @@ const BUILTIN_TOOL_IDS: Record<string, number> = {
   request_user_approval: 63,
   send_progress_message: 64,
   // 常驻元工具：服务端 2026-11-27 补登记（id 87-93）
-  select_capability: 87,
   list_capabilities: 88,
   web_search: 89,
   web_fetch: 90,

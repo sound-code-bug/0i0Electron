@@ -141,45 +141,9 @@ function parseLegacyToolCallBlocks(blocks: string[]): DsmlToolCall[] {
   return calls
 }
 
-function parseSelectCapabilityTagBlocks(blocks: string[]): DsmlToolCall[] {
-  const calls: DsmlToolCall[] = []
-  for (const block of blocks) {
-    const body = block
-      .replace(/^<selectcapability\b[^>]*>/i, '')
-      .replace(/<\/selectcapability>$/i, '')
-      .trim()
-
-    const capabilityGroups: string[] = []
-    const skillIds: number[] = []
-    const capabilityMatch = body.match(
-      /(?:capability(?:_?groups?|_keys?)?|capabilities)\s*:\s*\[([^\]]*)\]/i,
-    )
-    if (capabilityMatch?.[1]) {
-      for (const value of capabilityMatch[1].split(/[,，]+/)) {
-        const key = value.trim().replace(/^["'“”「」]+|["'“”「」]+$/g, '')
-        if (key) capabilityGroups.push(key)
-      }
-    }
-    const skillMatch = body.match(/skill_?ids?\s*:\s*\[([^\]]*)\]/i)
-    if (skillMatch?.[1]) {
-      for (const value of skillMatch[1].split(/[,，]+/)) {
-        const id = Number(value.trim().replace(/^["'“”「」]+|["'“”「」]+$/g, ''))
-        if (Number.isFinite(id) && id > 0) skillIds.push(Math.trunc(id))
-      }
-    }
-
-    if (capabilityGroups.length === 0 && skillIds.length === 0) continue
-    calls.push({
-      tool_call_id: `text_capability_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
-      name: 'select_capability',
-      arguments: JSON.stringify({
-        capability_groups: [...new Set(capabilityGroups)],
-        skill_ids: [...new Set(skillIds)],
-        reason: '模型以文本形式请求选择能力',
-      }),
-    })
-  }
-  return calls
+function parseSelectCapabilityTagBlocks(_blocks: string[]): DsmlToolCall[] {
+  // 旧选择器已移除。标签仍会被流式过滤器从正文中剥离，但不再转成工具调用。
+  return []
 }
 
 /**
@@ -321,9 +285,9 @@ function splitBareSelectCapabilityText(text: string): {
   calls: DsmlToolCall[]
 } {
   const marker = /\bselect_capability\s*\{/g
-  const calls: DsmlToolCall[] = []
   let output = ''
   let cursor = 0
+  let changed = false
   let match: RegExpExecArray | null
 
   while ((match = marker.exec(text)) !== null) {
@@ -358,23 +322,19 @@ function splitBareSelectCapabilityText(text: string): {
 
     const rawArguments = text.slice(objectStart, objectEnd + 1)
     try {
-      const parsed = JSON.parse(rawArguments) as Record<string, unknown>
+      JSON.parse(rawArguments)
       output += text.slice(cursor, match.index)
-      calls.push({
-        tool_call_id: `text_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
-        name: 'select_capability',
-        arguments: JSON.stringify(parsed),
-      })
       cursor = objectEnd + 1
+      changed = true
       marker.lastIndex = cursor
     } catch {
       // JSON 不完整时继续扫描下一个候选。
     }
   }
 
-  if (calls.length === 0) return { text, calls }
+  if (!changed) return { text, calls: [] }
   output += text.slice(cursor)
-  return { text: output.trim(), calls }
+  return { text: output.trim(), calls: [] }
 }
 
 export function createLegacyToolCallStreamFilter(): DsmlStreamFilter {

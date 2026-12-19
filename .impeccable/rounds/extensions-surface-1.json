@@ -1,0 +1,67 @@
+{
+  "title": "扩展中心 · 版面结构",
+  "question": "扩展中心首页要改的是一套结构：三套都在现有视觉变量内，锁定一套，我按它重建页面和骨架屏。",
+  "options": [
+    {
+      "id": "command-deck",
+      "kind": "assigned",
+      "label": "检索台",
+      "kicker": "THE ROLL",
+      "lineage": "包管理器与命令面板（npm / VS Code Quick Open）",
+      "thesis": "搜索框是页面主体，类型和分类降级成结果上方的可点标签。",
+      "palette": ["#15803d", "#16a34a", "#f5f7fa", "#14181f"],
+      "materials": ["整块绿色页头", "1px 细线分隔", "等宽数字读数"],
+      "viewport": "绿色页头里放标题、技能/工具切换、搜索框和 我安装的/创建；页头下压着一条分类色点标签行与排序，再往下是两列高密度条目，一屏可见 8 条。",
+      "risk": "偏检索而非浏览，能不能发现新扩展全看分类标签的表达力。",
+      "raised": [
+        {
+          "from": "design-annual-s-plate-section",
+          "raise": "分隔全靠 1px 细线，分类、版本、计数一律用等宽大写小标签，不用卡片描边堆叠。"
+        },
+        {
+          "from": "crouwel-grid-specimen",
+          "raise": "结果区保留一条常驻列刻度，分类色作为整块页面级色面（页头与分组色点）承担选择与归属。"
+        },
+        {
+          "from": "vernacular-ephemera-jet-age-ticket-wallet",
+          "raise": "已安装不是灰按钮，是同位置盖上的“已签发”印记，状态替换文字而不让控件消失。"
+        },
+        {
+          "from": "variable-font-specimen",
+          "raise": "筛选结果用等宽数字实时读出（当前 20 / 共 33），数字随输入跳变。"
+        }
+      ],
+      "comp": ".impeccable/mocks/decision/command-deck.webp",
+      "html": ".impeccable/mocks/decision/command-deck.html"
+    },
+    {
+      "id": "category-rail",
+      "kind": "dealt",
+      "label": "分类轨道",
+      "lineage": "文件管理器与素材库的分类侧轨",
+      "thesis": "左轨常驻分类导航，右侧按分类分组的密集网格，分类色变成页面的数据语言。",
+      "palette": ["#0e7490", "#f59e0b", "#f5f7fa", "#14181f"],
+      "materials": ["200px 分类轨道", "分类色点", "分组标题细线"],
+      "viewport": "左侧轨道列类型、分类色点与计数、我安装的；右侧吸顶工具条加三个分组，每组一行四列紧凑卡。",
+      "risk": "左轨吃掉横向空间，窄窗口要折叠；分组名与左轨选中态信息重复。",
+      "comp": ".impeccable/mocks/decision/category-rail.webp",
+      "html": ".impeccable/mocks/decision/category-rail.html"
+    },
+    {
+      "id": "index-inspector",
+      "kind": "dealt",
+      "label": "索引 + 检查器",
+      "lineage": "邮件客户端与 IDE 的主从布局",
+      "thesis": "左侧单列索引，右侧常驻详情检查器，安装发生在看清它做什么之后。",
+      "palette": ["#4f46e5", "#334155", "#f5f7fa", "#ffffff"],
+      "materials": ["主从两栏", "选中行高亮", "详情字段表"],
+      "viewport": "顶部一条工具条；下方左侧单列条目行带选中态，右侧 340px 检查器给出大图标、类型·分类·版本、完整描述、标签与安装按钮。",
+      "risk": "两栏在窄窗口要退化成整页切换，检查器空态需要专门处理。",
+      "comp": ".impeccable/mocks/decision/index-inspector.webp",
+      "html": ".impeccable/mocks/decision/index-inspector.html"
+    }
+  ],
+  "reroll": { "registers": ["safer", "bolder"] },
+  "buildPath": { "value": "code", "toggle": true },
+  "steer": true
+}

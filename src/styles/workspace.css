@@ -1055,7 +1055,9 @@
 /* Authentication */
 .auth-page {
   display: grid;
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
   grid-template-columns: minmax(360px, 0.82fr) minmax(480px, 1.18fr);
   background: var(--color-bg-primary);
 }
@@ -1063,7 +1065,7 @@
 .auth-brand-panel {
   position: relative;
   display: flex;
-  min-height: 100%;
+  min-height: 0;
   flex-direction: column;
   justify-content: space-between;
   overflow: hidden;
@@ -1133,9 +1135,13 @@
 .auth-brand-copy {
   position: relative;
   z-index: 1;
+  display: flex;
+  min-height: 0;
   max-width: 440px;
+  flex-direction: column;
+  justify-content: center;
   margin-block: auto;
-  padding-block: 64px;
+  padding-block: clamp(20px, 4vh, 48px);
 }
 
 .auth-brand-copy p {
@@ -1194,14 +1200,18 @@
 
 .auth-form-panel {
   display: flex;
-  min-height: 100%;
+  min-height: 0;
   align-items: center;
   justify-content: center;
-  padding: 36px 24px;
+  overflow: hidden;
+  padding: 24px;
+  box-sizing: border-box;
 }
 
 .auth-form-wrap {
   width: min(100%, 380px);
+  max-height: 100%;
+  overflow: hidden;
 }
 
 .auth-mobile-logo {
@@ -1249,6 +1259,46 @@
   color: var(--color-text-primary);
   background: var(--color-bg-secondary);
   box-shadow: 0 1px 3px rgba(15, 25, 19, 0.08);
+}
+
+/* 窗口高度不足时压缩纵向间距，保证登录页始终整屏展示、不出现滚动。 */
+@media (max-height: 820px) {
+  .auth-form-panel {
+    padding: 14px 24px;
+  }
+
+  .auth-back {
+    margin-bottom: 14px;
+  }
+
+  .auth-form-wrap .space-y-5 > :not(:last-child) {
+    margin-block-start: 12px;
+  }
+
+  .auth-form-wrap .space-y-4 > :not(:last-child) {
+    margin-block-start: 9px;
+  }
+
+  .auth-mode-tabs {
+    margin-bottom: 14px;
+  }
+
+  .auth-form-wrap .mt-7,
+  .auth-form-wrap .mt-6 {
+    margin-top: 14px;
+  }
+
+  .auth-mobile-logo {
+    margin-bottom: 14px;
+  }
+
+  .auth-brand-copy {
+    padding-block: 16px;
+  }
+
+  .auth-brand-copy h1 {
+    font-size: clamp(26px, 3.4vw, 38px);
+  }
 }
 
 @media (max-width: 900px) {

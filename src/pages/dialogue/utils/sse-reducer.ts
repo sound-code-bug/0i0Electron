@@ -61,6 +61,7 @@ export function toRunningRecord(tc: ToolResultPayload): ToolRecord {
     args: tc.arguments,
     label: describeToolCall(tc.name, tc.arguments),
     status: 'running',
+    startedAt: Date.now(),
   }
 }
 

@@ -8,6 +8,7 @@ import {
   ListChecks,
   Pencil,
   RotateCcw,
+  Terminal,
   Timer,
   X,
 } from 'lucide-react'
@@ -204,11 +205,19 @@ export function isSupersededTool(tool: ToolRecord): boolean {
 
 /** 只展示用户能理解的动作，过滤内部编排步骤并压缩参数。 */
 export function isInternalTool(tool: ToolRecord): boolean {
-  return (
-    tool.name === 'select_capability' ||
-    tool.name === 'list_capabilities'
-  )
+  // 只有引擎自动路由的 select_capability 属于内部编排。
+  // 查看可用能力 / 加载能力组是模型主动发起、用户关心的实际动作，
+  // 要留在执行记录和等待区里，不再被当成内部步骤隐藏。
+  return tool.name === 'select_capability'
 }
+
+/** 命令/脚本类工具的标签动作名：这些调用有实打实的命令行可以铺出来。 */
+const COMMAND_ACTIONS: readonly string[] = [
+  '执行命令',
+  '运行脚本',
+  '执行本机脚本',
+  '执行服务器脚本',
+]
 
 function shortToolLabel(tool: ToolRecord): string {
   const label = tool.label || tool.name
@@ -216,16 +225,32 @@ function shortToolLabel(tool: ToolRecord): string {
   if (separator < 0) return label
   const action = label.slice(0, separator)
   return [
-    '执行命令',
-    '运行脚本',
-    '执行本机脚本',
-    '执行服务器脚本',
+    ...COMMAND_ACTIONS,
     '调用接口',
     '操作客户端界面',
     '读取关联',
   ].includes(action)
     ? action
     : label
+}
+
+/**
+ * 「正在执行」那一行要显示的内容。
+ *
+ * 命令/脚本类工具铺出真实命令行（调用方用等宽字体加 `$` 前缀），其余工具铺它的
+ * 动作文案。这里不做二次压缩：单行容器自己会截断，压成摘要反而丢掉了
+ * 「到底跑了什么」这一条最该看的信息。
+ */
+export function describeRunningTool(
+  tool: ToolRecord,
+): { kind: 'command' | 'action'; text: string } {
+  const raw = (tool.label || tool.name || '').trim()
+  if (COMMAND_ACTIONS.includes(shortToolLabel(tool))) {
+    const separator = raw.indexOf('：')
+    const body = separator >= 0 ? raw.slice(separator + 1).trim() : ''
+    return { kind: 'command', text: body || commandSummary(tool) }
+  }
+  return { kind: 'action', text: raw }
 }
 
 /** 历史记录里默认最多铺开几条，其余折进「展开其余 N 项」。 */
@@ -369,12 +394,7 @@ export const ToolChips = memo(function ToolChips({
    */
   for (const tool of items) {
     const action = shortToolLabel(tool)
-    const isCommandLike = [
-      '执行命令',
-      '运行脚本',
-      '执行本机脚本',
-      '执行服务器脚本',
-    ].includes(action)
+    const isCommandLike = COMMAND_ACTIONS.includes(action)
     const label = isCommandLike ? commandSummary(tool) : action
     const key = isCommandLike ? `${tool.name}:${label}` : label
     const existing = groups.find((group) => group.key === key)
@@ -531,12 +551,36 @@ export const ToolChips = memo(function ToolChips({
                    */
                   className="flex w-full items-start gap-1.5 rounded-md px-1.5 py-[3px] text-left text-[10.5px] leading-[1.5] text-(--dlg-text-faint) transition-colors hover:text-(--dlg-text-muted)"
                 >
-                  <span className={`mt-[5px] size-1 shrink-0 rounded-full opacity-70 ${statusDot}`} />
+                  {isCommandGroup ? (
+                    /*
+                     * 命令类单独给一个终端图标，贴近主流 Agent 里「Ran $…」那种
+                     * 工具调用行：图标按状态上色，执行中轻微脉冲，一眼区分出
+                     * 「这是在跑命令」而不是在搜索或读文件。
+                     */
+                    <Terminal
+                      strokeWidth={2}
+                      className={`mt-[2px] size-3 shrink-0 ${
+                        groupStatus === 'error'
+                          ? 'text-red-500'
+                          : groupStatus === 'running'
+                            ? 'animate-pulse text-(--color-accent) motion-reduce:animate-none'
+                            : 'text-(--dlg-text-faint) opacity-70'
+                      }`}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <span className={`mt-[5px] size-1 shrink-0 rounded-full opacity-70 ${statusDot}`} />
+                  )}
                   <span
                     className={`min-w-0 flex-1 ${
-                      isCommandGroup ? 'break-all' : 'truncate'
+                      isCommandGroup
+                        ? 'break-all [font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace]'
+                        : 'truncate'
                     }`}
                   >
+                    {isCommandGroup && (
+                      <span className="mr-1 select-none text-(--dlg-text-faint) opacity-60">$</span>
+                    )}
                     {group.label}
                     {group.tools.length > 1 && (
                       <span className="ml-1.5 text-[10px] tabular-nums opacity-50">

@@ -642,6 +642,97 @@
 }
 
 /*
+ * 等待期的单行状态：左边一个指示点，右边跟着当前动作或命令。
+ *
+ * 整行不换行，宽度不够时由各段自己截断：命令是主位，推理片段是次要信息，
+ * 空间紧张时先让位（flex-shrink 给得更大）。
+ */
+.thinking-live-line {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.thinking-live-text {
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  animation: dialogue-live-reveal 320ms ease-out;
+}
+
+.thinking-live-prompt {
+  flex: 0 0 auto;
+  color: var(--dlg-text-faint);
+  font-size: 11px;
+  opacity: 0.7;
+  user-select: none;
+}
+
+.thinking-live-command {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dlg-text-mid);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.thinking-live-action,
+.thinking-live-reasoning,
+.thinking-live-note {
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.6;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.thinking-live-action {
+  color: var(--dlg-text-mid);
+  font-size: 11.5px;
+}
+
+/* 推理片段：比动作文案低一档，读的时候是背景信息 */
+.thinking-live-reasoning,
+.thinking-live-note {
+  color: var(--dlg-text-faint);
+  font-size: 10.5px;
+}
+
+.thinking-live-note {
+  flex: 0 2 auto;
+}
+
+/*
+ * 入场：从左侧一点点揭开，像内容正在写进去，而不是整块跳出来。
+ * 只在动作 / 阶段切换时触发（由 liveKey 控制），流式变化的文本不重放。
+ */
+@keyframes dialogue-live-reveal {
+  from {
+    opacity: 0;
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thinking-live-text {
+    animation: none;
+  }
+}
+
+/*
  * 过程步骤逐条推入：新步骤从下方轻轻上推 + 淡入。
  *
  * 之前一包阶段同时到达时整块瞬间替换，读起来像「啪」地换了一屏；
@@ -666,6 +757,49 @@
 @media (prefers-reduced-motion: reduce) {
   .dialogue-stage-push {
     animation: none;
+  }
+}
+
+/*
+ * 进行中文字微光：一束比底色更亮的光带沿文字横向扫过。
+ *
+ * 主流 Agent 界面里「思考中 / 工具调用中」靠的就是这束扫光，而不是转圈 spinner：
+ * 它贴在当前步骤的文案上，既说清在等什么，又不占额外高度。底色用 text-mid，
+ * 扫光带用 text（近前景），两端回落到底色，形成来回流动的呼吸感。
+ */
+.dialogue-thinking-shimmer {
+  background: linear-gradient(
+    100deg,
+    var(--dlg-text-mid) 0%,
+    var(--dlg-text-mid) 35%,
+    var(--dlg-text) 50%,
+    var(--dlg-text-mid) 65%,
+    var(--dlg-text-mid) 100%
+  );
+  background-size: 220% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: dialogue-thinking-shimmer 1.9s linear infinite;
+  will-change: background-position;
+}
+
+@keyframes dialogue-thinking-shimmer {
+  from {
+    background-position: 160% 0;
+  }
+  to {
+    background-position: -60% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dialogue-thinking-shimmer {
+    animation: none;
+    background: none;
+    color: var(--dlg-text);
+    -webkit-text-fill-color: currentColor;
   }
 }
 

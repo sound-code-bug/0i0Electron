@@ -9,7 +9,7 @@ import {
   getRuntimeTools,
   loadCustomToolRegistry,
 } from '@/services/custom-tool-registry'
-import { markFreshTool } from '@/services/capability-router'
+import { markFreshTool } from '@/services/agent-loop-tools'
 import { createInteraction } from '@/services/interaction-tools'
 
 /**

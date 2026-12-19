@@ -6,7 +6,7 @@
  */
 import { post } from "@/utils/request";
 import { getDialogueToolDefs } from "@/services/dialogue-toolset";
-import { toolNameOf } from "@/services/capability-router";
+import { toolNameOf } from "@/services/agent-loop-tools";
 
 const SYNC_STORAGE_KEY = "0i0:tool-schema-sync:fingerprint";
 const SYNC_THROTTLE_MS = 10 * 60 * 1000;

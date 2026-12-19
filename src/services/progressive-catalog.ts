@@ -2,8 +2,7 @@
  * 渐进式能力目录（progressive disclosure），对齐 Hermes 的 tool_search 三件套。
  *
  * 解决的问题：过去每一轮都把「基础工具 + 已选能力组」的完整 schema 一次性交给模型，
- * 几十个工具、每个几百字描述，既烧 token 又让模型在长清单里挑错。更糟的是
- * 服务端还要先跑一次决策模型做「能力预路由」，首包前串行阻塞。
+ * 几十个工具、每个几百字描述，既烧 token 又让模型在长清单里挑错。
  *
  * 现在只有三件事：
  *   Level 0  <available_skills>  —— 技能 id + 一句话，进整段会话的 system prompt（不占工具位）
@@ -103,18 +102,23 @@ export function loadedToolNames(tools: unknown[]): Set<string> {
 }
 
 /** 目录里应该出现的能力组：去掉已常驻/已展开的。 */
-export function capabilityOptions(currentTools: unknown[]): CapabilityOption[] {
+export function capabilityOptions(
+  currentTools: unknown[],
+  availableTools: unknown[] = currentTools,
+): CapabilityOption[] {
   const loaded = loadedToolNames(currentTools)
+  const available = loadedToolNames(availableTools)
   const options: CapabilityOption[] = []
   for (const key of Object.keys(CAPABILITY_TOOL_GROUPS)) {
     const names = capabilityToolNames([key])
-    if (names.length === 0) continue
-    const isLoaded = names.every((name) => loaded.has(name))
+    const usable = names.filter((name) => available.has(name))
+    if (usable.length === 0) continue
+    const isLoaded = usable.every((name) => loaded.has(name))
     options.push({
       key,
       label: CAPABILITY_LABELS[key] ?? key,
       summary: CAPABILITY_SUMMARIES[key] ?? '',
-      tools: Array.from(new Set(names)),
+      tools: Array.from(new Set(usable)),
       loaded: isLoaded,
     })
   }
@@ -216,6 +220,8 @@ export function buildProgressiveTools(options: {
   metaOnly?: boolean
   /** 本轮上层已经下发的工具，用于透传 web_search / web_fetch。 */
   availableTools?: unknown[]
+  /** 本机权限允许的完整工具集；展开组时只能从这里恢复 schema。 */
+  allowedTools?: unknown[]
 }): unknown[] {
   const keywords = (options.metaOnly ? [] : options.selectedCapabilityKeys)
     .concat(options.expandedCapabilityKeys)
@@ -226,10 +232,19 @@ export function buildProgressiveTools(options: {
       throw new Error(`progressive-catalog: 未知能力组 ${key}，本机没有对应工具`)
     }
   }
-  const passthrough = (options.availableTools ?? []).filter((tool) =>
+  const available = options.availableTools ?? []
+  const passthrough = available.filter((tool) =>
     PASSTHROUGH_TOOL_NAMES.has(toolNameOf(tool)),
   )
-  const defs = [...capabilityToolDefs([...keys]), ...passthrough]
+  const allowedNames = options.allowedTools
+    ? loadedToolNames(options.allowedTools)
+    : null
+  const defs = [
+    ...capabilityToolDefs([...keys]).filter(
+      (tool) => !allowedNames || allowedNames.has(toolNameOf(tool)),
+    ),
+    ...passthrough,
+  ]
   const meta = [LIST_CAPABILITIES_TOOL, LOAD_CAPABILITY_TOOL, LOAD_SKILL_TOOL]
   const seen = new Set<string>()
   const merged: unknown[] = []
@@ -257,6 +272,7 @@ function done(payload: Record<string, unknown>): ToolResultPayload {
 export async function executeProgressiveTool(
   call: { tool_call_id: string; name: string; arguments: string },
   currentTools: unknown[],
+  availableTools: unknown[] = currentTools,
 ): Promise<ToolResultPayload | null> {
   if (
     call.name !== LIST_CAPABILITIES_TOOL_NAME &&
@@ -284,7 +300,7 @@ export async function executeProgressiveTool(
 
   if (call.name === LIST_CAPABILITIES_TOOL_NAME) {
     const keyword = String(args.keyword ?? '').trim()
-    const options = capabilityOptions(currentTools).filter((option) =>
+    const options = capabilityOptions(currentTools, availableTools).filter((option) =>
       keyword
         ? option.label.includes(keyword) ||
           option.summary.includes(keyword) ||
@@ -307,7 +323,19 @@ export async function executeProgressiveTool(
         capabilities: localCapabilityKeys(),
       })
     }
-    const defs = capabilityToolDefs([key])
+    const available = loadedToolNames(availableTools)
+    const defs = capabilityToolDefs([key]).filter((tool) =>
+      available.has(toolNameOf(tool)),
+    )
+    if (defs.length === 0) {
+      const availableKeys = capabilityOptions(currentTools, availableTools)
+        .map((option) => option.key)
+      return finish({
+        ok: false,
+        error: `能力组 ${key} 在当前本机权限内没有可执行工具`,
+        capabilities: availableKeys,
+      })
+    }
     return finish({
       ok: true,
       key,
@@ -361,6 +389,58 @@ export async function executeProgressiveTool(
   }
 }
 
+export interface LocalSkillCandidate {
+  id: string
+  name: string
+  description: string
+  kind: 'skill' | 'plugin'
+}
+
+/**
+ * 把本地注册表整理成发给后端模型的封闭候选集。
+ *
+ * 客户端只负责报告“本机有什么”，不判断本轮该用哪一个；是否加载正文、
+ * 选择哪个插件能力组，统一交给后端模型根据名称和描述判断。
+ */
+export function buildAvailableSkillCandidates(
+  entries: Array<{
+    id: string
+    name: string
+    desc?: string
+    kind?: string
+    status?: string
+  }>,
+  descLimit = 1000,
+): LocalSkillCandidate[] {
+  const seen = new Set<string>()
+  const candidates: LocalSkillCandidate[] = []
+  for (const entry of entries || []) {
+    const id = String(entry?.id ?? '').trim().slice(0, 160)
+    const name = String(entry?.name ?? '').trim().slice(0, 200)
+    if (
+      !id ||
+      !name ||
+      entry.status === 'unavailable' ||
+      seen.has(id)
+    ) {
+      continue
+    }
+    seen.add(id)
+    const description = String(entry.desc ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, descLimit)
+    candidates.push({
+      id,
+      name,
+      description,
+      kind: entry.kind === 'plugin' ? 'plugin' : 'skill',
+    })
+    if (candidates.length >= 100) break
+  }
+  return candidates
+}
+
 /**
  * 把技能注册表写成 <available_skills> 块，进 system prompt。
  *
@@ -371,15 +451,11 @@ export function buildAvailableSkillsBlock(
   entries: Array<{ id: string; name: string; desc?: string; kind?: string; status?: string }>,
   descLimit = 120,
 ): string {
-  const rows = (entries || [])
-    .filter((entry) => entry && entry.id && entry.status !== 'unavailable')
-    .map((entry) => {
-      const desc = String(entry.desc ?? '')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, descLimit)
-      return `- ${entry.id}: ${entry.name || entry.id}${desc ? ` — ${desc}` : ''}`
-    })
+  const rows = buildAvailableSkillCandidates(entries, descLimit).map((entry) => {
+    const label = entry.kind === 'plugin' ? '插件' : '技能'
+    return `- ${entry.id} [${label}]: ${entry.name}`
+      + (entry.description ? ` — ${entry.description}` : '')
+  })
   if (rows.length === 0) return ''
   return [
     '<available_skills>',

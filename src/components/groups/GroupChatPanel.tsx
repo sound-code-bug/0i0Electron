@@ -5,6 +5,7 @@ import {
   deleteGroup,
   getGroupMessages,
   pollGroupMessages,
+  relayGroupTurn,
   renameGroup,
   storeGroupImage,
   streamGroupChat,
@@ -24,24 +25,32 @@ import {
   type SSEPayload,
   type ToolResultPayload,
 } from '@/services/api/client-chat'
+import { describeToolCall } from '@/services/agent-tools'
 import {
-  describeToolCall,
-  executeAgentTool,
-} from '@/services/agent-tools'
+  buildAgentRoundTools,
+  buildAgentToolContext,
+  buildSkillCatalogForRound,
+  composeProgressiveToolset,
+  executeAgentToolCall,
+  finalizeAgentToolRound,
+  toolResultFailed,
+} from '@/services/dialogue-agent-loop'
 import { canSendPrivateImages } from '@/services/private-image-policy'
 import { getDialogueToolDefs } from '@/services/dialogue-toolset'
+import { toToolIdsPayloadAsync } from '@/services/tool-id-map'
+import { getClientRuntimeContext } from '@/services/client-context'
+import { isExecutionFirstMode } from '@/services/execution-first-mode'
+import type { LocalSkillCandidate } from '@/services/progressive-catalog'
 import { finishComputerUseTask } from '@/services/computer-use-recorder'
-import {
-  agentSoulKey,
-  loadAgentMemory,
-} from '@/services/agent-memory'
 import { loadLocalMemoryContext } from '@/services/local-memory-context'
 import { loadIdentityContext } from '@/services/skill-runtime'
+import { collectWorkspaceMap } from '@/services/workspace-map'
 import { buildChatUserModels } from '@/stores/modelStore'
 import InteractionCard from '@/pages/dialogue/components/InteractionCard'
 import type { ProcessStage, ToolRecord } from '@/pages/dialogue/types'
 import DialogueComposer from '@/pages/dialogue/components/DialogueComposer'
 import MessageTimeline from '@/pages/dialogue/components/MessageTimeline'
+import { useDialogueCharactersContext } from '@/pages/dialogue/contexts/DialogueCharactersContext'
 import type {
   DialogueCharacter,
   DialogueCharacterId,
@@ -89,6 +98,9 @@ interface GroupChatPanelProps {
 
 /** 每页历史条数，与单聊 / 剧情保持一致 */
 const GROUP_HISTORY_PAGE_SIZE = 20
+
+/** 群聊工具续轮安全阀：与单聊一致，足够长任务跑完，又能防止无限循环。 */
+const MAX_GROUP_TOOL_ROUNDS = 200
 
 /** 群聊历史分页状态，语义对齐 useDialogueHistory 的 ConversationHistoryState */
 interface GroupHistoryState {
@@ -163,6 +175,10 @@ export default function GroupChatPanel({
   onConversationsChanged,
   onConversationRead,
 }: GroupChatPanelProps) {
+  // 角色资料（名称 / 颜色 / 头像）已经由外层 DialogueCharactersProvider
+  // 按当前群成员加载好；等待占位和流式气泡复用同一份，名字颜色、头像才和
+  // 消息气泡、以及单聊等待态保持一致，不再写死灰色。
+  const dialogueCharacters = useDialogueCharactersContext()
   const [group, setGroup] = useState<GroupConversation | null>(null)
   const [messages, setMessages] = useState<GroupMessage[]>([])
   const [loading, setLoading] = useState(true)
@@ -412,6 +428,28 @@ export default function GroupChatPanel({
     return () => clearInterval(timer)
   }, [uuid])
 
+  // 主动消息广播：当前群聊立即拉取新消息，避免等 60 秒轮询。
+  useEffect(() => {
+    const handleProactive = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ conversationUuid?: string }>
+      ).detail
+      if (!detail || detail.conversationUuid !== uuid) return
+      void pollGroupMessages(uuid, serverMessageIdRef.current)
+        .then((res) => {
+          const raw = res.data?.messages
+          const incoming = Array.isArray(raw) ? raw : []
+          if (incoming.length === 0) return
+          setMessages((prev) =>
+            mergeIncomingGroupMessages(prev, incoming),
+          )
+        })
+        .catch(() => {})
+    }
+    window.addEventListener('proactive-message', handleProactive)
+    return () => window.removeEventListener('proactive-message', handleProactive)
+  }, [uuid])
+
   /** 邀请生成图片：确认后基于上下文 + 发起成员头像（保脸）生成 */
   const handleInviteConfirm = async (msg: GroupMessage) => {
     if (generatingInviteId !== null) return
@@ -479,13 +517,18 @@ export default function GroupChatPanel({
 
   /**
    * 一个群聊回合可能包含多次模型/工具往返。每次工具结果都回到发起调用的
-   * 同一成员，并复用单聊的 executeAgentTool，因此桌面操作、浏览器、终端、
+   * 同一成员，并复用单聊的共享 Agent 循环（技能目录、渐进式工具集、
+   * executeAgentToolCall 与工具轮收口），因此桌面操作、浏览器、终端、
    * 技能脚本、审批、摄像头和图片工具在群聊里拥有同样的实际执行能力。
    */
   const runGroupTurn = async (input: {
     message: string
     atAgentId?: number
     toolResults?: ToolResultPayload[]
+    toolsForRequest?: unknown[]
+    localSkills?: LocalSkillCandidate[]
+    userText?: string
+    hadToolActivity?: boolean
     assistantReasoningContent?: string
     images?: string[]
     privateImages?: string[]
@@ -501,12 +544,21 @@ export default function GroupChatPanel({
     clientMemoryContext?: string
     identityContext?: string
     virtualLifeEnabled?: boolean
+    groupRelay?: boolean
+    relayDepth?: number
+    allowRelay?: boolean
+    relayFallback?: boolean
+    silentStreak?: number
     round?: number
     signal: AbortSignal
   }): Promise<void> => {
     const round = input.round ?? 0
+    const userText = input.userText ?? input.message
     let reasoning = ''
     let streamError = ''
+    let assistantProduced = false
+    let groupSilent = false
+    let sawToolActivity = false
     let responderAgentId = input.atAgentId ?? 0
     const pendingCalls: Array<{
       tool_call_id: string
@@ -515,18 +567,11 @@ export default function GroupChatPanel({
     }> = []
 
     // 与角色对话一致：请求发出的瞬间就铺占位计划，而不是等首包。
-    // 群聊在首包之前服务端要先跑决策模型/记忆召回（普通闲聊还会整段缓冲），
-    // 这段等待窗可能长达数秒；只靠 start 事件的话，面板要到回复快出来时才出现，
-    // 看起来就像「群聊没有加载过程」。这里用服务端给的 next_agent_id 预测本轮发言人，
-    // 真实 speaker_agent_id 到达后会被 start 覆盖。
-    const predictedAgentId =
-      input.atAgentId ||
-      (group?.next_agent_id &&
-      group.members.some((member) => member.agent_id === group.next_agent_id)
-        ? group.next_agent_id
-        : group?.members[0]?.agent_id || 0)
-    const thinkingAgentId = predictedAgentId || responderAgentId
-    if (thinkingAgentId) setThinking(String(thinkingAgentId))
+    // 群聊首发言人由服务端决策模型自由选择：在 start 事件给出真实
+    // speaker_agent_id 之前不猜成员，等待行先不出现，否则头像和名字
+    // 会先显示一个人、首包到了又换成另一个人；start 一到直接用真正
+    // 发言的成员显示。工具续轮 / 接话已经指定了发言人，可以立刻铺上。
+    if (input.atAgentId) setThinking(String(input.atAgentId))
     if (round === 0) {
       setThinkingStages(createPreviewStages())
       setThinkingStartedAt(Date.now())
@@ -538,6 +583,52 @@ export default function GroupChatPanel({
      * 客户端猜不到谁发言，所以整份成员清单都带上；没有自建模型时为空。
      */
     const userModelsPayload = await buildChatUserModels(uuid)
+    const forceFinalRound = round >= MAX_GROUP_TOOL_ROUNDS
+    const executionFirst = isExecutionFirstMode(uuid)
+    /*
+     * 与角色对话共用同一套 Agent 循环：先拿本机权限允许的完整工具集，
+     * 再按渐进式目录收口成「元工具 + 已展开能力组」，并通过 tool_ids
+     * 映射给服务端。群聊此前直接整包下发 schema，既没有技能目录，也
+     * 没有 load_capability 的下一轮 schema 回填。
+     */
+    const requestTools = getDialogueToolDefs(
+      responderAgentId || input.atAgentId || undefined,
+      uuid,
+      { executionFirst },
+    )
+    let toolsForRequest =
+      input.toolsForRequest ?? composeProgressiveToolset([], 0, requestTools)
+    if (!forceFinalRound) {
+      toolsForRequest = buildAgentRoundTools(
+        toolsForRequest,
+        requestTools,
+        round,
+      )
+    }
+    const roundToolIdsPayload = forceFinalRound
+      ? { toolIds: [] as number[], fallbackDefs: [] as unknown[] }
+      : await toToolIdsPayloadAsync(toolsForRequest)
+    const groupClientContext: Record<string, unknown> = {
+      ...getClientRuntimeContext(
+        responderAgentId || input.atAgentId || undefined,
+        Boolean(proactiveEnabled),
+        uuid,
+      ),
+      ...(input.clientContext ?? {}),
+      ...(round > 0 ? { tool_round: round } : {}),
+      /*
+       * 群聊此前漏传了这个标记：服务端收到 tool_results 后立刻把工具集裁成
+       * 只有 finish_turn，模型读完一次文件失败后就再也不能调用搜索或列目录。
+       * 普通续轮带上 force_final，服务端保留完整工具集；到安全阀上限再撤掉
+       * 标记并停止下发工具，让模型用 finish_turn 正常收尾。
+       */
+      ...(round > 0 &&
+      (input.toolResults?.length ?? 0) > 0 &&
+      !forceFinalRound
+        ? { force_final: true }
+        : {}),
+    }
+    if (forceFinalRound) delete groupClientContext.force_final
 
     const { stream } = await streamGroupChat(
       uuid,
@@ -556,12 +647,30 @@ export default function GroupChatPanel({
         privateImages: input.privateImages,
         fileIds: input.fileIds,
         localFiles: input.localFiles,
-        clientContext: input.clientContext,
-        tools: getDialogueToolDefs(responderAgentId || undefined, uuid),
+        clientContext:
+          Object.keys(groupClientContext).length > 0
+            ? groupClientContext
+            : undefined,
+        tools:
+          forceFinalRound || toolsForRequest.length === 0
+            ? undefined
+            : roundToolIdsPayload.fallbackDefs.length > 0
+              ? roundToolIdsPayload.fallbackDefs
+              : undefined,
+        toolIds:
+          !forceFinalRound && roundToolIdsPayload.toolIds.length > 0
+            ? roundToolIdsPayload.toolIds
+            : undefined,
+        localSkills:
+          input.localSkills && input.localSkills.length > 0
+            ? input.localSkills
+            : undefined,
+        toolContinuation: round > 0,
         clientSoul: input.clientSoul,
         clientMemoryContext: input.clientMemoryContext,
         identityContext: input.identityContext,
         virtualLifeEnabled: input.virtualLifeEnabled,
+        groupRelay: input.groupRelay,
       },
     )
 
@@ -602,7 +711,21 @@ export default function GroupChatPanel({
           return
         }
         if (event === 'stage') {
-          setThinkingStages((current) => applyStageEvent(current, payload))
+          setThinkingStages((current) => {
+            const stageSpeakerId = Number(payload.speaker_agent_id ?? 0);
+            const scoped =
+              stageSpeakerId > 0 &&
+              !current.some(
+                (stage) => Number(stage.speakerAgentId ?? 0) === stageSpeakerId,
+              )
+                ? createPreviewStages()
+                : current;
+            return applyStageEvent(scoped, payload);
+          })
+          return
+        }
+        if (event === 'reset_draft') {
+          setStreamDraft(null)
           return
         }
         if (event === 'agent_msg') {
@@ -637,6 +760,7 @@ export default function GroupChatPanel({
             ts: Date.now(),
           }
           if (msg.content.trim()) {
+            assistantProduced = true
             // 正文开始到达，过程面板让位给气泡（与角色对话一致）
             setThinking(null)
             // 真实消息（带服务端 id 与积分）落地，草稿退场
@@ -665,6 +789,7 @@ export default function GroupChatPanel({
                 item.tool_call_id === call.tool_call_id,
             )
           ) {
+            sawToolActivity = true
             pendingCalls.push(call)
             const record: ToolRecord = {
               id: call.tool_call_id,
@@ -675,6 +800,7 @@ export default function GroupChatPanel({
                 call.arguments,
               ),
               status: 'running',
+              startedAt: Date.now(),
             }
             setToolCards((prev) =>
               prev.some((item) => item.id === record.id)
@@ -685,6 +811,7 @@ export default function GroupChatPanel({
           return
         }
         if (event === 'done') {
+          groupSilent = payload.group_silent === true
           return
         }
         if (event === 'error') {
@@ -698,16 +825,90 @@ export default function GroupChatPanel({
     )
 
     if (streamError) throw new Error(streamError)
+    if (input.signal.aborted) return
     if (pendingCalls.length === 0) {
-      if (toolCards.length > 0) {
+      if (sawToolActivity || input.hadToolActivity || toolCards.length > 0) {
         finishComputerUseTask(uuid, 'done')
+      }
+      if (
+        (input.allowRelay ?? true) &&
+        responderAgentId > 0 &&
+        (
+          (assistantProduced && !groupSilent) ||
+          (groupSilent && input.relayFallback === true)
+        ) &&
+        !(
+          groupSilent &&
+          (input.silentStreak ?? 0) + 1 >=
+            Math.max(1, group?.members.length ?? 1)
+        )
+      ) {
+        try {
+          const relayRes = await relayGroupTurn(
+            uuid,
+            responderAgentId,
+            input.relayDepth ?? 0,
+            input.signal,
+          )
+          if (
+            input.signal.aborted ||
+            relayRes.status !== 200 ||
+            !relayRes.data
+          ) {
+            return
+          }
+          const nextAgentId =
+            Number(relayRes.data.next_agent_id ?? 0) || 0
+          if (nextAgentId <= 0) return
+          const nextDepth = (input.relayDepth ?? 0) + 1
+          setThinking(String(nextAgentId))
+          setStreamDraft(null)
+          setToolCards([])
+          setThinkingReasoning('')
+          await runGroupTurn({
+            ...input,
+            message: '',
+            atAgentId: nextAgentId,
+            toolResults: undefined,
+            toolsForRequest: undefined,
+            hadToolActivity: false,
+            assistantReasoningContent: undefined,
+            images: undefined,
+            privateImages: undefined,
+            fileIds: undefined,
+            localFiles: undefined,
+            clientSoul: undefined,
+            groupRelay: true,
+            relayDepth: nextDepth,
+            allowRelay: true,
+            relayFallback:
+              relayRes.data.next_speaker?.source === 'rotation',
+            silentStreak: groupSilent
+              ? (input.silentStreak ?? 0) + 1
+              : 0,
+            round: 0,
+            signal: input.signal,
+          })
+        } catch (error) {
+          if (
+            input.signal.aborted ||
+            (error instanceof DOMException && error.name === 'AbortError')
+          ) {
+            return
+          }
+          console.warn('[group-relay] 接话决策失败', error)
+        }
       }
       return
     }
 
     const results: ToolResultPayload[] = []
     const toolImages: string[] = []
+    const responderMember = group?.members.find(
+      (member) => member.agent_id === responderAgentId,
+    )
     for (const call of pendingCalls) {
+      if (input.signal.aborted) return
       let result: ToolResultPayload
       const running: ToolRecord = {
         id: call.tool_call_id,
@@ -715,36 +916,25 @@ export default function GroupChatPanel({
         args: call.arguments,
         label: describeToolCall(call.name, call.arguments),
         status: 'running',
+        startedAt: Date.now(),
       }
       setInteractionTool(running)
       try {
-        result = await executeAgentTool(call, {
+        result = await executeAgentToolCall(call, buildAgentToolContext({
           conversationId: uuid,
+          exposedTools: toolsForRequest,
+          availableTools: requestTools,
           agentId: responderAgentId || undefined,
-          agentName: group?.members.find(
-            (member) =>
-              member.agent_id === responderAgentId,
-          )?.name,
-          agentAvatar: group?.members.find(
-            (member) =>
-              member.agent_id === responderAgentId,
-          )?.icon,
+          agentName: responderMember?.name,
+          agentAvatar: responderMember?.icon,
+          isGroup: true,
+          userText,
+          userImages: input.images,
+          currentUserImages: input.images,
+          executionMode: 'tool_round',
           signal: input.signal,
           supportsInteraction: true,
-        })
-      } catch (error) {
-        result = {
-          tool_call_id: call.tool_call_id,
-          name: call.name,
-          arguments: call.arguments,
-          content: JSON.stringify({
-            ok: false,
-            error:
-              error instanceof Error
-                ? error.message
-                : String(error),
-          }),
-        }
+        }))
       } finally {
         setInteractionTool(null)
       }
@@ -752,15 +942,7 @@ export default function GroupChatPanel({
       if (result.clientImages?.length) {
         toolImages.push(...result.clientImages)
       }
-      let ok = true
-      try {
-        const parsed = JSON.parse(result.content) as {
-          ok?: boolean
-        }
-        ok = parsed.ok !== false
-      } catch {
-        ok = true
-      }
+      const ok = !toolResultFailed(result.content)
       setToolCards((prev) =>
         prev.map((item) =>
           item.id === call.tool_call_id
@@ -768,17 +950,29 @@ export default function GroupChatPanel({
                 ...item,
                 status: ok ? 'done' : 'error',
                 result: result.content,
+                durationMs: item.startedAt
+                  ? Date.now() - item.startedAt
+                  : undefined,
               }
             : item,
         ),
       )
     }
 
+    if (input.signal.aborted) return
+    const finalizedRound = finalizeAgentToolRound({
+      pendingCalls,
+      results,
+      toolsForRequest,
+    })
     await runGroupTurn({
       ...input,
       message: '',
+      userText,
       atAgentId: responderAgentId,
-      toolResults: results,
+      toolResults: finalizedRound.toolResults,
+      toolsForRequest: finalizedRound.toolsForRequest,
+      hadToolActivity: true,
       assistantReasoningContent: reasoning,
       images: input.images,
       // 群聊走的也是同一条 chat 入口：工具画面必须走私有通道，
@@ -788,6 +982,9 @@ export default function GroupChatPanel({
           ? toolImages
           : undefined
         : undefined,
+      groupRelay: false,
+      relayDepth: input.relayDepth ?? 0,
+      allowRelay: input.allowRelay ?? true,
       round: round + 1,
     })
   }
@@ -816,12 +1013,6 @@ export default function GroupChatPanel({
     const controller = new AbortController()
     abortRef.current = controller
     try {
-      const targetAgentId =
-        group?.next_agent_id ??
-        group?.members[0]?.agent_id
-      const targetMember = group?.members.find(
-        (member) => member.agent_id === targetAgentId,
-      )
       const [attachmentImages, fileIds, localFiles] = await Promise.all([
         resolveAttachmentImages(
           attachments.filter((item) => item.isImage),
@@ -829,48 +1020,32 @@ export default function GroupChatPanel({
         Promise.resolve(collectAttachmentFileIds(attachments)),
         Promise.resolve(collectAttachmentLocalFiles(attachments)),
       ])
-      const [clientMemoryContext, identityContext, soul] =
-        await Promise.all([
-          loadLocalMemoryContext(text).catch(() => ''),
-          loadIdentityContext().catch(() => ''),
-          targetAgentId
-            ? loadAgentMemory(
-                agentSoulKey(targetAgentId, targetMember?.name),
-              ).catch(() => null)
-            : Promise.resolve(null),
-        ])
+      const [clientMemoryContext, identityContext, workspaceMap, localSkills] = await Promise.all([
+        loadLocalMemoryContext(text).catch(() => ''),
+        loadIdentityContext().catch(() => ''),
+        collectWorkspaceMap().catch(() => undefined),
+        buildSkillCatalogForRound().catch(() => []),
+      ])
       await runGroupTurn({
         message: text,
-        atAgentId: targetAgentId,
-        clientSoul:
-          soul?.content
-            ?.replace(/<!--[\s\S]*?-->/g, '')
-            .trim() || undefined,
+        userText: text,
+        localSkills,
         clientMemoryContext:
           clientMemoryContext || undefined,
         identityContext: identityContext || undefined,
+        clientContext: workspaceMap?.text
+          ? { workspace_map: workspaceMap.text }
+          : undefined,
         images: attachmentImages,
         fileIds,
         localFiles,
         // 群聊成员始终拥有连续情绪和关系；主动消息开关只控制是否主动开口。
         virtualLifeEnabled: true,
+        groupRelay: false,
+        relayDepth: 0,
+        allowRelay: true,
         signal: controller.signal,
       })
-      if (group?.members.length) {
-        const currentIndex = Math.max(
-          0,
-          group.members.findIndex(
-            (member) => member.agent_id === targetAgentId,
-          ),
-        )
-        const nextMember =
-          group.members[(currentIndex + 1) % group.members.length]
-        setGroup((current) =>
-          current
-            ? { ...current, next_agent_id: nextMember.agent_id }
-            : current,
-        )
-      }
     } catch (e: any) {
       if (!(e instanceof DOMException && e.name === 'AbortError')) {
         message.error(e?.message || '发送失败')
@@ -1033,17 +1208,20 @@ export default function GroupChatPanel({
       (item) => String(item.agent_id) === thinking,
     )
     if (!member) return undefined
+    // 用角色资料里的颜色/头像，名字颜色和头像与消息气泡（按 speakerName
+    // 解析到同一份角色）一致；拿不到时才退回灰色和成员图标。
+    const known = dialogueCharacters.byName[member.name]
     return {
       id: `group-${thinking}`,
       name: member.name,
       avatar: (member.name || '成').slice(0, 1),
-      color: '#64748B',
+      color: known?.color || '#64748B',
       tagline: '',
       status: '',
       emotion: '',
-      avatarUrl: member.icon || undefined,
+      avatarUrl: known?.avatarUrl || member.icon || undefined,
     }
-  }, [thinking, group])
+  }, [thinking, group, dialogueCharacters.byName])
 
   const timelineMessages = useMemo<DialogueMessage[]>(() => {
     const result: DialogueMessage[] = []
@@ -1155,6 +1333,10 @@ export default function GroupChatPanel({
           messages={timelineMessages}
           conversationId={uuid}
           thinking={thinking}
+          // 发送后立刻给「思考中」反馈：首发言人未确定时 thinking 为空，
+          // 等待行只显示状态、不带头像/名字；start 带回真实 speaker 后再补上
+          // 正确成员的身份。这样不会误以为没响应，也不会先显示错的人。
+          sending={sending}
           thinkingStages={thinkingStages}
           thinkingStartedAt={thinkingStartedAt}
           thinkingReasoning={thinkingReasoning}
@@ -1178,7 +1360,9 @@ export default function GroupChatPanel({
             ) : undefined
           }
           footer={
-            toolCards.length > 0 && showStandaloneTools ? (
+            toolCards.length > 0 &&
+            showStandaloneTools &&
+            (!sending || interactionTool !== null) ? (
               <div className="ml-10 flex max-w-[78%] flex-col gap-2">
                 {toolCards.map((tool) => (
                   <div
@@ -1214,16 +1398,14 @@ export default function GroupChatPanel({
         />
       </div>
 
-      <div className="mx-auto w-full max-w-[780px] px-6 pb-5">
+      {/* 输入区外层与角色单聊完全一致：这里只负责 z-30 常驻、不随消息区压缩。
+          宽度与左右留白交给 DialogueComposer 自己处理：compact 模式贴边铺满
+          （只有 px-3），展开模式自带 max-w-[780px] px-6。不要在这里再套一层
+          px-6/max-w，否则群聊输入框会比单聊窄一圈。 */}
+      <div className="relative z-30 w-full shrink-0">
         <DialogueComposer
           isGroup
           isStory={false}
-          responderName={
-            group?.members.find(
-              (member) =>
-                member.agent_id === group.next_agent_id,
-            )?.name
-          }
           showHints={showHints}
           disabled={!loading && (!group || group.members.length === 0)}
           submitDisabled={loading}

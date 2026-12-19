@@ -12,11 +12,6 @@ import {
 import { executeAgentTool, describeToolCall } from "@/services/agent-tools"
 import { getDialogueToolDefs } from "@/services/dialogue-toolset"
 import { getClientRuntimeContext } from "@/services/client-context"
-import {
-  buildRoutedTools,
-  takeRoutedCapabilityKeys,
-  takeRoutedSkillIds,
-} from "@/services/capability-router"
 import { toToolIdsPayload } from "@/services/tool-id-map"
 import { parseSSEStream } from "@/services/api"
 import {
@@ -302,29 +297,14 @@ export default function VoiceCallWindowPage() {
        * 所以这些工具在这里是真能执行的，不是摆设。
        */
       const agentIdNum = Number(target.agentId) || undefined
-      /*
-       * 和对话页一样先跑一次能力预路由。
-       *
-       * 不做这一步，模型每句都要在全量工具里挑，prompt 长、首字慢；
-       * 更麻烦的是服务端拿不到「这轮大概需要哪组能力」的判断，
-       * 只能再从工具集反推，容易多绕一轮 select_capability。
-       * 通话本来就靠「接得快」，这一两百毫秒值得花。
-       */
-      const routedTools = await buildRoutedTools(
-        conversationId,
-        getDialogueToolDefs(agentIdNum, conversationId),
-        text,
-        false,
-      )
-      const tools = routedTools
+      // 通话与文字对话共用同一个 Agent Loop，不再额外跑能力预路由。
+      const tools = getDialogueToolDefs(agentIdNum, conversationId)
       /*
        * 只传工具 id 而不是完整 schema：一套工具定义两万多字符，
        * 每轮都塞进请求体既慢又把上下文挤满。服务端按注册表还原，
        * 和对话页保持同一种传法。
        */
       const toolIdsPayload = toToolIdsPayload(tools)
-      const routedSkillIds = takeRoutedSkillIds(conversationId)
-      const routedCapabilityKeys = takeRoutedCapabilityKeys(conversationId)
       let toolResults: ToolResultPayload[] = []
       /*
        * 工具轮上限：通话强调「快进快出」，但读文件、跑条命令这类任务
@@ -416,13 +396,6 @@ export default function VoiceCallWindowPage() {
             assistantReasoningContent: toolRoundReasoning || undefined,
             agentId: agentIdNum,
             virtualLifeEnabled: target.virtualLifeEnabled,
-            // 预路由的结论要显式带给服务端：避免它再从 tools 反推一遍，
-            // 也避免「客户端裁一次、服务端再裁一次」把工具裁空。
-            prefetchedCapabilityKeys:
-              round === 0 && routedCapabilityKeys.length
-                ? routedCapabilityKeys
-                : undefined,
-            skillIds: round === 0 && routedSkillIds.length ? routedSkillIds : undefined,
             /*
              * 复用对话页那套完整运行时上下文（平台、时区、各项能力开关）。
              * 只额外叠两个字段：
@@ -523,6 +496,8 @@ export default function VoiceCallWindowPage() {
             results.push(
               await executeAgentTool(call, {
                 conversationId,
+                exposedTools: tools,
+                availableTools: tools,
                 agentId: agentIdNum,
                 agentName: target.agentName,
                 agentAvatar: target.avatarUrl,

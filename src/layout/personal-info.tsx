@@ -164,7 +164,7 @@ export function PersonalInfo({
               <LogIn className="size-3.5" />
               登录 / 注册
             </button>
-            <div className="flex items-center justify-center gap-1">
+            {/* <div className="flex items-center justify-center gap-1">
               <button
                 type="button"
                 title="外观"
@@ -178,7 +178,7 @@ export function PersonalInfo({
                 )}
               </button>
               {wechatSlot}
-            </div>
+            </div> */}
           </div>
         )}
       </div>

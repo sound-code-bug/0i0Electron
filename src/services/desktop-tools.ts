@@ -5,9 +5,23 @@ import { clampImageForModel } from '@/utils/image-reference'
  * 桌面工具：随聊天请求下发给模型（Function Calling）。
  * 模型调用后由 Electron 主进程执行（desktop:tool IPC），前端再回传结果继续对话。
  */
-
-/** 桌面工具定义（OpenAI Function Calling 兼容结构） */
 export const DESKTOP_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'desktop_workspace_map',
+      description:
+        '拿到本机工作区地图：静态列出各根目录是干什么用的，并附当前真实存在的顶层文件夹/文件。'
+        + '用户要找文件、改文件、问“什么放在哪儿”时，先调用本工具照图定位，'
+        + '再用 desktop_list_dir / desktop_search_files 深入，不要凭空猜路径。只读，不返回文件内容。',
+      parameters: {
+        type: 'object',
+        properties: {},
+        required: [],
+      },
+    },
+  },
+
   {
     type: 'function',
     function: {
@@ -39,7 +53,9 @@ export const DESKTOP_TOOLS = [
     function: {
       name: 'desktop_search_files',
       description:
-        '按文件名或扩展名搜索用户电脑中的文件。未指定 path 时会搜索当前用户主目录和其他本地磁盘；默认跳过 Windows、Program Files 等系统目录以控制耗时，需要时可直接指定 path。用户只记得文件名、想找某类文件时使用。',
+        '按文件名或扩展名搜索用户电脑中的文件。未指定 path 时会搜索当前用户主目录和其他本地磁盘；默认跳过 Windows、Program Files 等系统目录以控制耗时，需要时可直接指定 path。用户只记得文件名、想找某类文件时使用。'
+        + '只返回文件名和路径，不返回文件内容；要了解文件里写了什么，必须再调用 desktop_read_file 或 desktop_parse_document。'
+        + '查用户桌面时不要猜 C:\\Users\\Public\\Desktop 或 C:\\Users\\用户名\\Desktop，path 留空或使用工作区地图里的真实桌面路径。',
       parameters: {
         type: 'object',
         properties: {
@@ -195,13 +211,15 @@ export const DESKTOP_TOOLS = [
         '读图片时会返回图片本身，模型能直接看到画面内容。' +
         '模型自己生成的图片保存在客户端安装目录的 images/YYYYMMDD/ 下（工具结果里的 local_path 就是完整路径），' +
         '需要重新查看某张已生成的图时，直接用本工具读那个 local_path。' +
-        '支持绝对路径和相对路径（相对桌面）。用户询问某个文件内容、需要基于文件回答时使用。',
+        '支持绝对路径和相对路径（相对真实桌面）。不知道真实路径时先调用 desktop_workspace_map、desktop_list_dir 或 desktop_search_files，' +
+        '不要凭用户显示昵称或“用户名”占位符拼 C:\\Users\\... 路径；文件名不完整时会在同一目录自动匹配最接近的文件。' +
+        '用户询问某个文件内容、需要基于文件回答时使用。',
       parameters: {
         type: 'object',
         properties: {
           path: {
             type: 'string',
-            description: '文件路径。可以读取任意本地盘、映射盘或 UNC 路径，包括系统目录；相对路径以桌面为基准。',
+            description: '文件路径。可读取任意本地盘、映射盘或 UNC 路径；相对路径或只写文件名时以当前用户的真实桌面为基准。不要用用户昵称充当 Windows 用户名。',
           },
         },
         required: ['path'],
@@ -219,7 +237,7 @@ export const DESKTOP_TOOLS = [
         properties: {
           path: {
             type: 'string',
-            description: '可访问文件路径，例如 C:\\Users\\用户名\\Documents\\报告.md 或 H:\\资料\\报告.md',
+            description: '可访问文件路径，例如 H:\\资料\\报告.md，或相对真实桌面的 Desktop\\报告.md；不确定路径时先用 desktop_workspace_map / desktop_search_files 查找。',
           },
         },
         required: ['path'],
@@ -230,13 +248,13 @@ export const DESKTOP_TOOLS = [
     type: 'function',
     function: {
       name: 'desktop_list_dir',
-      description: '列出用户电脑上可访问目录中的文件与子目录。任意本地盘、映射盘或 UNC 路径都可访问，最终是否可读由 Windows 用户权限决定。',
+      description: '列出用户电脑上可访问目录中的文件与子目录。任意本地盘、映射盘或 UNC 路径都可访问，最终是否可读由 Windows 用户权限决定。只返回文件名和类型，不返回文件内容；要读内容必须再调用 desktop_read_file 或 desktop_parse_document。',
       parameters: {
         type: 'object',
         properties: {
           path: {
             type: 'string',
-            description: '目录路径，例如 C:\\Users\\用户名\\Desktop、C:\\Users\\用户名\\Pictures 或 H:\\0i0；留空表示桌面',
+            description: '目录路径，例如 H:\\0i0，或相对真实桌面的文件夹名；留空表示当前用户的真实桌面。不要凭用户昵称猜 C:\\Users\\... 路径。',
           },
         },
         required: [],

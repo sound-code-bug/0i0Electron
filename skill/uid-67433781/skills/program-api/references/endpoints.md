@@ -121,7 +121,6 @@
 - `GET` `/client/skills/created/{id}` — 技能相关数据
 - `POST` `/client/skills/install` — 技能相关数据
 - `GET` `/client/skills/mine` — 我安装的技能
-- `POST` `/client/skills/route-local` — 技能相关数据
 - `POST` `/client/skills/test` — 技能相关数据
 - `PUT` `/client/skills/toggle` — 技能相关数据
 - `PUT` `/client/skills/{id}` — 技能相关数据

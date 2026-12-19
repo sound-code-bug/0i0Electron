@@ -1,5 +1,6 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
-import { getToken, resolveApiBaseURL } from '@/utils/request'
+import { clientFetch } from '@/services/api/index'
+import { resolveApiBaseURL } from '@/utils/request'
 
 /**
  * 通用执行层。
@@ -101,13 +102,6 @@ function parseArgs(raw: string): Record<string, unknown> {
   }
 }
 
-function authHeaders(): Record<string, string> {
-  const token = getToken()
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (token) headers.Authorization = `Bearer ${token}`
-  return headers
-}
-
 function toBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer)
   let binary = ''
@@ -156,9 +150,9 @@ async function runServerScript(call: {
   const timeout = Number.isFinite(Number(args.timeout)) ? Math.trunc(Number(args.timeout)) : undefined
 
   try {
-    const response = await fetch(`${API_BASE_URL}/client/tasks/run`, {
+    const response = await clientFetch(`${API_BASE_URL}/client/tasks/run`, {
       method: 'POST',
-      headers: authHeaders(),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ runtime: allowedRuntime, code, ...(timeout ? { timeout } : {}) }),
     })
     const contentType = response.headers.get('content-type') ?? ''
@@ -178,7 +172,7 @@ async function runServerScript(call: {
     const savedFiles: Array<{ name: string; path: string; size: number }> = []
     for (const file of data.files ?? []) {
       try {
-        const download = await fetch(`${API_BASE_URL}${file.url}`, { headers: authHeaders() })
+        const download = await clientFetch(`${API_BASE_URL}${file.url}`)
         if (!download.ok) continue
         const base64 = toBase64(await download.arrayBuffer())
         const saved = await window.dataExport?.save({ fileName: file.name, base64 })

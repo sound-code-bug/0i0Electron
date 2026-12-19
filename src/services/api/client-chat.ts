@@ -260,10 +260,20 @@ export interface ChatRequest {
   splitReply?: boolean;
   /** 技能自动匹配（默认开启；关闭后只使用手动选中的 skillIds） */
   skillAutoMatch?: boolean;
-  /** 前置路由高置信度命中后预加载的完整本地 SKILL.md 上下文 */
+  /** 兼容旧客户端：已预加载的完整本地 SKILL.md 上下文 */
   localSkillContext?: string;
-  /** 前置路由低置信度或超时时交给主模型按需选择的本地技能目录 */
+  /** 兼容旧客户端：已经渲染成文本的本地技能目录 */
   localSkillCatalog?: string;
+  /**
+   * 本地 Skill/插件候选。客户端只上报名称与描述，后端模型自行判断
+   * 是否需要加载某个 Skill，以及使用哪个插件能力组。
+   */
+  localSkills?: Array<{
+    id: string;
+    name: string;
+    description: string;
+    kind: "skill" | "plugin";
+  }>;
   /** 首页选择的角色、剧情或技能，仅作为当前轮附加资源 */
   contextBindings?: HomeContextBinding[];
   /** 用户上传的图片：http(s) URL 或 data:image base64（可选，最多 4 张） */
@@ -328,11 +338,6 @@ export interface ChatRequest {
    * 继续推理。不带这个标记时，空 message 仍会被拒绝。
    */
   toolContinuation?: boolean;
-  /**
-   * 客户端预路由已选中的能力组。
-   * 服务端据此跳过从裁剪后的 tools 反推能力组，避免二次裁剪。
-   */
-  prefetchedCapabilityKeys?: string[];
   /**
    * 本次推动轮的结构化触发原因。
    *
@@ -1526,6 +1531,9 @@ export async function streamChat(
       ...(params.localSkillCatalog
         ? { local_skill_catalog: params.localSkillCatalog }
         : {}),
+      ...(params.localSkills && params.localSkills.length
+        ? { local_skills: params.localSkills }
+        : {}),
       ...(params.queryValue ? { query_value: params.queryValue } : {}),
       ...(params.agentId ? { agent_id: params.agentId } : {}),
       // 自建模型：服务端按 model_id 找地址与参数，Key 只在这一个请求里
@@ -1584,9 +1592,6 @@ export async function streamChat(
         : {}),
       ...(params.taskNudge ? { task_nudge: 1 } : {}),
       ...(params.toolContinuation ? { tool_continuation: 1 } : {}),
-      ...(params.prefetchedCapabilityKeys && params.prefetchedCapabilityKeys.length
-        ? { prefetched_capability_keys: params.prefetchedCapabilityKeys }
-        : {}),
       ...(params.supervisionEvent
         ? { supervision_event: params.supervisionEvent }
         : {}),

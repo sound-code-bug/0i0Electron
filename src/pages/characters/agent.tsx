@@ -143,13 +143,13 @@ export function AgentsView({
   const hiddenCategoryCount = categories.length - listedCategories.length;
 
   /**
-   * 分类筛选参数：一律用 tag。
+   * 分类筛选参数：一律用 group（左侧目录是后端按大类聚合的）。
    *
-   * 左侧目录来自 /client/agents/categories，后端是把每条 tags 拆开聚合的，
-   * 里面全是「妹妹」「同事」这种细分标签。之前角色走 group（后端拿它比
-   * group_name 大类），点任何分类都查不到人，页面显示「没找到符合条件的角色」。
+   * 左侧目录来自 /client/agents/categories，后端按 group_name 大类聚合，
+   * 传 group 时后端按大类过滤。之前角色走 tag（后端拿它比
+   * tags 细标签），点任何分类都查不到人，页面显示「没找到符合条件的角色」。
    */
-  const groupField = "tag";
+  const groupField = "group";
 
   /** 点击分类：全部恢复父级全量，其余调用后端筛选重新拉取 */
   const handleCategoryChange = (item: string) => {
@@ -626,9 +626,6 @@ function HeroAgent({ agent, total, onOpen }) {
         {/* ---------- 文 ---------- */}
         <div className="flex min-w-0 flex-col justify-center gap-3.5 p-5 lg:p-7">
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className="rounded-full border border-(--color-accent)/30 bg-(--color-accent)/10 px-2.5 py-1 text-[10.5px] font-semibold text-(--color-accent-text)">
-              {agent.tags[0] ?? "精选"}
-            </span>
             <span className="text-[11px] font-medium uppercase tracking-[0.2em] text-(--color-text-secondary)">
               {agent.title}
             </span>
@@ -707,7 +704,7 @@ function AllAgentsGrid({
 
   return (
     <div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-3.5 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 sm:gap-4 lg:grid-cols-5 xl:grid-cols-6">
         {agents.map((agent) => (
           <div key={agent.id} data-anim>
             <AgentCard
@@ -749,12 +746,6 @@ function FeaturedAgentTile({
             "linear-gradient(to top, rgba(0,0,0,.82) 0%, rgba(0,0,0,.18) 48%, transparent 76%)",
         }}
       />
-
-      {agent.tags?.[0] && (
-        <span className="absolute left-2.5 top-2.5 rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[10px] font-semibold text-white/90 backdrop-blur-md">
-          {agent.tags[0]}
-        </span>
-      )}
 
       {agent.gender && (
         <span
@@ -840,13 +831,8 @@ function AgentCard({
           }}
         />
 
-        {/* 左上：分类 + 性别 */}
+        {/* 左上：性别（分类标签已去掉） */}
         <div className="absolute left-2.5 top-2.5 flex flex-wrap items-center gap-1">
-          {agent.tags && (
-            <span className="rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[9.5px] font-semibold text-white/90 backdrop-blur-md">
-              {agent.tags[0]}
-            </span>
-          )}
           {agent.gender && (
             <span
               className={`inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[9.5px] font-semibold backdrop-blur-md ${genderColorOf(agent.gender)}`}
@@ -888,9 +874,9 @@ function AgentCard({
               )}
             </div>
 
-            <span className="shrink-0 rounded-full border border-white/15 bg-black/35 px-2 py-0.5 text-[9.5px] font-semibold tabular-nums text-white/85 backdrop-blur-md">
+            {/* <span className="shrink-0 rounded-full border border-white/15 bg-black/35 px-2 py-0.5 text-[9.5px] font-semibold tabular-nums text-white/85 backdrop-blur-md">
               {agent.hot ?? 9999} 🔥
-            </span>
+            </span> */}
           </div>
 
           {agent.description && (

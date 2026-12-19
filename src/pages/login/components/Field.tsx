@@ -92,6 +92,7 @@ export function PasswordToggle({ visible, onToggle, disabled }: PasswordTogglePr
   return (
     <button
       type="button"
+      tabIndex={-1}
       onClick={onToggle}
       disabled={disabled}
       aria-label={visible ? '隐藏密码' : '显示密码'}

@@ -49,12 +49,20 @@ function handleUnauthorized(): void {
   unauthorizedHandlers.forEach((fn) => fn())
 }
 
+/** 供 fetch/SSE 等绕过 Axios 拦截器的链路在确认登录失效后触发统一清理。 */
+export function triggerUnauthorized(): void {
+  handleUnauthorized()
+}
+
 /** ---------- 401 自动续签 ---------- */
 
 type TokenRefreshHandler = () => Promise<string | null>
 
 let tokenRefreshHandler: TokenRefreshHandler | null = null
 let tokenRefreshPromise: Promise<string | null> | null = null
+type TokenFreshnessHandler = () => Promise<void>
+let tokenFreshnessHandler: TokenFreshnessHandler | null = null
+let preserveSessionOnRefreshFailure: () => boolean = () => false
 
 /**
  * 注入 token 刷新实现。请求拦截器收到 401 时会调用它，并在成功后自动重放原请求。
@@ -62,6 +70,28 @@ let tokenRefreshPromise: Promise<string | null> | null = null
  */
 export function setTokenRefreshHandler(handler: TokenRefreshHandler | null): void {
   tokenRefreshHandler = handler
+}
+
+/** 注册访问令牌的主动续签检查（在正常请求发出前调用）。 */
+export function setTokenFreshnessHandler(
+  handler: TokenFreshnessHandler | null,
+): void {
+  tokenFreshnessHandler = handler
+}
+
+/**
+ * 注册刷新失败判定：网络异常、5xx、限流等暂时故障不应清会话；
+ * 只有 refresh token 明确无效/账号被禁用时才允许进入登出流程。
+ */
+export function setTokenRefreshFailurePolicy(
+  handler: (() => boolean) | null,
+): void {
+  preserveSessionOnRefreshFailure = handler ?? (() => false)
+}
+
+async function ensureTokenFresh(): Promise<void> {
+  if (!tokenFreshnessHandler) return
+  await tokenFreshnessHandler().catch(() => undefined)
 }
 
 /** 获取新 token；没有注册刷新器或刷新失败时返回 null。 */
@@ -148,13 +178,18 @@ http.interceptors.response.use(
     notify,
     retry: retryExecute,
     refreshToken: refreshTokenOnce,
+    preserveSessionOnRefreshFailure: () => preserveSessionOnRefreshFailure(),
   }),
 )
 
 /** ---------- 通用请求方法（泛型支持） ---------- */
 
 /** 底层请求方法：其余方法均基于此封装 */
-export function request<T = unknown>(config: ApiRequestConfig): Promise<T> {
+export async function request<T = unknown>(config: ApiRequestConfig): Promise<T> {
+  // 登录/token 刷新请求自身不能再次触发主动续签，避免递归。
+  if (!config.skipAuth && !config._skipAuthRefresh) {
+    await ensureTokenFresh()
+  }
   return http.request(config) as Promise<T>
 }
 

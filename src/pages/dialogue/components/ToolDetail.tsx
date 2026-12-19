@@ -202,7 +202,7 @@ export default function ToolDetail({ tool }: { tool: ToolRecord }) {
       <div className="flex items-center gap-2 text-[10.5px] text-(--dlg-text-faint)">
         <span className="font-mono">{tool.name}</span>
         <span
-          className={
+          className={`inline-flex items-center gap-1 ${
             displayStatus === "error"
               ? "text-red-500"
               : displayStatus === "running"
@@ -210,8 +210,14 @@ export default function ToolDetail({ tool }: { tool: ToolRecord }) {
                 : terminalExitOnly && exitCode !== 0
                   ? "text-amber-600"
                   : "text-emerald-600"
-          }
+          }`}
         >
+          {displayStatus === "running" ? (
+            <span className="relative flex size-1.5">
+              <span className="absolute inline-flex size-full animate-ping rounded-full bg-(--color-accent)/50 motion-reduce:animate-none" />
+              <span className="relative inline-flex size-1.5 rounded-full bg-(--color-accent)" />
+            </span>
+          ) : null}
           {displayStatusText}
         </span>
       </div>

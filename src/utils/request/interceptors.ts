@@ -171,6 +171,8 @@ export interface ResponseRejectedOptions {
   retry: (config: ApiRequestConfig) => Promise<unknown>
   /** 401 时获取新 token；返回 null 表示无法刷新 */
   refreshToken: () => Promise<string | null>
+  /** 刷新暂时失败时是否保留当前会话（网络/5xx/限流），默认 false。 */
+  preserveSessionOnRefreshFailure?: () => boolean
   /** 错误上报（默认 reporter 实现） */
   report?: (error: RequestError, config?: ApiRequestConfig) => void
 }
@@ -188,7 +190,14 @@ function retryDelayMs(attempt: number): number {
 }
 
 export function createResponseRejectedInterceptor(options: ResponseRejectedOptions) {
-  const { onUnauthorized, notify, retry, refreshToken, report } = options
+  const {
+    onUnauthorized,
+    notify,
+    retry,
+    refreshToken,
+    preserveSessionOnRefreshFailure,
+    report,
+  } = options
 
   return async (error: unknown): Promise<unknown> => {
     const axiosError = error as AxiosError
@@ -260,7 +269,11 @@ export function createResponseRejectedInterceptor(options: ResponseRejectedOptio
     }
 
     // 401：清除凭证并触发登录跳转（路由守卫等场景可配置跳过，自行处理）
-    if (requestError.kind === ErrorKind.Unauthorized && !config?.skipUnauthorizedRedirect) {
+    if (
+      requestError.kind === ErrorKind.Unauthorized
+      && !config?.skipUnauthorizedRedirect
+      && !preserveSessionOnRefreshFailure?.()
+    ) {
       onUnauthorized()
     }
 

@@ -11,8 +11,12 @@ import {
   clearToken,
   setTokenKey,
   setTokenRefreshHandler,
+  setTokenFreshnessHandler,
+  setTokenRefreshFailurePolicy,
   refreshTokenOnce,
-  onUnauthorized,
+  triggerUnauthorized,
+  ErrorKind,
+  isRequestError,
   post,
 } from '@/utils/request'
 
@@ -22,6 +26,13 @@ const API_BASE = '/Api'
 /** 客户端 token 存储键（与后端 customerAuth 中间件约定一致） */
 const CLIENT_TOKEN_KEY = 'haoka:client_token'
 const CLIENT_REFRESH_TOKEN_KEY = 'haoka:client_refresh_token'
+const CLIENT_TOKEN_EXPIRES_AT_KEY = 'haoka:client_token_expires_at'
+const REFRESH_AHEAD_MS = 5 * 60 * 1000
+const REFRESH_RETRY_MS = 60 * 1000
+const REFRESH_FAILURE_BACKOFF_MS = 30 * 1000
+let proactiveRefreshTimer: ReturnType<typeof setTimeout> | null = null
+let lastRefreshFailureRetryable = false
+let lastRefreshFailureAt = 0
 
 /** 初始化：配置 baseURL 与 token 存储键 */
 export function initApiClient(): void {
@@ -40,7 +51,11 @@ initApiClient()
 /** 读取/写入客户端 token */
 export { getToken as getClientToken, setToken as setClientToken }
 
-export { clearToken as clearClientToken }
+export function clearClientToken(): void {
+  cancelProactiveRefresh()
+  clearToken()
+  setClientTokenExpiresAt(null)
+}
 
 /** 读取/写入 refresh token。 */
 export function getClientRefreshToken(): string | null {
@@ -67,6 +82,101 @@ export function clearClientRefreshToken(): void {
   setClientRefreshToken(null)
 }
 
+export function getClientTokenExpiresAt(): number | null {
+  try {
+    const value = Number(localStorage.getItem(CLIENT_TOKEN_EXPIRES_AT_KEY))
+    return Number.isFinite(value) && value > 0 ? value : null
+  } catch {
+    return null
+  }
+}
+
+function setClientTokenExpiresAt(expiresAt: number | null): void {
+  try {
+    if (expiresAt && expiresAt > 0) {
+      localStorage.setItem(CLIENT_TOKEN_EXPIRES_AT_KEY, String(Math.trunc(expiresAt)))
+    } else {
+      localStorage.removeItem(CLIENT_TOKEN_EXPIRES_AT_KEY)
+    }
+  } catch {
+    // 本地存储不可用时仍可由 401 兜底刷新。
+  }
+}
+
+function cancelProactiveRefresh(): void {
+  if (proactiveRefreshTimer) clearTimeout(proactiveRefreshTimer)
+  proactiveRefreshTimer = null
+}
+
+function scheduleRefreshRetry(): void {
+  cancelProactiveRefresh()
+  if (typeof window === 'undefined' || !getClientRefreshToken()) return
+  proactiveRefreshTimer = setTimeout(() => {
+    proactiveRefreshTimer = null
+    void refreshTokenOnce().then((token) => {
+      if (!token && lastRefreshFailureRetryable) scheduleRefreshRetry()
+    })
+  }, REFRESH_RETRY_MS)
+}
+
+function scheduleProactiveRefresh(): void {
+  cancelProactiveRefresh()
+  if (typeof window === 'undefined') return
+  const expiresAt = getClientTokenExpiresAt()
+  if (!expiresAt || !getToken() || !getClientRefreshToken()) return
+
+  const run = (): void => {
+    proactiveRefreshTimer = null
+    void refreshTokenOnce().then((token) => {
+      if (!token && lastRefreshFailureRetryable && getClientRefreshToken()) {
+        proactiveRefreshTimer = setTimeout(run, REFRESH_RETRY_MS)
+      }
+    })
+  }
+  const delay = Math.max(0, expiresAt - Date.now() - REFRESH_AHEAD_MS)
+  proactiveRefreshTimer = setTimeout(run, delay)
+}
+
+/**
+ * 登录、注册及每次 token 轮换都走这里，保证 access/refresh/到期时间
+ * 原子更新，并立即重排到期前主动续签。
+ */
+export function setClientAuthSession(data: {
+  token: string
+  refresh_token?: string
+  expires_in?: number
+  expires_at?: number
+}): void {
+  lastRefreshFailureRetryable = false
+  lastRefreshFailureAt = 0
+  setToken(data.token)
+  setClientRefreshToken(data.refresh_token)
+  const expiresIn = Number(data.expires_in)
+  const expiresAt = Number(data.expires_at)
+  setClientTokenExpiresAt(
+    Number.isFinite(expiresIn) && expiresIn > 0
+      ? Date.now() + expiresIn * 1000
+      : Number.isFinite(expiresAt) && expiresAt > 0
+        ? expiresAt * 1000
+        : null,
+  )
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('0i0:auth-token-refreshed', {
+        detail: { token: data.token },
+      }),
+    )
+  }
+  scheduleProactiveRefresh()
+}
+
+export function clearClientAuthSession(): void {
+  cancelProactiveRefresh()
+  clearToken()
+  clearClientRefreshToken()
+  setClientTokenExpiresAt(null)
+}
+
 interface ClientTokenRefreshResult {
   status: number
   info: string
@@ -74,6 +184,7 @@ interface ClientTokenRefreshResult {
     token?: string
     refresh_token?: string
     expires_in?: number
+    expires_at?: number
   }
 }
 
@@ -85,6 +196,12 @@ async function refreshClientAccessToken(): Promise<string | null> {
   const accessToken = getToken()
   const refreshToken = getClientRefreshToken()
   if (!accessToken && !refreshToken) return null
+  if (
+    lastRefreshFailureRetryable
+    && Date.now() - lastRefreshFailureAt < REFRESH_FAILURE_BACKOFF_MS
+  ) {
+    return null
+  }
 
   try {
     const result = await post<ClientTokenRefreshResult>(
@@ -101,27 +218,51 @@ async function refreshClientAccessToken(): Promise<string | null> {
 
     const nextToken = result?.data?.token
     if (result?.status !== 200 || !nextToken) {
-      clearClientRefreshToken()
+      lastRefreshFailureRetryable = ![401, 403].includes(Number(result?.status))
+      lastRefreshFailureAt = Date.now()
+      if (lastRefreshFailureRetryable) scheduleRefreshRetry()
       return null
     }
 
-    setToken(nextToken)
-    setClientRefreshToken(result.data?.refresh_token)
+    lastRefreshFailureRetryable = false
+    lastRefreshFailureAt = 0
+    setClientAuthSession({
+      token: nextToken,
+      // 兼容只返回新 access token 的旧后端；没有新 refresh token 时保留原值。
+      refresh_token: result.data?.refresh_token ?? refreshToken ?? undefined,
+      expires_in: result.data?.expires_in,
+      expires_at: result.data?.expires_at,
+    })
     return nextToken
-  } catch {
-    clearClientRefreshToken()
+  } catch (error) {
+    const kind = isRequestError(error) ? error.kind : null
+    lastRefreshFailureRetryable = !(
+      kind === ErrorKind.Unauthorized || kind === ErrorKind.Forbidden
+    )
+    lastRefreshFailureAt = Date.now()
+    if (lastRefreshFailureRetryable) scheduleRefreshRetry()
     return null
   }
 }
 
+async function ensureClientTokenFresh(): Promise<void> {
+  const expiresAt = getClientTokenExpiresAt()
+  if (!expiresAt || !getClientRefreshToken()) return
+  if (Date.now() < expiresAt - REFRESH_AHEAD_MS) return
+  await refreshTokenOnce()
+}
+
 setTokenRefreshHandler(refreshClientAccessToken)
-onUnauthorized(clearClientRefreshToken)
+setTokenFreshnessHandler(ensureClientTokenFresh)
+setTokenRefreshFailurePolicy(() => lastRefreshFailureRetryable)
+scheduleProactiveRefresh()
 
 /**
  * 带自动续签的 fetch 封装，供 SSE / 流式接口使用。
  * Axios 请求由统一响应拦截器处理；fetch 无法经过 Axios 拦截器，因此在这里重试一次。
  */
 export async function clientFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  await ensureClientTokenFresh()
   const doFetch = (): Promise<Response> => {
     const headers = new Headers(init.headers)
     // 显式声明 JSON：Laravel 只有 expectJson 时才把校验/鉴权错误回成 JSON，
@@ -139,9 +280,16 @@ export async function clientFetch(input: RequestInfo | URL, init: RequestInit = 
   if (response.status !== 401) return response
 
   const nextToken = await refreshTokenOnce()
-  if (!nextToken) return response
+  if (!nextToken) {
+    if (!lastRefreshFailureRetryable) triggerUnauthorized()
+    return response
+  }
 
-  return doFetch()
+  const retried = await doFetch()
+  if (retried.status === 401 && !lastRefreshFailureRetryable) {
+    triggerUnauthorized()
+  }
+  return retried
 }
 
 /**

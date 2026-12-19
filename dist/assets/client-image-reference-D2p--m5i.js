@@ -1,0 +1,1 @@
+import{n as e}from"./request-DomoGWHD.js";function t(t){return e(`/client/image-reference-assets`,t?{type:t}:{},{skipErrorToast:!0,repeatable:!0})}function n(){return e(`/client/image-reference-assets/stats`,{},{skipErrorToast:!0,repeatable:!0})}export{t as n,n as t};

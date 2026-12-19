@@ -132,7 +132,7 @@ export function describePlaceholderActivity(
   runningTools: readonly ToolRecord[] = [],
 ): PlaceholderActivity {
   const liveStages = stages.filter(
-    (stage) => stage.status !== "pending" && !stage.key.startsWith("tool:"),
+    (stage) => stage.status !== "pending" && stage.key.startsWith("tool:"),
   )
   const activeStage = [...liveStages]
     .reverse()
@@ -198,6 +198,67 @@ export function mergeRepeatedDoneStages(rows: ProcessStage[]): ProcessStage[] {
   );
 }
 
+function toolStageKey(tool: Pick<ToolRecord, "id" | "name" | "args">): string {
+  return tool.id || `${tool.name}:${tool.args}`;
+}
+
+/** 把工具调用记录转成过程行：等待区只显示具体动作和命令，不展示引擎准备阶段。 */
+export function toolStageRows(tools: readonly ToolRecord[]): ProcessStage[] {
+  const rows = new Map<string, ProcessStage>();
+  for (const tool of tools) {
+    const key = `tool:${toolStageKey(tool)}`;
+    const running = tool.status === "running";
+    rows.set(key, {
+      key,
+      label: tool.label?.trim() || describeToolActivity(tool.name),
+      detail: running ? "正在本机执行" : undefined,
+      status: running
+        ? "active"
+        : tool.status === "error"
+          ? "error"
+          : "done",
+      startedAt: tool.startedAt,
+      durationMs: tool.durationMs,
+      speakerAgentId: tool.speakerAgentId,
+    });
+  }
+  return Array.from(rows.values());
+}
+
+/**
+ * 等待期状态行下面的步骤列表。
+ *
+ * 过程区统一只列工具动作（命令 / 文件 / 搜索 / 接口调用），
+ * 服务端下发的 request_wait / understand / memory / context / think / review
+ * 都是泛化准备步骤，不再出现在等待区。
+ * 规则：
+ * - 只保留 tool:* 阶段（由 toolStageRows 生成）；
+ * - 当前进行中的那一步交给上方状态行，列表里去掉，避免同一动作写两遍；
+ * - 相邻同名的已完成阶段合并。
+ */
+export function placeholderStageRows(
+  stages: readonly ProcessStage[],
+  runningTools: readonly ToolRecord[] = [],
+): ProcessStage[] {
+  const lastRunning = runningTools[runningTools.length - 1];
+  const liveKey = lastRunning
+    ? `tool:${toolStageKey(lastRunning)}`
+    : [...stages]
+        .reverse()
+        .find(
+          (stage) => stage.status === "active" && stage.key.startsWith("tool:"),
+        )?.key;
+  return mergeRepeatedDoneStages(
+    stages.filter(
+      (stage) =>
+        stage.status !== "pending" &&
+        stage.key.startsWith("tool:") &&
+        stage.key !== liveKey,
+    ),
+  );
+}
+
+
 function normalizeStatus(value: unknown): ProcessStageStatus {
   return value === "done" || value === "error" || value === "pending"
     ? value
@@ -214,6 +275,31 @@ const COMPLETED_LABELS: Record<string, string> = {
   review: "核对过了",
 };
 
+/** 群聊接话时，阶段只属于当前发言人；换人不复用上一人的过程行。 */
+function clearStagesForNextSpeaker(
+  existing: ProcessStage[],
+  speakerId: number,
+  payload: Record<string, unknown>,
+): ProcessStage[] {
+  if (speakerId <= 0 || existing.length === 0) return existing;
+  const hasCurrentSpeaker = existing.some(
+    (stage) => Number(stage.speakerAgentId ?? 0) === speakerId,
+  );
+  if (hasCurrentSpeaker) return existing;
+
+  const next: ProcessStage[] = [];
+  const networkWaitMs = Number(payload.preflight_ms);
+  if (Number.isFinite(networkWaitMs) && networkWaitMs >= 100) {
+    next.push({
+      key: 'request_wait',
+      label: '请求与网络',
+      detail: '消息送达服务端前',
+      status: 'done',
+      durationMs: networkWaitMs,
+    });
+  }
+  return next;
+}
 /** 每轮只出现一次的阶段（think/reply/review 用轮次后缀区分）。 */
 const PHASE_KEYS = new Set(["think", "reply", "review"]);
 
@@ -256,7 +342,11 @@ export function stagesFromStart(
       ? Math.max(0, localWaitMs - serverPreflightMs)
       : 0;
 
-  const next = existing.filter(
+  const speakerId = Number(payload.speaker_agent_id ?? 0);
+  const scoped = clearStagesForNextSpeaker(existing, speakerId, payload);
+  const stamp = (stage: ProcessStage): ProcessStage =>
+    speakerId > 0 ? { ...stage, speakerAgentId: speakerId } : stage;
+  const next = scoped.filter(
     (stage) =>
       stage.status !== "pending" &&
       !(stage.key === "understand" && stage.status === "active"),
@@ -265,13 +355,13 @@ export function stagesFromStart(
   // 本地等待与后端准备不是同一段时间。先单独显示请求传输/排队，
   // 后面再按后端的真实阶段展开，避免把 6 秒总等待全算进「看了你的消息」。
   if (round === 0 && networkWaitMs >= 100) {
-    next.push({
+    next.push(stamp({
       key: "request_wait",
       label: "请求与网络",
       detail: "消息送达服务端前",
       status: "done",
       durationMs: networkWaitMs,
-    });
+    }));
   }
 
   // 新的一轮开始时，上一轮还没收到 done 的阶段统一收尾（工具除外）。
@@ -314,7 +404,7 @@ export function stagesFromStart(
       }
       continue;
     }
-    next.push({
+    next.push(stamp({
       key,
       label,
       detail:
@@ -327,7 +417,7 @@ export function stagesFromStart(
             : undefined,
       status: "done",
       durationMs,
-    });
+    }));
   }
 
   // think 占位行已移除：思考关闭时它只是「等首字」的等待态，不再展示，
@@ -348,6 +438,7 @@ export function applyStageEvent(
   payload: Record<string, unknown>,
   now = Date.now(),
 ): ProcessStage[] {
+  const speakerId = Number(payload.speaker_agent_id ?? 0);
   const key = String(payload.key ?? "").trim();
   if (!key) return stages;
   const status = normalizeStatus(payload.status);
@@ -395,10 +486,15 @@ export function applyStageEvent(
       status === "active" ? (existing?.startedAt ?? now) : existing?.startedAt,
   };
 
+  const stamped: ProcessStage = {
+    ...next,
+    speakerAgentId:
+      speakerId > 0 ? speakerId : base[index]?.speakerAgentId,
+  };
   const updated =
     index >= 0
-      ? base.map((stage, position) => (position === index ? next : stage))
-      : [...base, next];
+      ? base.map((stage, position) => (position === index ? stamped : stage))
+      : [...base, stamped];
 
   if (status !== "active") return updated;
 

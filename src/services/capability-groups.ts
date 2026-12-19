@@ -1,10 +1,8 @@
 /**
  * 能力组 → 本机工具名的本地映射。
  *
- * 预路由把「这一轮要哪几组能力」交给服务端决策，但服务端只回工具名，
- * 而模型中途自己调用 select_capability 时，只会得到 capability_keys。
- * 这时客户端必须能把 key 还原成自己确实拥有的工具，否则就会出现
- * 「选择器说批了，但下一轮请求里还是没有那批工具」的断链。
+ * 主模型调用 load_capability 后，需要把能力组 key 还原成当前权限允许的
+ * 本机工具定义，再把 schema 接回下一轮请求。
  *
  * 这里刻意复用各组工具定义的构造函数而不是硬编码名字：
  * 以后某个能力组新增工具，扩展时自动带上，不会漏。
@@ -19,7 +17,6 @@ import { getApiToolDefs } from '@/services/api-tool'
 import { getImageToolDefs } from '@/services/image-tools'
 import { getVideoToolDefs } from '@/services/video-tools'
 import { INTERACTION_TOOLS } from '@/services/interaction-tools'
-import { LOCAL_SKILL_TOOL } from '@/services/local-skill-router'
 import { SKILL_SCRIPT_TOOL } from '@/services/skill-runtime'
 import { getSoulToolDefs } from '@/services/soul-tools'
 import { getTaskRunnerToolDefs } from '@/services/task-runner-tools'
@@ -50,7 +47,7 @@ export const CAPABILITY_TOOL_GROUPS: Record<string, ToolDefBuilder[]> = {
   memory: [() => getClientActionToolDefs()],
   schedule: [() => getClientActionToolDefs()],
   skills: [
-    () => [SKILL_SCRIPT_TOOL, LOCAL_SKILL_TOOL],
+    () => [SKILL_SCRIPT_TOOL],
     () => getClientActionToolDefs(),
   ],
   api: [() => getApiToolDefs()],
@@ -160,7 +157,7 @@ export function capabilityToolDefs(capabilityKeys: string[]): unknown[] {
 /**
  * 把能力组 key 还原成本机可执行工具名。
  *
- * @param capabilityKeys 模型通过 select_capability 选中的能力组 key
+ * @param capabilityKeys 模型通过 load_capability 展开的能力组 key
  */
 export function capabilityToolNames(capabilityKeys: string[]): string[] {
   const names = new Set<string>()

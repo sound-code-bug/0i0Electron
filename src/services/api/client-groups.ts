@@ -26,6 +26,8 @@ export interface GroupConversation {
   proactive_enabled?: number
   /** 下一轮默认发言成员，由服务端按轮次给出 */
   next_agent_id?: number | null
+  /** 最近一位在群里发言的成员 */
+  last_speaker_id?: number | null
   members: GroupMember[]
   last_message?: string
   last_message_at?: string
@@ -152,6 +154,19 @@ export interface GroupChatOptions {
   privateImages?: string[]
   /** 与单聊一致的本地 Function Calling 定义 */
   tools?: unknown[]
+  /** 工具 id 列表：服务端按注册表还原 schema，避免整包内联 */
+  toolIds?: number[]
+  /** 本地 Skill/插件候选目录：客户端只上报 id、名称和一句话描述 */
+  localSkills?: Array<{
+    id: string
+    name: string
+    description: string
+    kind: 'skill' | 'plugin'
+  }>
+  /** 同一用户回合里的工具续轮标记 */
+  toolContinuation?: boolean
+  /** 思考模式：auto / enabled / disabled */
+  thinkingMode?: 'auto' | 'enabled' | 'disabled'
   clientSoul?: string
   clientMemoryContext?: string
   identityContext?: string
@@ -164,6 +179,8 @@ export interface GroupChatOptions {
     extension: string
   }>
   clientContext?: Record<string, unknown>
+  /** 群聊成员接话轮：message 可为空，由服务端复用最近群聊上下文 */
+  groupRelay?: boolean
   /** 各成员选的自建模型（含本机 Key），服务端只取本轮发言人那一份 */
   userModels?: Array<{
     agent_id: number
@@ -207,6 +224,16 @@ export async function streamGroupChat(
         ? { private_images: options.privateImages }
         : {}),
       ...(options?.tools?.length ? { tools: options.tools } : {}),
+      ...(options?.toolIds?.length
+        ? { tool_ids: options.toolIds }
+        : {}),
+      ...(options?.localSkills?.length
+        ? { local_skills: options.localSkills }
+        : {}),
+      ...(options?.toolContinuation ? { tool_continuation: 1 } : {}),
+      ...(options?.thinkingMode
+        ? { thinking_mode: options.thinkingMode }
+        : {}),
       ...(options?.clientSoul
         ? { client_soul: options.clientSoul }
         : {}),
@@ -226,6 +253,7 @@ export async function streamGroupChat(
       ...(options?.clientContext
         ? { client_context: options.clientContext }
         : {}),
+      ...(options?.groupRelay ? { group_relay: 1 } : {}),
       ...(options?.userModels?.length ? { user_models: options.userModels } : {}),
       stream: options?.stream === false ? 0 : 1,
       split_reply: options?.splitReply === false ? 0 : 1,
@@ -254,6 +282,7 @@ export async function streamGroupChat(
         `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`,
       )
     }
+    const groupSilent = data.group_silent === true
     emit('start', {
       conversation_id: data.conversation_id,
       speaker_agent_id: data.speaker_agent_id,
@@ -262,7 +291,7 @@ export async function streamGroupChat(
       decision_analysis: data.decision_analysis,
       intent_analysis: data.intent_analysis,
     })
-    if (data.reasoning_content) {
+    if (data.reasoning_content && !groupSilent) {
       emit('reasoning', { content: data.reasoning_content })
     }
     const toolCalls = Array.isArray(data.tool_calls)
@@ -276,7 +305,11 @@ export async function streamGroupChat(
         conversation_id: data.conversation_id,
         tool_calls: toolCalls,
       })
-    } else if (typeof data.content === 'string' && data.content.trim()) {
+    } else if (
+      !groupSilent &&
+      typeof data.content === 'string' &&
+      data.content.trim()
+    ) {
       emit('agent_msg', {
         id: `fallback-${Date.now()}`,
         role: 'assistant',
@@ -292,6 +325,7 @@ export async function streamGroupChat(
       points_consumed: data.points_consumed,
       remaining_points: data.remaining_points,
       awaiting_tools: data.awaiting_tools === true,
+      group_silent: groupSilent,
     })
     const encoded = new TextEncoder().encode(frames.join(''))
     return {
@@ -309,6 +343,32 @@ export async function streamGroupChat(
     throw new Error('浏览器不支持 ReadableStream')
   }
   return { stream, response }
+}
+
+/** 群聊接话决策：上一位成员说完后，下一位是否自然接话 */
+export interface GroupRelayDecision {
+  next_agent_id: number | null
+  next_speaker: {
+    agent_id: number
+    name: string
+    icon: string
+    source?: string
+    reason?: string
+  } | null
+}
+
+/** 判断成员之间是否继续自然接话（只做决策，不生成消息） */
+export function relayGroupTurn(
+  uuid: string,
+  afterAgentId: number,
+  relayDepth = 0,
+  signal?: AbortSignal,
+): Promise<ApiResp<GroupRelayDecision>> {
+  return post(
+    `/client/groups/${uuid}/relay`,
+    { after_agent_id: afterAgentId, relay_depth: relayDepth },
+    { signal, skipErrorToast: true, skipReport: true },
+  )
 }
 
 /** 群成员情绪层次（主导 / 夹杂 / 微带） */
@@ -359,6 +419,7 @@ export interface GroupMemberState {
   last_spoke_at: string | null
   last_spoke_ts: number | null
   is_next_speaker: boolean
+  is_last_speaker?: boolean
   speak_willingness: GroupMemberWillingness
   /** virtual_life=虚拟生命（含情绪层次） persona=人格状态兜底 */
   source: 'virtual_life' | 'persona'
@@ -368,6 +429,7 @@ export interface GroupMemberStatesPayload {
   uuid: string
   name: string
   next_agent_id: number | null
+  last_speaker_id?: number | null
   members: GroupMemberState[]
   updated_at: string
 }

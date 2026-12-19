@@ -15,9 +15,7 @@ import {
 import { getDialogueToolDefs } from '@/services/dialogue-toolset'
 import {
   appendSelfBuiltTools,
-  buildRoutedTools,
-  takeRoutedCapabilityKeys,
-} from '@/services/capability-router'
+} from '@/services/agent-loop-tools'
 import { sendMessageNotification } from '@/services/notification'
 import { attachUrl } from '@/utils/attach'
 import { urlToDataUrl } from '@/utils/image-reference'
@@ -303,17 +301,14 @@ export function useChatStream({
         // 工具循环：模型自主调用本地工具（联网研究 / 桌面文件）→ 前端执行 → 回传后端继续
         for (;;) {
           const shouldSendTools = agentToolDefsEnabled && !forceFinal
-          // 工具路由与本地记忆上下文互不依赖，并发准备，避免首包前串行叠加。
+          // 工具集与本地记忆上下文并发准备；工具选择由主模型在循环中完成。
           const [routedTools, clientMemoryContext] = await Promise.all([
             shouldSendTools
-              ? buildRoutedTools(
-                  conversationIdRef.current || opts.uuid || 'unknown',
+              ? Promise.resolve(
                   getDialogueToolDefs(agentId, conversationIdRef.current, {
                     functionCallEnabled: agentToolDefsEnabled,
                     webSearchEnabled,
                   }),
-                  pendingMessage,
-                  toolRound > 0,
                 ).then((defs) => appendSelfBuiltTools(defs))
               : Promise.resolve([]),
             toolRound === 0 && obviousFastChat
@@ -348,11 +343,6 @@ export function useChatStream({
               skillAutoMatch,
               thinkingMode: effectiveThinkingMode,
               skillIds: skillIds && skillIds.length ? skillIds : undefined,
-              // 预路由能力组显式回传，服务端无需从 tools 反推。
-              prefetchedCapabilityKeys:
-                toolRound === 0
-                  ? takeRoutedCapabilityKeys(conversationIdRef.current || opts.uuid || 'unknown')
-                  : undefined,
               // 技能实时查询值：把用户消息原文传给后端，由后端技能解析器提取卡号/单号等参数
               queryValue: pendingMessage,
               agentId: agentId && agentId > 0 ? agentId : undefined,
@@ -540,9 +530,10 @@ export function useChatStream({
               if (controller.signal.aborted) break
 
               const result = await executeAgentTool(call, {
-                // 与 buildRoutedTools 用同一个会话标识：首轮会话 id 还没回填时
-                // 用的是 opts.uuid，这里也要跟着回退，否则能力扩展缓存键对不上。
+                // 首轮会话 id 还没回填时回退到 opts.uuid。
                 conversationId: conversationIdRef.current || opts.uuid,
+                exposedTools: routedToolDefs,
+                availableTools: routedToolDefs,
                 agentId,
                 agentName,
                 agentAvatar: typeof agentAvatar === 'string' ? agentAvatar : undefined,

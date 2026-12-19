@@ -102,8 +102,17 @@ const MessageCostMeta = memo(function MessageCostMeta({
     return null;
   }
 
+  /*
+   * 本回合还在跑时不占位。
+   *
+   * 等待期间「现在在做什么 + 已经等了多久」由时间线末尾的状态区统一承载，
+   * 这里再挂一行「进行中 15.8s」等于同一件事说两遍；两处秒表还各自跳字，
+   * 读起来像两个进度条。收尾后这一行才出现，作为本轮的结算（耗时 + 扣费）。
+   */
+  if (ticking) return null;
+
   return (
-    <div className="flex items-center gap-2.5 pl-0.5">
+    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pl-0.5">
       {hasValidElapsed && (
         <span className="flex items-center gap-1 text-[10px] tabular-nums text-(--dlg-text-muted)">
           <Timer className="size-3" />

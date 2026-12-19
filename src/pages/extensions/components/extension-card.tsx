@@ -33,6 +33,7 @@ import {
   skillCallName,
   skillLabel,
 } from "@/services/skill-catalog";
+import { skillIconUrl } from "@/services/skill-icon";
 import { attachUrl } from "@/utils/attach";
 import type { CatalogExtension } from "./extension-model";
 
@@ -93,7 +94,7 @@ export function ExtensionCard({
   onEdit,
 }: ExtensionCardProps) {
   const isTool = extension.extension_type === "tool";
-  const iconPath = extension.icon?.trim();
+  const iconPath = skillIconUrl(extension);
   const tags = (extension.tags ?? []).filter((tag) => Boolean(tag?.trim()));
   const description =
     extension.description?.trim() ||

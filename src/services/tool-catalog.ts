@@ -34,9 +34,10 @@ export const TOOL_PERMISSION_PREFIXES: ReadonlyArray<
 ]
 
 export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
-  // ── 能力选择与交互（常驻，无权限门禁） ──────────────────────────────
-  { name: 'select_capability', alwaysKeep: true },
+  // ── 能力发现与交互（常驻，无权限门禁） ──────────────────────────────
   { name: 'list_capabilities', alwaysKeep: true },
+  { name: 'load_capability', alwaysKeep: true },
+  { name: 'load_skill', alwaysKeep: true },
   { name: 'ask_user_choice', alwaysKeep: true },
   { name: 'request_user_approval', alwaysKeep: true },
   { name: 'send_progress_message', permission: 'proactive', alwaysKeep: true },
@@ -54,8 +55,8 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
   // 原本没有设权限门禁，这里保持等价，不在迁移时顺手收紧（另开改动再议）。
   { name: 'desktop_active_file', aliases: ['active_file'] },
   { name: 'desktop_list_roots', permission: 'filesystem_read' },
+  { name: 'desktop_workspace_map', permission: 'filesystem_read', alwaysKeep: true },
   { name: 'desktop_get_skill_workspace', permission: 'filesystem_read' },
-  { name: 'load_local_skill', permission: 'filesystem_read' },
 
   // ── 终端与脚本执行 ─────────────────────────────────────────────────
   { name: 'terminal_exec', aliases: ['run_command'], permission: 'terminal', alwaysKeep: true },
@@ -107,7 +108,7 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
   { name: 'client_highlight', alwaysKeep: true },
   { name: 'client_copy_text', alwaysKeep: true },
   // DOM 级页面操作是低频重操作（单 schema 约 3000 字），闲聊不需要；
-  // 从常驻改为由预路由 / browser 能力组按需下发。
+  // 从常驻改为由 browser 能力组按需展开。
   { name: 'client_dom_snapshot' },
   { name: 'client_dom_act' },
 
@@ -153,9 +154,10 @@ export const ALWAYS_KEEP_TOOL_NAMES: readonly string[] = TOOL_CATALOG.filter(
  * 数量控制在 ~25 个，体积安全，且能覆盖“帮我在电脑上做某事”的全流程。
  */
 export const EXECUTION_CORE_TOOL_NAMES: readonly string[] = [
-  // 能力选择 / 交互兜底（常驻）
-  'select_capability',
+  // 能力发现 / 交互兜底（常驻）
   'list_capabilities',
+  'load_capability',
+  'load_skill',
   'ask_user_choice',
   'request_user_approval',
   'send_progress_message',
@@ -192,7 +194,6 @@ export const EXECUTION_CORE_TOOL_NAMES: readonly string[] = [
   'browser_type',
   'browser_read',
   // 本地技能
-  'load_local_skill',
 ]
 
 const EXECUTION_CORE_SET = new Set<string>(EXECUTION_CORE_TOOL_NAMES)

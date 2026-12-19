@@ -133,11 +133,13 @@ export function DialogueIdentityProvider({
         profile_avatar_text: globalIdentity.avatar.slice(0, 1),
         profile_description: globalIdentity.desc,
       });
-      if (response?.status !== 200) {
+      if (response?.status !== 200 || !response.data) {
         throw new Error(response?.info || "保存全局身份失败");
       }
-      const updated = await fetchUserInfo();
-      if (updated) setGlobalIdentity(toDialogueIdentity(updated));
+      // 全局身份也是账号资料：用保存接口的返回值直接同步 store，
+      // 让设置页、侧边栏里的昵称/头像同时更新，不被更早的资料请求覆盖。
+      useAuthStore.getState().applyUserProfile(response.data);
+      setGlobalIdentity(toDialogueIdentity(response.data));
       message.success("全局身份已保存");
     } catch (error) {
       message.error(

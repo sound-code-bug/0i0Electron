@@ -22,9 +22,9 @@ import DialogueIconButton from "./DialogueIconButton";
 import Message from "./Message";
 import FileChangeCard from "./FileChangeCard";
 import { useTurnFileChanges } from "@/services/recent-file-changes";
-import ReasoningBlock from "./ReasoningBlock";
 import Thinking, { ProcessStageRows } from "./Thinking";
 import {
+  describeRunningTool,
   isInternalTool,
   isSupersededTool,
 } from "./MessageBubble";
@@ -54,7 +54,8 @@ import { isSilentDesktopVisionTool } from "@/services/desktop-vision";
 import {
   describePlaceholderActivity,
   formatStageDuration,
-  mergeRepeatedDoneStages,
+  placeholderStageRows,
+  toolStageRows,
 } from "../utils/process-stage";
 import { useInteractionSnapshot } from "@/services/interaction-tools";
 
@@ -366,6 +367,51 @@ function WaveEllipsis() {
       <i style={{ animationDelay: "0ms" }} />
       <i style={{ animationDelay: "140ms" }} />
       <i style={{ animationDelay: "280ms" }} />
+    </span>
+  );
+}
+
+/** 等待期那一行的三种内容：真实命令、工具动作、纯思考。 */
+type LiveKind = "command" | "action" | "thinking";
+
+/**
+ * 推理文本在单行里的展示片段：压成一行，只留最新的一小段。
+ *
+ * 推理是流式长出来的，从头截只会停在这段话的开头；取尾部才看得出
+ * 「它现在想到哪儿了」。去掉 markdown 记号，避免单行里出现零散的星号和井号。
+ */
+function reasoningTail(text: string, max = 46): string {
+  const flat = String(text ?? "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/[*_`>#]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (flat.length <= max) return flat;
+  return `…${flat.slice(-max)}`;
+}
+
+/**
+ * 单行状态左边的指示点。
+ *
+ * 三种状态给三种视觉：出错的步骤红点、正在执行工具的动作脉冲、纯思考的静点
+ * （思考态已经在用三点波浪做动效，这里再让点呼吸就是两套动画叠加）。
+ */
+function LiveStatusDot({ kind, errored }: { kind: LiveKind; errored: boolean }) {
+  if (errored) {
+    return (
+      <span
+        className="size-1.5 shrink-0 rounded-full bg-red-500"
+        aria-hidden="true"
+      />
+    );
+  }
+  if (kind === "thinking") {
+    return <span className="thinking-placeholder-status-dot" aria-hidden="true" />;
+  }
+  return (
+    <span className="relative flex size-1.5 shrink-0" aria-hidden="true">
+      <span className="absolute inline-flex size-full animate-ping rounded-full bg-(--color-accent)/60 motion-reduce:animate-none" />
+      <span className="relative inline-flex size-1.5 rounded-full bg-(--color-accent)" />
     </span>
   );
 }
@@ -699,34 +745,43 @@ export default function MessageTimeline({
     [thinkingReasoning, visibleMessages],
   );
   /*
-   * 首字到达前，本轮的工具执行没有别的地方承载：Message 里那套「执行记录」
-   * 只挂在已经落库的消息上，工具跑在空流式气泡上时什么都不显示，用户只能
-   * 看到一个「思考中」。
+   * 等待区直接消费本轮累计的工具记录，而不是只挑「还没写进消息」的。
    *
-   * 这里收录本轮所有「还没写进消息」的工具，包含已经 done / error 的：
-   * 工具跑完到正文提交之间有一段等待，只留 running 会让执行记录在那一刻
-   * 整条消失，用户看不到刚才到底做了什么。去重由 filterThinkingToolsByMessages
-   * 负责——进了消息的记录不会再出现在这里，不会重播。
+   * 工具轮会把记录同步写进中间消息，供历史回放和消息内执行记录使用；但生成
+   * 期间状态区一旦接管，消息里的执行记录就会隐藏（避免同一步显示两遍）。
+   * 若这里仍按消息去重，等待区也会一起变空，用户只剩一句「让我想想…」。
    *
-   * 静默的桌面观察类工具不展示（内部动作）；图片工具有自己的「正在生成图片…」
-   * 槽位，排除掉避免同一件事说两遍。
+   * 静默的桌面观察类工具不展示（内部动作）；图片/视频工具有自己的占位槽位，
+   * 排除掉避免同一件事说两遍。同一 tool_call_id 以最后一条状态为准。
    */
-  const placeholderTools = useMemo(
-    () =>
-      unrepresentedThinkingTools.filter(
-        (tool) =>
-          !isSilentDesktopVisionTool(tool.name) &&
-          !IMAGE_TOOL_NAMES.has(tool.name) &&
-          !VIDEO_TOOL_NAMES.has(tool.name),
-      ),
-    [unrepresentedThinkingTools],
-  );
+  const placeholderTools = useMemo(() => {
+    const visible = thinkingTools.filter(
+      (tool) =>
+        !isInternalTool(tool) &&
+        !isSilentDesktopVisionTool(tool.name) &&
+        !IMAGE_TOOL_NAMES.has(tool.name) &&
+        !VIDEO_TOOL_NAMES.has(tool.name),
+    );
+    const byKey = new Map<string, ToolRecord>();
+    for (const tool of visible) {
+      byKey.set(toolRecordKey(tool), tool);
+    }
+    return Array.from(byKey.values());
+  }, [thinkingTools]);
   /*
    * 等待气泡的正文文案只认「正在跑」的那一个，否则会拿一条早就结束的
    * 记录当当前动作，出现「让我看看…」挂着一个已完成的工具名。
    */
+  const placeholderToolStages = useMemo(
+    () => toolStageRows(placeholderTools),
+    [placeholderTools],
+  );
   const runningPlaceholderTools = useMemo(
     () => placeholderTools.filter((tool) => tool.status === "running"),
+    [placeholderTools],
+  );
+  const activePlaceholderToolKeys = useMemo(
+    () => new Set(placeholderTools.map(toolRecordKey)),
     [placeholderTools],
   );
   /*
@@ -793,20 +848,38 @@ export default function MessageTimeline({
    * 正文首字到达后，模型往往还在继续输出推理；这些推理要等整轮收尾才会
    * 挂到气泡上。若首字一到就把等待占位整块撤掉，中间这段推理就完全没有
    * 落点，用户只能等回复结束才看到「思考过程」。所以只要还有没被任何消息
-   * 承载的实时推理，就让等待占位继续存在，把 ReasoningBlock 一直显示到
+   * 承载的实时推理，就让等待占位继续存在，把单行状态里那段推理一直跟到
    * 收尾移交为止。去重由 filterThinkingReasoningByMessages 保证，收尾后
    * 消息带上 reasoning，这里自动变空、占位自然收起，不会重复显示。
    */
   const hasLiveReasoning = unrepresentedThinkingReasoning.trim() !== "";
-  /* 正文已经在流式输出：占位不再重复头像和名字，只保留仍在继续的实时推理块。 */
+  /* 正文已经在流式输出：占位不再重复头像和名字，这一行只说还在继续的推理。 */
   const placeholderReasoningOnly = hasStreamingText && hasLiveReasoning;
   /*
-   * 最后一条可渲染的 AI 消息已经带了「头像 + 名称」，占位不能再重复一遍，
-   * 否则视觉上会出现两个角色名。这里只看角色、不看有没有工具卡：只要这条
-   * 消息实际渲染出了消息头，占位就只出缩进气泡。空壳消息已在 renderedMessages
-   * 里剔除，所以「是 ai」等价于「画面上已经有头像和名字」。
+   * 最后一条可渲染的 AI 消息是否真的会把「头像 + 名称」画出来。
+   *
+   * 不能只看「是 ai」：状态区接管本回合过程时，Message 会把还没有正文的
+   * 消息整条返回 null（过程都搬到了占位区），画面上一个头像都没有。
+   * 这时占位区必须自己把头像和名字带上，否则等待态只剩几行裸步骤。
+   *
+   * 判定口径与 Message 的 hasVisibleTurnBody 对齐：有正文行、图片、联网
+   * 摘要、语音通话、交互卡或图片/视频占位，才算它自己渲染了头部。
    */
-  const lastMessageHasToolBlock = lastDisplayMessage?.role === "ai";
+  const lastMessageHasToolBlock = Boolean(
+    lastDisplayMessage &&
+      lastDisplayMessage.role === "ai" &&
+      (lastDisplayMessage.lines.join("").trim() !== "" ||
+        lastDisplayMessage.imageUrl ||
+        lastDisplayMessage.webSearch ||
+        lastDisplayMessage.voiceCall ||
+        (lastDisplayMessage.tools ?? []).some(
+          (tool) =>
+            isInteractionTool(tool.name) ||
+            ((IMAGE_TOOL_NAMES.has(tool.name) ||
+              VIDEO_TOOL_NAMES.has(tool.name)) &&
+              tool.status === "running"),
+        )),
+  );
   const placeholderCharacter =
     roleplayCharacter ??
     (thinking ? dialogueCharacters.byId[thinking] : undefined) ??
@@ -817,46 +890,12 @@ export default function MessageTimeline({
    * 具体文案由 describePlaceholderActivity 决定，这里只负责取数据。
    */
   const placeholderActivity = useMemo(
-    () => describePlaceholderActivity(thinkingStages, runningPlaceholderTools),
-    [thinkingStages, runningPlaceholderTools],
-  );
-  /*
-   * 等待气泡把本轮真实走过的每一步按时间顺序列出来：
-   * 「读消息 → 联网搜索：东京天气 → 读网页：… → 理前因」，
-   * 每步写清做了什么、花了多久，和常见的 Agent 运行日志一个读法。
-   *
-   * 工具步骤也进这条列表：以前它们只在上方「执行记录」里，等待期间那块是空的，
-   * 用户只能看到「理了理前因」这种看不出干了什么的引擎阶段。
-   * 静默的观察类工具、图片 / 视频生成有自己的槽位，仍然不进列表；
-   * 进行中的那一步由上方状态行（带呼吸点的那行）展示，不重复占一行；
-   * pending 只是首包前的猜测，等真实阶段回来再逐行追加。
-   */
-  const placeholderToolStageKeys = useMemo(
     () =>
-      new Set(
-        placeholderTools
-          // 内部编排工具（选能力/列能力）和被新消息取代的调用不是用户能理解的一步
-          .filter(
-            (tool) => !isInternalTool(tool) && !isSupersededTool(tool),
-          )
-          .map((tool) => `tool:${tool.id || tool.name}`),
+      describePlaceholderActivity(
+        placeholderToolStages,
+        runningPlaceholderTools,
       ),
-    [placeholderTools],
-  );
-  const placeholderStages = useMemo(
-    () =>
-      mergeRepeatedDoneStages(
-        thinkingStages.filter((stage) => {
-          if (stage.status === "active" || stage.status === "pending") {
-            return false;
-          }
-          if (stage.key.startsWith("tool:")) {
-            return placeholderToolStageKeys.has(stage.key);
-          }
-          return true;
-        }),
-      ),
-    [thinkingStages, placeholderToolStageKeys],
+    [placeholderToolStages, runningPlaceholderTools],
   );
   const thinkingPlaceholderLabel = placeholderActivity.label;
   const thinkingPlaceholderHeadline = thinkingPlaceholderLabel.replace(
@@ -865,6 +904,72 @@ export default function MessageTimeline({
   );
   const thinkingPlaceholderDetail = placeholderActivity.detail;
   const thinkingPlaceholderTrail = placeholderActivity.trail;
+  /*
+   * 等待期第一行回答「现在在执行什么」：正在跑的工具优先，命令类工具铺出
+   * 真实命令行；没有工具在跑就显示等待文案（「让我想想…」）。
+   * 模型在输出推理时，把最新的一小段挂在后面当次要信息。
+   *
+   * 下面还会铺一份走到现在的步骤（打勾 + 耗时），因为首字到达前消息里的
+   * 「执行记录」还是空的，只看一行看不出后端到底做了哪几步、各花了多久。
+   */
+  const liveReasoning = useMemo(
+    () => reasoningTail(unrepresentedThinkingReasoning),
+    [unrepresentedThinkingReasoning],
+  );
+  const liveRunningTool =
+    runningPlaceholderTools[runningPlaceholderTools.length - 1];
+  const liveRunning = liveRunningTool
+    ? describeRunningTool(liveRunningTool)
+    : null;
+  const liveKind: LiveKind = placeholderReasoningOnly
+    ? "thinking"
+    : liveRunning
+      ? liveRunning.kind === "command"
+        ? "command"
+        : "action"
+      : "thinking";
+  const livePrimary = placeholderReasoningOnly
+    ? liveReasoning || thinkingPlaceholderHeadline
+    : (liveRunning && liveRunning.text) || thinkingPlaceholderHeadline;
+  /*
+   * 正文已经在流式输出时，这一行就只说推理：再让状态行说一遍「正在打字」，
+   * 和旁边正在长的那段正文是同一条信息。
+   */
+  const liveNote = placeholderReasoningOnly ? "" : liveReasoning;
+  /*
+   * 内容切换的动画钥匙：换工具、换阶段才重放一次入场。
+   * 钥匙里刻意不放命令原文和推理片段——这两者会随流式输出不停变，放进去就是
+   * 每来一个字重放一次动画，整行一直在闪。
+   */
+  const liveKey = `${liveKind}:${
+    liveRunningTool?.id || thinkingPlaceholderLabel
+  }`;
+  /*
+   * 本轮已经走过的步骤，排在状态行下面。
+   *
+   * 进行中的那一步由上面一行表达（措辞更口语，带着三点波浪），筛选规则和
+   * 合并规则都在 placeholderStageRows 里，这里只负责取数。
+   */
+  const placeholderStepsRef = useRef<HTMLDivElement>(null);
+  /*
+   * 步骤比限高还多时，让最新推入的那一条始终留在视野里；
+   * 只动这层滚动容器，不牵动整条消息列表。
+   */
+  const placeholderStepsSignature = useMemo(
+    () =>
+      placeholderToolStages
+        .map((stage) => `${stage.key}:${stage.status}`)
+        .join("|"),
+    [placeholderToolStages],
+  );
+  useEffect(() => {
+    const list = placeholderStepsRef.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [placeholderStepsSignature]);
+  const placeholderStepRows = useMemo(
+    () => placeholderStageRows(placeholderToolStages, runningPlaceholderTools),
+    [placeholderToolStages, runningPlaceholderTools],
+  );
   /*
    * 图片生成工具正在跑时，消息里已经有「正在生成图片…」占位；
    * 这时再显示「思考中」会和它来回抢位置，表现就是两个占位反复闪现。
@@ -886,6 +991,16 @@ export default function MessageTimeline({
     !hasUnrepresentedInteraction &&
     !hasRunningImageTool &&
     !hasRunningVideoTool;
+  /*
+   * 本回合的过程是否已经由这条状态区承载。
+   *
+   * 承载期间消息里那份「执行记录」和底部的耗时/积分行都要让位：
+   * 状态区已经把「现在在做什么」和走过的步骤列成一条时间线，
+   * 再在消息里摆一遍同样的执行记录、再挂一行独立的秒表，就是三块内容
+   * 说同一件事。用没有延迟的判定（showThinkingPlaceholder）而不是
+   * placeholderVisible，避免那 300ms 防闪窗口里先冒出来又收回去。
+   */
+  const statusAreaActive = showThinkingPlaceholder || showThinking;
   /*
    * 占位延迟出现：工具轮里 stream 结束/下一轮开始之间状态会短暂跳变，
    * 直接跟随会闪一下。停 300ms 再显示，条件一不满足立刻收起。
@@ -917,6 +1032,11 @@ export default function MessageTimeline({
     placeholderVisible &&
     lastMessageHasToolBlock &&
     !storyMode &&
+    /* 有步骤要铺时留在列表末尾的独立占位区：挂在名字行后面就只有一行字，
+       这一步到那一步做了多久全看不见。 */
+    placeholderStepRows.length === 0 &&
+    /* 正在跑命令时也走完整占位区：`$ 命令行` 挂在名字行后面会被截断。 */
+    liveRunning?.kind !== "command" &&
     lastDisplayMessage?.continuedFromPrevious !== true;
   const placeholderHeaderStatus =
     headerStatusAllowed ? (
@@ -934,6 +1054,11 @@ export default function MessageTimeline({
           {thinkingPlaceholderHeadline}
           <WaveEllipsis />
         </span>
+        {/* 挂在名字行后面时，这一行就是本回合唯一的秒表：消息底部的
+            耗时/积分行已经让位给状态区，这里必须自己带上计时。 */}
+        {thinkingStartedAt !== null && (
+          <PlaceholderElapsed startedAt={thinkingStartedAt} />
+        )}
       </span>
     ) : undefined;
 
@@ -1286,6 +1411,13 @@ export default function MessageTimeline({
                 : item.role === "ai" && missingSpeaker
                   ? fallbackCharacter
                   : undefined
+            /* 本回合的工具已经在状态区逐条列出；这条消息若也挂着同一批
+               工具记录，就临时隐藏消息内的执行记录，避免同一步重复两遍。 */
+            const messageHasActiveTurnTools =
+              item.role === "ai" &&
+              (item.tools ?? []).some((tool) =>
+                activePlaceholderToolKeys.has(toolRecordKey(tool)),
+              )
             return (
               <Fragment key={dialogueMessageKey(item)}>
                 {/* data-message-row 的值是这条消息的稳定 key：前插历史后靠它找回
@@ -1333,6 +1465,13 @@ export default function MessageTimeline({
                         /* 一个回合被拆成「旁白 + 工具 + 答复」多条后，耗时/积分只该在
                            最后一条上出现，否则每段都挂一行「耗时 6.2s」重复又跳。 */
                         showCostMeta={index === renderedMessages.length - 1}
+                        /* 状态区正在承载本回合的过程：这条消息里的执行记录先让位，
+                           过程统一由状态区那条时间线表达。 */
+                        statusAreaActive={
+                          statusAreaActive &&
+                          (index === renderedMessages.length - 1 ||
+                            messageHasActiveTurnTools)
+                        }
                       />
                     )}
                   </MessageErrorBoundary>
@@ -1365,22 +1504,37 @@ export default function MessageTimeline({
             <div
               data-message-row="thinking-placeholder"
               className={
-                lastMessageHasToolBlock
+                lastMessageHasToolBlock || !placeholderCharacter
                   /* 与 AI 消息同一条左边缘：头像 32px + gap 8px = 40px。
-                     之前用 pl-11（44px）比正文气泡右移了 4px。 */
+                     之前用 pl-11（44px）比正文气泡右移了 4px。
+                     群聊首发言人未确定时没有头像列，也用同一条左边缘，
+                     等头像/名字补上后状态行不会左右跳。 */
                   ? "pl-10"
                   : "flex items-start gap-2"
               }
               role="status"
               aria-live="polite"
-              aria-label={`${thinkingPlaceholderLabel}，${thinkingPlaceholderDetail}${
-                thinkingPlaceholderTrail ? `，已完成：${thinkingPlaceholderTrail}` : ""
+              /* 视觉上是「状态行 + 步骤列表」，朗读时把「正在做什么 + 推理片段
+                 + 已完成的步骤」一次说全，避免把信息砍掉。 */
+              aria-label={`${livePrimary}${liveNote ? `；${liveNote}` : ""}${
+                placeholderStepRows.length > 0
+                  ? `；已完成：${placeholderStepRows
+                      .filter((stage) => stage.status === "done")
+                      .map((stage) => stage.label.replace(/[…\s]+$/, "").trim())
+                      .filter(Boolean)
+                      .join(" · ")}`
+                  : thinkingPlaceholderTrail
+                    ? `；已完成：${thinkingPlaceholderTrail}`
+                    : ""
               }`}
             >
-              {/* 正文流式期间只留推理块，头像和名字由正在打字的消息气泡承载，避免重复 */}
+              {/* 正文流式期间不再重复头像和名字，头像和名字由正在打字的消息气泡承载；
+                  群聊首发言人还没确定时没有角色可显示，先只铺状态，避免先显示一个
+                  猜的成员、随后又换成真正发言的人。 */}
               {!placeholderReasoningOnly && !lastMessageHasToolBlock &&
                 !storyMode &&
-                (placeholderCharacter?.avatarUrl ? (
+                placeholderCharacter &&
+                (placeholderCharacter.avatarUrl ? (
                   <img
                     src={placeholderCharacter.avatarUrl}
                     alt={placeholderCharacter.name}
@@ -1402,19 +1556,21 @@ export default function MessageTimeline({
                   </span>
                 ))}
               <div className={lastMessageHasToolBlock ? "" : "min-w-0 flex-1"}>
-                {!placeholderReasoningOnly && !lastMessageHasToolBlock && (
+                {!placeholderReasoningOnly &&
+                  !lastMessageHasToolBlock &&
+                  placeholderCharacter && (
                   <div className="thinking-placeholder-header">
                     {/* 名字颜色跟角色走，与 Message.tsx 的名字行一致；
                         没配颜色时退回 CSS 里的默认色。 */}
                     <span
                       className="thinking-placeholder-name"
                       style={
-                        placeholderCharacter?.color
+                        placeholderCharacter.color
                           ? { color: placeholderCharacter.color }
                           : undefined
                       }
                     >
-                      {placeholderCharacter?.name ?? "角色"}
+                      {placeholderCharacter.name}
                     </span>
                     {thinkingStartedAt !== null && (
                       <PlaceholderElapsed startedAt={thinkingStartedAt} />
@@ -1431,48 +1587,58 @@ export default function MessageTimeline({
                       : "mt-0.5 w-full max-w-[75%]"
                   }
                 >
-                  {/* 工具步骤已经并进下方那条步骤列表（带具体目标与耗时），
-                      这里不再单独摆一排「执行记录」，同一件事只出现一次。 */}
-                  {/* 正文已经在输出时不再显示「让我想想…」状态行，只留实时推理块 */}
-                  {!placeholderReasoningOnly && (
-                    <div>
-                      <div className="thinking-placeholder-status">
-                        <span
-                          className="thinking-placeholder-status-dot"
-                          aria-hidden="true"
-                        />
-                        <span
-                          key={thinkingPlaceholderHeadline}
-                          className="thinking-placeholder-label dialogue-stage-push"
-                        >
-                          {thinkingPlaceholderHeadline}
-                          <WaveEllipsis />
-                        </span>
-                      </div>
-                    </div>
-                  )}
                   {/*
-                   * 模型在准备阶段就可能在输出 reasoning；把它直接放出来，
-                   * 用户等待时能看到「它正在想什么」，而不是只盯着一行「让我想想…」。
-                   * streaming=true 让它在生成期间自动展开，正文一开始就交回消息气泡。
+                   * 全部过程压在这一行里：指示点 + 当前动作（命令类铺真实命令行）
+                   * + 最新一段推理 + 秒表。走过的步骤不再逐行铺开——一行随状态
+                   * 滚动才读得出「正在做什么」，逐行打勾只会把等待屏撑满。
                    */}
-                  {unrepresentedThinkingReasoning.trim() !== "" && (
-                    <div className="mt-1.5">
-                      <ReasoningBlock
-                        reasoning={unrepresentedThinkingReasoning}
-                        streaming
-                        expanded
-                        messageId="live-thinking"
-                      />
-                    </div>
-                  )}
-                  {placeholderStages.length > 0 && (
+                  <div className="thinking-live-line">
+                    <LiveStatusDot
+                      kind={liveKind}
+                      errored={placeholderActivity.errored}
+                    />
+                    <span key={liveKey} className="thinking-live-text">
+                      {liveKind === "command" && !placeholderReasoningOnly ? (
+                        <>
+                          <span className="thinking-live-prompt" aria-hidden="true">
+                            $
+                          </span>
+                          <span className="thinking-live-command">
+                            {livePrimary}
+                          </span>
+                        </>
+                      ) : (
+                        <span
+                          className={
+                            placeholderReasoningOnly
+                              ? "thinking-live-reasoning"
+                              : "thinking-live-action"
+                          }
+                        >
+                          {livePrimary}
+                        </span>
+                      )}
+                    </span>
+                    {liveNote !== "" && (
+                      <span className="thinking-live-note">· {liveNote}</span>
+                    )}
+                    {liveKind === "thinking" && <WaveEllipsis />}
+                    {/* 上面已经有名字行（带自己的秒表）时不再重复一份；
+                        只有名字行没渲染的那种情况才在这里补计时。 */}
+                    {lastMessageHasToolBlock && thinkingStartedAt !== null && (
+                      <PlaceholderElapsed startedAt={thinkingStartedAt} />
+                    )}
+                  </div>
+                  {/* 状态行下面是这一轮已经跑过的步骤：打勾 + 步骤名 + 耗时。
+                      首字到达前消息里还没有执行记录，这里就是唯一能看到
+                      「后端到底做了哪几步」的地方。限高滚动，最新一条始终可见。 */}
+                  {placeholderStepRows.length > 0 && (
                     <div
-                      className="mt-1.5 flex flex-col gap-1.5"
-                      aria-label="回复生成过程"
+                      ref={placeholderStepsRef}
+                      className="scrollbar-hide mt-1 flex max-h-32 flex-col gap-1 overflow-y-auto pl-1"
                     >
                       <ProcessStageRows
-                        rows={placeholderStages}
+                        rows={placeholderStepRows}
                         startedAt={thinkingStartedAt}
                       />
                     </div>

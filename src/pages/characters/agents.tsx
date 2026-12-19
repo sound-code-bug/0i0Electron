@@ -194,15 +194,16 @@ export function StoriesView({
   const [activeStory, setActiveStory] = useState(null);
   const [imageIndex, setImageIndex] = useState(0);
 
+  // 按后端归好的题材大类分组（group_name），不用把细标签全展开
   const categories = [
     "全部",
-    ...Array.from(new Set(stories.flatMap((story) => getStoryTags(story)))),
+    ...Array.from(new Set(stories.map((story) => story.category_name).filter(Boolean))),
   ];
 
   const visibleStories =
     category === "全部"
       ? stories
-      : stories.filter((story) => getStoryTags(story).includes(category));
+      : stories.filter((story) => story.category === category);
 
   const rankedStories = [...stories].sort(
     (a, b) => (b.stats?.views ?? 0) - (a.stats?.views ?? 0),
