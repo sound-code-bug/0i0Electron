@@ -104,12 +104,12 @@ export default function FileChangeCard({
   if (files.length === 0) return null;
 
   return (
-    <div className="mt-0.5 flex w-full flex-col items-start">
+    <div className="mt-1 flex w-full flex-col items-start">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="inline-flex max-w-full select-none items-center gap-1.5 rounded-md py-[3px] pl-1.5 pr-1 text-[10.5px] leading-none text-(--dlg-text-faint) transition-colors hover:bg-(--dlg-hover)/60 hover:text-(--dlg-text-muted)"
+        className="inline-flex max-w-full select-none items-center gap-1.5 rounded-md py-1 pl-1.5 pr-1 text-[12px] font-medium leading-4 text-(--dlg-accent-text) transition-colors hover:bg-(--dlg-hover)/60 hover:text-(--dlg-text-muted)"
       >
         <FileText className="size-3 shrink-0 opacity-70" strokeWidth={1.9} aria-hidden="true" />
         <span className="shrink-0 tabular-nums">改动 {files.length} 个文件</span>

@@ -75,30 +75,51 @@ export function useModelCapabilities(
   const selectionKey = modelSelection
     ? `${modelSelection.kind}:${modelSelection.id}`
     : 'default'
+  const currentKey = `${conversationUuid ?? ''}:${agentId ?? ''}:${selectionKey}`
+  const activeKeyRef = useRef(currentKey)
+  activeKeyRef.current = currentKey
+  const latestKeyRef = useRef(currentKey)
+  latestKeyRef.current = currentKey
 
   useEffect(() => {
-    const key = `${conversationUuid ?? ''}:${agentId ?? ''}:${selectionKey}`
+    const key = currentKey
     requestKeyRef.current = key
+    const isCurrent = () => requestKeyRef.current === key && latestKeyRef.current === key
+    const isLoggedInNow = useAuthStore.getState().isLoggedIn
     // 能力配置来自需要 customerAuth 的接口：未登录时不发无效请求，
     // 登录态变化后 effect 会重跑并自动补取真实配置。
-    if ((!conversationUuid && !agentId) || !isLoggedIn || !getClientToken()) {
-      setState(PERMISSIVE)
+    if ((!conversationUuid && !agentId) || !isLoggedInNow || !getClientToken()) {
+      if (isCurrent()) setState(PERMISSIVE)
       return
     }
 
     let cancelled = false
-    void getAgentCapabilities(
-      conversationUuid,
-      agentId,
-      // 自建模型的能力挂在模型记录上，按 id 取，不需要 Key
-      modelSelection?.kind === 'platform' ? undefined : modelSelection?.remoteModelId,
-    ).then((capabilities) => {
-      if (cancelled || requestKeyRef.current !== key) return
-      setState(capabilities ? toState(capabilities) : PERMISSIVE)
-    })
+    const refresh = async () => {
+      if (document.visibilityState === 'hidden') return
+      await useAuthStore.getState().fetchUserInfo().catch(() => {})
+      if (cancelled || !isCurrent()) return
+      const capabilities = await getAgentCapabilities(
+        conversationUuid,
+        agentId,
+        // 自建模型的能力挂在模型记录上，按 id 取，不需要 Key
+        modelSelection?.kind === 'platform' ? undefined : modelSelection?.remoteModelId,
+      )
+      if (!cancelled && isCurrent()) setState(capabilities ? toState(capabilities) : PERMISSIVE)
+    }
+    void refresh()
+    const onVisibility = () => void refresh()
+    window.addEventListener('focus', onVisibility)
+    document.addEventListener('visibilitychange', onVisibility)
+    const onReady = (event: Event) => {
+      if ((event as CustomEvent).detail?.agentId === agentId) void refresh()
+    }
+    window.addEventListener('client-capabilities-refresh', onReady)
 
     return () => {
       cancelled = true
+      window.removeEventListener('focus', onVisibility)
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('client-capabilities-refresh', onReady)
     }
   }, [agentId, conversationUuid, isLoggedIn, selectionKey])
 

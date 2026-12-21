@@ -583,7 +583,7 @@ export default function GroupChatPanel({
      * 客户端猜不到谁发言，所以整份成员清单都带上；没有自建模型时为空。
      */
     const userModelsPayload = await buildChatUserModels(uuid)
-    const forceFinalRound = round >= MAX_GROUP_TOOL_ROUNDS
+    const forceFinalRound = Boolean(input.groupRelay) || round >= MAX_GROUP_TOOL_ROUNDS
     const executionFirst = isExecutionFirstMode(uuid)
     /*
      * 与角色对话共用同一套 Agent 循环：先拿本机权限允许的完整工具集，
@@ -662,7 +662,7 @@ export default function GroupChatPanel({
             ? roundToolIdsPayload.toolIds
             : undefined,
         localSkills:
-          input.localSkills && input.localSkills.length > 0
+          !input.groupRelay && input.localSkills && input.localSkills.length > 0
             ? input.localSkills
             : undefined,
         toolContinuation: round > 0,
@@ -826,6 +826,7 @@ export default function GroupChatPanel({
 
     if (streamError) throw new Error(streamError)
     if (input.signal.aborted) return
+    if (forceFinalRound && pendingCalls.length) return
     if (pendingCalls.length === 0) {
       if (sawToolActivity || input.hadToolActivity || toolCards.length > 0) {
         finishComputerUseTask(uuid, 'done')

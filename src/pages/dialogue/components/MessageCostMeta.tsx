@@ -112,23 +112,23 @@ const MessageCostMeta = memo(function MessageCostMeta({
   if (ticking) return null;
 
   return (
-    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pl-0.5">
+    <div className="flex w-full items-center gap-2.5 overflow-x-auto whitespace-nowrap px-1 leading-5">
       {hasValidElapsed && (
-        <span className="flex items-center gap-1 text-[10px] tabular-nums text-(--dlg-text-muted)">
+        <span className="flex items-center gap-1 text-[11px] tabular-nums text-(--dlg-text-muted)">
           <Timer className="size-3" />
           耗时 {formatElapsed(shownElapsedMs)}
         </span>
       )}
       {showLive && (
         <span
-          className="flex items-center gap-1 text-[10px] tabular-nums text-(--dlg-text-muted)"
+          className="flex items-center gap-1 text-[11px] tabular-nums text-(--dlg-text-muted)"
           title="按已生成的内容和当前模型单价实时估算，结束后以实际扣费为准"
         >
           约 {livePoints} 积分
         </span>
       )}
       {(showCharged || showRemaining) && (
-        <span className="text-[10px] tabular-nums text-(--dlg-text-muted)">
+        <span className="text-[11px] tabular-nums text-(--dlg-text-muted)">
           {showCharged ? `消耗 ${pointsConsumed} 积分` : ""}
           {showCharged && showRemaining ? " · " : ""}
           {showRemaining ? `剩余 ${remainingPoints} 积分` : ""}

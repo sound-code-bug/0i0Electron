@@ -1,3 +1,4 @@
+import { buildSkillCatalogForRound } from "@/services/dialogue-agent-loop"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useLocation } from "react-router-dom"
 import { Mic, MicOff, PhoneOff, Volume2, VolumeX, Minus, X, Grip, Pin, PinOff } from "lucide-react"
@@ -305,6 +306,7 @@ export default function VoiceCallWindowPage() {
        * 和对话页保持同一种传法。
        */
       const toolIdsPayload = toToolIdsPayload(tools)
+      const localSkills = await buildSkillCatalogForRound().catch(() => [])
       let toolResults: ToolResultPayload[] = []
       /*
        * 工具轮上限：通话强调「快进快出」，但读文件、跑条命令这类任务
@@ -392,6 +394,7 @@ export default function VoiceCallWindowPage() {
               forceFinal || toolIdsPayload.toolIds.length === 0
                 ? undefined
                 : toolIdsPayload.toolIds,
+            localSkills: forceFinal ? undefined : localSkills,
             toolResults: toolResults.length ? toolResults : undefined,
             assistantReasoningContent: toolRoundReasoning || undefined,
             agentId: agentIdNum,
@@ -415,6 +418,7 @@ export default function VoiceCallWindowPage() {
                 false,
               ),
               voice_call: true,
+              ...(toolResults.length && !forceFinal ? { force_final: true } : {}),
               /*
                * 明显的寒暄短句（你好/在吗/嗯/谢谢…）走快速通道：后端跳过
                * 决策模型与记忆召回（合计约 2 秒固定开销）。只认确定性规则，
@@ -481,7 +485,7 @@ export default function VoiceCallWindowPage() {
         }
 
         // 本轮没有工具调用：说完就是收尾。
-        if (pendingTools.length === 0) break
+        if (forceFinal || pendingTools.length === 0) break
 
         /*
          * 有工具调用就必须执行完再续轮，否则服务端会留着一条永远

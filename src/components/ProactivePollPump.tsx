@@ -32,6 +32,7 @@ const NOTIFY_MAX_AGE_MS = 30 * 60_000
  */
 export function ProactivePollPump() {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const beforeId = useRef<number | undefined>(undefined)
   const pollingRef = useRef(false)
   const disposedRef = useRef(false)
   /** 已广播的消息 ID 集合（跨轮次去重，避免重复刷新列表） */
@@ -50,10 +51,11 @@ export function ProactivePollPump() {
       if (pollingRef.current) return
       pollingRef.current = true
       try {
-        const res = await pollProactive()
+        const res = await pollProactive(undefined, beforeId.current)
         if (res.status !== 200) return
         const msg = res.data?.message
-        if (!msg?.id || !msg?.content) return
+        beforeId.current = msg?.id ? Number(msg.id) : undefined
+        if (!msg?.id || !msg?.content || disposedRef.current) return
 
         // 去重：已处理过的消息不再重复广播（消息仅在用户进入对应会话时由
         // ChatPanel 调用 ackBatchProactive 清零，此后后端不再返回该消息）

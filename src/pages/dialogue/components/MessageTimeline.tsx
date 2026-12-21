@@ -19,6 +19,7 @@ import {
   type DialogueMessage,
 } from "../data";
 import DialogueIconButton from "./DialogueIconButton";
+import { applyReasoningVisibility } from "../utils/dialogue-data";
 import Message from "./Message";
 import FileChangeCard from "./FileChangeCard";
 import { useTurnFileChanges } from "@/services/recent-file-changes";
@@ -279,6 +280,8 @@ interface MessageTimelineProps {
   agentId?: number;
   thinking: DialogueCharacterId | null;
   thinkingReasoning?: string;
+  /** 是否展示模型推理文本；工具和执行进度独立保留。 */
+  showReasoning?: boolean;
   /** 重发一条没送达的发言 */
   onRetryMessage?: (text: string, messageId: number) => void;
   thinkingTools?: ToolRecord[];
@@ -422,6 +425,7 @@ export default function MessageTimeline({
   agentId,
   thinking,
   thinkingReasoning = "",
+  showReasoning = true,
   onRetryMessage,
   thinkingTools = [],
   thinkingStages = [],
@@ -691,7 +695,7 @@ export default function MessageTimeline({
           key: `${runKey}-${rowIndex}`,
           lines: row.lines,
           tools: row.tools.length > 0 ? row.tools : undefined,
-          reasoning: latestReasoning,
+          reasoning: showReasoning ? latestReasoning : undefined,
           streaming: finalStreaming && rowIndex === narrowed.length - 1,
           /* 同一回合拆出来的后续段落不再重复「头像 + 名字」，只留内容。 */
           continuedFromPrevious: rowIndex > 0,
@@ -741,8 +745,10 @@ export default function MessageTimeline({
     [visibleMessages, thinkingTools],
   );
   const unrepresentedThinkingReasoning = useMemo(
-    () => filterThinkingReasoningByMessages(thinkingReasoning, visibleMessages),
-    [thinkingReasoning, visibleMessages],
+    () => showReasoning
+      ? filterThinkingReasoningByMessages(thinkingReasoning, visibleMessages)
+      : "",
+    [showReasoning, thinkingReasoning, visibleMessages],
   );
   /*
    * 等待区直接消费本轮累计的工具记录，而不是只挑「还没写进消息」的。
@@ -794,7 +800,7 @@ export default function MessageTimeline({
     (tool) => isInteractionTool(tool.name),
   );
   const hasLiveProcessContent =
-    unrepresentedThinkingReasoning.trim() !== "" ||
+    (showReasoning && unrepresentedThinkingReasoning.trim() !== "") ||
     thinkingStages.some(
       (stage) =>
         stage.key === "decision" ||
@@ -826,7 +832,7 @@ export default function MessageTimeline({
             emotion: "",
           }
         }
-        reasoning={unrepresentedThinkingReasoning}
+        reasoning={showReasoning ? unrepresentedThinkingReasoning : ""}
         tools={unrepresentedThinkingTools}
         stages={thinkingStages}
         startedAt={thinkingStartedAt}
@@ -913,8 +919,8 @@ export default function MessageTimeline({
    * 「执行记录」还是空的，只看一行看不出后端到底做了哪几步、各花了多久。
    */
   const liveReasoning = useMemo(
-    () => reasoningTail(unrepresentedThinkingReasoning),
-    [unrepresentedThinkingReasoning],
+    () => showReasoning ? reasoningTail(unrepresentedThinkingReasoning) : "",
+    [showReasoning, unrepresentedThinkingReasoning],
   );
   const liveRunningTool =
     runningPlaceholderTools[runningPlaceholderTools.length - 1];
@@ -1037,7 +1043,7 @@ export default function MessageTimeline({
     placeholderStepRows.length === 0 &&
     /* 正在跑命令时也走完整占位区：`$ 命令行` 挂在名字行后面会被截断。 */
     liveRunning?.kind !== "command" &&
-    lastDisplayMessage?.continuedFromPrevious !== true;
+    !(lastDisplayMessage && "continuedFromPrevious" in lastDisplayMessage && lastDisplayMessage.continuedFromPrevious === true);
   const placeholderHeaderStatus =
     headerStatusAllowed ? (
       <span
@@ -1436,7 +1442,7 @@ export default function MessageTimeline({
                   <MessageErrorBoundary>
                     {override ?? (
                       <Message
-                        item={item}
+                        item={applyReasoningVisibility(item, showReasoning)}
                         agentId={item.role === "ai" ? item.agentId ?? agentId : undefined}
                         isLatest={index === renderedMessages.length - 1}
                         hasLaterMessage={index < renderedMessages.length - 1}

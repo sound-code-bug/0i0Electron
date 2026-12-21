@@ -19,6 +19,15 @@ import type {
   NarrationMessage,
 } from "../data";
 
+/** 关闭思考时隐藏推理文本，但保留回复正文、工具记录及执行状态。 */
+export function applyReasoningVisibility(
+  message: DialogueMessage,
+  visible: boolean,
+): DialogueMessage {
+  if (visible || message.role !== "ai" || !message.reasoning) return message;
+  return { ...message, reasoning: undefined };
+}
+
 export const DEFAULT_IDENTITY: DialogueIdentity = {
   name: "",
   avatar: "",

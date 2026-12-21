@@ -51,7 +51,7 @@ interface DialogueConversationBase {
   time: string;
   unread: number;
   messages: DialogueMessage[];
-  /** 该会话是否开启虚拟生命（每个会话独立） */
+  /** 该角色是否开启虚拟生命（同一角色的会话共享） */
   virtualLifeEnabled?: boolean;
   /** 是否开启心跳主动消息（会话级） */
   proactiveEnabled?: boolean;

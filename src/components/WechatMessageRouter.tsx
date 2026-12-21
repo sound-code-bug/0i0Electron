@@ -1,3 +1,7 @@
+import { buildSkillCatalogForRound, composeProgressiveToolset } from '@/services/dialogue-agent-loop'
+import { getDialogueToolDefs } from '@/services/dialogue-toolset'
+import { appendLoadedCapabilityTools } from '@/services/agent-loop-tools'
+import { toToolIdsPayload } from '@/services/tool-id-map'
 /**
  * 微信消息路由器：监听 ClawBot 网关消息，调用 /client/chat SSE 流式对话，
  * 将 AI 回复回发微信，实现"微信 ↔ AI 对话"完整闭环。
@@ -124,6 +128,9 @@ async function streamChatWithFallback(
   allowAgentSwitch = false,
   useAgentTools = false,
   toolResults?: ToolResultPayload[],
+  toolRound = 0,
+  tools: unknown[] = [],
+  localSkills: Awaited<ReturnType<typeof buildSkillCatalogForRound>> = [],
 ): Promise<{
   response: Response
   stream: ReadableStream<Uint8Array>
@@ -131,6 +138,7 @@ async function streamChatWithFallback(
   usedAgentId?: number
 }> {
   const attempt = async (uuid: string | undefined, ag: number | undefined) => {
+    const defs = toToolIdsPayload(useAgentTools ? tools : [])
     const res = await streamChat(
       {
         message,
@@ -142,11 +150,19 @@ async function streamChatWithFallback(
         ...(uuid ? { conversationUuid: uuid } : {}),
         ...(ag ? { agentId: ag } : {}),
         ...(allowAgentSwitch ? { allowAgentSwitch: true } : {}),
-        useAgentTools: useAgentTools ? true : undefined,
+        tools: defs.fallbackDefs,
+        toolIds: defs.toolIds,
+        localSkills: useAgentTools ? localSkills : undefined,
         toolResults: toolResults && toolResults.length ? toolResults : undefined,
         stream: true,
         splitReply: true,
-        clientContext: getClientRuntimeContext(undefined, false, uuid),
+        toolContinuation: Boolean(toolResults?.length),
+        clientContext: {
+          ...getClientRuntimeContext(undefined, false, uuid),
+          ...(toolResults?.length && useAgentTools
+            ? { force_final: true, tool_round: toolRound }
+            : {}),
+        },
       },
       signal,
     )
@@ -353,7 +369,12 @@ export default function WechatMessageRouter() {
           )
         }
 
-        for (;;) {
+        const availableTools = agentToolsEnabled ? getDialogueToolDefs(agentId, currentUuid) : []
+        let tools = composeProgressiveToolset([], 0, availableTools)
+        const localSkills = agentToolsEnabled ? await buildSkillCatalogForRound().catch(() => []) : []
+        const maxToolRounds = 12
+        for (let round = 0; round <= maxToolRounds; round += 1) {
+          const forceFinal = round === maxToolRounds
           // 新一轮请求的 message_index 从 0 重新开始，重置后正文才会补段落分隔
           currentMessageIndex = -1
           // 流式对话（带降级重试：失效 uuid / Agent 自动清除后重试）
@@ -368,8 +389,11 @@ export default function WechatMessageRouter() {
             agentId,
             abortController.signal,
             true,
-            agentToolsEnabled,
+            agentToolsEnabled && !forceFinal,
             toolResults,
+            round,
+            tools,
+            localSkills,
           )
           if (connectTimer) {
             clearTimeout(connectTimer)
@@ -490,6 +514,7 @@ export default function WechatMessageRouter() {
 
           // 无工具调用（或已报错）：本轮内容即为最终回答
           if (
+            !agentToolsEnabled || forceFinal ||
             sseErrorMsg !== '' ||
             !(awaitingTools && pendingToolCalls.length > 0)
           ) {
@@ -503,6 +528,9 @@ export default function WechatMessageRouter() {
 
             const result = await executeAgentTool(call, {
               conversationId: liveUuid(),
+              exposedTools: tools,
+              availableTools,
+              signal: abortController.signal,
               agentId,
             })
             results.push(result)
@@ -513,6 +541,7 @@ export default function WechatMessageRouter() {
             throw new DOMException('aborted', 'AbortError')
           }
 
+          tools = appendLoadedCapabilityTools(tools, results)
           toolResults = results
           pendingMessage = ''
           // continue：携带工具结果发起续传轮，直到模型给出最终文本

@@ -36,6 +36,38 @@ function truncateText(value: string, limit: number): string {
   return `${value.slice(0, limit)}\n…（内容过长已截断，共 ${value.length} 字）`
 }
 
+// 搜索回执需要在服务端解析并校验来源。只压缩文字、按整条来源取舍，不能截断 URL 或 JSON。
+function fitWebSearch(content: string, limit: number): string {
+  try {
+    const data = JSON.parse(content)
+    if (!Array.isArray(data?.results) || data.ok === false) {
+      return content.length <= limit ? content : ROUND_OMITTED_PLACEHOLDER
+    }
+    const rows = data.results
+    data.total_results ??= rows.length
+    data.results = []
+    for (const row of rows) {
+      if (!row || typeof row.url !== 'string') continue
+      const snippet = String(row.snippet || row.summary || row.content || '')
+      data.results.push({
+        title: truncateText(String(row.title ?? ''), 160),
+        url: row.url,
+        snippet: truncateText(snippet, MAX_SNIPPET_CHARS),
+        site_name: row.site_name,
+        site_icon: row.site_icon,
+        date: row.date,
+      })
+      if (JSON.stringify(data).length > limit) data.results.pop()
+      if (data.results.length === MAX_SEARCH_RESULTS) break
+    }
+    if (rows.length && !data.results.length) return ROUND_OMITTED_PLACEHOLDER
+    const result = JSON.stringify(data)
+    return result.length <= limit ? result : ROUND_OMITTED_PLACEHOLDER
+  } catch {
+    return ROUND_OMITTED_PLACEHOLDER
+  }
+}
+
 /**
  * 压缩工具结果后再回传给模型。
  *
@@ -43,9 +75,10 @@ function truncateText(value: string, limit: number): string {
  * 原样回传会让下一轮 input token 直接翻几倍。这里只保留模型做判断
  * 真正需要的信息（标题 / 链接 / 摘要 / 正文前段）。
  */
-export function compactToolResultContent(content: string): string {
+export function compactToolResultContent(content: string, toolName?: string): string {
   const raw = String(content ?? '')
   if (!raw) return raw
+  if (toolName === 'web_search') return fitWebSearch(raw, MAX_TOOL_CONTENT_CHARS)
 
   try {
     const data = JSON.parse(raw)
@@ -123,12 +156,11 @@ export function applyToolRoundBudget(
       continue
     }
     if (content.length > remaining) {
-      // 预算还剩一点：截到剩余额度，保留原文可读，不把 JSON 拦腰截成不可解析
-      out[index] = {
-        ...out[index],
-        content: truncateText(content, remaining),
-      }
-      remaining = 0
+      const shortened = out[index].name === 'web_search'
+        ? fitWebSearch(content, remaining)
+        : truncateText(content, remaining)
+      out[index] = { ...out[index], content: shortened }
+      remaining -= shortened.length
       continue
     }
     remaining -= content.length

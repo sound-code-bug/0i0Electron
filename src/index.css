@@ -438,6 +438,42 @@
   inset: 0;
 }
 
+/* 关闭确认弹窗入场：遮罩淡入、面板轻微上浮，一次到位，不做循环光晕。 */
+@keyframes close-dialog-scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes close-dialog-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.close-dialog-scrim {
+  animation: close-dialog-scrim-in 160ms ease-out both;
+}
+
+.close-dialog-panel {
+  animation: close-dialog-panel-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .close-dialog-scrim,
+  .close-dialog-panel {
+    animation: none;
+  }
+}
+
 /* 客户端外壳：撑满客户端区域。
  * 外框的圆角、1px 描边和四周投影现在都由系统窗口提供（Win11 圆角 + DWM 投影），
  * 这里不再自绘 border / box-shadow —— 叠一层会和外框描边重影。

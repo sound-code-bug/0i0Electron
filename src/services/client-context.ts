@@ -26,6 +26,8 @@ export interface ClientRuntimeContext {
   image_strategy?: string
   /** 当前是本次用户回合里的第几轮工具续轮（0 表示首轮），用于提示模型别把轮次耗在侦察上 */
   tool_round?: number
+  /** 兼容旧协议：true 表示保留工具，允许续轮。 */
+  force_final?: boolean
   /**
    * 当前请求来自独立语音通话窗口。
    *

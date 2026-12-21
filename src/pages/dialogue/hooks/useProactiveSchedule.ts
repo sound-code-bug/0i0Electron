@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { message as toast } from '@/components/ui/message'
 import {
   getProactiveStatus,
@@ -11,7 +11,13 @@ export function useProactiveSchedule(conversationId: string) {
   const [loading, setLoading] = useState(false)
   const [nextHeartbeatAt, setNextHeartbeatAt] = useState<string | null>(null)
 
+  const [revision, setRevision] = useState(0)
+  const generation = useRef(0)
+  const refresh = useCallback(() => setRevision(value => value + 1), [])
   useEffect(() => {
+    generation.current++
+    setEnabled(false)
+    setNextHeartbeatAt(null)
     if (!conversationId) {
       setEnabled(false)
       setLoading(false)
@@ -35,15 +41,17 @@ export function useProactiveSchedule(conversationId: string) {
     return () => {
       active = false
     }
-  }, [conversationId])
+  }, [conversationId, revision])
 
   const toggle = useCallback(
     async (nextEnabled: boolean): Promise<boolean> => {
       if (!conversationId || loading) return false
       setLoading(true)
+      const request = generation.current
       setEnabled(nextEnabled)
       try {
         const response = await toggleCurrent(conversationId, nextEnabled)
+        if (request !== generation.current) return false
         if (response.status !== 200) {
           throw new Error(response.info || '保存主动消息设置失败')
         }
@@ -56,17 +64,18 @@ export function useProactiveSchedule(conversationId: string) {
         )
         return true
       } catch (error) {
+        if (request !== generation.current) return false
         setEnabled(!nextEnabled)
         toast.error(
           error instanceof Error ? error.message : '保存主动消息设置失败',
         )
         return false
       } finally {
-        setLoading(false)
+        if (request === generation.current) setLoading(false)
       }
     },
     [conversationId, loading],
   )
 
-  return { enabled, loading, nextHeartbeatAt, toggle }
+  return { enabled, loading, nextHeartbeatAt, toggle, refresh }
 }

@@ -1241,7 +1241,7 @@ export default function Message({
       chipTools.length > 0 ||
       processLines.length > 0);
   const chipsRow = (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+    <div className="dialogue-process flex min-w-0 max-w-full flex-wrap items-center gap-x-1 gap-y-1">
       {item.reasoning && !continued && (
         <ReasoningBlock
           messageId={String(item.id)}
@@ -1289,7 +1289,7 @@ export default function Message({
           {!continued || liveStatus ? (
             <div className={`flex flex-wrap items-center gap-2 ${continued ? "" : "min-h-3"}`}>
               {!continued && (
-                <span className="text-[11px] font-medium" style={{ color: character.color }}>
+                <span className="text-[12px] font-semibold leading-5" style={{ color: character.color }}>
                   {displayName}
                 </span>
               )}
@@ -1298,7 +1298,7 @@ export default function Message({
             </div>
           ) : null}
 
-          <div className="mt-0.5 space-y-0.5">
+          <div className="mt-1 space-y-1.5">
             {/*
              * 同一回合被拆成「旁白 → 工具 → 答复」多段时，续段不再重复
              * 思考过程。
@@ -1333,7 +1333,7 @@ export default function Message({
               <div key={`${dialogueMessageKey(item)}-${index}`} className="space-y-1">
                 {showBubble && (
                   <div
-                    className={`markdown-body w-fit max-w-[85%] rounded-2xl border border-(--dlg-bubble-assistant-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)] ${
+                    className={`markdown-body w-fit max-w-[94%] sm:max-w-[85%] rounded-2xl rounded-tl-md border border-(--dlg-bubble-assistant-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)] ${
                       item.voiceCall
                         ? "flex items-start gap-2"
                         : ""
@@ -1343,7 +1343,7 @@ export default function Message({
                       <Phone className="mt-0.5 size-4 shrink-0 text-(--dlg-text-muted)" />
                     )}
                     {reply && (
-                      <div className={item.voiceCall ? "min-w-0" : undefined}>
+                      <div className="dialogue-reply min-w-0">
                         <StreamingMarkdown
                           text={markActionSpans(reply)}
                           streaming={item.streaming}
@@ -1461,9 +1461,6 @@ export default function Message({
                 onSelect={onSelectChoice}
               />
             )}
-            {/* 耗时与积分：生成中显示实时估算，结束后换成真实扣费。
-                与气泡同一条左边缘（pl-0.5 只是微调），不论上面是正文气泡
-                还是「只有执行记录」的气泡，这行都落在同一个位置。 */}
             {costMetaNode}
           </div>
         </div>

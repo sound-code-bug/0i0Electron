@@ -94,7 +94,7 @@ import {
   sortConversationsByPin,
   usePinnedConversations,
 } from "./hooks/usePinnedConversations";
-import { useDialoguePersona } from "./hooks/useDialoguePersona";
+import { mergePersonaWithLifeSnapshot, useDialoguePersona } from "./hooks/useDialoguePersona";
 import { useAgentMemory } from "@/components/chat-panel/hooks/useAgentMemory";
 import {
   toDialogueCharacter,
@@ -169,7 +169,7 @@ export default function Dialogue() {
   const [maxPermissionPromptOpen, setMaxPermissionPromptOpen] = useState(false);
   // 顶栏图标点击后请求侧边栏切到「功能配置」
   const [configTabNonce] = useState(0);
-  // 虚拟生命开关：每个会话独立，默认关闭
+  // 虚拟生命开关：同一角色共享，默认关闭
   const [lifeEnabled, setLifeEnabled] = useState(false);
   const [, refreshComputerAwareness] = useState(0);
   const [lifeSaving, setLifeSaving] = useState(false);
@@ -1128,7 +1128,7 @@ export default function Dialogue() {
     ];
   }, [contentMenu, copyImageToClipboard, copyTextToClipboard]);
 
-  // 虚拟生命按会话独立：切换会话时同步该会话的开关
+  // 虚拟生命按角色共享：切换会话时同步该会话的开关
   useEffect(() => {
     setLifeEnabled(Boolean(active?.virtualLifeEnabled));
   }, [active?.id, active?.virtualLifeEnabled]);
@@ -1169,20 +1169,18 @@ export default function Dialogue() {
       }
       setConversations((current) =>
         current.map((conversation) =>
-          conversation.id === active.id
+          conversation.id === active.id || (Boolean(active.agentId) && conversation.agentId === active.agentId)
             ? {
               ...conversation,
               virtualLifeEnabled: next,
-              proactiveEnabled: next,
+              proactiveEnabled: next ? conversation.proactiveEnabled : false,
             }
             : conversation,
         ),
       );
-      // 同步当前会话的心跳主动消息状态：否则本地 proactiveSchedule 仍是关闭，
-      // 主消息轮询不会启动，看起来就像“开关没生效”。
-      await proactiveSchedule.toggle(next);
+      if (!next) proactiveSchedule.refresh();
     } catch (error) {
-      setLifeEnabled(!next);
+      if (activeIdRef.current === active.id) setLifeEnabled(!next);
       const text = error instanceof Error ? error.message : "";
       // 重复点击被请求层拦截时静默，不弹「请勿重复提交」
       if (!text.includes("请勿重复提交") && !text.includes("请求已取消")) {
@@ -1624,15 +1622,10 @@ export default function Dialogue() {
   // 虚拟生命开启时，页头和关系卡片必须使用同一份实时生命快照；
   // 否则会出现页头显示“想找你说话”、关系卡却还停留在旧心情的分裂状态。
   const displayPersona = useMemo(
-    () =>
-      lifeEnabled && personaSnapshot
-        ? {
-          ...persona.persona,
-          stage: personaSnapshot.stage || persona.persona.stage,
-          mood: personaSnapshot.mood || persona.persona.mood,
-          scene: personaSnapshot.scene || persona.persona.scene,
-        }
-        : persona.persona,
+    () => mergePersonaWithLifeSnapshot(
+      persona.persona,
+      lifeEnabled ? personaSnapshot : null,
+    ),
     [lifeEnabled, persona.persona, personaSnapshot],
   );
   const headerPersona = active
@@ -1825,7 +1818,7 @@ export default function Dialogue() {
                     <>
                       <div className="relative min-h-0 flex-1" data-dialogue-viewport>
                         <MessageTimeline
-                          // 思考开关只控制这一轮是否请求推理，不控制已有思考过程的显示
+                          showReasoning={effectiveThinkingMode}
                           messages={active?.messages ?? []}
                           conversationId={activeId}
                           agentId={active?.agentId}

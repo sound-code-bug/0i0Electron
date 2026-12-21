@@ -827,3 +827,82 @@
     bottom: 0.75rem;
   }
 }
+
+/* Markdown replies: keep a single chat line compact, give documents a reading rhythm. */
+.dialogue-reply {
+  overflow-wrap: anywhere;
+  font-weight: 400;
+}
+
+.dialogue-reply:has(> :is(h1, h2, h3, h4), > p:nth-of-type(3)) {
+  max-inline-size: 40em;
+  padding: 0.45em clamp(0px, 1vw, 10px);
+  font-size: 15px;
+  line-height: 1.85;
+  line-break: strict;
+}
+
+.dialogue-reply > * {
+  margin-block: 0;
+}
+
+.dialogue-reply > * + * {
+  margin-block-start: 0.8em;
+}
+
+.dialogue-reply > :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 650;
+  line-height: 1.45;
+  text-wrap: balance;
+}
+
+.dialogue-reply > h1 {
+  font-size: 1.55em;
+  font-weight: 700;
+}
+
+.dialogue-reply > h2 { font-size: 1.25em; }
+.dialogue-reply > h3 { font-size: 1.12em; }
+
+.dialogue-reply > * + :is(h1, h2, h3, h4, h5, h6) {
+  margin-block-start: 1.3em;
+}
+
+.dialogue-reply > :is(h1, h2, h3, h4, h5, h6) + * {
+  margin-block-start: 0.5em;
+}
+
+.dialogue-reply > h1 + h2 { margin-block-start: 0.9em; }
+
+.dialogue-reply > hr {
+  border: 0;
+  border-block-start: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  margin-block: 1.2em;
+}
+
+.dialogue-reply > hr + * { margin-block-start: 0; }
+
+.dialogue-reply > blockquote {
+  padding-inline-start: 1em;
+  border-inline-start: 3px solid var(--dlg-border);
+  font-style: normal;
+  opacity: 1;
+}
+
+.dialogue-reply :is(ul, ol) {
+  margin-inline-start: 1.6em;
+}
+
+.dialogue-reply li + li { margin-block-start: 0.35em; }
+.dialogue-reply li::marker { color: var(--dlg-accent-text); }
+
+.dialogue-process button[aria-expanded] {
+  min-block-size: 24px;
+  font-size: 12px;
+  color: var(--dlg-text-muted);
+}
+
+.dialogue-process button[aria-expanded]:hover {
+  color: var(--dlg-text);
+  background: var(--dlg-hover);
+}

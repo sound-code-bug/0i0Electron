@@ -36,7 +36,7 @@ import {
   getDialogueToolDefs,
   isDesktopControlRequest,
 } from "@/services/dialogue-toolset";
-import { appendSelfBuiltTools } from "@/services/agent-loop-tools";
+import { appendLoadedCapabilityTools, appendSelfBuiltTools } from "@/services/agent-loop-tools";
 import { toToolIdsPayloadAsync } from "@/services/tool-id-map";
 import { DESKTOP_CONTROL_TOOL_NAMES } from "@/services/desktop-control-tools";
 import { canSendPrivateImages } from "@/services/private-image-policy";
@@ -575,7 +575,9 @@ interface UseDialogueChatOptions {
     webSearch?: boolean;
     /** 模型能不能读图：false 时不下发「看电脑」这类截图工具 */
     vision?: boolean;
+    loaded?: boolean;
   };
+  capabilitiesAgentId?: number;
 }
 
 export function useDialogueChat({
@@ -593,6 +595,7 @@ export function useDialogueChat({
   lifeEnabled,
   computerAwarenessEnabled,
   capabilities,
+  capabilitiesAgentId,
 }: UseDialogueChatOptions) {
   // 活跃生成状态按 conversationId 隔离。两个对话并行时，切换界面不会
   // 用后一个对话的思考状态覆盖前一个对话的运行状态。
@@ -724,6 +727,27 @@ export function useDialogueChat({
    */
   const capabilitiesRef = useRef(capabilities);
   capabilitiesRef.current = capabilities;
+  const [readyCapabilitiesKey, setReadyCapabilitiesKey] = useState("");
+  const readyCapabilitiesWaiters = useRef<Array<() => void>>([]);
+  const capabilitiesKey = `${capabilitiesAgentId ?? ""}:${capabilities?.functionCall}:${capabilities?.webSearch}`;
+  useEffect(() => {
+    if (capabilities?.loaded === false) return;
+    setReadyCapabilitiesKey(capabilitiesKey);
+    const waiters = readyCapabilitiesWaiters.current.splice(0);
+    for (const resolve of waiters) resolve();
+  }, [capabilitiesKey, capabilities?.loaded]);
+  /**
+   * 发送前确认拿到当前角色的能力。刚切换角色时先读到的可能是上一角色的开关；
+   * 等能力请求返回后再组工具，后端开关关闭时仍会再次拒绝。
+   */
+  const waitForCapabilities = () => {
+    if (capabilitiesRef.current?.loaded !== false) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      if (readyCapabilitiesKey === capabilitiesKey) return resolve();
+      readyCapabilitiesWaiters.current.push(resolve);
+      window.dispatchEvent(new CustomEvent("client-capabilities-refresh", { detail: { agentId: capabilitiesAgentId } }));
+    });
+  };
   const toolOptionFlags = () => ({
     functionCallEnabled: capabilitiesRef.current?.functionCall !== false,
     webSearchEnabled: capabilitiesRef.current?.webSearch !== false,
@@ -1393,6 +1417,7 @@ export function useDialogueChat({
       cameraPromise,
       soulPromise,
       conversationPromise,
+      waitForCapabilities(),
     ]);
     const conversationKeyframe =
       cameraFrame?.changed ? cameraFrame.imageDataUrl : undefined;
@@ -1732,6 +1757,7 @@ export function useDialogueChat({
      * 早就送到了，再让用户点「没送达，重试」只会把同一句重复发一遍。
      */
     let serverAccepted = false;
+    let finishInterruptedRound: (() => void) | undefined;
 
     void (async () => {
       try {
@@ -1791,7 +1817,11 @@ export function useDialogueChat({
           : await buildSkillCatalogForRound();
         // 工作区地图：静态职责清单 + 实际顶层概览，首轮采一次，后续续轮复用。
         const workspaceMapForTurn = storyMode ? undefined : await collectWorkspaceMap();
-        const requestTools = storyMode
+          if (activeAgentId && capabilitiesRef.current?.loaded !== false) {
+            capabilitiesRef.current = { ...capabilitiesRef.current, loaded: true };
+            // capabilitiesRef 的 loaded 由父组件设置；这里不改值，只等待它的 Promise。
+          }
+          const requestTools = storyMode
           ? []
           : getDialogueToolDefs(activeAgentId, conversationId, {
               executionFirst,
@@ -1806,7 +1836,9 @@ export function useDialogueChat({
         // 先按渐进式目录收口成「目录 + 展开器 + 已展开组」，再映射 id：
         // 服务端只认 id，不给它整包 schema。
         if (!storyMode && requestTools.length > 0) {
-          toolsForRequest = composeProgressiveToolset([], 0, requestTools);
+          toolsForRequest = appendLoadedCapabilityTools(
+            composeProgressiveToolset([], 0, requestTools), initialToolResults,
+          );
         }
         // 聊天只传 tool_ids：把裁剪后的工具定义映射成 id 列表。
         // 没有登记 id 的工具回退带完整 schema，链路永远可用。
@@ -2279,6 +2311,17 @@ export function useDialogueChat({
             );
           };
 
+          // 中断时保留已收到的正文，错误只在顶部提示。
+          finishInterruptedRound = () => {
+            if (streamTimer !== null) {
+              window.clearInterval(streamTimer);
+              streamTimer = null;
+            }
+            visibleAssistantText += pendingAssistantText;
+            pendingAssistantText = "";
+            commitAssistantText(false);
+          };
+
           const syncPersistedReplyPoints = (
             localMessageId: number,
             replyText: string,
@@ -2498,7 +2541,7 @@ export function useDialogueChat({
                   : {}),
                 // 收尾闭环：这一轮的工具结果意味着上一轮的工具阶段结束，
                 // 服务端据此只下发 finish_turn，并要求模型必须调用它。
-                ...(round > 0 && toolResults.length > 0 && !forceFinal
+                ...(toolResults.length > 0 && !forceFinal
                   ? { force_final: true }
                   : {}),
                 // 收尾轮已经不下发工具，不能再提示“下一步必须动手”，否则模型只会
@@ -2523,7 +2566,7 @@ export function useDialogueChat({
                 ? { supervisionEvent: supervisionPending }
                 : {}),
               // 续轮显式声明：message 为空时服务端据此走「同一轮继续」。
-              ...(round > 0 ? { toolContinuation: true } : {}),
+              ...(round > 0 || toolResults.length ? { toolContinuation: true } : {}),
             },
             abortController.signal,
           );
@@ -3007,7 +3050,8 @@ export function useDialogueChat({
                   }
                 }
                 if (event === "error") {
-                  streamError = String(payload.message ?? "流式对话失败");
+                  streamError =
+                    String(payload.message ?? "").trim() || "流式对话失败";
                 }
               },
               () => {},
@@ -3988,31 +4032,15 @@ export function useDialogueChat({
         ) {
           return;
         }
-        /*
-         * 提示要区分两种情况，否则用户会误判成「话没发出去」：
-         * - 没受理：消息真的没送到，就是发送失败；
-         * - 已受理：消息送到了，是生成途中被打断（超时/断流），
-         *   这时再说「发送失败」会让人以为要重发一遍。
-         */
+        const errorMessage = error instanceof Error ? error.message : error;
+        const fallback = serverAccepted ? "回复生成失败" : "消息发送失败";
         message.error(
-          serverAccepted
-            ? "回复生成中断了，消息已经送到，可以直接说「继续」接着做"
-            : error instanceof Error
-              ? error.message
-              : "消息发送失败",
+          typeof errorMessage === "string" && errorMessage.trim()
+            ? errorMessage
+            : fallback,
         );
-        /*
-         * 已经受理却中途断流/超时：只在顶部提示，对话里会停在最后一条半截话，
-         * 看起来就是「模型没下文」。补一条状态气泡，明确告诉用户停在哪里。
-         */
-        if (serverAccepted && !abortController.signal.aborted) {
-          commitAssistantText(false);
-          assistantText =
-            "这次执行到一半中断了，没拿到完整结果。\n好消息是消息已经送到；你说「继续」，我接着做。";
-          visibleAssistantText = assistantText;
-          pendingAssistantText = "";
-          commitAssistantText(false, true);
-          finalReplyText = assistantText;
+        if (serverAccepted) {
+          finishInterruptedRound?.();
         }
         /*
          * 只有「服务端一次都没应答」才标成没送达。

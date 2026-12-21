@@ -227,7 +227,7 @@ export function finalizeAgentToolRound(
   )
   const compacted = completed.map((result) => ({
     ...result,
-    content: compactToolResultContent(result.content),
+    content: compactToolResultContent(result.content, result.name),
   }))
   const toolResults = applyToolRoundBudget(compacted, input.budgetChars)
   const toolsForRequest = appendLoadedCapabilityTools(

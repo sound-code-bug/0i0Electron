@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { AiMessage } from '../data'
-import { endDialogueStreaming } from './dialogue-data'
+import { applyReasoningVisibility, endDialogueStreaming } from './dialogue-data'
 
 describe('endDialogueStreaming', () => {
   it('keeps cached running tools while server history is still syncing', () => {
@@ -54,5 +54,23 @@ describe('endDialogueStreaming', () => {
 
     expect(tool?.status).toBe('error')
     expect(tool?.result).toContain('对话已结束')
+  })
+})
+
+
+describe('applyReasoningVisibility', () => {
+  it('hides live or saved reasoning while preserving the answer and tool activity', () => {
+    const message = {
+      id: 2,
+      role: 'ai',
+      lines: ['Windows 11 家庭版。'],
+      reasoning: '查到了系统版本，回答用户。',
+      tools: [{ id: 'tool-1', name: 'computer_use', args: '{}', status: 'done' }],
+    } as AiMessage
+    const hidden = applyReasoningVisibility(message, false) as AiMessage
+    expect(hidden.reasoning).toBeUndefined()
+    expect(hidden.lines).toEqual(message.lines)
+    expect(hidden.tools).toEqual(message.tools)
+    expect((applyReasoningVisibility(message, true) as AiMessage).reasoning).toBe(message.reasoning)
   })
 })

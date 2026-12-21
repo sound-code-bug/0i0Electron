@@ -20,6 +20,19 @@ const EMPTY_PERSONA: DialoguePersonaState = {
   turns_reflected: 0,
 }
 
+/** 虚拟生命只补充动态心情/场景，关系阶段与关系分值必须来自同一关系快照。 */
+export function mergePersonaWithLifeSnapshot(
+  persona: DialoguePersonaState,
+  life?: { mood?: string; scene?: string; stage?: string } | null,
+): DialoguePersonaState {
+  if (!life) return persona;
+  return {
+    ...persona,
+    mood: life.mood || persona.mood,
+    scene: life.scene || persona.scene,
+  };
+}
+
 const PERSONA_STATE_MARKER =
   /<!--\s*0i0-persona-state:([\s\S]*?)-->/i
 
