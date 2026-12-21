@@ -20,8 +20,7 @@ import { AppPageShell } from "@/layout";
 import { useSpeechInput } from "@/hooks/useSpeechInput";
 import { useModelCapabilities } from "@/pages/dialogue/hooks/useModelCapabilities";
 import { getHomeAssistant } from "@/services/api/client-characters";
-import { startConversation } from "@/services/api/client-chat";
-import { stashHomeEntry } from "@/services/home-entry";
+import { stashPendingHomeEntry } from "@/services/home-entry";
 import { useScenesStore, type SceneItem } from "@/stores/scenesStore";
 import { shouldReduceMotion } from "@/utils/motion";
 import ComposerToolbar from "./ComposerToolbar";
@@ -504,11 +503,6 @@ export default function HomeWorkspace() {
         setHomeAssistantId(assistantId);
       }
 
-      const started = await startConversation(assistantId);
-      if (started.status !== 200 || !started.data?.uuid) {
-        throw new Error(started.info || "创建首页会话失败");
-      }
-
       const bindings = picked.map((item) => ({
         type:
           item.category === 2
@@ -524,7 +518,11 @@ export default function HomeWorkspace() {
       if (attachments.some((item) => item.isImage)) {
         await resolveAttachmentImages(attachments);
       }
-      stashHomeEntry(started.data.uuid, {
+      /*
+       * 不在首页等创建会话的接口：先带着首页助手 id 跳转，由对话页立即呈现，
+       * 会话创建和消息发送都在对话页内完成，点击发送后不再有等待感。
+       */
+      stashPendingHomeEntry(assistantId, {
         message: content,
         bindings,
         attachments: attachments.map((item) => ({
@@ -535,7 +533,7 @@ export default function HomeWorkspace() {
         })),
       });
       navigate(
-        `/dialogue?uuid=${encodeURIComponent(started.data.uuid)}&autosend=1`,
+        `/dialogue?agent=${encodeURIComponent(String(assistantId))}&autosend=1`,
       );
     } catch (error) {
       message.error(error instanceof Error ? error.message : "发送失败");

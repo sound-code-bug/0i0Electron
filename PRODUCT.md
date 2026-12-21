@@ -1,50 +1,173 @@
-# Product
+# 0i0 Studio 使用说明
 
-<!-- impeccable:product-schema 1 -->
+本文档从「产品怎么用」的角度介绍 0i0 Studio，覆盖产品定位、适用人群、核心功能模块的操作方式、扩展中心详解、数据与安全、视觉与无障碍规范。安装、开发、构建等工程内容见 [README.zh-CN.md](./README.zh-CN.md)。
 
-## Platform
+## 一、产品定位
 
-web
+0i0 Studio 是面向 AI 智能体构建者与运营者的桌面工作台，把对话、智能体创建、故事创作、图像生成、扩展能力与本地数据统一在一个窗口内。
 
-## Users
+扩展能力不是装饰性的市集陈列，而是本地智能体工作区的一部分：
 
-0i0 Studio users who build and operate AI agents and need to extend their local workspace with reusable skills and executable tools.
+- **技能（Skill）**：可复用的方法、流程与指令，决定智能体「怎么做事」。
+- **工具（Tool）**：可执行的能力，安装后模型可以直接调用，决定智能体「能做什么」。
 
-## Product Purpose
+扩展的安装状态、本地文件与模型可用性会在界面上一并呈现，让用户在动手前就能看清能力状态。
 
-0i0 Studio provides a desktop workspace for conversations, agent creation, storytelling, image generation, and local capabilities. The extension center lets users discover, install, enable, disable, remove, and create those capabilities so agents can use the right method or tool in context.
+## 二、适用人群
 
-## Positioning
+- 希望把大模型对话沉淀为稳定工作流，并复用技能与工具的用户。
+- 需要创建、编辑私有技能并持续迭代的智能体构建者。
+- 需要在本地保留技能文件、记忆与设置，同时连接线上接口的个人或团队用户。
 
-Extensions are a working part of the local agent workspace, not decorative marketplace listings. Skills contribute reusable methods, while tools add executable capabilities; installation, local files, and model availability are represented together.
+## 三、运行环境与上手步骤
 
-## Operating Context
+1. **运行平台**：Windows 10 / 11 x64 桌面端（Electron）。如需在浏览器中做纯界面预览，可使用 `vite.web.config.ts` 启动 5174 端口，但浏览器模式不具备桌面增强能力。
+2. **启动客户端**：在仓库目录执行 `pnpm dev`，等待 Vite（`127.0.0.1:5173`）与 Electron 窗口启动。
+3. **登录账号**：本地开发环境可使用演示账号 `13800000000` / `Story@1234`；正式环境请使用自己的 0i0 账号。
+4. **配置模型**：进入「系统设置 → 模型」，填写所需模型的 API Key。Key 仅保存在本机，通过 Electron `safeStorage` 加密落盘，仓库内不存在任何硬编码密钥。
+5. **开始使用**：在左侧导航进入对话、智能体、扩展中心等板块；快捷键 `Ctrl+1` 到 `Ctrl+9` 切换主要导航，`Ctrl+,` 打开设置。
 
-Users browse a mixed catalog of skills and tools, search and filter it, install capabilities into their own workspace, review enabled or disabled items in a dedicated installed view, and create private skill extensions with descriptions, triggers, categories, and instructions.
+> 接口地址由 `.env.development` / `.env.production` 中的 `VITE_API_BASE_URL`、`VITE_WS_URL`、`VITE_ATTACH_BASE_URL` 决定，无需在界面中填写。开发环境默认为本机后端 `http://127.0.0.1:8002`，线上为 `https://0i0.com.cn:8088` / `:8099`。
 
-## Capabilities and Constraints
+## 四、界面总览
 
-- The catalog merges public extensions, user-created extensions, installed skills, and installed client tools.
-- Skills can be installed, enabled, disabled, and removed from local skill storage.
-- Client tools can be installed and uninstalled, then become available to the model.
-- Users can create or edit private skill extensions and submit them for review.
-- The desktop client runs against the local Vite app and the existing `/Api` backend.
+- **登录页** `/login`：隐藏侧边栏、保留顶部菜单栏，支持账号密码登录、注册与 OAuth。
+- **主界面**：左侧为导航栏，窄屏（≤900px）自动收起为抽屉；右侧为内容区并带页面切换过渡。
+- **顶部菜单栏**：提供文件、编辑、视图、帮助等菜单，常用快捷键包括：
+  - `Ctrl+N` 新建对话
+  - `Ctrl+,` 打开设置（独立窗口）
+  - `Ctrl+B` / `Ctrl+Shift+B` 切换侧栏相关显示
+  - `F11` 全屏、`F12` 开发者工具、`Ctrl+R` 重新加载、`F1` 帮助、`Ctrl+Shift+U` 检查更新
+- **独立窗口路由**：`/settings-window`（设置）、`/graph-preview`（图谱预览）、`/reference-picker-window`（引用选择）、`/voice-call-window`（语音通话）。
 
-## Brand Commitments
+## 五、核心功能使用说明
 
-Use the existing 0i0 Studio name, Chinese product language, green capability accent, compact workbench typography, and the established light/dark theme tokens.
+### 5.1 对话与会话
 
-## Evidence on Hand
+- 在主界面新建或打开会话，发送消息与智能体交互。
+- 支持会话管理、定时任务与实时消息推送（`RealtimeProvider` 长连接）。
+- 消息缓存与本机设置存储在用户数据目录，不依赖浏览器存储。
 
-Current extension catalog, installation, local-skill sync, tool registry, and extension creation flows are implemented in `src/pages/extensions`, `src/pages/characters/skill.tsx`, and `src/services/api/client-characters.ts`.
+### 5.2 智能体与角色广场
 
-## Product Principles
+- 在角色广场浏览、搜索角色与智能体，查看详情后开始对话。
+- 智能体支持配置灵魂文件（`SOUL.enc`，加密存储）、工具与本地技能。
+- 智能体相关文件夹名称会经过安全过滤（`safeAgentFolderName`），避免非法路径。
 
-- Make capability state legible before asking the user to act.
-- Keep discovery, installation, and ongoing management in one coherent path.
-- Preserve local-workspace truth when highlighting remote catalog content.
-- Favor scannable density over decorative marketplace chrome.
+### 5.3 扩展中心（重点）
 
-## Accessibility & Inclusion
+扩展中心是发现、安装、启用、停用、移除和创建技能 / 工具的统一入口，包含三个页面。
 
-Interactive filters and state controls must retain keyboard focus, visible focus treatment, labels, and equivalent text for icon-only cues. Loading, error, empty, busy, enabled, and disabled states must not rely on color alone.
+#### 发现扩展 `/extensions`
+
+- **布局**：左侧为分类导航（含各分类数量），右侧为搜索、类型切换、排序与卡片网格；窄屏下分类折叠到上方。
+- **类型切换**：在「技能」与「工具」之间切换，默认展示技能。
+- **搜索与筛选**：按关键词搜索，按分类筛选，按默认 / 安装量等排序。
+- **卡片信息**：展示图标、名称、简介、分类与安装量；提供安装、启用、停用与查看详情操作。
+- **目录来源**：合并公共扩展、用户创建的扩展、已安装技能与已安装客户端工具，远程目录内容不会覆盖本地真实状态。
+
+#### 已安装扩展 `/extensions/installed`
+
+- 顶部按「全部 / 启用中 / 已停用」筛选，并显示各自数量。
+- 技能可启用、停用、卸载；工具扩展可安装 / 卸载。
+- 加载失败、状态更新失败、本地目录同步失败均有明确文字提示，不只依赖颜色区分。
+- **与本地同步**：登录后客户端会把服务器上已启用的技能同步到本地技能目录；停用或卸载时同步移除本地副本。
+
+#### 创建私有技能 `/extensions/create`
+
+用于创建或编辑私有技能扩展并提交审核，主要字段与限制如下：
+
+| 字段 | 说明 | 限制 |
+| --- | --- | --- |
+| 名称 | 扩展显示名称 | 30 字以内 |
+| 调用名 | 模型调用的英文标识，自动规范为小写字母、数字、`-`、`_` | 40 字以内 |
+| 简介 | 一句话说明技能用途 | 100 字以内 |
+| 使用时机 | 描述什么时候应使用该技能 | 500 字以内 |
+| 指令正文 | 技能的具体执行方法 | 4000 字以内 |
+| 触发词 | 可选，最多 8 个，每个 12 字以内 | — |
+| 版本号 | 语义化版本标识 | 16 字以内 |
+
+- 图标支持上传与预览；分类用于在扩展中心归类展示。
+- 内置指令模板包含「目标 / 什么时候用 / 执行步骤 / 输出要求 / 失败处理」五段结构，可按需修改。
+- 提交后进入审核流程；私有技能仅在自己的工作区可见。
+
+### 5.4 本地技能目录与热更新
+
+- 技能在本地以文件形式存放：`skill/uid-<UID>/<技能ID>-<名称>/SKILL.md`。
+- 目录结构变化会触发热更新，界面与模型可用技能随之调整。
+- 请勿手动删除正在使用的技能目录；如需清理，请在「已安装扩展」中停用或卸载。
+
+### 5.5 创作、生成与记忆
+
+- **创作 / 故事**：用于叙事类内容创作，可结合角色与记忆上下文。
+- **图像生成**：在对话或创作流程中生成图片，附件通过 `/attach` 代理访问。
+- **记忆**：保存与检索长期记忆，数据落在用户数据目录，敏感内容由本机加密保护。
+
+### 5.6 通知、充值与个人中心
+
+- 顶部通知中心汇总系统消息与实时提醒。
+- 个人中心可查看账号信息、余额与充值入口、订单记录。
+- 账号相关请求统一走 `/Api` 后端接口，令牌存储键为 `auth:token`。
+
+### 5.7 系统设置
+
+设置以独立窗口打开，包含 5 个面板：
+
+| 面板 | 用途 |
+| --- | --- |
+| 账号 `account` | 账号信息、登录状态与安全相关操作 |
+| 系统 `system` | 外观主题、常规偏好、快捷键等 |
+| 模型 `models` | 配置各模型 API Key，本机加密保存，界面仅显示掩码（前 3 位 + 后 4 位） |
+| 数据 `data` | 本地数据目录、缓存清理与同步状态 |
+| 帮助 `help` | 使用帮助、版本信息与问题反馈 |
+
+### 5.8 微信 Botclaw
+
+- 在设置中绑定微信机器人（`bot_token` 加密存储），可接收并处理微信侧消息。
+- 机器人令牌仅保存在本机，请勿在公开场合分享。
+
+### 5.9 桌面增强能力
+
+- Windows 下由 `DesktopHelper.exe` 提供桌面控制能力，通过 stdio JSON-RPC 与主进程通信。
+- 可执行窗口、键鼠、剪贴板等桌面操作，具体动作见 `electron/main/desktop-control/helper/README.md`。
+- 浏览器预览模式不加载该能力，相关入口会提示不可用。
+
+## 六、本地数据与隐私
+
+- **用户数据目录**：`%APPDATA%\0i0`（首次启动会自动迁移旧目录数据）。
+- **主要子目录**：`skill/`（本地技能）、`soul/`（智能体灵魂文件）、`agent/`（智能体配置）、`logs/`（运行日志）。
+- **加密存储**：模型 API Key（`user-model-keys.enc`）、`SOUL.enc`、消息缓存、设置与微信 `bot_token` 均通过 Electron `safeStorage`（Windows DPAPI）在本机加密。
+- **密钥说明**：仓库内没有固定或硬编码的 API Key；所有密钥由用户自行填写并加密保存。
+- **安全边界**：渲染进程与主进程通过 preload 隔离；`vite-plugin-electron` 的渲染适配不等于开启 `nodeIntegration`；桌面辅助程序仅通过 stdio 通信。
+
+## 七、视觉与品牌规范
+
+- 使用既有的 **0i0 Studio** 名称与中文产品语言。
+- 能力强调色沿用现有绿色强调色（`--color-accent` / `--color-accent-strong` / `--color-accent-text`）。
+- 排版采用紧凑工作台风格，信息密度优先于装饰性市集元素。
+- 必须使用既有明暗主题变量：`--color-bg-primary`、`--color-bg-secondary`、`--color-text-primary`、`--color-text-secondary`、`--color-surface-muted`、`--color-surface-raised`、`--color-border`、`--color-accent-fg`、`--shadow-panel` 等。
+- 扩展中心采用「左分类导航 + 右内容区」结构，与角色广场保持一致；不展示精选主卡 / 副卡等装饰性重点区块。
+
+## 八、产品原则
+
+- **先看清状态，再让用户操作**：启用、停用、已安装、可安装等状态必须在操作前清晰可见。
+- **发现、安装、管理一条路径**：从浏览到安装再到已安装管理保持连贯，不来回跳转。
+- **以本地工作区为准**：突出远程目录内容时，不掩盖本地真实安装与启用状态。
+- **可扫读的密度优先**：用清晰的层级与数量信息替代装饰性市集外壳。
+
+## 九、无障碍与包容性
+
+- 交互式筛选器与状态控件必须保留键盘焦点、可见焦点样式、可访问标签。
+- 仅用图标表达的含义需提供等价文字替代。
+- 加载、错误、空状态、忙碌、启用、停用等状态不能只靠颜色表达，必须配合文字或图标说明。
+- 加载骨架屏需带有 `aria-busy="true"` 与「加载中」等可读标签。
+
+## 十、相关实现与文档
+
+- 扩展中心页面：`src/pages/extensions`（发现 `index.tsx`、已安装 `installed.tsx`、创建 `create.tsx`）
+- 扩展列表与卡片组件：`src/pages/characters/skill.tsx`
+- 扩展与角色接口：`src/services/api/client-characters.ts`
+- 本地技能路由说明：`docs/local-skill-routing.md`
+- 登录与安全设计：`src/pages/login/README.md`
+- 桌面控制协议：`electron/main/desktop-control/helper/README.md`
+- 工程与构建说明：[README.zh-CN.md](./README.zh-CN.md)

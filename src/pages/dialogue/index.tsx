@@ -24,7 +24,11 @@ import {
 } from "@/services/api/client-chat";
 import { registerClientUiBridge, registerBrowserCallbacks } from "@/services/agent-tools";
 import { setBrowserSidebarActive } from "@/services/browser-tools";
-import { takeHomeEntry } from "@/services/home-entry";
+import {
+  clearPendingHomeEntry,
+  takeHomeEntry,
+  takePendingHomeEntry,
+} from "@/services/home-entry";
 import {
   startCameraSession,
   stopCameraSession,
@@ -270,6 +274,8 @@ export default function Dialogue() {
   const pendingAgentId = searchParams.get("agent");
   const pendingAgentsId = searchParams.get("agents");
   const conversationUuidParam = searchParams.get("uuid");
+  // 首页先跳转的待创建会话：地址里的 agent 参数之后会被清掉，这里记住最初的目标。
+  const homeAutosendAgentRef = useRef(searchParams.get("agent") ?? "");
 
   const resolveBrowserControl = useCallback((control: BrowserControlApi) => {
     browserControlRef.current = control;
@@ -441,6 +447,9 @@ export default function Dialogue() {
 
     const startPromise = (async () => {
       const started = await startConversation(Number(targetId));
+      if (started.status !== 200 || !started.data?.uuid) {
+        throw new Error(started.info || "创建会话失败");
+      }
       const conversationId = started.data.uuid;
 
       /*
@@ -722,6 +731,7 @@ export default function Dialogue() {
   useEffect(() => {
     if (activeId || (!pendingAgentId && !pendingAgentsId)) return;
     void ensurePendingConversation().catch((error) => {
+      clearPendingHomeEntry(pendingAgentsId || pendingAgentId || "");
       message.error(error instanceof Error ? error.message : "创建会话失败");
     });
   }, [activeId, ensurePendingConversation, pendingAgentId, pendingAgentsId]);
@@ -1537,7 +1547,13 @@ export default function Dialogue() {
     setCreateGroupOpen(true);
   };
 
-  const autoSendRequested = searchParams.get("autosend") === "1";
+  /*
+   * 自动发送意图只在进入页面时读取一次并记住。
+   * 会话激活 / 创建后会把地址改写为纯 ?uuid=...，不能再从地址里判断，
+   * 否则参数被清掉的那一刻就会被当成「不需要发送」，消息静默丢失。
+   */
+  const autoSendRequestedRef = useRef(searchParams.get("autosend") === "1");
+  const autoSendRequested = autoSendRequestedRef.current;
   const autoSentConversationRef = useRef("");
   useEffect(() => {
     if (
@@ -1549,7 +1565,14 @@ export default function Dialogue() {
       return;
     }
 
-    const entry = takeHomeEntry(activeId);
+    // 兼容按会话 uuid 暂存的旧入口；首页先跳转的入口按助手 id 暂存。
+    const pendingAgent = homeAutosendAgentRef.current;
+    const pendingForActive =
+      pendingAgent !== "" &&
+      Number(active.agentId) === Number(pendingAgent);
+    const entry =
+      takeHomeEntry(activeId) ??
+      (pendingForActive ? takePendingHomeEntry(pendingAgent) : null);
     if (!entry) return;
 
     autoSentConversationRef.current = activeId;
