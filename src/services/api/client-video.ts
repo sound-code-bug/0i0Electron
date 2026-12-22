@@ -40,17 +40,23 @@ export interface VideoTask {
   error: string | null
 }
 
-export interface VideoOptions {
+export interface VideoModelOptions {
   model: {
     id: number
     name: string
     identifier: string
+    provider?: string
   }
   points_per_second: number
-  available_points: number
   durations: number[]
   aspect_ratios: string[]
   resolutions: string[]
+}
+
+export interface VideoOptions extends VideoModelOptions {
+  /** 所有启用中的视频模型；每项带自己的价格与可用参数 */
+  models?: VideoModelOptions[]
+  available_points: number
 }
 
 interface ApiResponse<T> {

@@ -18,6 +18,7 @@ import type { ModelProviderApi } from '../../src/types/model-provider'
 import type { ModelKeysApi } from '../../src/types/model-keys'
 import type { ReferencePickerWindowApi } from '../../src/types/reference-picker-window'
 import type { VoiceCallWindowApi } from '../../src/types/voice-call-window'
+import type { VoiceRealtimeApi } from '../../src/types/voice-realtime'
 import type { DataExportApi } from '../../src/types/data-export'
 import type { TaskRunnerApi } from '../../src/types/task-runner'
 import type { SoulToolsApi } from '../../src/types/soul-tools'
@@ -92,6 +93,12 @@ const ALLOWED_INVOKE = new Set<string>([
   'voice-call-window:state',
   'voice-call-window:minimize',
   'voice-call-window:close',
+  'voice-realtime:start',
+  'voice-realtime:stop',
+  'voice-realtime:mute',
+  'voice-realtime:unmute',
+  'voice-realtime:cancel',
+  'voice-realtime:audio',
   'settings-storage:load-memories',
   'settings-storage:load-settings',
   'settings-storage:save-memories',
@@ -157,6 +164,7 @@ const ALLOWED_EVENT_CHANNELS = new Set<string>([
   'voice-call-window:closed',
   'voice-call-window:state',
   'voice-call-window:switch',
+  'voice-realtime:event',
   'skill-registry:changed',
   'settings-window:changed',
   'settings-window:initial-key',
@@ -366,6 +374,22 @@ const voiceCallWindowApi: VoiceCallWindowApi = {
   },
 }
 contextBridge.exposeInMainWorld('voiceCallWindow', voiceCallWindowApi)
+
+const voiceRealtimeApi: VoiceRealtimeApi = {
+  start: (options) => invokeChannel('voice-realtime:start', options),
+  stop: () => invokeChannel('voice-realtime:stop'),
+  mute: () => invokeChannel('voice-realtime:mute'),
+  unmute: () => invokeChannel('voice-realtime:unmute'),
+  cancel: () => invokeChannel('voice-realtime:cancel'),
+  sendAudio: (pcmBase64) => invokeChannel('voice-realtime:audio', pcmBase64),
+  onEvent: (callback) => {
+    const listener = (_event: unknown, payload: unknown) =>
+      callback(payload as Parameters<typeof callback>[0])
+    onChannel('voice-realtime:event', listener)
+    return () => offChannel('voice-realtime:event', listener)
+  },
+}
+contextBridge.exposeInMainWorld('voiceRealtime', voiceRealtimeApi)
 
 const externalBrowserApi: ExternalBrowserApi = {
   execute: (action, args = {}) =>

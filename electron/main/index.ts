@@ -82,7 +82,8 @@ import {
   disposeReferencePickerWindow,
   registerReferencePickerWindowHandlers,
 } from './reference-picker-window'
-import { registerVoiceCallWindowHandlers } from './voice-call-window'
+import { isVoiceCallWebContents, registerVoiceCallWindowHandlers } from './voice-call-window'
+import { disposeVoiceRealtime, registerVoiceRealtimeHandlers } from './voice-realtime'
 import { registerUserProfileSyncHandlers } from './user-profile-sync'
 import { registerNotificationHandlers } from './notifications'
 import { searchDesktopFiles } from './file-search'
@@ -619,6 +620,7 @@ async function createWindow() {
   ): boolean => {
     if (!contents) return false
     if (contents === win?.webContents) return true
+    if (isVoiceCallWebContents(contents)) return true
     const url = contents.getURL()
     if (!url) return false
     if (url.startsWith('file://')) {
@@ -632,8 +634,17 @@ async function createWindow() {
   }
 
   session.defaultSession.setPermissionCheckHandler(
-    (webContents, permission) =>
-      permission === 'media' && isTrustedMediaSource(webContents),
+    (webContents, permission, requestingOrigin) => {
+      if (permission !== 'media') return false
+      if (isTrustedMediaSource(webContents)) return true
+      // 部分 Chromium 权限预检不带 webContents，只带 origin。
+      // file:// 不能只看 origin：会把别的本地页面一起放行。
+      return Boolean(
+        requestingOrigin &&
+          requestingOrigin !== 'file://' &&
+          trustedMediaOrigins.has(requestingOrigin),
+      )
+    },
   )
   session.defaultSession.setPermissionRequestHandler(
     (webContents, permission, callback) => {
@@ -778,6 +789,7 @@ app.whenReady().then(async () => {
   registerUserProfileSyncHandlers()
   registerReferencePickerWindowHandlers()
   registerVoiceCallWindowHandlers()
+  registerVoiceRealtimeHandlers()
   registerMessageCacheHandlers()
   registerNotificationHandlers({
     getWindow: () => win,
@@ -869,6 +881,7 @@ app.on('before-quit', (event) => {
   skillRegistryStarting.clear()
   isQuitting = true
   disposeDesktopControl()
+  disposeVoiceRealtime()
   // 真正退出时关掉独立设置窗口，避免主窗口隐藏到托盘后留下孤儿窗口。
   disposeSettingsWindow()
   disposeReferencePickerWindow()

@@ -80,6 +80,7 @@ export function useVideoGeneration() {
   const [reference, setReference] = useState<VideoReferenceImage | null>(null)
 
   const [options, setOptions] = useState<VideoOptions | null>(null)
+  const [videoModelId, setVideoModelId] = useState('')
   const [task, setTask] = useState<VideoTask | null>(null)
   const [current, setCurrent] = useState<GeneratedVideo | null>(null)
   const [history, setHistory] = useState<GeneratedVideo[]>([])
@@ -92,7 +93,15 @@ export function useVideoGeneration() {
     try {
       const response = await getClientVideoOptions()
       if (response.status === 200 && response.data) {
-        setOptions(response.data)
+        const data = response.data
+        const choices = data.models?.length ? data.models : [data]
+        setOptions(data)
+        setVideoModelId((prev) => {
+          if (prev && choices.some((item) => item.model.identifier === prev)) {
+            return prev
+          }
+          return data.model.identifier
+        })
       }
     } catch {
       // 页面仍可提交，最终价格由生成接口结算。
@@ -106,6 +115,41 @@ export function useVideoGeneration() {
     void loadOptions()
   }, [loadOptions])
 
+  const videoModels =
+    options?.models?.length ? options.models : options ? [options] : []
+  const selectedVideoModel =
+    videoModels.find((item) => item.model.identifier === videoModelId) ??
+    videoModels[0] ??
+    null
+
+  // 切换模型后，如果当前时长、画幅或清晰度不受支持，自动落到可用值。
+  useEffect(() => {
+    if (!selectedVideoModel) return
+    setDuration((prev) =>
+      selectedVideoModel.durations.includes(prev)
+        ? prev
+        : selectedVideoModel.durations.find(
+              (item): item is VideoDuration => item === 5 || item === 10,
+            ) ?? prev,
+    )
+    setRatio((prev) =>
+      selectedVideoModel.aspect_ratios.includes(prev)
+        ? prev
+        : selectedVideoModel.aspect_ratios.find(
+              (item): item is VideoRatio =>
+                item === '16:9' || item === '9:16' || item === '1:1',
+            ) ?? prev,
+    )
+    setResolution((prev) =>
+      selectedVideoModel.resolutions.includes(prev)
+        ? prev
+        : selectedVideoModel.resolutions.find(
+              (item): item is VideoResolution =>
+                item === '480p' || item === '720p' || item === '1080p',
+            ) ?? prev,
+    )
+  }, [selectedVideoModel])
+
   const generate = async () => {
     if (!prompt.trim() || runningRef.current) return
     runningRef.current = true
@@ -116,6 +160,7 @@ export function useVideoGeneration() {
       const finalPrompt = prompt.trim()
       const created = await createClientVideoTask({
         prompt: finalPrompt,
+        model: selectedVideoModel?.model.identifier || videoModelId || undefined,
         source: 'video_generation',
         duration,
         aspect_ratio: reference ? undefined : ratio,
@@ -233,7 +278,7 @@ export function useVideoGeneration() {
   }
 
   const estimatedPoints =
-    Math.max(0, options?.points_per_second ?? 0) * duration
+    Math.max(0, selectedVideoModel?.points_per_second ?? 0) * duration
   const availablePoints = options?.available_points ?? 0
 
   return {
@@ -249,6 +294,10 @@ export function useVideoGeneration() {
     chooseReference,
     removeReference: () => setReference(null),
     options,
+    videoModelId,
+    setVideoModelId,
+    videoModels,
+    selectedVideoModel,
     task,
     current,
     setCurrent,

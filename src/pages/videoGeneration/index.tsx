@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import SettingSelect from '@/components/settings/components/SettingSelect'
 import { attachUrl } from '@/utils/attach'
 import { parseMediaAspect } from '@/utils/media-layout'
 import VideoPlayer from '@/pages/dialogue/components/VideoPlayer'
@@ -51,6 +52,10 @@ function VideoPromptPanel({
     chooseReference,
     removeReference,
     options,
+    videoModelId,
+    setVideoModelId,
+    videoModels,
+    selectedVideoModel,
     generating,
     error,
     estimatedPoints,
@@ -60,6 +65,19 @@ function VideoPromptPanel({
 
   const insufficientPoints =
     Boolean(options) && estimatedPoints > availablePoints
+  const videoModelOptions = videoModels.map((item) => {
+    const price =
+      item.points_per_second > 0
+        ? `${item.points_per_second} 积分/秒`
+        : '免费'
+    return {
+      value: item.model.identifier,
+      label: item.model.name || item.model.identifier,
+      hint: [item.model.provider, item.model.identifier, price]
+        .filter(Boolean)
+        .join(' · '),
+    }
+  })
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
       event.preventDefault()
@@ -75,15 +93,32 @@ function VideoPromptPanel({
         </div>
         <div className="min-w-0">
           <h1 className="text-[14px] font-semibold">视频生成</h1>
-          {options?.model.name && (
+          {selectedVideoModel?.model.name && (
             <p className="truncate text-[10px] text-(--color-text-secondary)">
-              {options.model.name}
+              {selectedVideoModel.model.name}
             </p>
           )}
         </div>
       </div>
 
       <div className="flex-1 space-y-5 p-4 sm:p-5 md:overflow-y-auto">
+        <div>
+          <div className="mb-2 flex items-baseline justify-between">
+            <label className="text-[12.5px] font-medium">视频模型</label>
+            <span className="text-[10.5px] text-(--color-text-secondary)">
+              {videoModels.length > 0 ? `${videoModels.length} 个可用` : ''}
+            </span>
+          </div>
+          <SettingSelect
+            value={videoModelId}
+            options={videoModelOptions}
+            onChange={setVideoModelId}
+            disabled={generating || videoModels.length === 0}
+            placeholder={videoModels.length === 0 ? '正在读取模型…' : '请选择视频模型'}
+            className="!h-10 w-full text-[12.5px]"
+          />
+        </div>
+
         <div>
           <div className="mb-2 flex items-baseline justify-between">
             <label className="text-[12.5px] font-medium">
@@ -169,16 +204,20 @@ function VideoPromptPanel({
           <div className="grid grid-cols-2 gap-2">
             {VIDEO_DURATIONS.map((item) => {
               const active = duration === item.value
+              const supported =
+                !selectedVideoModel ||
+                selectedVideoModel.durations.includes(item.value)
               return (
                 <button
                   key={item.value}
                   type="button"
+                  disabled={!supported}
                   onClick={() => setDuration(item.value)}
                   className={`rounded-lg border px-3 py-2 text-[12px] transition-all ${
                     active
                       ? 'border-(--color-accent)/40 bg-(--color-accent)/10 font-medium text-(--color-accent-text)'
                       : 'border-(--color-border) text-(--color-text-secondary) hover:border-(--color-accent)/30'
-                  }`}
+                  } disabled:cursor-not-allowed disabled:opacity-40`}
                 >
                   {item.label}
                 </button>
@@ -192,11 +231,14 @@ function VideoPromptPanel({
           <div className="grid grid-cols-3 gap-2">
             {VIDEO_RATIOS.map((item) => {
               const active = ratio === item.value
+              const supported =
+                !selectedVideoModel ||
+                selectedVideoModel.aspect_ratios.includes(item.value)
               return (
                 <button
                   key={item.value}
                   type="button"
-                  disabled={Boolean(reference)}
+                  disabled={Boolean(reference) || !supported}
                   onClick={() => setRatio(item.value)}
                   className={`rounded-lg border px-2 py-2 text-[12px] transition-all ${
                     active
@@ -216,16 +258,20 @@ function VideoPromptPanel({
           <div className="grid grid-cols-3 gap-2">
             {VIDEO_RESOLUTIONS.map((item) => {
               const active = resolution === item.value
+              const supported =
+                !selectedVideoModel ||
+                selectedVideoModel.resolutions.includes(item.value)
               return (
                 <button
                   key={item.value}
                   type="button"
+                  disabled={!supported}
                   onClick={() => setResolution(item.value)}
                   className={`rounded-lg border px-2 py-2 text-center transition-all ${
                     active
                       ? 'border-(--color-accent)/40 bg-(--color-accent)/10'
                       : 'border-(--color-border) hover:border-(--color-accent)/30'
-                  }`}
+                  } disabled:cursor-not-allowed disabled:opacity-40`}
                 >
                   <span className="block text-[12px] font-medium">{item.label}</span>
                   <span className="mt-0.5 block text-[10px] text-(--color-text-secondary)">

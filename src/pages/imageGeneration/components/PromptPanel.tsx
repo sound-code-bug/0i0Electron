@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import SettingSelect from '@/components/settings/components/SettingSelect'
 import { RATIOS, REF_TYPES, STYLES } from './constants'
 import ReferencePickerDialog from './ReferencePickerDialog'
 import type { ImageGenerationController } from './useImageGeneration'
@@ -34,6 +35,9 @@ export default function PromptPanel({ generation }: Props) {
     quality,
     setQuality,
     tiers,
+    imageModelId,
+    setImageModelId,
+    imageModels,
     unitPrice,
     totalPrice,
     availablePoints,
@@ -78,6 +82,18 @@ export default function PromptPanel({ generation }: Props) {
       Boolean(refs[ref.key].url),
   )
   const hiddenRefCount = REF_TYPES.length - visibleRefTypes.length
+  const imageModelOptions = imageModels.map((item) => {
+    const firstTier = item.tiers.find((tier) => tier.available) ?? item.tiers[0]
+    const priceText =
+      firstTier && firstTier.unit > 0 ? `${firstTier.unit} 积分/张起` : '免费'
+    return {
+      value: item.model.identifier,
+      label: item.model.name || item.model.identifier,
+      hint: [item.model.provider, item.model.identifier, priceText]
+        .filter(Boolean)
+        .join(' · '),
+    }
+  })
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -98,6 +114,23 @@ export default function PromptPanel({ generation }: Props) {
       </div>
 
       <div className="flex-1 space-y-5 p-4 sm:p-5 md:overflow-y-auto">
+        <div>
+          <div className="mb-2 flex items-baseline justify-between">
+            <label className="text-[12.5px] font-medium">图像模型</label>
+            <span className="text-[10.5px] text-(--color-text-secondary)">
+              {imageModels.length > 0 ? `${imageModels.length} 个可用` : ''}
+            </span>
+          </div>
+          <SettingSelect
+            value={imageModelId}
+            options={imageModelOptions}
+            onChange={setImageModelId}
+            disabled={generating || imageModels.length === 0}
+            placeholder={imageModels.length === 0 ? '正在读取模型…' : '请选择图像模型'}
+            className="!h-10 w-full text-[12.5px]"
+          />
+        </div>
+
         <div>
           <div className="mb-2 flex items-baseline justify-between">
             <label className="text-[12.5px] font-medium">

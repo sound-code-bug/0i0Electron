@@ -11,7 +11,7 @@ import { useEffect, useRef } from "react"
 
 const BAR_COUNT = 28
 /** 低于这个音量视为静音；正常说话放大后约 0.2~1，环境底噪约 0.02~0.08。 */
-const SOUND_THRESHOLD = 0.5
+const SOUND_THRESHOLD = 0.12
 
 interface VoiceWaveProps {
   /** 麦克风是否开启；关闭时退化成一条静止细线。 */
@@ -122,9 +122,8 @@ export default function VoiceWave({
     /**
      * 拿实时音量。
      *
-     * 优先复用调用方传进来的录音流：识别和波形共用同一路麦克风，
-     * 既不抢设备，也保证「波形在动」和「真的录到了」是同一件事。
-     * 只有在没有外部流时才自己申请——那种情况通常出现在波形单独展示的场景。
+     * 只复用录音层已经打开的那一路流，自己不再 getUserMedia。
+     * 通话窗里两路同时申请麦克风时，Windows 经常把后一路变成静音轨道。
      */
     const attachStream = (targetStream: MediaStream, owned: boolean) => {
       if (disposed) {
@@ -139,6 +138,9 @@ export default function VoiceWave({
       if (!AudioCtor) return
       const context = new AudioCtor()
       contextRef.current = context
+      if (context.state === "suspended") {
+        void context.resume().catch(() => {})
+      }
       const source = context.createMediaStreamSource(targetStream)
       const analyser = context.createAnalyser()
       analyser.fftSize = 1024
@@ -151,13 +153,6 @@ export default function VoiceWave({
     if (active && stream) {
       // 复用外部流：不持有所有权，停止时也不该把别人的音轨关掉。
       attachStream(stream, false)
-    } else if (active && typeof navigator !== "undefined" && navigator.mediaDevices) {
-      void navigator.mediaDevices
-        .getUserMedia({ audio: true })
-        .then((owned) => attachStream(owned, true))
-        .catch(() => {
-          // 权限被拒 / 没有设备：保持平直细线，不弹错打断通话。
-        })
     }
 
     loop()

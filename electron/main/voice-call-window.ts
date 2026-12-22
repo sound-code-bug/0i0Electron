@@ -153,6 +153,9 @@ export function openVoiceCallWindow(options: VoiceCallWindowOptions): void {
       nodeIntegration: false,
       // 通话期间窗口在后台也要继续跑音频，不能被节流。
       backgroundThrottling: false,
+      // 独立窗口没有主窗口那次点击手势。不放开自动播放的话，
+      // AudioContext 会一直 suspended：VAD 读到全零，看起来像麦克风坏了。
+      autoplayPolicy: 'no-user-gesture-required',
     },
   })
 
@@ -174,6 +177,17 @@ export function openVoiceCallWindow(options: VoiceCallWindowOptions): void {
   })
 
   loadCallUrl(voiceCallWindow, query)
+}
+
+export function isVoiceCallWebContents(
+  contents: Electron.WebContents | null,
+): boolean {
+  return Boolean(
+    contents &&
+      voiceCallWindow &&
+      !voiceCallWindow.isDestroyed() &&
+      voiceCallWindow.webContents === contents,
+  )
 }
 
 export function closeVoiceCallWindow(

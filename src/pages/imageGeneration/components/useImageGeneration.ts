@@ -50,6 +50,7 @@ export function useImageGeneration() {
 
   const [quality, setQuality] = useState<ImageQuality>('1k')
   const [imageOptions, setImageOptions] = useState<ClientImageOptions | null>(null)
+  const [imageModelId, setImageModelId] = useState('')
 
   const [current, setCurrent] = useState<GeneratedImage | null>(null)
   const [history, setHistory] = useState<GeneratedImage[]>([])
@@ -70,12 +71,14 @@ export function useImageGeneration() {
     try {
       const response = await getClientImageOptions()
       if (response.status !== 200 || !response.data) return
-      setImageOptions(response.data)
-      setQuality((prev) => {
-        const tiers = response.data.tiers ?? []
-        const current = tiers.find((item) => item.key === prev)
-        if (current?.available !== false) return prev
-        return tiers.find((item) => item.available !== false)?.key ?? prev
+      const data = response.data
+      const choices = data.models?.length ? data.models : [data]
+      setImageOptions(data)
+      setImageModelId((prev) => {
+        if (prev && choices.some((item) => item.model.identifier === prev)) {
+          return prev
+        }
+        return data.model.identifier
       })
     } catch {
       // 价格信息获取失败不阻塞生成，按 0 展示。
@@ -85,6 +88,30 @@ export function useImageGeneration() {
   useEffect(() => {
     void loadImageOptions()
   }, [])
+
+  const imageModels =
+    imageOptions?.models?.length
+      ? imageOptions.models
+      : imageOptions
+        ? [imageOptions]
+        : []
+  const selectedImageModel =
+    imageModels.find((item) => item.model.identifier === imageModelId) ??
+    imageModels[0] ??
+    null
+
+  // 切换模型后，如果当前画质低于该模型的最低档位，自动落到可用档位。
+  useEffect(() => {
+    if (!selectedImageModel) return
+    setQuality((prev) => {
+      const current = selectedImageModel.tiers.find((item) => item.key === prev)
+      if (current?.available !== false) return prev
+      return (
+        selectedImageModel.tiers.find((item) => item.available !== false)?.key ??
+        prev
+      )
+    })
+  }, [selectedImageModel])
 
   // 独立选择器窗口选中后通过主进程回传结果：写进对应维度槽位。
   useEffect(() => {
@@ -144,6 +171,7 @@ export function useImageGeneration() {
       const finalPrompt = prompt.trim()
       const response = await generateClientImage({
         prompt: finalPrompt,
+        model: selectedImageModel?.model.identifier || imageModelId || undefined,
         source: 'image_generation',
         negative_prompt: negative.trim() || undefined,
         size: size ? `${size.w * scale}x${size.h * scale}` : undefined,
@@ -340,14 +368,14 @@ export function useImageGeneration() {
     setRefs((prev) => ({ ...prev, [key]: { ...prev[key], weight } }))
   }
 
-  const tiers = imageOptions?.tiers ?? []
+  const tiers = selectedImageModel?.tiers ?? []
   const selectedTier = tiers.find((item) => item.key === quality)
   /** 当前画质每张消耗积分 */
   const unitPrice = selectedTier?.unit ?? 0
   /** 本次预计消耗积分（单价 × 张数） */
   const totalPrice = unitPrice * count
   const availablePoints = imageOptions?.available_points ?? 0
-  const minTier = imageOptions?.min_tier ?? '1k'
+  const minTier = selectedImageModel?.min_tier ?? '1k'
 
   return {
     prompt,
@@ -359,6 +387,10 @@ export function useImageGeneration() {
     quality,
     setQuality,
     tiers,
+    imageModelId,
+    setImageModelId,
+    imageModels,
+    selectedImageModel,
     unitPrice,
     totalPrice,
     availablePoints,

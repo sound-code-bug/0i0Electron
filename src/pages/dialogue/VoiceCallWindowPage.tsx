@@ -26,6 +26,7 @@ import {
 import { useVoiceCallDefaults } from "@/components/settings/useSettings"
 import VoiceWave from "@/pages/dialogue/components/VoiceWave"
 import { splitForSpeech, synthesizeSpeech } from "@/services/voice-speech"
+import { useRealtimeVoiceCall } from "@/pages/dialogue/hooks/useRealtimeVoiceCall"
 import { isVoiceLowLatencyChat } from "@/services/fast-chat"
 import { buildChatUserModel, conversationModelKey } from "@/stores/modelStore"
 
@@ -122,6 +123,11 @@ export default function VoiceCallWindowPage() {
   const [endedAtSeconds, setEndedAtSeconds] = useState<number | null>(null)
 
   const defaults = useVoiceCallDefaults()
+  const realtime = useRealtimeVoiceCall({
+    conversationId: target.conversationId,
+    agentId: target.agentId,
+    speakerOn,
+  })
   const listeningRef = useRef<BackendListening | null>(null)
   const playbackRef = useRef<SpeechPlayback | null>(null)
   /** TTS 播放串行队列：边生成边播时，新句子必须排在旧句子后面。 */
@@ -173,6 +179,7 @@ export default function VoiceCallWindowPage() {
     if (chunks.length === 0) return
     setSpeaking(true)
     let failed = 0
+    let lastError = ""
 
     /*
      * 流水线合成：播第一句的同时先把后面几句合成好。
@@ -195,7 +202,13 @@ export default function VoiceCallWindowPage() {
         modelId: speechOptionsRef.current.voiceModelId ?? undefined,
         agentId: speechOptionsRef.current.agentId,
         speed: speechOptionsRef.current.speed,
-      }).catch(() => null)
+      }).catch((error: unknown) => {
+        lastError =
+          error instanceof Error && error.message.trim()
+            ? error.message.trim()
+            : "语音合成失败"
+        return null
+      })
     }
 
     // 预取前 N 句；之后每消费一句补一句，保持窗口一直有半成品待播。
@@ -248,7 +261,10 @@ export default function VoiceCallWindowPage() {
     }
     setSpeaking(false)
     if (failed > 0 && failed === chunks.length) {
-      setSpeechError((prev) => prev || "语音合成全部失败，请检查后台 TTS 配置")
+      setSpeechError(
+        (prev) =>
+          prev || lastError || "语音合成全部失败，请检查后台 TTS 配置",
+      )
     }
   }, [])
 
@@ -694,6 +710,7 @@ export default function VoiceCallWindowPage() {
     listeningRef.current?.stop()
     listeningRef.current = null
     stopPlayback()
+    void realtime.stop()
     void window.voiceCallWindow?.hangup({
       conversationId: target.conversationId,
       durationSeconds,
@@ -726,7 +743,19 @@ export default function VoiceCallWindowPage() {
     speakerOnRef.current = startSpeaker
     setMicrophoneOn(startMic)
     setSpeakerOn(startSpeaker)
-    if (startMic) startListening()
+    if (startMic) {
+      void realtime.start().then((result) => {
+        if (endedRef.current) {
+          void realtime.stop()
+          return
+        }
+        if (result.ok) {
+          if (result.stream) setMicStream(result.stream)
+          return
+        }
+        startListening()
+      })
+    }
     // 顶栏置顶按钮和窗口实际状态对齐；窗口刚建好时主进程已按置顶打开。
     void window.voiceCallWindow
       ?.getAlwaysOnTop()
@@ -738,6 +767,14 @@ export default function VoiceCallWindowPage() {
     // 只在挂载时执行一次：之后由按钮控制。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    if (realtime.active && realtime.error) setSpeechError(realtime.error)
+  }, [realtime.active, realtime.error])
+
+  useEffect(() => {
+    setSpeaking(realtime.assistantSpeaking)
+  }, [realtime.assistantSpeaking])
 
   // 主窗口要求切换会话（已开着窗口时再次发起通话）。
   useEffect(() => {
@@ -776,6 +813,9 @@ export default function VoiceCallWindowPage() {
   const statusText = useMemo(() => {
     if (ended) return "通话已结束"
     if (connecting) return "正在接通…"
+    if (realtime.connecting) return "正在接通…"
+    if (realtime.assistantSpeaking) return "正在说话…"
+    if (realtime.active) return microphoneOn ? "通话中" : "麦克风已关闭"
     /*
      * 工具执行优先于「正在想」：这一步模型已经决定动手了，
      * 用户最需要看到的是「它在翻文件/跑命令」，而不是一个笼统的思考态。
@@ -784,8 +824,9 @@ export default function VoiceCallWindowPage() {
     if (waitingReply) return "正在想…"
     if (speaking) return "正在说话…"
     if (recognizing) return "正在识别…"
+    if (microphoneOn && !micStream) return "正在打开麦克风…"
     return microphoneOn ? "在听你说" : "麦克风已关闭"
-  }, [connecting, ended, microphoneOn, recognizing, speaking, toolStatus, waitingReply])
+  }, [connecting, ended, micStream, microphoneOn, recognizing, realtime.active, realtime.assistantSpeaking, realtime.connecting, speaking, toolStatus, waitingReply])
 
   const toggleMicrophone = () => {
     const next = !micOnRef.current
@@ -797,7 +838,12 @@ export default function VoiceCallWindowPage() {
     })
     if (!next) {
       listeningRef.current?.pause()
+      if (realtime.active) void realtime.mute()
       setRecognizing(false)
+      return
+    }
+    if (realtime.active) {
+      void realtime.unmute()
       return
     }
     /*

@@ -481,14 +481,20 @@ export interface ImageQualityTier {
   available: boolean;
 }
 
-export interface ClientImageOptions {
+export interface ClientImageModelOptions {
   model: {
     id: number;
     name: string;
     identifier: string;
+    provider?: string;
   };
   min_tier: ImageQuality;
   tiers: ImageQualityTier[];
+}
+
+export interface ClientImageOptions extends ClientImageModelOptions {
+  /** 所有启用中的图片模型；每项带自己的档位和积分价格 */
+  models?: ClientImageModelOptions[];
   available_points: number;
 }
 

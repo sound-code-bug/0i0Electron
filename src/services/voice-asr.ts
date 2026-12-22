@@ -49,6 +49,31 @@ const MIN_SPEECH_MS = 400
 const MAX_SEGMENT_MS = 25_000
 
 /**
+ * AudioContext 在独立窗口里经常一创建就是 suspended。
+ * resume 一次不够：系统权限框、窗口刚显示时都可能让它再次挂起。
+ * 这里一直盯着 state，并在焦点/点击时再拉起来，直到真正 running。
+ */
+function keepAudioContextRunning(context: AudioContext): () => void {
+  let disposed = false
+  const resume = () => {
+    if (disposed || context.state === "closed") return
+    if (context.state === "suspended") {
+      void context.resume().catch(() => {})
+    }
+  }
+  resume()
+  context.addEventListener("statechange", resume)
+  window.addEventListener("focus", resume)
+  window.addEventListener("pointerdown", resume, true)
+  return () => {
+    disposed = true
+    context.removeEventListener("statechange", resume)
+    window.removeEventListener("focus", resume)
+    window.removeEventListener("pointerdown", resume, true)
+  }
+}
+
+/**
  * 把任意采样率的 Float32 PCM 重采样到 16kHz。
  *
  * 用 OfflineAudioContext 而不是手写线性插值：浏览器自带的降采样带抗混叠，
@@ -206,6 +231,7 @@ export function startBackendListening(
   let source: MediaStreamAudioSourceNode | null = null
   let analyser: AnalyserNode | null = null
   let recorder: MediaRecorder | null = null
+  let releaseAudioContext: (() => void) | null = null
 
   /** 正在采集的一段 PCM（用 AnalyserNode 定时采样）。 */
   let levelBuffer: Float32Array | null = null
@@ -238,6 +264,8 @@ export function startBackendListening(
     source = null
     stream?.getTracks().forEach((track) => track.stop())
     stream = null
+    releaseAudioContext?.()
+    releaseAudioContext = null
     void audioContext?.close().catch(() => {})
     audioContext = null
   }
@@ -340,8 +368,7 @@ export function startBackendListening(
       }
 
       audioContext = new AudioCtor()
-      // 某些环境下 AudioContext 需要显式恢复，否则一直处于 suspended。
-      void audioContext.resume().catch(() => {})
+      releaseAudioContext = keepAudioContextRunning(audioContext)
 
       source = audioContext.createMediaStreamSource(stream)
       /*
