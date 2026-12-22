@@ -36,6 +36,15 @@ const PERMISSIVE: ModelCapabilities = {
   loaded: false,
 }
 
+/**
+ * 接口失败或没有结果时使用的兜底：能力按全开处理，但必须标记为已加载，
+ * 否则发送流程会一直等待一个永远不会变成 true 的 loaded。
+ */
+const PERMISSIVE_READY: ModelCapabilities = {
+  ...PERMISSIVE,
+  loaded: true,
+}
+
 function toState(capabilities: AgentCapabilities): ModelCapabilities {
   return {
     functionCall: capabilities.function_call,
@@ -96,15 +105,22 @@ export function useModelCapabilities(
     let cancelled = false
     const refresh = async () => {
       if (document.visibilityState === 'hidden') return
-      await useAuthStore.getState().fetchUserInfo().catch(() => {})
-      if (cancelled || !isCurrent()) return
-      const capabilities = await getAgentCapabilities(
-        conversationUuid,
-        agentId,
-        // 自建模型的能力挂在模型记录上，按 id 取，不需要 Key
-        modelSelection?.kind === 'platform' ? undefined : modelSelection?.remoteModelId,
-      )
-      if (!cancelled && isCurrent()) setState(capabilities ? toState(capabilities) : PERMISSIVE)
+      try {
+        await useAuthStore.getState().fetchUserInfo().catch(() => {})
+        if (cancelled || !isCurrent()) return
+        const capabilities = await getAgentCapabilities(
+          conversationUuid,
+          agentId,
+          // 自建模型的能力挂在模型记录上，按 id 取，不需要 Key
+          modelSelection?.kind === 'platform' ? undefined : modelSelection?.remoteModelId,
+        )
+        if (!cancelled && isCurrent()) {
+          setState(capabilities ? toState(capabilities) : PERMISSIVE_READY)
+        }
+      } catch {
+        // 能力拿不到不能拖死发送：按全开兜底并结束等待。
+        if (!cancelled && isCurrent()) setState(PERMISSIVE_READY)
+      }
     }
     void refresh()
     const onVisibility = () => void refresh()

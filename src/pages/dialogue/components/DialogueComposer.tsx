@@ -915,7 +915,7 @@ export default function DialogueComposer({
         compactLayout
           ? // 微信式底部输入条：左右几乎不留白，贴边铺满
             "flex w-full justify-center border-t border-(--dlg-border-soft) bg-(--dlg-panel-solid) px-3 py-2.5"
-          : "mx-auto flex w-full max-w-[780px] justify-center px-6 pb-4"
+          : "dialogue-column flex justify-center pb-4"
       }
     >
       {/* 整窗拖放提示：文件可以丢在程序任意位置，不止输入框 */}

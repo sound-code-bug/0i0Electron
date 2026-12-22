@@ -145,6 +145,25 @@
 .dialogue-root {
   --dlg-left-w: 264px;
   --dlg-right-w: 292px;
+  --dlg-column: 780px;
+}
+
+/* 消息、提示和输入框共用一条阅读列，左右边对齐。 */
+.dialogue-column {
+  width: min(100%, var(--dlg-column));
+  margin-inline: auto;
+  padding-inline: 1.5rem;
+}
+
+/* 右侧刻度贴在视口边上，列内再让出一截，避免最后几个字压在刻度下。 */
+.dialogue-column--rail {
+  padding-right: 3.25rem;
+}
+
+.dialogue-header-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 侧栏 / 弹层的厚度：浅色靠多层柔和投影，深色主要靠描边 */
@@ -664,6 +683,10 @@
   gap: 4px;
   overflow: hidden;
   animation: dialogue-live-reveal 320ms ease-out;
+}
+
+.thinking-live-text:has(.thinking-live-reasoning) {
+  flex: 1 1 auto;
 }
 
 .thinking-live-prompt {

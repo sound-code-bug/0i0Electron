@@ -420,9 +420,8 @@ export default function VoiceCallWindowPage() {
               voice_call: true,
               ...(toolResults.length && !forceFinal ? { force_final: true } : {}),
               /*
-               * 明显的寒暄短句（你好/在吗/嗯/谢谢…）走快速通道：后端跳过
-               * 决策模型与记忆召回（合计约 2 秒固定开销）。只认确定性规则，
-               * 任何任务关键词都不走，避免为了快漏掉工具执行。
+               * 普通口语闲聊走快速通道：后端跳过决策模型。生图、天气、技能
+               * 和操作类词语不带这个标记，避免为了快把工具裁掉。
                */
               voice_call_fast:
                 round === 0 && !forceFinal && isVoiceLowLatencyChat(text),

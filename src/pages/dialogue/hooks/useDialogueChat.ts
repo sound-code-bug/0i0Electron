@@ -744,7 +744,25 @@ export function useDialogueChat({
     if (capabilitiesRef.current?.loaded !== false) return Promise.resolve();
     return new Promise<void>((resolve) => {
       if (readyCapabilitiesKey === capabilitiesKey) return resolve();
-      readyCapabilitiesWaiters.current.push(resolve);
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve();
+      };
+      /*
+       * 能力接口只是用来决定工具开关；拿不到时应按默认能力继续发送。
+       * 没有超时的话，请求挂起或事件丢失会让消息永远停在发送前，
+       * 用户连自己的气泡都看不到。
+       */
+      const timer = window.setTimeout(() => {
+        const waiters = readyCapabilitiesWaiters.current;
+        const index = waiters.indexOf(finish);
+        if (index >= 0) waiters.splice(index, 1);
+        finish();
+      }, 1200);
+      readyCapabilitiesWaiters.current.push(finish);
       window.dispatchEvent(new CustomEvent("client-capabilities-refresh", { detail: { agentId: capabilitiesAgentId } }));
     });
   };

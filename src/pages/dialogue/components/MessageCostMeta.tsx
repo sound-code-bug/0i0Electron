@@ -49,7 +49,7 @@ const MessageCostMeta = memo(function MessageCostMeta({
   pointsConsumed?: number;
   /** 扣费后余额 */
   remainingPoints?: number;
-  /** 本轮真实耗时（后端 done.timing.total_ms），生成结束后以此为准 */
+  /** 本轮耗时。生成中用本地秒表；结束后优先留用户从点发送开始的等待。 */
   elapsedMs?: number;
 }) {
   const [elapsedMs, setElapsedMs] = useState<number | null>(null);
@@ -128,10 +128,17 @@ const MessageCostMeta = memo(function MessageCostMeta({
         </span>
       )}
       {(showCharged || showRemaining) && (
-        <span className="text-[11px] tabular-nums text-(--dlg-text-muted)">
-          {showCharged ? `消耗 ${pointsConsumed} 积分` : ""}
+        <span
+          className="text-[11px] tabular-nums text-(--dlg-text-muted)"
+          title="按本次实际 token 结算，包含提示词、记忆和这条回复。上下文缓存命中时，同样短的一句话也会便宜很多。"
+        >
+          {showCharged && pointsConsumed !== undefined
+            ? `消耗 ${pointsConsumed.toFixed(2)} 积分`
+            : ""}
           {showCharged && showRemaining ? " · " : ""}
-          {showRemaining ? `剩余 ${remainingPoints} 积分` : ""}
+          {showRemaining && remainingPoints !== undefined
+            ? `剩余 ${remainingPoints.toFixed(2)} 积分`
+            : ""}
         </span>
       )}
     </div>

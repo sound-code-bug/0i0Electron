@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { ChevronDown, Sparkles } from 'lucide-react'
+import { visibleReasoning } from '../utils/reasoning-display'
 
 interface ReasoningBlockProps {
   expanded?: boolean;
@@ -25,7 +26,7 @@ export default function ReasoningBlock({
   streaming = false,
   inline = false,
 }: ReasoningBlockProps) {
-  const text = String(reasoning ?? '').trim()
+  const text = visibleReasoning(reasoning ?? '')
 
   // 默认展开；只有调用方传 expanded={false} 才折叠。
   // 原来的 open = streaming || expanded 会在收尾后（streaming=false、
@@ -59,7 +60,7 @@ export default function ReasoningBlock({
         <Sparkles className="size-2.5 text-(--color-accent)/45" aria-hidden="true" />
         <span>思考过程</span>
         {streaming ? (
-          <span className="animate-pulse opacity-60">· 正在想</span>
+          <span className="animate-pulse opacity-60">· 还在想</span>
         ) : null}
         <ChevronDown
           className={`size-2.5 opacity-45 transition-transform ${open ? 'rotate-180' : ''}`}
@@ -77,9 +78,9 @@ export default function ReasoningBlock({
          */
         <div
           ref={bodyRef}
-          className={`mt-0.5 overflow-y-auto whitespace-pre-wrap rounded-r-md border-l border-(--dlg-border-soft) py-1 pl-2 pr-1 text-[11px] leading-[1.7] text-(--dlg-text-muted)/75 ${
-            streaming ? 'h-[132px]' : 'min-h-[132px] max-h-[320px]'
-          } ${inline ? 'w-full basis-full' : ''}`}
+          className={`mt-0.5 overflow-y-auto whitespace-pre-wrap rounded-r-md border-l border-(--dlg-border-soft) py-1 pl-2 pr-1 text-[11px] leading-[1.7] text-(--dlg-text-muted)/75 
+          ${streaming ? 'h-33' : 'max-h-80'} 
+          ${inline ? 'w-full basis-full' : ''}`}
         >
           {text}
         </div>

@@ -56,7 +56,7 @@ export function createPreviewStages(now = Date.now()): ProcessStage[] {
   return [
     {
       key: "understand",
-      label: "我先看看你说的…",
+      label: "嗯…",
       status: "active",
       startedAt: now,
     },
@@ -77,21 +77,21 @@ export interface PlaceholderActivity {
 
 /** 等待气泡的阶段文案：比时间线里的步骤名更口语，但不改变阶段本身的含义。 */
 const PLACEHOLDER_LABELS: Record<string, string> = {
-  understand: "我先看看你说的…",
-  memory: "翻翻之前的事…",
-  context: "把前因理一理…",
-  think: "想好了，正在组织回复…",
-  reply: "正在认真打字…",
-  review: "最后核对一下…",
+  understand: "嗯…",
+  memory: "这事我有印象…",
+  context: "对上了…",
+  think: "话到嘴边了…",
+  reply: "就这么说…",
+  review: "再过一遍…",
 }
 
 const PLACEHOLDER_DETAILS: Record<string, string> = {
-  understand: "先抓住重点，再看看上下文",
-  memory: "把相关的旧事找出来",
-  context: "把消息和记忆串起来",
-  think: "挑最合适的话回你",
-  reply: "马上就好，别急",
-  review: "确认没有说错再发给你",
+  understand: "先听你这句话",
+  memory: "旧的事冒出来一点",
+  context: "和刚才对上了",
+  think: "话在嘴边",
+  reply: "就这么说",
+  review: "别说岔了",
 }
 
 function placeholderCopy(stage?: ProcessStage, tool?: ToolRecord) {
@@ -102,7 +102,7 @@ function placeholderCopy(stage?: ProcessStage, tool?: ToolRecord) {
     }
   }
   if (!stage) {
-    return { label: "让我想想…", detail: "我正在把要说的话理顺" }
+    return { label: "让我想想…", detail: "话还没想利索" }
   }
   if (stage.status === "error") {
     return {

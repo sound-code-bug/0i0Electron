@@ -1442,6 +1442,7 @@ export default function Dialogue() {
     lifeEnabled,
     computerAwarenessEnabled,
     capabilities: modelCapabilities,
+    capabilitiesAgentId: active?.agentId,
   });
   const persona = useDialoguePersona(
     activeId,
@@ -1655,10 +1656,10 @@ export default function Dialogue() {
     ? {
       stage: displayPersona.stage,
       mood: displayPersona.mood,
-      availability: personaSnapshot?.availability,
-      scene: personaSnapshot?.scene,
-      sceneNote: personaSnapshot?.sceneNote,
-      sceneText: personaSnapshot?.sceneText,
+      availability: lifeEnabled ? personaSnapshot?.availability : undefined,
+      scene: lifeEnabled ? personaSnapshot?.scene : undefined,
+      sceneNote: lifeEnabled ? personaSnapshot?.sceneNote : undefined,
+      sceneText: lifeEnabled ? personaSnapshot?.sceneText : undefined,
       conversationScene:
         lifeEnabled ? undefined : agentPersona?.scene?.trim() || undefined,
     }
@@ -1900,7 +1901,7 @@ export default function Dialogue() {
                       </div>
 
                       <div className="relative z-30 w-full shrink-0">
-                        <div className="mx-auto w-full max-w-[780px] px-6">
+                        <div className="dialogue-column flex flex-col gap-3 pb-3 empty:pb-0">
                           <QueuedMessages
                             items={queuedMessages}
                             onEdit={updateQueuedMessage}
@@ -1913,7 +1914,7 @@ export default function Dialogue() {
                               <button
                                 type="button"
                                 onClick={() => navigate("/recharge")}
-                                className="mb-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
+                                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
                               >
                                 <Coins className="size-3.5" />
                                 积分即将耗尽（剩余 {latestRemainingPoints}）· 去充值
@@ -1929,12 +1930,12 @@ export default function Dialogue() {
                                 onChoose={(choice) => send(choice.text)}
                               />
                             ) : (
-                              <div className="mb-4 rounded-xl border border-(--dlg-border) bg-(--dlg-surface)/80 px-4 py-3 text-center text-xs text-(--dlg-text-muted) backdrop-blur-xl">
+                              <div className="rounded-xl border border-(--dlg-border) bg-(--dlg-surface)/80 px-4 py-3 text-center text-xs text-(--dlg-text-muted)">
                                 暂无可选剧情提示，可以直接输入你的行动。
                               </div>
                             ))}
                           {outOfPoints && (
-                            <div className="overflow-hidden rounded-2xl border border-(--dlg-border) bg-(--dlg-surface)/90 shadow-[0_18px_48px_-32px_rgba(0,0,0,0.45)] backdrop-blur-xl mb-4">
+                            <div className="overflow-hidden rounded-2xl border border-(--dlg-border) bg-(--dlg-surface) shadow-[0_18px_48px_-32px_rgba(0,0,0,0.45)]">
                               <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
                                 <div className="flex min-w-0 items-start gap-3">
                                   {/* <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-(--color-accent)/12 text-(--color-accent)">

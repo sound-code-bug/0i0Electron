@@ -54,6 +54,33 @@ describe("mergeLoadedDialogueMessages", () => {
       tools: [{ id: "weather-call", status: "running" }],
     });
   });
+
+  it("keeps the longer local wait when server elapsed starts later", () => {
+    const loaded: DialogueMessage[] = [
+      {
+        id: 8,
+        role: "ai",
+        charId: "su",
+        lines: ["行，那就先不动。"],
+        timestamp: 2_000,
+        elapsedMs: 4700,
+        pointsConsumed: 6.38,
+      },
+    ];
+    const current: DialogueMessage[] = [
+      {
+        id: 99,
+        role: "ai",
+        charId: "su",
+        lines: ["行，那就先不动。"],
+        timestamp: 1_800,
+        elapsedMs: 7000,
+      },
+    ];
+
+    const merged = mergeLoadedDialogueMessages(loaded, current);
+    expect(merged[0]).toMatchObject({ elapsedMs: 7000, pointsConsumed: 6.38 });
+  });
 });
 
 describe("repairToolTurnOrder", () => {

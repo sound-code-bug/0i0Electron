@@ -19,7 +19,7 @@ export default function StoryChoices({
   if (!choices.length) return null;
 
   return (
-    <div className="mb-2 w-full overflow-hidden rounded-xl border border-(--dlg-border) bg-(--dlg-panel) p-1 shadow-xl backdrop-blur-xl">
+    <div className="w-full overflow-hidden rounded-xl border border-(--dlg-border) bg-(--dlg-panel) p-1 shadow-xl">
       <div className="px-2.5 py-1.5 text-[10px] uppercase tracking-[0.16em] text-(--dlg-text-muted)">
         剧情选择
       </div>

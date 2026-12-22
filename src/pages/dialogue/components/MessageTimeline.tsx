@@ -20,6 +20,7 @@ import {
 } from "../data";
 import DialogueIconButton from "./DialogueIconButton";
 import { applyReasoningVisibility } from "../utils/dialogue-data";
+import { visibleReasoning } from "../utils/reasoning-display";
 import Message from "./Message";
 import FileChangeCard from "./FileChangeCard";
 import { useTurnFileChanges } from "@/services/recent-file-changes";
@@ -384,7 +385,7 @@ type LiveKind = "command" | "action" | "thinking";
  * 「它现在想到哪儿了」。去掉 markdown 记号，避免单行里出现零散的星号和井号。
  */
 function reasoningTail(text: string, max = 46): string {
-  const flat = String(text ?? "")
+  const flat = visibleReasoning(text)
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/[*_`>#]/g, "")
     .replace(/\s+/g, " ")
@@ -936,12 +937,17 @@ export default function MessageTimeline({
       : "thinking";
   const livePrimary = placeholderReasoningOnly
     ? liveReasoning || thinkingPlaceholderHeadline
-    : (liveRunning && liveRunning.text) || thinkingPlaceholderHeadline;
+    : liveRunning
+      ? liveRunning.text
+      : liveReasoning || thinkingPlaceholderHeadline;
   /*
    * 正文已经在流式输出时，这一行就只说推理：再让状态行说一遍「正在打字」，
    * 和旁边正在长的那段正文是同一条信息。
+   * 已经有推理正文时，不再前面挂「让我想想」。那几个字会先被截成「让我...」，
+   * 真正在想的内容反而被挤到后面。
    */
-  const liveNote = placeholderReasoningOnly ? "" : liveReasoning;
+  const showingThought = !liveRunning && liveReasoning !== "";
+  const liveNote = showingThought || placeholderReasoningOnly ? "" : liveReasoning;
   /*
    * 内容切换的动画钥匙：换工具、换阶段才重放一次入场。
    * 钥匙里刻意不放命令原文和推理片段——这两者会随流式输出不停变，放进去就是
@@ -1354,8 +1360,8 @@ export default function MessageTimeline({
       >
         <div
           ref={contentRef}
-          className={`mx-auto max-w-195 space-y-2 pb-6 pt-1 ${
-            showRail ? "pl-5 pr-12" : "px-5"
+          className={`space-y-2 pb-6 pt-1 ${
+            showRail ? "dialogue-column dialogue-column--rail" : "dialogue-column"
           }`}
           role="log"
           aria-label="对话消息"
@@ -1616,7 +1622,7 @@ export default function MessageTimeline({
                       ) : (
                         <span
                           className={
-                            placeholderReasoningOnly
+                            showingThought || placeholderReasoningOnly
                               ? "thinking-live-reasoning"
                               : "thinking-live-action"
                           }

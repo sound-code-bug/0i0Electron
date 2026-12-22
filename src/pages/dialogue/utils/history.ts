@@ -11,6 +11,22 @@ function messageKey(message: DialogueMessage): string {
 }
 
 /**
+ * 气泡耗时以用户真正等待的那一段为准。
+ *
+ * 本地秒表从点发送开始，包含组请求、等首包。服务端 elapsed_ms 从用户消息
+ * 落库才开始，通常更短。历史接口回来时如果用短的覆盖长的，刚看过的 7 秒
+ * 会跳成 4.7 秒。两边都有值时留更长的那个。
+ */
+function preferElapsed(local?: number, server?: number): number | undefined {
+  const localOk = typeof local === "number" && Number.isFinite(local) && local >= 0;
+  const serverOk = typeof server === "number" && Number.isFinite(server) && server >= 0;
+  if (localOk && serverOk) return Math.max(local, server);
+  if (localOk) return local;
+  if (serverOk) return server;
+  return undefined;
+}
+
+/**
  * 历史接口返回时，保留尚未被后端历史确认的本地乐观消息。
  *
  * 首条消息可能在历史请求返回前发出；如果直接替换消息列表，用户刚发送的
@@ -83,9 +99,8 @@ export function mergeLoadedDialogueMessages(
     const aiMessage = message as AiMessage;
     return {
       ...aiMessage,
-      // 服务端新版本会从 metadata 带回余额；旧数据则沿用完成瞬间的本地值。
-      ...(aiMessage.elapsedMs === undefined && localCost.elapsedMs !== undefined
-        ? { elapsedMs: localCost.elapsedMs }
+      ...(preferElapsed(localCost.elapsedMs, aiMessage.elapsedMs) !== undefined
+        ? { elapsedMs: preferElapsed(localCost.elapsedMs, aiMessage.elapsedMs) }
         : {}),
       ...(aiMessage.remainingPoints === undefined &&
       localCost.remainingPoints !== undefined

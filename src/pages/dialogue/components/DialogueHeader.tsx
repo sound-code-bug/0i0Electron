@@ -41,8 +41,7 @@ interface DialogueHeaderProps {
  * 顶栏布局：左 = 会话入口 + 标题两行（标题 / 人格摘要），右 = 两个动作。
  *
  * 几条约束：
- * - 高度固定 h-14。副标题必须单行截断 —— 之前用 whitespace-normal，人格摘要一长
- *   就换行把整条顶栏撑高，下面的消息区跟着跳，观感很差。
+ * - 高度固定 h-14。副标题必须单行截断。折成两行会顶出顶栏，压到第一条消息上。
  * - 副标题缩进到标题文字左缘（状态点 6px + 间距 6px = 12px = pl-3），
  *   否则会顶在状态点下面，两行看起来是错位的。
  * - 右侧动作统一用 DialogueIconButton：尺寸、hover 底色、焦点环、描边粗细一致。
@@ -92,7 +91,9 @@ export default function DialogueHeader({
             ? "在外面走走"
             : persona.scene === "想找你说话"
               ? "想找你说话"
-              : `在${persona.scene}`
+                : persona.scene.startsWith("在")
+                  ? persona.scene
+                  : `在${persona.scene}`
           : persona?.availability === "busy"
             ? "在忙"
             : "";
@@ -108,7 +109,7 @@ export default function DialogueHeader({
     : statusText;
 
   return (
-    <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-(--dlg-border-soft) bg-(--dlg-panel) px-2.5 backdrop-blur-xl">
+    <header className="dialogue-header relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-(--dlg-border-soft) bg-(--dlg-panel) px-2.5">
       <div className="flex min-w-0 flex-1 items-center gap-1">
         {leftOpen ? (
           <DialogueIconButton
@@ -128,7 +129,7 @@ export default function DialogueHeader({
           />
         )}
 
-        <div className="ml-1 flex min-w-0 flex-col justify-center">
+        <div className="ml-1 flex min-w-0 flex-1 flex-col justify-center overflow-hidden">
           <div className="flex min-w-0 items-center gap-1.5">
             {accentColor && (
               <span
@@ -150,7 +151,7 @@ export default function DialogueHeader({
           {personaText && (
             <p
               title={personaText}
-              className="mt-0.5 line-clamp-2 text-[10px] leading-[1.35] text-(--dlg-text-muted)"
+              className="dialogue-header-status mt-0.5 text-[11px] leading-4 text-(--dlg-text-muted)"
               /* 有状态点时缩进对齐标题文字，没有时贴左 */
               style={{ paddingLeft: accentColor ? 12 : 0 }}
             >

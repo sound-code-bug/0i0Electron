@@ -227,10 +227,10 @@ export default function Thinking({
     : runningTool
       ? describeToolActivity(runningTool.name)
       : uniqueTools.length > 0
-        ? "让我继续…"
+        ? "先把手头这件事做完…"
         : reasoning
           ? "让我想想…"
-          : "正在打字…";
+          : "话到嘴边了…";
 
   const toolRows = useMemo<ProcessStage[]>(
     () =>
