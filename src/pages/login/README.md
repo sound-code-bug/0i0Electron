@@ -24,7 +24,7 @@ src/pages/login/
 └── components/
     ├── types.ts                 # FormMode / FormCallbacks 共享类型
     ├── Field.tsx                # 通用输入框（图标/错误提示/右侧插槽）+ 密码可见性切换
-    ├── LoginForm.tsx            # 登录表单（含演示账号快捷填充）
+    ├── LoginForm.tsx            # 登录表单
     ├── RegisterForm.tsx         # 注册表单（验证码 + 强度条）
     ├── ProfileSetupDialog.tsx   # 注册后的首次资料完善弹窗
     ├── ForgotForm.tsx           # 忘记密码表单
@@ -41,7 +41,6 @@ src/components/GoogleIcon.tsx    # Google「G」品牌图标
 ### 1. 登录
 
 - 支持**手机号**（`1[3-9]` 开头 11 位）、**邮箱**、**用户名**（3-20 位字母数字下划线）三种账号格式。
-- 点击「填入演示账号」可快速体验：账号 `13800000000`，密码 `Story@1234`。
 - 密码框右侧眼睛图标可切换明文 / 密文显示。
 - 登录成功自动写入 `localStorage: auth:session` 并跳转首页。
 
@@ -79,11 +78,11 @@ src/components/GoogleIcon.tsx    # Google「G」品牌图标
 # 单元测试（校验 / 强度 / 脱敏 / 验证码防刷 / 登录限流 / 注册 / 重置 / OAuth 绑定 / 网络异常）
 pnpm exec vitest run test/auth.test.ts
 
-# 端到端测试（登录页渲染 / 校验错误 / 密码切换 / 演示账号登录 / 注册 / 锁定）
+# 端到端测试（登录页渲染 / 校验错误 / 密码切换 / 登录 / 注册 / 锁定）
 pnpm test:e2e
 ```
 
-e2e 覆盖场景：登录页全屏渲染、空表单校验错误、密码显示切换、错误密码提示、演示账号登录跳转、注册全流程（发码 → 填码 → 注册）、连续输错 5 次锁定。
+e2e 覆盖场景：登录页全屏渲染、空表单校验错误、密码显示切换、错误密码提示、登录跳转、注册全流程（发码 → 填码 → 注册）、连续输错 5 次锁定。
 
 ## 五、路由集成
 

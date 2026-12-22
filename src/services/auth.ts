@@ -82,10 +82,6 @@ export const MAX_LOGIN_ATTEMPTS = 5
 /** 登录锁定时长 15 分钟 */
 export const LOGIN_LOCKOUT_MS = 15 * 60 * 1000
 
-/** 内置演示账号（可直接登录） */
-export const DEMO_ACCOUNT = '13800000000'
-export const DEMO_PASSWORD = 'Story@1234'
-
 /** ---------- 格式校验 ---------- */
 
 export type AccountType = 'phone' | 'email' | 'username'
@@ -418,12 +414,6 @@ export function getDemoUsers(): DemoUser[] {
   return readUsers()
 }
 
-/** 内置演示账号密码的简单校验 */
-export function isBuiltinDemoAccount(account: string, password: string): boolean {
-  const v = account.trim()
-  return v === DEMO_ACCOUNT && password === DEMO_PASSWORD
-}
-
 /** ---------- 密码登录 ---------- */
 
 export interface LoginResult {
@@ -471,8 +461,7 @@ export async function loginWithPassword(input: {
     return await simulateNetwork(
       () => {
         const user = findUserByAccount(account)
-        const matched =
-          (user && user.passwordHash === hashSecret(input.password)) || isBuiltinDemoAccount(account, input.password)
+        const matched = Boolean(user && user.passwordHash === hashSecret(input.password))
 
         if (!matched) {
           recordLoginFailure(account)
@@ -489,16 +478,7 @@ export async function loginWithPassword(input: {
         }
 
         resetLoginFailures(account)
-        const resolvedUser: DemoUser =
-          user ??
-          ({
-            account: DEMO_ACCOUNT,
-            passwordHash: hashSecret(DEMO_PASSWORD),
-            nickname: '演示用户',
-            avatar: undefined,
-            createdAt: Date.now(),
-          } as DemoUser)
-        return { ok: true, code: 'ok' as const, message: '登录成功', user: resolvedUser }
+        return { ok: true, code: 'ok' as const, message: '登录成功', user: user as DemoUser }
       },
       { failureRate: input.failureRate },
     )
@@ -602,7 +582,7 @@ export async function resetPassword(input: {
   if (strength.score < 3) {
     return { ok: false, code: 'weak_password', message: strength.message }
   }
-  if (!findUserByAccount(account) && !isBuiltinDemoAccount(account, '')) {
+  if (!findUserByAccount(account)) {
     return { ok: false, code: 'account_not_found', message: '该账号未注册，请先注册' }
   }
   if (!verifyCode(account, input.code)) {
@@ -707,19 +687,11 @@ export async function bindOAuthAccount(input: {
           }
           const user = findUserByAccount(account)
           const matched =
-            (user && user.passwordHash === hashSecret(input.password)) ||
-            isBuiltinDemoAccount(account, input.password ?? '')
+            Boolean(user && user.passwordHash === hashSecret(input.password))
           if (!matched) {
             return { ok: false, code: 'wrong_password' as const, message: '账号或密码错误，无法完成绑定' }
           }
-          const target: DemoUser =
-            user ??
-            ({
-              account: DEMO_ACCOUNT,
-              passwordHash: hashSecret(DEMO_PASSWORD),
-              nickname: '演示用户',
-              createdAt: Date.now(),
-            } as DemoUser)
+          const target = user as DemoUser
           if (findUserByProvider(profile.provider, profile.providerId)) {
             return { ok: false, code: 'account_exists' as const, message: '该第三方账号已绑定其他账号' }
           }
