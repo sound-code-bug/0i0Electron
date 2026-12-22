@@ -37,3 +37,5 @@ yarn.lock
 /playwright/.cache/
 
 test/screenshots
+/soul
+/skill
