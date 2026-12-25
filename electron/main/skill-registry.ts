@@ -460,20 +460,23 @@ export class SkillRegistry {
       throw new Error(entry.error || '该技能当前不可用')
     }
 
+    if (entry.kind !== 'skill') throw new Error('只能读取技能子文件')
     const raw = String(relativePath ?? '').trim().replace(/\\/g, '/')
     if (!raw) throw new Error('缺少文件路径')
     if (path.isAbsolute(raw) || /^[a-zA-Z]:/.test(raw)) {
       throw new Error('只允许技能目录内的相对路径')
     }
-    if (raw.split('/').some((segment) => segment === '..')) {
-      throw new Error('路径不能越过技能目录')
+    if (/[:\u0000-\u001f\u007f]/.test(raw) || raw.split('/').some((part) => !part || /[. ]$/.test(part))) {
+      throw new Error('无效的技能文件路径')
     }
 
-    const root = path.resolve(entry.directory)
-    const target = path.resolve(root, raw)
-    const inside =
-      target === root || target.startsWith(root + path.sep)
-    if (!inside) throw new Error('路径不能越过技能目录')
+    const root = await fs.realpath(entry.directory)
+    const target = await fs.realpath(path.resolve(root, raw)).catch(() => null)
+    if (!target) throw new Error(`技能文件不存在：${raw}`)
+    const relative = path.relative(root, target)
+    if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+      throw new Error('路径不能越过技能目录')
+    }
 
     const stat = await fs.stat(target).catch(() => null)
     if (!stat || !stat.isFile()) throw new Error(`技能文件不存在：${raw}`)

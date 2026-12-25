@@ -130,7 +130,7 @@ async function streamChatWithFallback(
   toolResults?: ToolResultPayload[],
   toolRound = 0,
   tools: unknown[] = [],
-  localSkills: Awaited<ReturnType<typeof buildSkillCatalogForRound>> = [],
+  skillOptions: Awaited<ReturnType<typeof buildSkillCatalogForRound>> = {},
 ): Promise<{
   response: Response
   stream: ReadableStream<Uint8Array>
@@ -152,7 +152,7 @@ async function streamChatWithFallback(
         ...(allowAgentSwitch ? { allowAgentSwitch: true } : {}),
         tools: defs.fallbackDefs,
         toolIds: defs.toolIds,
-        localSkills: useAgentTools ? localSkills : undefined,
+        ...(useAgentTools ? skillOptions : {}),
         toolResults: toolResults && toolResults.length ? toolResults : undefined,
         stream: true,
         splitReply: true,
@@ -371,7 +371,7 @@ export default function WechatMessageRouter() {
 
         const availableTools = agentToolsEnabled ? getDialogueToolDefs(agentId, currentUuid) : []
         let tools = composeProgressiveToolset([], 0, availableTools)
-        const localSkills = agentToolsEnabled ? await buildSkillCatalogForRound().catch(() => []) : []
+        const skillOptions = agentToolsEnabled ? await buildSkillCatalogForRound() : {}
         const maxToolRounds = 12
         for (let round = 0; round <= maxToolRounds; round += 1) {
           const forceFinal = round === maxToolRounds
@@ -393,7 +393,7 @@ export default function WechatMessageRouter() {
             toolResults,
             round,
             tools,
-            localSkills,
+            skillOptions,
           )
           if (connectTimer) {
             clearTimeout(connectTimer)

@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain, screen } from 'electron'
 import path from 'node:path'
 import { loadWindowIcon } from './window-icon'
+import { registerTrustedAppWindow } from './ipc-trust'
 import { fileURLToPath } from 'node:url'
 
 /**
@@ -158,6 +159,8 @@ export function openVoiceCallWindow(options: VoiceCallWindowOptions): void {
       autoplayPolicy: 'no-user-gesture-required',
     },
   })
+
+  registerTrustedAppWindow(voiceCallWindow, 'voice-call')
 
   voiceCallWindow.on('page-title-updated', (event) => {
     event.preventDefault()

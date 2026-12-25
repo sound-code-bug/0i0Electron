@@ -81,6 +81,31 @@ describe("mergeLoadedDialogueMessages", () => {
     const merged = mergeLoadedDialogueMessages(loaded, current);
     expect(merged[0]).toMatchObject({ elapsedMs: 7000, pointsConsumed: 6.38 });
   });
+
+  it("keeps local voiceReply when server history replaces the finished AI message", () => {
+    const loaded: DialogueMessage[] = [
+      {
+        id: 8,
+        role: "ai",
+        charId: "su",
+        lines: ["第一段。", "第二段。"],
+        timestamp: 2_000,
+      },
+    ];
+    const current: DialogueMessage[] = [
+      {
+        id: 99,
+        role: "ai",
+        charId: "su",
+        lines: ["第一段。", "第二段。"],
+        timestamp: 1_800,
+        voiceReply: true,
+      },
+    ];
+
+    const merged = mergeLoadedDialogueMessages(loaded, current);
+    expect(merged[0]).toMatchObject({ id: 8, voiceReply: true });
+  });
 });
 
 describe("repairToolTurnOrder", () => {

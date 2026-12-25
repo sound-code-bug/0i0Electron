@@ -3,7 +3,7 @@ import { buildRequestKey, PendingManager } from './cancel'
 import { getRequestConfig } from './config'
 import { ErrorKind, RequestError, toRequestError } from './error'
 import { reportRequestError } from './reporter'
-import { getToken } from './token'
+import { ensureTokenHydrated, getToken } from './token'
 import type { ApiResponse, ApiRequestConfig } from './types'
 
 /**
@@ -71,7 +71,12 @@ function cleanupPending(config: ApiRequestConfig | undefined): void {
  * 4. 重复请求拦截 + 登记待处理请求（支持取消）
  */
 export function createRequestInterceptor() {
-  return (config: InternalAxiosRequestConfig & ApiRequestConfig) => {
+  return async (config: InternalAxiosRequestConfig & ApiRequestConfig) => {
+    // access token 只存内存缓存，启动时经 IPC 从主进程加密存储加载；
+    // 首个请求必须等水合完成，否则会误带空 token 触发 401 登出。
+    if (!config.skipAuth) {
+      await ensureTokenHydrated()
+    }
     const timestamp = Date.now()
     config.headers.set('X-Request-At', String(timestamp))
     config._requestAt = timestamp

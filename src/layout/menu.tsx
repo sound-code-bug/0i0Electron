@@ -1,5 +1,5 @@
-import { useEffect, useRef, type ReactNode } from "react";
-import { NavLink } from "react-router-dom";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { NavLink, useLocation } from "react-router-dom";
 import { animate, stagger } from "animejs";
 import { ChevronsLeft, ChevronsRight, X } from "lucide-react";
 import type { SettingsKey } from "@/components/settings/data";
@@ -42,6 +42,30 @@ export function Sidebar({
   notificationUnread = 0,
 }: SidebarProps) {
   const asideRef = useRef<HTMLElement>(null);
+  const location = useLocation();
+
+  // NavLink 只看 pathname，图片/视频共用 /imageGeneration 时需要结合查询参数区分高亮
+  const activeKey = useMemo(() => {
+    const matches = (itemPath: string) => {
+      const [itemPathname, itemQuery] = itemPath.split("?");
+      const pathMatched =
+        itemPathname === "/"
+          ? location.pathname === "/"
+          : location.pathname.startsWith(itemPathname);
+      if (!pathMatched) return false;
+      if (!itemQuery) return true;
+      const want = new URLSearchParams(itemQuery);
+      const have = new URLSearchParams(location.search);
+      for (const [key, value] of want) {
+        if (have.get(key) !== value) return false;
+      }
+      return true;
+    };
+    return (
+      items.find((item) => item.path.includes("?") && matches(item.path))?.key ??
+      items.find((item) => !item.path.includes("?") && matches(item.path))?.key
+    );
+  }, [items, location.pathname, location.search]);
 
   useEffect(() => {
     const root = asideRef.current;
@@ -166,18 +190,19 @@ export function Sidebar({
                         onClick={() => onRequestClose?.()}
                         title={collapsed ? item.label : undefined}
                         data-sidebar-item
-                        className={({ isActive }) =>
-                          cn(
+                        className={({ isActive }) => {
+                          const active = activeKey ? item.key === activeKey : isActive;
+                          return cn(
                             "relative flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 text-xs font-medium text-(--color-sidebar-muted) transition-[color,background-color,transform] duration-150 hover:bg-white/[0.055] hover:text-(--color-sidebar-text) [&>svg]:size-4 [&>svg]:shrink-0",
-                            isActive &&
+                            active &&
                             "bg-(--color-sidebar-active-bg) text-(--theme-text) before:absolute before:inset-y-2.5 before:left-0 before:w-0.5 before:rounded-sm before:bg-(--color-accent) before:shadow-[0_0_10px_color-mix(in_srgb,var(--color-accent)_50%,transparent)] before:content-['']",
                             collapsed &&
                             "mx-auto min-h-11 w-11 justify-center p-0 max-[900px]:mx-0 max-[900px]:min-h-10 max-[900px]:w-full max-[900px]:justify-start max-[900px]:px-2.5",
                             collapsed &&
-                            isActive &&
+                            active &&
                             "before:inset-y-3 max-[900px]:before:inset-y-2.5",
-                          )
-                        }
+                          );
+                        }}
                       >
                         <item.icon />
                         <span

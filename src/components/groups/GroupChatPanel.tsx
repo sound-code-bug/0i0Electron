@@ -527,6 +527,7 @@ export default function GroupChatPanel({
     toolResults?: ToolResultPayload[]
     toolsForRequest?: unknown[]
     localSkills?: LocalSkillCandidate[]
+    skillAutoMatch?: boolean
     userText?: string
     hadToolActivity?: boolean
     assistantReasoningContent?: string
@@ -665,6 +666,7 @@ export default function GroupChatPanel({
           !input.groupRelay && input.localSkills && input.localSkills.length > 0
             ? input.localSkills
             : undefined,
+        skillAutoMatch: input.groupRelay ? undefined : input.skillAutoMatch,
         toolContinuation: round > 0,
         clientSoul: input.clientSoul,
         clientMemoryContext: input.clientMemoryContext,
@@ -1021,16 +1023,16 @@ export default function GroupChatPanel({
         Promise.resolve(collectAttachmentFileIds(attachments)),
         Promise.resolve(collectAttachmentLocalFiles(attachments)),
       ])
-      const [clientMemoryContext, identityContext, workspaceMap, localSkills] = await Promise.all([
+      const [clientMemoryContext, identityContext, workspaceMap, skillOptions] = await Promise.all([
         loadLocalMemoryContext(text).catch(() => ''),
         loadIdentityContext().catch(() => ''),
         collectWorkspaceMap().catch(() => undefined),
-        buildSkillCatalogForRound().catch(() => []),
+        buildSkillCatalogForRound(),
       ])
       await runGroupTurn({
         message: text,
         userText: text,
-        localSkills,
+        ...skillOptions,
         clientMemoryContext:
           clientMemoryContext || undefined,
         identityContext: identityContext || undefined,

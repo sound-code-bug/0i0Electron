@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain } from 'electron'
 import path from 'node:path'
 import { loadWindowIcon } from './window-icon'
+import { registerTrustedAppWindow } from './ipc-trust'
 import { fileURLToPath } from 'node:url'
 
 /**
@@ -103,6 +104,8 @@ export function openSettingsWindow(
       backgroundThrottling: false,
     },
   })
+
+  registerTrustedAppWindow(settingsWindow, 'settings')
 
   settingsWindow.on('page-title-updated', (event) => {
     event.preventDefault()

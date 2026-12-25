@@ -6,7 +6,6 @@ import { Cover, IMAGE_URL } from "./agents";
 import { getAgents } from "@/services/api/client-characters";
 
 const BRAND = "var(--color-accent)";
-const RANK_INITIAL = 5;
 const PAGE_SIZE = 16;
 
 interface AgentCard {
@@ -241,7 +240,7 @@ export function AgentsView({
   const featuredAgents = filtered.filter((item) => item.id !== heroAgent?.id).slice(0, 2);
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[188px_minmax(0,1fr)] lg:gap-8">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[168px_minmax(0,1fr)] lg:gap-6">
       {/* 左侧：分类目录
           独立于右侧内容滚动：整页往下翻时这一列吸在滚动容器顶部，
           分类多到放不下时在自己容器里滚，不会把右栏一起顶走。
@@ -261,19 +260,17 @@ export function AgentsView({
                   type="button"
                   onClick={() => handleCategoryChange(item)}
                   aria-current={active ? "true" : undefined}
-                  className={`flex h-8 shrink-0 items-center justify-between rounded-lg px-2.5 text-[13px] transition-colors ${
-                    active
-                      ? "bg-(--color-surface-raised) font-semibold text-(--color-text-primary) shadow-[inset_2px_0_0_var(--color-accent)]"
-                      : "text-(--color-text-secondary) hover:bg-(--color-surface-muted)"
-                  }`}
+                  className={`flex h-7 shrink-0 items-center justify-between rounded-md px-2 text-[12.5px] transition-colors ${active
+                    ? "bg-(--color-accent)/15 font-semibold text-(--color-accent-text) shadow-[inset_2px_0_0_var(--color-accent)]"
+                    : "text-(--color-text-secondary) hover:bg-(--color-surface-muted)"
+                    }`}
                 >
                   <span className="truncate">{item}</span>
                   <span
-                    className={`ml-2 shrink-0 text-[11px] tabular-nums ${
-                      active
-                        ? "text-(--color-accent-text)"
-                        : "text-(--color-text-secondary)/70"
-                    }`}
+                    className={`ml-2 shrink-0 text-[11px] tabular-nums ${active
+                      ? "text-(--color-accent-text)"
+                      : "text-(--color-text-secondary)/70"
+                      }`}
                   >
                     {typeof count === "number" ? count : ""}
                   </span>
@@ -314,11 +311,10 @@ export function AgentsView({
                 key={item}
                 type="button"
                 onClick={() => handleCategoryChange(item)}
-                className={`shrink-0 rounded-full border px-3 py-1.5 text-[12px] font-medium transition-colors ${
-                  active
-                    ? "border-(--color-accent) bg-(--color-accent) text-(--color-accent-fg)"
-                    : "border-(--color-border) text-(--color-text-secondary) hover:bg-(--color-surface-muted)"
-                }`}
+                className={`shrink-0 rounded-full border px-3 py-1.5 text-[12px] font-medium transition-colors ${active
+                  ? "border-(--color-accent) bg-(--color-accent) text-(--color-accent-fg)"
+                  : "border-(--color-border) text-(--color-text-secondary) hover:bg-(--color-surface-muted)"
+                  }`}
               >
                 {item}
               </button>
@@ -329,7 +325,7 @@ export function AgentsView({
         {/* 精选：主格 + 右侧两张，右侧总高度与主格对齐 */}
         {heroAgent && (
           <section
-            className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_minmax(0,1fr)]"
+            className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[2.2fr_minmax(0,1fr)]"
             data-anim
           >
             <div className="h-full min-w-0 sm:col-span-2 lg:col-span-1">
@@ -388,138 +384,6 @@ export function AgentsView({
 }
 
 /* ============================================================
- * Section Title
- * ============================================================ */
-function SectionTitle({ title, count, extra }) {
-  return (
-    <div className="flex min-w-0 items-center gap-3">
-      <h3 className="shrink-0 text-[14px] font-bold tracking-tight text-(--color-text-primary)">
-        {title}
-      </h3>
-
-      {count !== undefined && (
-        <span className="shrink-0 text-[11px] tabular-nums text-(--color-text-secondary)">
-          {count}
-        </span>
-      )}
-
-      <div className="h-px flex-1 bg-gradient-to-r from-(--color-border) to-transparent" />
-
-      {extra}
-    </div>
-  );
-}
-
-/* ============================================================
- * 分类 —— 斜切档案索引条
- * 每项是一片斜切的索引卡：编号 / 数量 / 分类名 / 占比刻度
- * ============================================================ */
-function CategoryTabs({
-  items,
-  active,
-  onChange,
-  counts,
-  total,
-}: {
-  items: string[]
-  active: string
-  onChange: (item: string) => void
-  counts: Record<string, number>
-  total: number
-}) {
-  const safeTotal = total || 1;
-
-  return (
-    <div className="scrollbar-none flex snap-x snap-proximity items-stretch gap-2 overflow-x-auto overscroll-x-contain px-2 pb-3 pt-1 sm:gap-2.5 sm:px-3">
-      {items.map((item, index) => {
-        const selected = active === item;
-        const count = item === "全部" ? total : (counts[item] ?? 0);
-        // 占比刻度：空分类不画线，其余至少留 6% 保证可见
-        const fill =
-          count > 0 ? Math.max(6, Math.round((count / safeTotal) * 100)) : 0;
-
-        return (
-          <button
-            key={item}
-              type="button"
-              onClick={() => onChange(item)}
-              aria-pressed={selected}
-              className={`
-                group/tab relative shrink-0 snap-start touch-manipulation px-3 py-2 text-left
-                transition-transform duration-200
-                disabled:cursor-wait
-                ${selected ? "-translate-y-0.5" : "hover:-translate-y-0.5"}
-              `}
-          >
-            {/* 斜切索引片：仅装饰层倾斜，文字保持正置 */}
-            <span
-              aria-hidden
-              className={`
-                absolute inset-0 -skew-x-[9deg] rounded-[5px] border
-                transition-colors duration-200
-                ${
-                  selected
-                    ? "border-(--color-accent-strong) bg-(--color-accent-strong) shadow-[var(--shadow-panel)]"
-                    : "border-(--color-border) bg-(--color-surface-muted) group-hover/tab:border-(--color-accent)/45"
-                }
-              `}
-            />
-
-            <span className="relative flex w-[72px] flex-col gap-1">
-              <span className="flex items-baseline justify-between gap-2">
-                <span
-                  className={`font-mono text-[9px] tracking-[0.2em] ${
-                    selected
-                      ? "text-(--color-accent-fg)/70"
-                      : "text-(--color-text-secondary)/70"
-                  }`}
-                >
-                  {String(index + 1).padStart(2, "0")}
-                </span>
-                <span
-                  className={`text-[13px] font-black tabular-nums ${
-                    selected
-                      ? "text-(--color-accent-fg)"
-                      : "text-(--color-text-primary)"
-                  }`}
-                >
-                  {count}
-                </span>
-              </span>
-
-              <span
-                className={`truncate text-[12.5px] font-semibold ${
-                  selected
-                    ? "text-(--color-accent-fg)"
-                    : "text-(--color-text-secondary) group-hover/tab:text-(--color-text-primary)"
-                }`}
-              >
-                {item}
-              </span>
-
-              <span
-                className={`mt-0.5 h-[3px] w-full overflow-hidden rounded-full ${
-                  selected
-                    ? "bg-(--color-accent-fg)/25"
-                    : "bg-(--color-border)"
-                }`}
-              >
-                <span
-                  className={`block h-full rounded-full ${
-                    selected ? "bg-(--color-accent-fg)" : "bg-(--color-accent)"
-                  }`}
-                  style={{ width: `${fill}%` }}
-                />
-              </span>
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/* ============================================================
  * Hero —— 左图右文紧凑卡
  * ============================================================ */
 function HeroAgent({ agent, total, onOpen }) {
@@ -547,12 +411,12 @@ function HeroAgent({ agent, total, onOpen }) {
     <article
       className="
         group/hero relative h-full overflow-hidden
-        rounded-3xl border border-(--color-border)
+        rounded-[28px] border border-white/10 ring-1 ring-white/5
         bg-(--color-surface-raised)
         shadow-[var(--shadow-panel)]
       "
     >
-      <div className="grid h-full grid-cols-1 sm:grid-cols-[190px_minmax(0,1fr)] lg:grid-cols-[230px_minmax(0,1fr)]">
+      <div className="grid h-full grid-cols-1 sm:grid-cols-[240px_minmax(0,1fr)] lg:grid-cols-[300px_minmax(0,1fr)]">
         {/* ---------- 图 ---------- */}
         <div
           ref={imageRef}
@@ -562,7 +426,7 @@ function HeroAgent({ agent, total, onOpen }) {
             bg-(--color-surface-muted)
             transition-colors duration-500
             hover:border-(--color-accent)/50
-            sm:aspect-auto sm:h-full sm:min-h-[228px]
+            sm:aspect-auto sm:h-full sm:min-h-[320px]
             sm:border-b-0 sm:border-r
           "
           style={{ "--mx": "50%", "--my": "50%" }}
@@ -704,7 +568,7 @@ function AllAgentsGrid({
 
   return (
     <div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 sm:gap-4 lg:grid-cols-5 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
         {agents.map((agent) => (
           <div key={agent.id} data-anim>
             <AgentCard
@@ -756,9 +620,7 @@ function FeaturedAgentTile({
         </span>
       )}
 
-      <span className="absolute inset-x-3 bottom-2.5 truncate text-[14px] font-bold text-white">
-        {agent.name}
-      </span>
+      <span className="absolute inset-x-3 bottom-2.5 block"><span className="block truncate text-[15px] font-bold text-white">{agent.name}</span>{agent.title && <span className="mt-0.5 block truncate text-[10.5px] text-white/65">{agent.title}</span>}</span>
     </button>
   );
 }
@@ -813,10 +675,10 @@ function AgentCard({
         rounded-2xl border border-(--color-border)
         bg-(--color-surface-muted) text-left
         transition-colors duration-300
-        hover:border-(--color-accent)/50
+        hover:border-(--color-accent)/60 hover:shadow-[0_16px_40px_rgba(0,0,0,.45)]
       "
     >
-      <div className="relative aspect-[3/4] overflow-hidden">
+      <div className="relative aspect-[3/4] overflow-hidden [&_img]:object-[50%_20%] [&_img]:transition-transform [&_img]:duration-500 group-hover/card:[&_img]:scale-105">
         <Cover src={agent.image} seed={String(agent.id)} name={agent.name} initialClassName="text-[84px]" initialColor="rgba(255,255,255,0.22)" />
 
         {/* Hover 遮罩 */}
@@ -850,11 +712,10 @@ function AgentCard({
             event.stopPropagation();
             onToggleFavorite?.(agent.id);
           }}
-          className={`absolute right-2.5 top-2.5 flex size-7 items-center justify-center rounded-full border backdrop-blur-md transition-colors ${
-            isFavorited
-              ? "border-rose-400/50 bg-rose-500/80 text-white"
-              : "border-white/20 bg-black/35 text-white/85 hover:bg-rose-500/70"
-          }`}
+          className={`absolute right-2.5 top-2.5 flex size-7 items-center justify-center rounded-full border backdrop-blur-md transition-colors ${isFavorited
+            ? "border-rose-400/50 bg-rose-500/80 text-white"
+            : "border-white/20 bg-black/35 text-white/85 hover:bg-rose-500/70"
+            }`}
           title={isFavorited ? "取消喜欢" : "加入我喜欢"}
         >
           <Heart className={`size-3.5 ${isFavorited ? "fill-current" : ""}`} />
@@ -879,11 +740,11 @@ function AgentCard({
             </span> */}
           </div>
 
-          {agent.description && (
+          {/* {agent.description && (
             <p className="mt-1.5 line-clamp-3 w-full text-[10.5px] leading-[1.5] text-white/70">
               {agent.description}
             </p>
-          )}
+          )} */}
         </div>
 
         {/* Hover：底部滑出操作条 */}
@@ -904,140 +765,3 @@ function AgentCard({
     </div>
   );
 }
-
-/* ============================================================
- * 排行榜 —— 列表
- * ============================================================ */
-function RankSidebar({ ranked }) {
-  const [expanded, setExpanded] = useState(false);
-  const visible = expanded ? ranked : ranked.slice(0, RANK_INITIAL);
-  const hasMore = ranked.length > RANK_INITIAL;
-
-  return (
-    <div className="overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-surface-raised) shadow-[var(--shadow-panel)]">
-      <div className="border-b border-(--color-border) px-5 py-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-[13px] font-bold text-(--color-text-primary)">
-            角色排名
-          </h3>
-          <span className="text-[9px] uppercase tracking-[0.18em] text-(--color-text-secondary)/70">
-            TOP {ranked.length}
-          </span>
-        </div>
-        <p className="mt-1 text-[10px] text-(--color-text-secondary)">
-          根据角色热度实时更新
-        </p>
-      </div>
-
-      <ul className="p-2">
-        {visible.map((agent, index) => (
-          <RankRow key={agent.id} agent={agent} rank={index + 1} />
-        ))}
-      </ul>
-
-      {hasMore && (
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="w-full border-t border-(--color-border) px-5 py-3 text-[10.5px] font-medium text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
-        >
-          {expanded ? "收起" : "展开更多"}
-        </button>
-      )}
-    </div>
-  );
-}
-
-function RankRow({ agent, rank }) {
-  // 前三名：金 / 银 / 铜（明暗两套均已达 WCAG AA）
-  const medal =
-    rank === 1
-      ? "var(--medal-1)"
-      : rank === 2
-        ? "var(--medal-2)"
-        : rank === 3
-          ? "var(--medal-3)"
-          : null;
-
-  return (
-    <li>
-      <button
-        type="button"
-        className="group flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-(--color-surface-muted)"
-      >
-        <span
-          className="w-5 shrink-0 text-center text-[11.5px] font-black tabular-nums"
-          style={{ color: medal ?? "var(--color-text-secondary)" }}
-        >
-          {rank}
-        </span>
-
-        <span className="relative h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-(--color-border)">
-          <Cover src={agent.image} seed={String(agent.id)} name={agent.name} />
-        </span>
-
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[12px] font-semibold text-(--color-text-primary)">
-            {agent.name}
-          </span>
-          {agent.title && (
-            <span className="block truncate text-[10px] text-(--color-text-secondary)">
-              {agent.title}
-            </span>
-          )}
-        </span>
-
-        <span className="shrink-0 text-[10.5px] font-bold tabular-nums text-(--color-accent-text)">
-          {agent.hot ?? 9999}
-        </span>
-      </button>
-    </li>
-  );
-}
-
-/* ============================================================
- * 热门分类 —— 占比条
- * ============================================================ */
-function CategoryStats({ stats, total }) {
-  if (!stats.length) return null;
-
-  return (
-    <div className="rounded-2xl border border-(--color-border) bg-(--color-surface-raised) p-5 shadow-[var(--shadow-panel)]">
-      <div className="flex items-center justify-between">
-        <h3 className="text-[13px] font-bold text-(--color-text-primary)">
-          热门分类
-        </h3>
-        <span className="text-[9px] uppercase tracking-[0.18em] text-(--color-text-secondary)/70">
-          {total} 位
-        </span>
-      </div>
-      <p className="mt-1 text-[10px] text-(--color-text-secondary)">
-        按角色数量占比
-      </p>
-
-      <ul className="mt-4 space-y-3">
-        {stats.map((item) => (
-          <li key={item.name}>
-            <div className="flex items-center justify-between text-[11.5px]">
-              <span className="font-medium text-(--color-text-primary)">
-                {item.name}
-              </span>
-              <span className="tabular-nums text-(--color-text-secondary)">
-                {item.count}
-              </span>
-            </div>
-            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-(--color-surface-muted)">
-              <div
-                className="h-full rounded-full"
-                style={{ width: `${item.pct}%`, background: BRAND }}
-              />
-            </div>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-
-

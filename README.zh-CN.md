@@ -130,7 +130,7 @@ pnpm exec vitest run
 | 板块 | 页面 |
 | --- | --- |
 | 工作区 | 对话工作台 `/`、会话中心 `/dialogue`、定时任务 `/scheduled-tasks` |
-| 发现与创作 | 角色广场 `/characters/agents`、扩展中心 `/extensions`、我的创作 `/scenes`、图片生成 `/imageGeneration`、视频生成 `/videoGeneration` |
+| 发现与创作 | 角色广场 `/characters/agents`、扩展中心 `/extensions`、我的创作 `/scenes`、图片生成 `/imageGeneration`、视频生成 `/imageGeneration?mode=video` |
 | 账户 | 我的音色 `/voice-profiles`、消息通知 `/notifications`、积分充值 `/recharge`、个人中心 `/personal` |
 
 桌面端顶部还有全局菜单栏（文件 / 编辑 / 视图 / 工具 / 窗口 / 帮助），支持主题切换（明亮 / 黑暗 / 跟随主题）、缩放、全屏、开发者工具、检查更新等。
@@ -194,8 +194,8 @@ pnpm exec vitest run
 
 - **角色广场** `/characters/agents`：浏览、搜索、创建智能体角色；当前角色可进入 `/characters/agent` 详情/编辑，角色技能在 `/characters/skill` 查看，剧情角色在 `/characters/story`。
 - **我的创作** `/scenes`：管理创作场景与剧情 / 角色项目，支持创建（`/scenes/create`）和详情查看。
-- **图片生成** `/imageGeneration`：提示词、风格选择、参考图选择（独立参考图选择窗口）、生成历史与全屏预览。
-- **视频生成** `/videoGeneration`：选择模型与参考素材生成视频，支持预览与下载。
+- **图片生成** `/imageGeneration`：统一生成页的图片模式，提示词、风格选择、参考图选择（独立参考图选择窗口）、生成历史与全屏预览；左上角菜单可切换功能与模型。
+- **视频生成** `/imageGeneration?mode=video`：统一生成页的视频模式，选择模型与参考素材生成视频，支持预览与下载。
 - **我的音色** `/voice-profiles`：管理语音通话 / 语音合成使用的音色配置。
 - **记忆** `/memory`：以记忆核心、关系图谱（3D）与记忆星云视图查看和整理智能体记忆。
 

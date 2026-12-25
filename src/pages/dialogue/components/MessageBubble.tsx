@@ -740,7 +740,6 @@ export default memo(function MessageBubble({
   onRetry,
   onMediaLoad,
   onTypewriterDone,
-  onOpenToolLink,
 }: MessageBubbleProps) {
   // 旧数据里的工具日志回声只保留真实答复；没有答复就按空消息处理。
   const m = {
@@ -760,16 +759,6 @@ export default memo(function MessageBubble({
     }
     return Array.from(byKey.values())
   })()
-  const chipTools = toolList.filter(
-    (tool) =>
-      !isInteractionTool(tool.name) &&
-      !(
-        m.webSearch &&
-        (tool.name === 'web_search' || tool.name === 'web_fetch')
-      ) &&
-      !interactionSnapshot.pending[tool.id] &&
-      !interactionSnapshot.resolved[tool.id],
-  )
   const interactionTools = toolList.filter(
     (tool) =>
       isInteractionTool(tool.name) ||
@@ -1011,13 +1000,7 @@ export default memo(function MessageBubble({
               ))}
             </div>
           )}
-          {!isUser && chipTools.length > 0 && (
-            <ToolChips
-              tools={chipTools}
-              live={m.streaming}
-              onOpenToolLink={onOpenToolLink}
-            />
-          )}
+          {/* 执行记录只保留 Message.tsx 气泡上方那一处，避免同一轮重复显示。 */}
           {/* 交互卡片排在正文之后：先读完说明，再让用户确认或选择 */}
           {!isUser && interactionTools.length > 0 && (
             <div className="flex w-full flex-col gap-2">

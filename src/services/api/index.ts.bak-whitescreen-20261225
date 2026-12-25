@@ -1,0 +1,477 @@
+/**
+ * 后端 API 客户端通用配置与 Mock 辅助。
+ *
+ * 所有以 `client/` 开头的模块均通过此文件获取统一的 baseURL 与认证 token，
+ * 并可选择性地在浏览器环境使用内嵌模拟数据（后端未就绪时调试用）。
+ */
+import {
+  setBaseURL,
+  getToken,
+  setToken,
+  clearToken,
+  setTokenKey,
+  setTokenHydrationHandler,
+  setTokenRefreshHandler,
+  setTokenFreshnessHandler,
+  setTokenRefreshFailurePolicy,
+  refreshTokenOnce,
+  triggerUnauthorized,
+  ErrorKind,
+  isRequestError,
+  post,
+} from '@/utils/request'
+
+/** 后端 API 基地址：开发环境走 Vite proxy → http://localhost:8091/api/v1 */
+const API_BASE = '/Api'
+
+/**
+ * 旧版 localStorage 明文存储键。仅用于首次启动迁移定位，迁移后立即删除，
+ * 新代码绝不再往这些键写入 token（持久化走主进程 safeStorage，见
+ * electron/main/auth-tokens.ts；渲染层只保留内存缓存）。
+ */
+const CLIENT_TOKEN_KEY = 'haoka:client_token'
+const CLIENT_REFRESH_TOKEN_KEY = 'haoka:client_refresh_token'
+const CLIENT_TOKEN_EXPIRES_AT_KEY = 'haoka:client_token_expires_at'
+/** 旧版会话持久化键（zustand persist），旧数据里 user.token 也是明文，一并迁移 */
+const LEGACY_SESSION_KEY = 'auth:session'
+const REFRESH_AHEAD_MS = 5 * 60 * 1000
+const REFRESH_RETRY_MS = 60 * 1000
+const REFRESH_FAILURE_BACKOFF_MS = 30 * 1000
+let proactiveRefreshTimer: ReturnType<typeof setTimeout> | null = null
+let lastRefreshFailureRetryable = false
+let lastRefreshFailureAt = 0
+
+/** 初始化：配置 baseURL 与 token 存储键 */
+export function initApiClient(): void {
+  // baseURL 已在 @/utils/request 中优先读取 VITE_API_BASE_URL（本地开发为完整地址 http://localhost:8091/Api）。
+  // 仅当未配置环境变量时才回退到 Vite 代理前缀 /Api，避免覆盖生产完整地址（否则 file:// 页面下
+  // 相对路径 /Api 会被解析成本地文件 file:///H:/Api/... → ERR_FILE_NOT_FOUND）。
+  if (!import.meta.env.VITE_API_BASE_URL) {
+    setBaseURL(API_BASE)
+  }
+  setTokenKey(CLIENT_TOKEN_KEY)
+}
+
+// 自动初始化（模块加载时）
+initApiClient()
+
+/** 读取/写入客户端 token */
+export { getToken as getClientToken, setToken as setClientToken }
+
+export function clearClientToken(): void {
+  cancelProactiveRefresh()
+  clearToken({ persist: false })
+  memoryExpiresAt = null
+  persistSessionPartial({ accessToken: null, expiresAt: null })
+}
+
+/** refresh token / 到期时间的内存缓存（access token 缓存在 @/utils/request/token） */
+let memoryRefreshToken: string | null = null
+let memoryExpiresAt: number | null = null
+
+/** 经 IPC 把令牌会话 partial 回写主进程 safeStorage 密文（fire-and-forget）。 */
+function persistSessionPartial(partial: {
+  accessToken?: string | null
+  refreshToken?: string | null
+  expiresAt?: number | null
+}): void {
+  try {
+    void window.authTokens?.set(partial).catch(() => {
+      /* 主进程加密不可用时只保留内存会话，绝不回退 localStorage 明文 */
+    })
+  } catch {
+    /* 非 Electron 环境：令牌只活在内存里 */
+  }
+}
+
+/** 读取/写入 refresh token（内存缓存 + 主进程加密持久化）。 */
+export function getClientRefreshToken(): string | null {
+  return memoryRefreshToken
+}
+
+export function setClientRefreshToken(token: string | null | undefined): void {
+  memoryRefreshToken = token || null
+  persistSessionPartial({ refreshToken: memoryRefreshToken })
+}
+
+export function clearClientRefreshToken(): void {
+  setClientRefreshToken(null)
+}
+
+export function getClientTokenExpiresAt(): number | null {
+  return memoryExpiresAt
+}
+
+function cancelProactiveRefresh(): void {
+  if (proactiveRefreshTimer) clearTimeout(proactiveRefreshTimer)
+  proactiveRefreshTimer = null
+}
+
+function scheduleRefreshRetry(): void {
+  cancelProactiveRefresh()
+  if (typeof window === 'undefined' || !getClientRefreshToken()) return
+  proactiveRefreshTimer = setTimeout(() => {
+    proactiveRefreshTimer = null
+    void refreshTokenOnce().then((token) => {
+      if (!token && lastRefreshFailureRetryable) scheduleRefreshRetry()
+    })
+  }, REFRESH_RETRY_MS)
+}
+
+function scheduleProactiveRefresh(): void {
+  cancelProactiveRefresh()
+  if (typeof window === 'undefined') return
+  const expiresAt = getClientTokenExpiresAt()
+  if (!expiresAt || !getToken() || !getClientRefreshToken()) return
+
+  const run = (): void => {
+    proactiveRefreshTimer = null
+    void refreshTokenOnce().then((token) => {
+      if (!token && lastRefreshFailureRetryable && getClientRefreshToken()) {
+        proactiveRefreshTimer = setTimeout(run, REFRESH_RETRY_MS)
+      }
+    })
+  }
+  const delay = Math.max(0, expiresAt - Date.now() - REFRESH_AHEAD_MS)
+  proactiveRefreshTimer = setTimeout(run, delay)
+}
+
+/**
+ * 登录、注册及每次 token 轮换都走这里，保证 access/refresh/到期时间
+ * 原子更新，并立即重排到期前主动续签。
+ */
+export function setClientAuthSession(data: {
+  token: string
+  refresh_token?: string
+  expires_in?: number
+  expires_at?: number
+}): void {
+  lastRefreshFailureRetryable = false
+  lastRefreshFailureAt = 0
+  // 先更新内存缓存，再一次性把 access/refresh/到期时间回写主进程加密存储，
+  // 避免分多次 partial 写在主进程串行队列里排队、窗口关闭时只落一半。
+  setToken(data.token, { persist: false })
+  memoryRefreshToken = data.refresh_token || null
+  const expiresIn = Number(data.expires_in)
+  const expiresAt = Number(data.expires_at)
+  memoryExpiresAt =
+    Number.isFinite(expiresIn) && expiresIn > 0
+      ? Date.now() + expiresIn * 1000
+      : Number.isFinite(expiresAt) && expiresAt > 0
+        ? expiresAt * 1000
+        : null
+  persistSessionPartial({
+    accessToken: data.token,
+    refreshToken: memoryRefreshToken,
+    expiresAt: memoryExpiresAt,
+  })
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('0i0:auth-token-refreshed', {
+        detail: { token: data.token },
+      }),
+    )
+  }
+  scheduleProactiveRefresh()
+}
+
+export function clearClientAuthSession(): void {
+  cancelProactiveRefresh()
+  clearToken({ persist: false })
+  memoryRefreshToken = null
+  memoryExpiresAt = null
+  try {
+    void window.authTokens?.clear().catch(() => {})
+  } catch {
+    /* 非 Electron 环境忽略 */
+  }
+  // 顺带清掉可能残留的旧版明文键（迁移失败重试期间登出等场景）
+  removeLegacyTokenKeys()
+}
+
+
+/** ---------- 启动水合与旧明文迁移 ---------- */
+
+interface LegacyTokens {
+  accessToken: string | null
+  refreshToken: string | null
+  expiresAt: number | null
+}
+
+/** 同步读取旧版 localStorage 明文（含 auth:session 里持久化的 user.token）。 */
+function readLegacyTokens(): LegacyTokens {
+  const empty: LegacyTokens = {
+    accessToken: null,
+    refreshToken: null,
+    expiresAt: null,
+  }
+  try {
+    let accessToken = localStorage.getItem(CLIENT_TOKEN_KEY)
+    if (!accessToken) {
+      const raw = localStorage.getItem(LEGACY_SESSION_KEY)
+      const parsed = raw ? (JSON.parse(raw) as unknown) : null
+      const user = (parsed as { state?: { user?: { token?: unknown } } } | null)
+        ?.state?.user
+      if (typeof user?.token === 'string' && user.token) {
+        accessToken = user.token
+      }
+    }
+    const expiresAt = Number(localStorage.getItem(CLIENT_TOKEN_EXPIRES_AT_KEY))
+    return {
+      accessToken: accessToken || null,
+      refreshToken: localStorage.getItem(CLIENT_REFRESH_TOKEN_KEY) || null,
+      expiresAt:
+        Number.isFinite(expiresAt) && expiresAt > 0 ? expiresAt : null,
+    }
+  } catch {
+    return empty
+  }
+}
+
+function removeLegacyTokenKeys(): void {
+  try {
+    localStorage.removeItem(CLIENT_TOKEN_KEY)
+    localStorage.removeItem(CLIENT_REFRESH_TOKEN_KEY)
+    localStorage.removeItem(CLIENT_TOKEN_EXPIRES_AT_KEY)
+    // auth:session 本身由 authStore 继续持久化（已剔除 token），这里只在
+    // 其中仍含明文 token 时把 token 字段抹掉，保留其余会话字段。
+    const raw = localStorage.getItem(LEGACY_SESSION_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as {
+        state?: { user?: Record<string, unknown> | null }
+      }
+      const user = parsed?.state?.user
+      if (user && 'token' in user) {
+        delete user.token
+        localStorage.setItem(LEGACY_SESSION_KEY, JSON.stringify(parsed))
+      }
+    }
+  } catch {
+    /* 本地存储不可用时忽略 */
+  }
+}
+
+function applySessionToMemory(session: LegacyTokens): void {
+  if (session.accessToken) {
+    setToken(session.accessToken, { persist: false })
+  } else {
+    clearToken({ persist: false })
+  }
+  memoryRefreshToken = session.refreshToken
+  memoryExpiresAt = session.expiresAt
+}
+
+/**
+ * 启动水合：优先从主进程 safeStorage 密文加载令牌进内存缓存；
+ * 密文为空但旧 localStorage 有明文时先迁移进密文、成功后删除明文。
+ * 迁移写失败（系统加密不可用）时保留旧明文待下次启动重试，内存里先用着，
+ * 避免把已登录用户直接踢下线——这是唯一会暂时残留明文的路径。
+ * 非 Electron 环境没有加密存储：旧明文加载进内存后立即删除，刷新需重登。
+ */
+async function hydrateAuthSession(): Promise<void> {
+  // 同步段先抓旧明文：authStore 的 persist 水合可能紧接着重写 auth:session。
+  const legacy = readLegacyTokens()
+  const hasLegacy = Boolean(
+    legacy.accessToken || legacy.refreshToken || legacy.expiresAt,
+  )
+  const api = typeof window !== 'undefined' ? window.authTokens : undefined
+
+  if (!api) {
+    applySessionToMemory(legacy)
+    if (hasLegacy) removeLegacyTokenKeys()
+    scheduleProactiveRefresh()
+    return
+  }
+
+  try {
+    const stored = await api.get()
+    if (stored.accessToken || stored.refreshToken) {
+      applySessionToMemory(stored)
+      // 密文已是权威来源，旧明文无论新旧都清掉。
+      if (hasLegacy) removeLegacyTokenKeys()
+    } else if (hasLegacy) {
+      applySessionToMemory(legacy)
+      await api.set(legacy)
+      removeLegacyTokenKeys()
+    } else {
+      applySessionToMemory(stored)
+    }
+  } catch {
+    // IPC / 加密异常：先用旧明文维持登录态，保留明文待下次启动再迁移。
+    applySessionToMemory(legacy)
+  }
+  scheduleProactiveRefresh()
+}
+
+/** 其它窗口轮换/清除令牌后，本窗口重新从主进程密文加载内存缓存。 */
+async function reloadAuthSessionFromMain(): Promise<void> {
+  const api = typeof window !== 'undefined' ? window.authTokens : undefined
+  if (!api) return
+  try {
+    applySessionToMemory(await api.get())
+    scheduleProactiveRefresh()
+  } catch {
+    /* 加载失败保留现有内存缓存 */
+  }
+}
+
+let authHydrationPromise: Promise<void> | null = null
+
+/** 等待启动水合完成（请求拦截器、fetchUserInfo 等在读 token 前调用）。 */
+export function ensureAuthSessionHydrated(): Promise<void> {
+  if (!authHydrationPromise) {
+    authHydrationPromise = hydrateAuthSession().catch(() => undefined)
+  }
+  return authHydrationPromise
+}
+
+setTokenHydrationHandler(ensureAuthSessionHydrated)
+// 模块加载即启动水合，尽量赶在首个业务请求之前完成。
+void ensureAuthSessionHydrated()
+
+if (typeof window !== 'undefined') {
+  window.ipcRenderer?.on('auth-tokens:changed', () => {
+    void reloadAuthSessionFromMain()
+  })
+}
+
+interface ClientTokenRefreshResult {
+  status: number
+  info: string
+  data?: {
+    token?: string
+    refresh_token?: string
+    expires_in?: number
+    expires_at?: number
+  }
+}
+
+/**
+ * 使用 refresh token 换取新的访问令牌。
+ * 旧的客户端可能只有 haoka:client_token，此时后端会在 7 天宽限期内允许续签。
+ */
+async function refreshClientAccessToken(): Promise<string | null> {
+  await ensureAuthSessionHydrated()
+  const accessToken = getToken()
+  const refreshToken = getClientRefreshToken()
+  if (!accessToken && !refreshToken) return null
+  if (
+    lastRefreshFailureRetryable
+    && Date.now() - lastRefreshFailureAt < REFRESH_FAILURE_BACKOFF_MS
+  ) {
+    return null
+  }
+
+  try {
+    const result = await post<ClientTokenRefreshResult>(
+      '/client/token/refresh',
+      refreshToken ? { refresh_token: refreshToken } : undefined,
+      {
+        repeatable: true,
+        skipUnauthorizedRedirect: true,
+        skipErrorToast: true,
+        skipReport: true,
+        _skipAuthRefresh: true,
+      },
+    )
+
+    const nextToken = result?.data?.token
+    if (result?.status !== 200 || !nextToken) {
+      lastRefreshFailureRetryable = ![401, 403].includes(Number(result?.status))
+      lastRefreshFailureAt = Date.now()
+      if (lastRefreshFailureRetryable) scheduleRefreshRetry()
+      return null
+    }
+
+    lastRefreshFailureRetryable = false
+    lastRefreshFailureAt = 0
+    setClientAuthSession({
+      token: nextToken,
+      // 兼容只返回新 access token 的旧后端；没有新 refresh token 时保留原值。
+      refresh_token: result.data?.refresh_token ?? refreshToken ?? undefined,
+      expires_in: result.data?.expires_in,
+      expires_at: result.data?.expires_at,
+    })
+    return nextToken
+  } catch (error) {
+    const kind = isRequestError(error) ? error.kind : null
+    lastRefreshFailureRetryable = !(
+      kind === ErrorKind.Unauthorized || kind === ErrorKind.Forbidden
+    )
+    lastRefreshFailureAt = Date.now()
+    if (lastRefreshFailureRetryable) scheduleRefreshRetry()
+    return null
+  }
+}
+
+async function ensureClientTokenFresh(): Promise<void> {
+  await ensureAuthSessionHydrated()
+  const expiresAt = getClientTokenExpiresAt()
+  if (!expiresAt || !getClientRefreshToken()) return
+  if (Date.now() < expiresAt - REFRESH_AHEAD_MS) return
+  await refreshTokenOnce()
+}
+
+setTokenRefreshHandler(refreshClientAccessToken)
+setTokenFreshnessHandler(ensureClientTokenFresh)
+setTokenRefreshFailurePolicy(() => lastRefreshFailureRetryable)
+scheduleProactiveRefresh()
+
+/**
+ * 带自动续签的 fetch 封装，供 SSE / 流式接口使用。
+ * Axios 请求由统一响应拦截器处理；fetch 无法经过 Axios 拦截器，因此在这里重试一次。
+ */
+export async function clientFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  await ensureClientTokenFresh()
+  const doFetch = (): Promise<Response> => {
+    const headers = new Headers(init.headers)
+    // 显式声明 JSON：Laravel 只有 expectJson 时才把校验/鉴权错误回成 JSON，
+    // 否则会 302 到 HTML 页面，fetch 跟随重定向后拿到 200 HTML，
+    // 流式接口就会报「返回了非流式响应」这种看不出原因的错误。
+    if (!headers.has('Accept')) headers.set('Accept', 'application/json')
+    const token = getToken()
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`)
+    }
+    return fetch(input, { ...init, headers })
+  }
+
+  const response = await doFetch()
+  if (response.status !== 401) return response
+
+  const nextToken = await refreshTokenOnce()
+  if (!nextToken) {
+    if (!lastRefreshFailureRetryable) triggerUnauthorized()
+    return response
+  }
+
+  const retried = await doFetch()
+  if (retried.status === 401 && !lastRefreshFailureRetryable) {
+    triggerUnauthorized()
+  }
+  return retried
+}
+
+/**
+ * 通用 API 响应结构（与后端统一包装约定对齐）
+ * 后端返回 { code: 0, message: 'ok', data: T }
+ */
+export interface ApiResult<T = unknown> {
+  code: number
+  message: string
+  data: T
+}
+
+/** 分页响应 */
+export interface PaginatedData<T> {
+  items: T[]
+  total: number
+  page: number
+  perPage: number
+}
+
+/** 列表响应 */
+export interface ListData<T> {
+  items: T[]
+  total: number
+}

@@ -17,8 +17,8 @@ export default function EmptyState({ onSelectPrompt, hasHistory = false }: Props
       </p>
       <p className="mt-1.5 max-w-[320px] text-[12px] leading-relaxed text-(--color-text-secondary)">
         {hasHistory
-          ? '点底部任意一张缩略图就能切换查看，或直接在左侧输入新的提示词'
-          : '在左侧输入提示词，选择比例和风格，点击生成即可看到画面'}
+          ? '在下方输入框继续描述新的画面，或从历史记录中重新生成'
+          : '在下方输入提示词，选择比例和风格，点击发送即可看到画面'}
       </p>
     </div>
   )

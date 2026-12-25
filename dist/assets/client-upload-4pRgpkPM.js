@@ -1,1 +1,0 @@
-import{m as e}from"./request-DomoGWHD.js";function t(t){return e(`/client/upload`,t,{fieldName:`file`})}export{t};

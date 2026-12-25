@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { Download, PencilLine, X } from 'lucide-react'
 import type { GeneratedImage } from './types'
 
@@ -14,9 +15,9 @@ export default function FullscreenPreview({
   onDownload,
   onEdit,
 }: Props) {
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-sm animate-[fadeIn_0.2s_ease]"
+      className="app-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-sm animate-[fadeIn_0.2s_ease]"
       onClick={onClose}
     >
       <img
@@ -57,6 +58,7 @@ export default function FullscreenPreview({
           <X className="size-4" />
         </button>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

@@ -4,6 +4,7 @@ import type { SessionUser } from '@/pages/login/components/types'
 import { getUserInfo, type UserInfo } from '@/services/api/client-user'
 import {
   clearClientAuthSession,
+  ensureAuthSessionHydrated,
   getClientToken,
 } from '@/services/api/index'
 import { clearCachedMessages } from '@/services/message-cache'
@@ -16,6 +17,19 @@ import { onUnauthorized } from '@/utils/request'
 
 /** 会话存储键（与旧版 localStorage 键一致，兼容已有本地数据） */
 const SESSION_KEY = 'auth:session'
+
+/**
+ * 持久化前剔除 token：access token 只存主进程 safeStorage 密文 + 内存缓存，
+ * localStorage 里的会话只保留 _source 等非敏感字段判断登录态。
+ * 内存中的 user 仍可带 token（部分页面用它做缓存隔离），但绝不落盘。
+ */
+function stripTokenFromUser(
+  user: SessionUser | null,
+): SessionUser | null {
+  if (!user || !('token' in user)) return user
+  const { token: _token, ...rest } = user
+  return rest as SessionUser
+}
 
 /** 与当前用户绑定、必须随登出清理的 localStorage 键 */
 const USER_SCOPED_STORAGE_KEYS = [
@@ -179,6 +193,9 @@ export const useAuthStore = create<AuthState>()(
       userInfo: null,
       userInfoLoading: false,
       fetchUserInfo: async () => {
+        // token 只存内存缓存，启动时经 IPC 从主进程密文加载；
+        // 水合完成前 getClientToken() 为空，不能据此误判未登录。
+        await ensureAuthSessionHydrated()
         // 没有会话 / token 时不再请求：401 后会留下空的 user，
         // 这类页面仍会调 fetchUserInfo，请求只会重复 401 并让资料一直“加载中”。
         if (!get().user || !getClientToken()) {
@@ -248,14 +265,21 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: SESSION_KEY,
-      // 只持久化业务数据，跳过函数
-      partialize: (state) => ({ user: state.user }),
+      // 只持久化业务数据，跳过函数；user 里的 token 必须剔除，
+      // 令牌持久化走主进程 safeStorage（见 services/api 的水合/迁移）。
+      partialize: (state) => ({ user: stripTokenFromUser(state.user) }),
       // merge 收到的 persisted 是 zustand 已解包后的 state（即 { user }），
       // 不能再取一层 .state，否则会解成 undefined 导致刷新后登录态丢失。
-      merge: (persisted, current) => ({
-        ...current,
-        ...((persisted ?? {}) as Partial<AuthState>),
-      }),
+      // 旧版持久化数据里 user.token 是明文：水合时一并剔除（迁移由 api 层
+      // 在模块加载时同步抓取旧值完成），避免它再被写回 localStorage。
+      merge: (persisted, current) => {
+        const restored = (persisted ?? {}) as Partial<AuthState>
+        return {
+          ...current,
+          ...restored,
+          user: stripTokenFromUser(restored.user ?? null),
+        }
+      },
     },
   ),
 )
@@ -264,9 +288,9 @@ export const useAuthStore = create<AuthState>()(
 export const getAuthUser = (): SessionUser | null => useAuthStore.getState().user
 
 /**
- * token 静默轮换后同步持久化会话里的 token。
- * 请求层使用独立存储键，但部分页面会从 session.user 读取 token 做缓存隔离，
- * 不同步会让 UI 会话与真实凭证长期不一致。
+ * token 静默轮换后同步内存会话里的 token。
+ * 部分页面会从 session.user 读取 token 做缓存隔离，不同步会让 UI 会话与
+ * 真实凭证长期不一致。持久化时 partialize 会剔除 token，不会落 localStorage。
  */
 if (typeof window !== 'undefined') {
   window.addEventListener('0i0:auth-token-refreshed', (event) => {

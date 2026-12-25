@@ -20,8 +20,18 @@ import {
   type ImageRatio,
   type ImageStyle,
 } from './constants'
-import type { GeneratedImage, RefKey, RefSlot } from './types'
+import type { GeneratedImage, GenerationRound, RefKey, RefSlot } from './types'
 import { downloadImageFile, fileToDataUrl, imageUrlToDataUrl } from './utils'
+
+/** 重新生成某条时间线记录时可覆盖的参数 */
+export interface GenerateOverrides {
+  prompt?: string
+  negative?: string
+  ratio?: ImageRatio
+  quality?: ImageQuality
+  style?: ImageStyle
+  count?: number
+}
 
 function ratioFromSize(size: string | null | undefined): ImageRatio {
   if (!size) return '4:3'
@@ -40,7 +50,7 @@ function ratioFromSize(size: string | null | undefined): ImageRatio {
   ).value
 }
 
-export function useImageGeneration() {
+export function useImageGeneration(active = true) {
   const [prompt, setPrompt] = useState('')
   const [negative, setNegative] = useState('')
   const [ratio, setRatio] = useState<ImageRatio>('4:3')
@@ -54,6 +64,8 @@ export function useImageGeneration() {
 
   const [current, setCurrent] = useState<GeneratedImage | null>(null)
   const [history, setHistory] = useState<GeneratedImage[]>([])
+  /** 对话时间线：每次生成一条记录，按时间正序排列 */
+  const [rounds, setRounds] = useState<GenerationRound[]>([])
   /** 历史记录首次读取中：用于显示骨架屏，避免空状态先闪一下再跳成列表 */
   const [loadingHistory, setLoadingHistory] = useState(true)
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -114,7 +126,9 @@ export function useImageGeneration() {
   }, [selectedImageModel])
 
   // 独立选择器窗口选中后通过主进程回传结果：写进对应维度槽位。
+  // 仅图片模式生效，避免视频模式选素材时误写入图片槽位。
   useEffect(() => {
+    if (!active) return
     const api = window.referencePickerWindow
     if (!api) return
     return api.onSelected((payload) => {
@@ -131,7 +145,7 @@ export function useImageGeneration() {
         },
       }))
     })
-  }, [])
+  }, [active])
 
   useEffect(() => {
     void getClientImageLogs(20)
@@ -151,6 +165,19 @@ export function useImageGeneration() {
               : Date.now(),
           }))
         setHistory(records)
+        // 时间线按时间正序：历史的最近一条显示在最下面，和对话流一致
+        setRounds(
+          [...records].reverse().map((record) => ({
+            id: record.id,
+            prompt: record.prompt,
+            ratio: record.ratio,
+            style: record.style,
+            status: 'done' as const,
+            createdAt: record.createdAt,
+            logId: record.logId,
+            images: [record],
+          })),
+        )
         // 进页面就把最近一张铺在舞台上，否则右边只剩一句「选一张看看」，
         // 明明有历史却像空的
         setCurrent((prev) => prev ?? records[0] ?? null)
@@ -161,63 +188,103 @@ export function useImageGeneration() {
       .finally(() => setLoadingHistory(false))
   }, [])
 
-  const generate = async () => {
-    if (!prompt.trim() || generating) return
+  const generate = async (overrides?: GenerateOverrides) => {
+    const finalPrompt = (overrides?.prompt ?? prompt).trim()
+    if (!finalPrompt || generating) return
 
+    const finalRatio = overrides?.ratio ?? ratio
+    const finalQuality = overrides?.quality ?? quality
+    const finalStyle = overrides?.style ?? style
+    const finalCount = overrides?.count ?? count
+    const finalNegative = (overrides?.negative ?? negative).trim()
+
+    const size = RATIOS.find((item) => item.value === finalRatio)
+    const scale = QUALITY_SCALE[finalQuality]
+    const references = [
+      ...(editSource
+        ? [
+            {
+              type: 'source' as const,
+              image: editSource.url,
+              weight: 1,
+            },
+          ]
+        : []),
+      ...REF_TYPES.flatMap(({ key }) => {
+        const slot = refs[key]
+        return slot.dataUrl
+          ? [
+              {
+                type: key,
+                image: slot.dataUrl,
+                weight: slot.weight,
+              },
+            ]
+          : []
+      }),
+      // 后端上限 6 张；保留原图底图在最前，其余按维度顺序取前几张
+    ].slice(0, 6)
+
+    const createdAt = Date.now()
+    const roundId = `round-${createdAt}`
+    const round: GenerationRound = {
+      id: roundId,
+      prompt: finalPrompt,
+      negative: finalNegative || undefined,
+      ratio: finalRatio,
+      style: finalStyle,
+      quality: finalQuality,
+      count: finalCount,
+      model:
+        selectedImageModel?.model.name ||
+        selectedImageModel?.model.identifier ||
+        imageModelId ||
+        undefined,
+      referenceCount: references.length,
+      status: 'generating',
+      createdAt,
+      images: [],
+    }
+    setRounds((items) => [...items, round])
     setGenerating(true)
     try {
-      const size = RATIOS.find((item) => item.value === ratio)
-      const scale = QUALITY_SCALE[quality]
-      const finalPrompt = prompt.trim()
       const response = await generateClientImage({
         prompt: finalPrompt,
         model: selectedImageModel?.model.identifier || imageModelId || undefined,
         source: 'image_generation',
-        negative_prompt: negative.trim() || undefined,
+        negative_prompt: finalNegative || undefined,
         size: size ? `${size.w * scale}x${size.h * scale}` : undefined,
-        n: count,
-        style,
-        references: [
-          ...(editSource
-            ? [
-                {
-                  type: 'source' as const,
-                  image: editSource.url,
-                  weight: 1,
-                },
-              ]
-            : []),
-          ...REF_TYPES.flatMap(({ key }) => {
-            const slot = refs[key]
-            return slot.dataUrl
-              ? [
-                  {
-                    type: key,
-                    image: slot.dataUrl,
-                    weight: slot.weight,
-                  },
-                ]
-              : []
-          }),
-        // 后端上限 6 张；保留原图底图在最前，其余按维度顺序取前几张
-        ].slice(0, 6),
+        n: finalCount,
+        style: finalStyle,
+        references,
       })
       const imageUrls =
         response.data?.image_urls?.filter(Boolean) ??
         (response.data?.image_url ? [response.data.image_url] : [])
       if (imageUrls.length === 0) throw new Error('模型未返回图片')
 
-      const createdAt = Date.now()
       const generatedImages: GeneratedImage[] = imageUrls.map(
         (imageUrl, index) => ({
           id: `img-${createdAt}-${index}`,
           logId: index === 0 ? response.data.log_id : undefined,
           url: attachUrl(imageUrl),
           prompt: finalPrompt,
-          ratio,
-          style,
+          ratio: finalRatio,
+          style: finalStyle,
           createdAt,
         }),
+      )
+      setRounds((items) =>
+        items.map((item) =>
+          item.id === roundId
+            ? {
+                ...item,
+                status: 'done',
+                logId: response.data.log_id,
+                images: generatedImages,
+              }
+            : item,
+        ),
       )
       setCurrent(generatedImages[0] ?? null)
       setHistory((items) => [...generatedImages, ...items].slice(0, 20))
@@ -225,19 +292,54 @@ export function useImageGeneration() {
       // 生成后刷新余额与价格（部分模型会按实际输出档位结算）
       void loadImageOptions()
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '图片生成失败')
+      const reason = error instanceof Error ? error.message : '图片生成失败'
+      setRounds((items) =>
+        items.map((item) =>
+          item.id === roundId
+            ? { ...item, status: 'error', error: reason }
+            : item,
+        ),
+      )
+      message.error(reason)
     } finally {
       setGenerating(false)
     }
   }
 
+  /** 重新生成某条历史记录：复用该条的提示词与参数 */
+  const regenerateRound = (round: GenerationRound) => {
+    if (generating) return
+    const nextRatio = RATIOS.some((item) => item.value === round.ratio)
+      ? (round.ratio as ImageRatio)
+      : ratio
+    const nextStyle = STYLES.some((item) => item.value === round.style)
+      ? (round.style as ImageStyle)
+      : style
+    const nextQuality: ImageQuality =
+      round.quality === '1k' || round.quality === '2k' || round.quality === '4k'
+        ? round.quality
+        : quality
+    void generate({
+      prompt: round.prompt,
+      negative: round.negative,
+      ratio: nextRatio,
+      quality: nextQuality,
+      style: nextStyle,
+      count: round.count ?? 1,
+    })
+  }
+
   const deleteImage = async (id: string) => {
     const target = history.find((item) => item.id === id)
-    if (!target) return
+    const round = rounds.find((item) =>
+      item.images.some((image) => image.id === id),
+    )
+    const logId = target?.logId ?? round?.logId
+    if (!target && !round) return
 
-    if (target.logId) {
+    if (logId) {
       try {
-        const response = await deleteClientImageLog(target.logId)
+        const response = await deleteClientImageLog(logId)
         if (response.status !== 200) {
           throw new Error(response.info || '删除失败')
         }
@@ -249,6 +351,13 @@ export function useImageGeneration() {
     }
 
     setHistory((items) => items.filter((item) => item.id !== id))
+    setRounds((items) =>
+      items.flatMap((item) => {
+        if (!item.images.some((image) => image.id === id)) return [item]
+        const images = item.images.filter((image) => image.id !== id)
+        return images.length > 0 ? [{ ...item, images }] : []
+      }),
+    )
     // 删掉正在看的那张时顺手落到相邻一张，别让舞台空回「选一张看看」
     if (current?.id === id) {
       const next = history.find((item) => item.id !== id) ?? null
@@ -257,15 +366,16 @@ export function useImageGeneration() {
   }
 
   const clearHistory = async () => {
-    if (!history.length) return
+    if (!history.length && !rounds.length) return
     const ok = await confirmDialog.confirm({
       title: '清空全部生成记录',
-      description: `当前共 ${history.length} 张图片，清空后无法恢复。`,
+      description: `当前共 ${history.length || rounds.length} 条记录，清空后无法恢复。`,
       status: 'warning',
       confirmText: '清空',
     })
     if (!ok) return
     setHistory([])
+    setRounds([])
     setCurrent(null)
   }
 
@@ -403,12 +513,14 @@ export function useImageGeneration() {
     current,
     setCurrent,
     history,
+    rounds,
     loadingHistory,
     previewOpen,
     setPreviewOpen,
     editSource,
     refs,
     generate,
+    regenerateRound,
     downloadImage,
     editImage,
     removeEditSource,

@@ -183,7 +183,7 @@ const QUICK_ENTRIES = [
     label: "视频生成",
     desc: "让画面动起来",
     icon: Clapperboard,
-    route: "/videoGeneration",
+    route: "/imageGeneration?mode=video",
   },
   {
     label: "会话中心",

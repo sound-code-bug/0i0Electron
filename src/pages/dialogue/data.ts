@@ -156,6 +156,7 @@ export interface UserMessage {
 
 export interface AiMessage {
   id: number;
+  voiceReply?: boolean;
   /** 见 NarrationMessage.key */
   key?: string;
   role: "ai";  charId: DialogueCharacterId;

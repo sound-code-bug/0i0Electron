@@ -69,8 +69,12 @@ const CAPABILITY_LABELS: Record<string, string> = {
   voice: '语音',
 }
 
-/** 会话开始就要摆在桌面上的工具：不给就可能「只说不做」或无法向用户确认。 */
-const ALWAYS_ON_CAPABILITIES = new Set(['interaction'])
+/**
+ * 会话开始就要摆在桌面上的工具：不给就可能「只说不做」或无法向用户确认。
+ * 语音输出属于低风险且用户会直接提出「读一遍/用语音回答」的能力，
+ * 首轮就要给出 speak_text，不能要求模型先猜能力组再走两轮展开。
+ */
+const ALWAYS_ON_CAPABILITIES = new Set(['interaction', 'voice'])
 
 interface ToolDefLike {
   type?: string
@@ -165,24 +169,38 @@ export const LOAD_CAPABILITY_TOOL = {
   },
 } as const
 
+const singleSkillId = /^[^,，、;；|\u0000-\u001f\u007f]+$/
+
+function isSkillId(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 160 &&
+    value === value.trim() && singleSkillId.test(value)
+}
+
 export const LOAD_SKILL_TOOL = {
   type: 'function',
   function: {
     name: LOAD_SKILL_TOOL_NAME,
     description:
-      '读取客户端本地技能注册表中某个技能的完整 SKILL.md。'
-      + '只有当前消息明确匹配技能目录中的条目时才调用；返回正文后严格按正文执行。',
+      '当前请求明确匹配技能时，读取当前用户已启用的技能正文 SKILL.md 或其子文档。'
+      + '每次只传一个 skill_id；匹配多个技能时分别发起多个原生 load_skill 调用，可在同轮提交。'
+      + '不要传数组、拼接 ID 或使用插件 ID。加载只提供操作指引，不执行任务或授予权限；'
+      + '按成功返回的指引操作，需要未展开的工具时先调用 load_capability，下一轮调用获准的业务工具并核对结果。',
     parameters: {
       type: 'object',
+      additionalProperties: false,
       properties: {
         skill_id: {
           type: 'string',
-          description: '技能目录中列出的 id',
+          minLength: 1,
+          maxLength: 160,
+          pattern: singleSkillId.source,
+          description: '技能目录中 kind 为 skill 的单个完整 id',
         },
         path: {
           type: 'string',
           description:
             '可选：技能目录内的相对路径，例如 references/forms.md。不传则读取 SKILL.md 正文。',
+          minLength: 1,
         },
       },
       required: ['skill_id'],
@@ -346,31 +364,60 @@ export async function executeProgressiveTool(
   }
 
   // LOAD_SKILL_TOOL_NAME
-  const skillId = String(args.skill_id ?? '').trim()
-  if (!skillId) return finish({ ok: false, error: '缺少 skill_id' })
+  const skillId = args.skill_id
+  if (
+    Object.keys(args).some((key) => key !== 'skill_id' && key !== 'path') ||
+    !isSkillId(skillId)
+  ) {
+    return finish({ ok: false, error: '每次只能传一个有效的字符串 skill_id 和可选的 path' })
+  }
+  const relative = args.path
+  if (relative !== undefined && (
+    typeof relative !== 'string' || !relative || relative !== relative.trim() ||
+    /[:\u0000-\u001f\u007f]/.test(relative) ||
+    relative.split(/[\\/]/).some((part) => !part || /[. ]$/.test(part))
+  )) {
+    return finish({ ok: false, error: 'path 必须是技能目录内的非空相对路径' })
+  }
   const api = typeof window === 'undefined' ? undefined : window.skillTools
   const userUid = getActiveSkillUserUid()
-  if (!api?.loadRegistrySkill || !userUid) {
+  if (!api?.getRegistry || !api.loadRegistrySkill || !userUid) {
     return finish({ ok: false, error: '本地技能注册表仅在桌面客户端可用' })
   }
-  const relative = String(args.path ?? '').trim()
   try {
+    // 轮次目录可缓存，实际读取正文和子文档前必须重新核对归属与可用性。
+    const registry = await api.getRegistry(userUid)
+    if (!registry.ok || registry.data?.ownerUid !== userUid || getActiveSkillUserUid() !== userUid) {
+      return finish({ ok: false, error: '无法确认当前用户的技能注册表' })
+    }
+    const entry = registry.data.entries.find((item) => item.id === skillId)
+    if (
+      entry?.kind !== 'skill' || entry.status !== 'available' ||
+      ('enabled' in entry && entry.enabled !== true)
+    ) {
+      return finish({ ok: false, error: '该 skill_id 不是当前用户可用的技能' })
+    }
     if (relative) {
       if (!api.readSkillResource) {
         return finish({ ok: false, error: '当前客户端不支持读取技能子文件' })
       }
       const result = await api.readSkillResource(skillId, relative, userUid)
-      return finish(
-        result.ok
-          ? { ok: true, id: skillId, path: relative, content: result.data?.content ?? '' }
-          : { ok: false, error: result.error || '读取技能文件失败' },
-      )
+      if (getActiveSkillUserUid() !== userUid) return finish({ ok: false, error: '当前用户已切换' })
+      if (!result.ok || typeof result.data?.content !== 'string' || result.data.path !== relative.replace(/\\/g, '/')) {
+        return finish({ ok: false, error: result.error || '读取技能文件失败' })
+      }
+      return finish({ ok: true, id: skillId, path: result.data.path, content: result.data.content, truncated: result.data.truncated })
     }
     const result = await api.loadRegistrySkill(skillId, userUid)
-    if (!result.ok || !result.data) {
+    if (getActiveSkillUserUid() !== userUid) return finish({ ok: false, error: '当前用户已切换' })
+    const skill = result.data
+    if (
+      !result.ok || skill?.id !== skillId || skill.kind !== 'skill' ||
+      skill.status !== 'available' || ('enabled' in skill && skill.enabled !== true) ||
+      typeof skill.content !== 'string' || !skill.content.trim()
+    ) {
       return finish({ ok: false, error: result.error || '读取技能失败' })
     }
-    const skill = result.data
     return finish({
       ok: true,
       id: skill.id,
@@ -409,18 +456,21 @@ export function buildAvailableSkillCandidates(
     desc?: string
     kind?: string
     status?: string
+    enabled?: boolean
   }>,
   descLimit = 1000,
 ): LocalSkillCandidate[] {
   const seen = new Set<string>()
   const candidates: LocalSkillCandidate[] = []
   for (const entry of entries || []) {
-    const id = String(entry?.id ?? '').trim().slice(0, 160)
+    const id = entry?.id
     const name = String(entry?.name ?? '').trim().slice(0, 200)
     if (
-      !id ||
+      !isSkillId(id) ||
       !name ||
-      entry.status === 'unavailable' ||
+      ('enabled' in entry && entry.enabled !== true) ||
+      (entry.kind !== 'skill' && entry.kind !== 'plugin') ||
+      entry.status !== 'available' ||
       seen.has(id)
     ) {
       continue

@@ -9,6 +9,7 @@
 import { app, BrowserWindow, ipcMain, safeStorage } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { trustedIpcSenderError } from './ipc-trust'
 
 import type {
   RawWechatMessage,
@@ -471,6 +472,102 @@ async function sendWechatMessage(
 }
 
 /**
+ * 微信 IPC 的发送方校验：绑定/发消息在主窗口，解绑入口也在设置窗口
+ * （AccountPanel），故放行已登记的主窗口与设置窗口的主框架；
+ * 凭据状态与平台绑定代理只放行主窗口。webview / 子框架 / 外部页面一律拒绝，
+ * 不再只看 file:// 前缀。
+ */
+function wechatSenderError(
+  event: Electron.IpcMainInvokeEvent,
+  channel: string,
+  mainOnly = false,
+): string | null {
+  return trustedIpcSenderError(event, channel, {
+    roles: mainOnly ? ['main'] : ['main', 'settings'],
+  })
+}
+
+/**
+ * 平台账号关联代理：bot_token 只在主进程内拼进请求体，渲染层永远拿不到明文。
+ * 渲染层只提供接口基址与自身登录 token；基址主机走白名单，
+ * 防止渲染层把 bot_token 发往任意第三方（与 voice-realtime 的 apiBase 校验一致）。
+ */
+async function bindPlatformAccount(payload: {
+  apiBase?: unknown
+  authToken?: unknown
+}): Promise<{
+  success: boolean
+  status?: number
+  info?: string
+  data?: { gateway_mode?: 'local' | 'server'; [key: string]: unknown }
+  error?: string
+}> {
+  if (session.status !== 'confirmed' || !session.botToken) {
+    return { success: false, error: '微信尚未绑定' }
+  }
+  const authToken = String(payload?.authToken ?? '').trim()
+  if (!authToken) return { success: false, error: '未登录，无法关联平台账号' }
+  let apiBase: URL
+  try {
+    apiBase = new URL(String(payload?.apiBase ?? ''))
+  } catch {
+    return { success: false, error: '接口地址无效' }
+  }
+  const host = apiBase.hostname.toLowerCase()
+  const allowedHosts = new Set([
+    'localhost',
+    '127.0.0.1',
+    '0i0.com.cn',
+    ...(process.env.OIO_API_HOST ?? '')
+      .split(',')
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean),
+  ])
+  const isLocal = host === 'localhost' || host === '127.0.0.1'
+  if (!allowedHosts.has(host) || (apiBase.protocol !== 'https:' && !(isLocal && apiBase.protocol === 'http:'))) {
+    return { success: false, error: '接口地址主机不在白名单' }
+  }
+  const url = `${apiBase.toString().replace(/\/+$/, '')}/client/users/bind-wechat-bot`
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify({
+        bot_token: session.botToken,
+        ...(session.nickname ? { nickname: session.nickname } : {}),
+        ...(session.avatar ? { avatar: session.avatar } : {}),
+      }),
+    })
+    const data = (await resp.json().catch(() => null)) as {
+      status?: number
+      code?: number
+      info?: string
+      message?: string
+      data?: { gateway_mode?: 'local' | 'server'; [key: string]: unknown }
+    } | null
+    // 与渲染层 request 拦截器一致：HTTP 成功即返回 payload，
+    // 仅标准 code/message/data 结构里 code 非 0 才算业务失败。
+    if (!resp.ok || !data || (typeof data.code === 'number' && data.code !== 0)) {
+      return {
+        success: false,
+        status: data?.status ?? resp.status,
+        info: data?.info,
+        error: data?.info || data?.message || `平台账号关联失败（${resp.status}）`,
+      }
+    }
+    return { success: true, status: data.status, info: data.info, data: data.data }
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : '平台账号关联失败',
+    }
+  }
+}
+
+/**
  * 注册微信网关 IPC。只允许调用一次；主进程重启后会自动恢复本地绑定并开始收消息。
  */
 export function registerWechatGatewayHandlers(): void {
@@ -487,13 +584,20 @@ export function registerWechatGatewayHandlers(): void {
     }
   })
 
-  ipcMain.handle('wechat:get-status', () => getGatewayStatus())
+  ipcMain.handle('wechat:get-status', (event) => {
+    const denied = wechatSenderError(event, 'wechat:get-status')
+    if (denied) return { ...getGatewayStatus(), bound: false, error: denied }
+    return getGatewayStatus()
+  })
 
-  ipcMain.handle('wechat:list-chats', () =>
-    [...recentChats.values()].sort((a, b) => b.lastTs - a.lastTs),
-  )
+  ipcMain.handle('wechat:list-chats', (event) => {
+    if (wechatSenderError(event, 'wechat:list-chats')) return []
+    return [...recentChats.values()].sort((a, b) => b.lastTs - a.lastTs)
+  })
 
-  ipcMain.handle('wechat:start-bind', async () => {
+  ipcMain.handle('wechat:start-bind', async (event) => {
+    const denied = wechatSenderError(event, 'wechat:start-bind')
+    if (denied) return { success: false, error: denied }
     try {
       session = { ...EMPTY_SESSION, status: 'pending' }
       lastError = null
@@ -514,7 +618,8 @@ export function registerWechatGatewayHandlers(): void {
     }
   })
 
-  ipcMain.handle('wechat:poll-status', async () => {
+  ipcMain.handle('wechat:poll-status', async (event) => {
+    if (wechatSenderError(event, 'wechat:poll-status')) return 'error'
     try {
       if (session.status !== 'pending' && session.status !== 'scanned') {
         return session.status
@@ -549,7 +654,9 @@ export function registerWechatGatewayHandlers(): void {
     }
   })
 
-  ipcMain.handle('wechat:cancel-bind', async () => {
+  ipcMain.handle('wechat:cancel-bind', async (event) => {
+    const denied = wechatSenderError(event, 'wechat:cancel-bind')
+    if (denied) throw new Error(denied)
     stopPollingInternal()
     session = { ...EMPTY_SESSION }
     lastError = null
@@ -558,29 +665,39 @@ export function registerWechatGatewayHandlers(): void {
   })
 
   /**
-   * 绑定凭据：bot_token 只在「主窗口」内返回，供平台账号关联使用。
-   * 落盘仍是密文；返回值同时保留 maskedToken 供界面展示。
+   * 绑定凭据状态：不再向渲染层返回明文 bot_token，只给绑定状态与掩码。
+   * token 只在主进程使用（iLink 请求、平台关联代理 bindPlatformAccount）。
    */
   ipcMain.handle('wechat:get-bind-credentials', (event) => {
-    // 只信任主窗口（file:// 或开发服务器），拒绝 webview / 其它 guest
-    const frame = event.senderFrame
-    const url = String(frame?.url ?? '')
-    const devUrl = String(process.env.VITE_DEV_SERVER_URL ?? '')
-    const trusted =
-      !frame || url.startsWith('file://') || (devUrl !== '' && url.startsWith(devUrl))
-    if (!trusted) return null
-
+    if (wechatSenderError(event, 'wechat:get-bind-credentials', true)) {
+      return null
+    }
     if (session.status !== 'confirmed' || !session.botToken) return null
     return {
       connected: true,
-      botToken: session.botToken,
       maskedToken: maskBotToken(session.botToken),
       nickname: session.nickname,
       avatar: session.avatar,
     }
   })
 
-  ipcMain.handle('wechat:unbind', async () => {
+  /** 平台账号关联：主进程代理请求，bot_token 不出主进程。 */
+  ipcMain.handle(
+    'wechat:bind-platform-account',
+    async (event, payload: { apiBase?: unknown; authToken?: unknown } = {}) => {
+      const denied = wechatSenderError(
+        event,
+        'wechat:bind-platform-account',
+        true,
+      )
+      if (denied) return { success: false, error: denied }
+      return bindPlatformAccount(payload ?? {})
+    },
+  )
+
+  ipcMain.handle('wechat:unbind', async (event) => {
+    const denied = wechatSenderError(event, 'wechat:unbind')
+    if (denied) throw new Error(denied)
     stopPollingInternal()
     session = { ...EMPTY_SESSION }
     conversationMap = {}
@@ -590,15 +707,21 @@ export function registerWechatGatewayHandlers(): void {
     emitStatusChange()
   })
 
-  ipcMain.handle('wechat:start-polling', async () => {
+  ipcMain.handle('wechat:start-polling', async (event) => {
+    const denied = wechatSenderError(event, 'wechat:start-polling')
+    if (denied) throw new Error(denied)
     await startPollingInternal()
   })
 
-  ipcMain.handle('wechat:stop-polling', async () => {
+  ipcMain.handle('wechat:stop-polling', async (event) => {
+    const denied = wechatSenderError(event, 'wechat:stop-polling')
+    if (denied) throw new Error(denied)
     stopPollingInternal()
   })
 
-  ipcMain.handle('wechat:set-server-managed', async (_event, enabled: boolean) => {
+  ipcMain.handle('wechat:set-server-managed', async (event, enabled: boolean) => {
+    const denied = wechatSenderError(event, 'wechat:set-server-managed')
+    if (denied) throw new Error(denied)
     session.serverManaged = Boolean(enabled)
     if (session.serverManaged) {
       stopPollingInternal()
@@ -612,7 +735,9 @@ export function registerWechatGatewayHandlers(): void {
 
   ipcMain.handle(
     'wechat:send',
-    async (_event, to: string, text: string, contextToken?: string) => {
+    async (event, to: string, text: string, contextToken?: string) => {
+      const denied = wechatSenderError(event, 'wechat:send')
+      if (denied) return { success: false, error: denied }
       try {
         await sendWechatMessage(to, text, contextToken ?? '')
         return { success: true }

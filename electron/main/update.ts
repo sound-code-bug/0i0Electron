@@ -102,9 +102,15 @@ function joinUrl(base: string, url: string): string {
   return `${String(base).replace(/\/+$/, '')}/${String(url).replace(/^\/+/, '')}`
 }
 
-/** 允许的更新下载主机；`VITE_API_BASE_URL` 的 host 会额外加入。 */
-const UPDATE_ALLOWED_HOSTS = ['0i0.com.cn', 'api.0i0.com.cn']
-const STANDARD_INSTALLED_EXE = 'D:\\0i0\\0i0.exe'
+/**
+ * 允许的更新下载主机（精确匹配，不放行任意子域）。
+ * 默认只允许 `0i0.com.cn` 本身；如下载包实际托管在其它主机
+ * （例如 api 子域），必须通过环境变量显式配置其精确主机名：
+ * `VITE_API_BASE_URL` / `VITE_ATTACH_BASE_URL` 的 host，或
+ * `UPDATE_ALLOWED_HOSTS`（逗号分隔的主机名列表）。
+ * 渲染进程传入的 attachBase 不作为白名单来源，避免被篡改的页面自证。
+ */
+const DEFAULT_UPDATE_ALLOWED_HOSTS = ['0i0.com.cn']
 
 function readEnvironmentValue(name: string): string {
   if (process.env[name] !== undefined) return String(process.env[name])
@@ -115,9 +121,10 @@ function readEnvironmentValue(name: string): string {
 }
 
 function allowedUpdateHosts(): string[] {
-  const hosts = new Set<string>(UPDATE_ALLOWED_HOSTS)
-  const configured = readEnvironmentValue('VITE_API_BASE_URL').trim()
-  if (configured) {
+  const hosts = new Set<string>(DEFAULT_UPDATE_ALLOWED_HOSTS)
+  for (const name of ['VITE_API_BASE_URL', 'VITE_ATTACH_BASE_URL']) {
+    const configured = readEnvironmentValue(name).trim()
+    if (!configured) continue
     try {
       // 相对地址（例如 /Api）没有 host，跳过即可。
       const parsed = new URL(configured)
@@ -126,14 +133,69 @@ function allowedUpdateHosts(): string[] {
       // 非绝对地址：不是可下载主机。
     }
   }
+  for (const item of readEnvironmentValue('UPDATE_ALLOWED_HOSTS').split(',')) {
+    const host = item.trim().toLowerCase()
+    // 只接受裸主机名，拒绝带协议/路径/通配符的配置，避免误放行。
+    if (/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(host)) {
+      hosts.add(host)
+    }
+  }
   return [...hosts]
 }
 
 function isAllowedUpdateHost(hostname: string): boolean {
-  const host = hostname.toLowerCase()
-  return allowedUpdateHosts().some(
-    (allowed) => host === allowed || host.endsWith(`.${allowed}`),
-  )
+  // 精确主机匹配：子域（包括 api.*）不再自动放行，须 env 显式配置。
+  return allowedUpdateHosts().includes(hostname.toLowerCase())
+}
+
+/**
+ * 已安装版 exe 的候选路径（不再写死盘符/目录）。
+ * 顺序：env 显式指定 > 当前 exe 所在目录 > NSIS per-user/per-machine
+ * 默认安装目录。用户在安装器里自选的目录无法从这里推断，
+ * 那种情况当前 exe 目录本身就是安装目录，无需额外探测；
+ * 从旧副本运行时如需指向自选目录，设置 UPDATE_INSTALLED_EXE。
+ */
+function installedExeCandidates(): string[] {
+  const candidates: string[] = []
+  const configured = readEnvironmentValue('UPDATE_INSTALLED_EXE').trim()
+  if (configured) candidates.push(configured)
+
+  let currentExe = ''
+  try {
+    currentExe = app.getPath('exe')
+  } catch {
+    currentExe = process.execPath || ''
+  }
+  const exeNames = new Set<string>()
+  if (currentExe) exeNames.add(path.basename(currentExe))
+  exeNames.add('0i0.exe')
+
+  const dirs: string[] = []
+  if (currentExe) dirs.push(path.dirname(currentExe))
+  const localAppData = readEnvironmentValue('LOCALAPPDATA').trim()
+  if (localAppData) {
+    dirs.push(path.join(localAppData, 'Programs', '0i0 Studio'))
+    dirs.push(path.join(localAppData, 'Programs', '0i0'))
+  }
+  for (const name of ['ProgramFiles', 'ProgramFiles(x86)']) {
+    const base = readEnvironmentValue(name).trim()
+    if (!base) continue
+    dirs.push(path.join(base, '0i0 Studio'))
+    dirs.push(path.join(base, '0i0'))
+  }
+  for (const dir of dirs) {
+    for (const exeName of exeNames) candidates.push(path.join(dir, exeName))
+  }
+
+  const currentKey = currentExe ? path.resolve(currentExe).toLowerCase() : ''
+  const seen = new Set<string>()
+  return candidates.filter((candidate) => {
+    const key = path.resolve(candidate).toLowerCase()
+    // 当前正在运行的 exe 本身不算“另一个已安装版”。
+    if (key === currentKey || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 function productVersionOf(filePath: string): Promise<string> {
@@ -159,18 +221,26 @@ function productVersionOf(filePath: string): Promise<string> {
   })
 }
 
-/** 安装器固定安装到 D:\0i0；用于发现“源码 release 旧实例抢占了新安装版”的情况。 */
+/**
+ * 发现“旧实例抢占了新安装版”的情况：在候选安装路径里找版本更高
+ * 的已安装 exe。候选路径见 installedExeCandidates，不写死安装目录。
+ */
 async function newerInstalledVersion(
   currentVersion: string,
 ): Promise<null | { path: string; version: string }> {
-  try {
-    await fs.access(STANDARD_INSTALLED_EXE)
-  } catch {
-    return null
+  if (process.platform !== 'win32') return null
+  for (const candidate of installedExeCandidates()) {
+    try {
+      await fs.access(candidate)
+    } catch {
+      continue
+    }
+    const version = await productVersionOf(candidate)
+    if (version && compareVersions(version, currentVersion) > 0) {
+      return { path: candidate, version }
+    }
   }
-  const version = await productVersionOf(STANDARD_INSTALLED_EXE)
-  if (!version || compareVersions(version, currentVersion) <= 0) return null
-  return { path: STANDARD_INSTALLED_EXE, version }
+  return null
 }
 
 async function launchNewerInstalledVersion(): Promise<boolean> {

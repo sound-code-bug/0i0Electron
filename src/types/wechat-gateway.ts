@@ -147,8 +147,31 @@ export interface WechatGatewayApi {
   /** 列出近期收到过消息的微信会话，用于按 ID/内容定位收件人 */
   listChats(): Promise<WechatChatInfo[]>
 
-  /** 获取绑定凭据（绑定成功后调用，用于后端账号关联） */
-  getBindCredentials(): Promise<{ botToken: string; nickname: string | null; avatar: string | null } | null>
+  /**
+   * 获取绑定凭据状态（绑定成功后调用）。
+   * 明文 bot_token 不再下发渲染层，只返回绑定状态与掩码。
+   */
+  getBindCredentials(): Promise<{
+    connected: true
+    maskedToken: string
+    nickname: string | null
+    avatar: string | null
+  } | null>
+
+  /**
+   * 平台账号关联：由主进程代理请求后端，bot_token 只在主进程内使用。
+   * 渲染层只提供接口基址与自身登录 token。
+   */
+  bindPlatformAccount(params: {
+    apiBase: string
+    authToken: string
+  }): Promise<{
+    success: boolean
+    status?: number
+    info?: string
+    data?: { gateway_mode?: 'local' | 'server'; [key: string]: unknown }
+    error?: string
+  }>
 
   /** 订阅微信消息事件（渲染进程监听） */
   onMessage(callback: (msg: WechatMessage) => void): () => void

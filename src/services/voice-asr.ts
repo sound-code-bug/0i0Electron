@@ -2,7 +2,7 @@ import { clientFetch } from "@/services/api"
 import { resolveApiBaseURL } from "@/utils/request"
 
 /**
- * 后端语音识别（DeepSeek ASR）。
+ * 后端语音识别（支持 DeepSeek 与 Grok STT）。
  *
  * 不用 Web Speech API：Electron 打包的 Chromium 没有 Google 语音服务密钥，
  * `webkitSpeechRecognition` 对象存在但一调用就失败，表现为「开了麦克风过一会
@@ -20,7 +20,7 @@ export interface TranscribeResult {
   request_id: string
 }
 
-/** DeepSeek ASR 只接受 16kHz 左右的 WAV，统一重采样到 16k 单声道。 */
+/** 统一重采样为 16kHz 单声道 WAV，兼容当前已接入的语音识别供应商。 */
 const TARGET_SAMPLE_RATE = 16_000
 
 /**
@@ -45,7 +45,7 @@ const SPEECH_RMS_RATIO = 2.6
 const SILENCE_HOLD_MS = 320
 /** 一段至少要说这么久，避免咳嗽、敲键盘被当成一句话上传。 */
 const MIN_SPEECH_MS = 400
-/** 单段上限：DeepSeek 允许 120 秒，这里压到 25 秒，出错时重试成本更低。 */
+/** 单段上限压到 25 秒，避免长片段上传失败后整段重试。 */
 const MAX_SEGMENT_MS = 25_000
 
 /**
@@ -182,6 +182,8 @@ export interface BackendListening {
 }
 
 export interface BackendListeningOptions {
+  /** 当前通话角色，用于使用角色在后台配置的 STT 模型。 */
+  agentId?: number
   onFinal: (text: string) => void
   onLevel?: (level: number) => void
   onError?: (reason: string) => void
@@ -316,6 +318,9 @@ export function startBackendListening(
       const wav = encodeWav(resampled)
       const form = new FormData()
       form.append("file", wav, "speech.wav")
+      if (options.agentId) {
+        form.append("agent_id", String(options.agentId))
+      }
       const response = await clientFetch(
         `${resolveApiBaseURL()}/client/voice/transcribe`,
         { method: "POST", body: form },

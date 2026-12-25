@@ -5,7 +5,40 @@ import {
 import {
   DefaultVideoLayout,
   defaultLayoutIcons,
+  type DefaultLayoutIconProps,
+  type DefaultLayoutIcons,
 } from "@vidstack/react/player/layouts/default";
+import {
+  Accessibility,
+  AudioLines,
+  Captions,
+  CaptionsOff,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Download,
+  FastForward,
+  ListVideo,
+  Maximize2,
+  Minimize2,
+  Minus,
+  Pause,
+  PictureInPicture,
+  PictureInPicture2,
+  Play,
+  Plus,
+  Rewind,
+  RotateCcw,
+  RotateCw,
+  Settings,
+  SlidersHorizontal,
+  Volume1,
+  Volume2,
+  VolumeX,
+  type LucideIcon,
+} from "lucide-react";
 import "@vidstack/react/player/styles/default/theme.css";
 import "@vidstack/react/player/styles/default/layouts/video.css";
 import { parseMediaAspect } from "@/utils/media-layout";
@@ -23,6 +56,81 @@ const VIDEO_PLAYER_TRANSLATIONS = {
   Speed: "播放速度",
   Unmute: "取消静音",
   Volume: "音量",
+};
+
+function playerIcon(Icon: LucideIcon) {
+  return function PlayerIcon(props: DefaultLayoutIconProps) {
+    return (
+      <Icon
+        {...props}
+        width="100%"
+        height="100%"
+        fill="none"
+        strokeWidth={1.85}
+      />
+    );
+  };
+}
+
+const VIDEO_PLAYER_ICONS: DefaultLayoutIcons = {
+  ...defaultLayoutIcons,
+  PlayButton: {
+    Play: playerIcon(Play),
+    Pause: playerIcon(Pause),
+    Replay: playerIcon(RotateCcw),
+  },
+  MuteButton: {
+    Mute: playerIcon(VolumeX),
+    VolumeLow: playerIcon(Volume1),
+    VolumeHigh: playerIcon(Volume2),
+  },
+  CaptionButton: {
+    On: playerIcon(Captions),
+    Off: playerIcon(CaptionsOff),
+  },
+  PIPButton: {
+    Enter: playerIcon(PictureInPicture2),
+    Exit: playerIcon(PictureInPicture),
+  },
+  FullscreenButton: {
+    Enter: playerIcon(Maximize2),
+    Exit: playerIcon(Minimize2),
+  },
+  SeekButton: {
+    Backward: playerIcon(RotateCcw),
+    Forward: playerIcon(RotateCw),
+  },
+  DownloadButton: {
+    Default: playerIcon(Download),
+  },
+  Menu: {
+    Accessibility: playerIcon(Accessibility),
+    ArrowLeft: playerIcon(ChevronLeft),
+    ArrowRight: playerIcon(ChevronRight),
+    Audio: playerIcon(AudioLines),
+    AudioBoostUp: playerIcon(Volume2),
+    AudioBoostDown: playerIcon(Volume1),
+    Chapters: playerIcon(ListVideo),
+    Captions: playerIcon(Captions),
+    Playback: playerIcon(SlidersHorizontal),
+    Settings: playerIcon(Settings),
+    SpeedUp: playerIcon(FastForward),
+    SpeedDown: playerIcon(Rewind),
+    QualityUp: playerIcon(ChevronUp),
+    QualityDown: playerIcon(ChevronDown),
+    FontSizeUp: playerIcon(Plus),
+    FontSizeDown: playerIcon(Minus),
+    OpacityUp: playerIcon(Plus),
+    OpacityDown: playerIcon(Minus),
+    RadioCheck: playerIcon(Check),
+  },
+};
+
+const VIDEO_PLAYER_SLOTS = {
+  airPlayButton: null,
+  downloadButton: null,
+  googleCastButton: null,
+  pipButton: null,
 };
 
 interface VideoPlayerProps {
@@ -75,7 +183,8 @@ export default function VideoPlayer({
     >
       <MediaProvider />
       <DefaultVideoLayout
-        icons={defaultLayoutIcons}
+        icons={VIDEO_PLAYER_ICONS}
+        slots={VIDEO_PLAYER_SLOTS}
         translations={VIDEO_PLAYER_TRANSLATIONS}
         noAudioGain
         noModal

@@ -17,12 +17,31 @@ export interface WebToolResult {
 }
 
 const MAX_BYTES = 200 * 1024
+const HARD_MAX_BYTES = 2 * 1024 * 1024
+/** SSRF 防护：拦 localhost/私网/保留地址（域名解析绕过需 DNS 校验，此处拦字面量与常见主机名） */
+export function isBlockedHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return true
+  if (h === '::1' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) return true
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (!m) return false
+  const [a, b] = [Number(m[1]), Number(m[2])]
+  return a === 127 || a === 10 || a === 0 || (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) || (a === 169 && b === 254) || a >= 224
+}
+function assertPublicUrl(url: string): void {
+  const u = new URL(url)
+  if (!/^https?:$/.test(u.protocol)) throw new Error('只允许 http/https')
+  if (isBlockedHost(u.hostname)) throw new Error('禁止访问本地/私网地址')
+}
+
 const TIMEOUT_MS = 20_000
 
 async function request(url: string): Promise<{ status: number; body: string; finalUrl: string }> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
   try {
+    assertPublicUrl(url)
     const response = await fetch(url, {
       redirect: 'follow',
       signal: controller.signal,
@@ -32,7 +51,11 @@ async function request(url: string): Promise<{ status: number; body: string; fin
         'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
       },
     })
+    assertPublicUrl(response.url || url)
+    const declared = Number(response.headers.get('content-length') ?? 0)
+    if (declared > HARD_MAX_BYTES) throw new Error('响应过大')
     const buffer = Buffer.from(await response.arrayBuffer())
+    if (buffer.length > HARD_MAX_BYTES) throw new Error('响应过大')
     const body = buffer.subarray(0, MAX_BYTES).toString('utf8')
     return { status: response.status, body, finalUrl: response.url || url }
   } finally {
@@ -138,6 +161,7 @@ async function fetchWithHiddenWindow(url: string): Promise<WebToolResult> {
       },
     })
 
+    assertPublicUrl(url)
     await win.loadURL(url)
     // 给 SPA 一点渲染时间；不做无限等待，读不到就如实返回
     await new Promise((resolve) => setTimeout(resolve, 1200))

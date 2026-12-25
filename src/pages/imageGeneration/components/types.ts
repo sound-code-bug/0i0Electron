@@ -9,6 +9,26 @@ export interface GeneratedImage {
   createdAt: number
 }
 
+/** 对话时间线中的一次生成：包含提示词、参数快照与结果（或失败原因） */
+export interface GenerationRound {
+  id: string
+  prompt: string
+  negative?: string
+  ratio: string
+  style: string
+  quality?: string
+  count?: number
+  model?: string
+  /** 本次携带的参考图数量（含修改底图） */
+  referenceCount?: number
+  status: 'generating' | 'done' | 'error'
+  error?: string
+  createdAt: number
+  /** 后端 log_id，失败时可作为 request id 展示 */
+  logId?: number
+  images: GeneratedImage[]
+}
+
 /**
  * 参考图槽位：与后端 ImageReference.type 一一对应。
  *

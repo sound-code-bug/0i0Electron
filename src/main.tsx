@@ -11,6 +11,7 @@ import './demos/ipc'
 
 import { ThemeProvider } from './contexts/ThemeContext'
 
+
 /**
  * 启动 loading 移除器：等 React 首帧渲染完成后（useEffect，绘制后）再移除
  * preload 注入的全屏 loading，避免在 React 渲染完成前移除导致的空白/闪动。

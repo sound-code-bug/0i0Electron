@@ -374,7 +374,15 @@ export function cancelRequest(requestId: string): boolean {
 export { setBaseURL, setRequestConfig, getRequestConfig }
 export { resolveApiBaseURL } from './base-url'
 export { ErrorKind, RequestError, isRequestError, toRequestError } from './error'
-export { setToken, getToken, clearToken, setTokenKey } from './token'
+export {
+  setToken,
+  getToken,
+  clearToken,
+  setTokenKey,
+  getTokenKey,
+  setTokenHydrationHandler,
+  ensureTokenHydrated,
+} from './token'
 export { setErrorReporter, resetReporter, reportError } from './reporter'
 export { serializeParams } from './interceptors'
 export type {

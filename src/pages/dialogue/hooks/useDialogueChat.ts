@@ -83,6 +83,7 @@ import {
   splitDsmlText,
 } from "@/utils/dsml";
 import { extractToolHistoryReply } from "../utils/tool-history";
+import { pendingVoiceReply } from "../components/VoiceReply";
 import { stripImageMarkdownByUrl } from "@/utils/markdown";
 import { mergeLoadedDialogueMessages } from "../utils/history";
 import {
@@ -767,8 +768,9 @@ export function useDialogueChat({
     });
   };
   const toolOptionFlags = () => ({
-    functionCallEnabled: capabilitiesRef.current?.functionCall !== false,
-    webSearchEnabled: capabilitiesRef.current?.webSearch !== false,
+    // fail-closed：能力未知/未加载时不下发工具，避免超时按全开。
+    functionCallEnabled: capabilitiesRef.current?.loaded !== false && capabilitiesRef.current?.functionCall === true,
+    webSearchEnabled: capabilitiesRef.current?.loaded !== false && capabilitiesRef.current?.webSearch === true,
   });
   /** 睡着时先不请求模型；等她醒来再发。 */
   const sleepingRef = useRef(false);
@@ -1822,16 +1824,14 @@ export function useDialogueChat({
         persistDesktopTasks(desktopTasksRef.current);
         // 执行优先模式：客户端只扩大“本机允许执行”的工具范围，
         // 不再由任何前置路由替主模型决定本轮该看见哪些能力。
-        const executionFirst =
-          isExecutionFirstMode(conversationId) ||
-          (lifeEnabledRef.current &&
-            computerAwarenessEnabledRef.current);
+        // 执行优先只认用户开关，虚拟生命/电脑感知不再无条件升级。
+        const executionFirst = isExecutionFirstMode(conversationId);
         /*
          * 本地注册表只提供“候选目录”，不替模型决定本轮用哪个 Skill 或插件。
          * 结构化名称/描述随聊天请求交给主模型，由它在同一个 Agent Loop 中加载。
          */
         const localSkillCatalogForTurn = storyMode
-          ? []
+          ? {}
           : await buildSkillCatalogForRound();
         // 工作区地图：静态职责清单 + 实际顶层概览，首轮采一次，后续续轮复用。
         const workspaceMapForTurn = storyMode ? undefined : await collectWorkspaceMap();
@@ -2229,7 +2229,7 @@ export function useDialogueChat({
           }
           let memoryUsed = 0;
 
-          const commitAssistantText = (streaming: boolean, force = false) => {
+          const commitAssistantText = (streaming: boolean, force = false, final = false) => {
             // 剧情模式的正文由 story_narration / story_dialogue_* 事件负责渲染，
             // 普通 chunk 文本默认不落成气泡。但后端在风控拦截时会走普通 chunk
             // 分支且不发任何 story_* 事件，此时必须放行，否则用户只会看到空气泡。
@@ -2263,6 +2263,14 @@ export function useDialogueChat({
             // 思考过程：推理始终记录到消息上（是否展示由页面按思考模式决定），
             // 流式期间交给实时面板展示，收尾时才挂到气泡上，
             // 避免同一段推理在面板和气泡里各出现一次。
+            const replyLines = toDialogueReplyLines(composed);
+            // 正常文字对话默认只回文字：仅用户本轮明确要求语音/朗读时才转语音条。
+            const explicitVoiceRequest = /语音|朗读|读一遍|读出来|念一遍|念出来|说给我听|用声音|发语音|voice message|read (it |this )?aloud/i.test(displayText);
+            const voiceReply = final && explicitVoiceRequest && !storyMode && !!assistantText.trim() && !usedToolNames.has("speak_text");
+            const messageId = streamingMessageId;
+            if (voiceReply && !abortController.signal.aborted && activeIdRef.current === conversationId) {
+              pendingVoiceReply.key = replyLines.join("\n");
+            }
             const messageReasoning =
               !streaming && assistantReasoning
                 ? assistantReasoning
@@ -2272,13 +2280,14 @@ export function useDialogueChat({
                 if (conversation.id !== conversationId) return conversation;
                 const messages = [...conversation.messages];
                 const aiMessage = {
-                  id: streamingMessageId,
+                  id: messageId,
+                  voiceReply,
                   role: "ai" as const,
                   agentId: activeAgentId,
                   charId: speaking,
                   timestamp: roundTimestamp,
                   // 每一轮只显示本轮文字，避免工具续传时把旧回复再次并入下一轮。
-                  lines: toDialogueReplyLines(composed),
+                  lines: replyLines,
                   reasoning: messageReasoning,
                   tools: roundTools.length
                     ? roundTools.map((tool) => ({ ...tool }))
@@ -2446,6 +2455,8 @@ export function useDialogueChat({
            * 没刷新过时，所有非内置工具都会退化成内联 schema，一旦内联列表非空，
            * 服务端就会丢掉整包 tool_ids（旧逻辑），工具于是整批消失。
            */
+          // 普通对话在最终正文落地后统一朗读，避免工具先播一次再自动重播。
+          toolsForRequest = toolsForRequest.filter((tool) => toolDefinitionName(tool) !== "speak_text");
           const roundToolIdsPayload = await toToolIdsPayloadAsync(toolsForRequest)
           /*
            * 本轮用哪个模型：会话里选了自建模型就把本机 Key 一起带上。
@@ -2511,10 +2522,7 @@ export function useDialogueChat({
               skillIds,
               // 后端只拿候选的名称和描述，由模型自行决定是否加载 Skill、
               // 以及该使用哪个插件能力组。
-              localSkills:
-                localSkillCatalogForTurn.length > 0
-                  ? localSkillCatalogForTurn
-                  : undefined,
+              ...localSkillCatalogForTurn,
               contextBindings:
                 round === 0 && contextBindings.length
                   ? contextBindings
@@ -3290,6 +3298,7 @@ export function useDialogueChat({
               storyMode &&
                 !storyContentRendered &&
                 Boolean(assistantText.trim()),
+              true,
             );
             setThinking(null);
             // 收尾轮同样要回填这一步的真实扣费，否则工具轮结束后气泡只剩「剩余积分」，
@@ -3484,6 +3493,7 @@ export function useDialogueChat({
               storyMode &&
                 !storyContentRendered &&
                 Boolean(assistantText.trim()),
+              true,
             );
             setThinking(null);
             syncPersistedReplyPoints(streamingMessageId, finalReplyText);
@@ -3886,7 +3896,7 @@ export function useDialogueChat({
               assistantText = finishSpeech;
               visibleAssistantText = finishSpeech;
               streamingMessageId = conversationMessageBaseId + round * 1000;
-              commitAssistantText(false, true);
+              commitAssistantText(false, true, true);
             }
             break;
           }
@@ -3951,7 +3961,7 @@ export function useDialogueChat({
         }
 
         if (!storyMode && finalReplyText.trim()) {
-          void syncClientReplyToWechat(conversationId, finalReplyText.trim());
+          if (isWechatConversation) void syncClientReplyToWechat(conversationId, finalReplyText.trim());
           // Hermes 事实提炼走后台队列：入队即返回，不阻塞对话收尾。
           // useDialogueChat 是主对话路径，之前只有 soul-distill，没有 Hermes 记忆。
           enqueueLearn(`用户：${text}\nAI：${finalReplyText.trim()}`, conversationId);
@@ -4553,7 +4563,7 @@ export function useDialogueChat({
                     key: `voice-call-${notice.id}`,
                     role: "ai" as const,
                     agentId: conversation.agentId,
-                    charId: "su" as const,
+                    charId: conversation.charId,
                     voiceCall: true,
                     lines: [
                       notice.content || `语音通话挂断 ${formatDuration(seconds)}`,

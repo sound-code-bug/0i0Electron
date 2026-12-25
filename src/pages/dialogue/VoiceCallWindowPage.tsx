@@ -123,11 +123,20 @@ export default function VoiceCallWindowPage() {
   const [endedAtSeconds, setEndedAtSeconds] = useState<number | null>(null)
 
   const defaults = useVoiceCallDefaults()
+  const realtimeToolCallRef = useRef<
+    (call: { callId: string; name: string; arguments: string }) => void
+  >(() => {})
   const realtime = useRealtimeVoiceCall({
     conversationId: target.conversationId,
     agentId: target.agentId,
     speakerOn,
+    speed: defaults.speed,
+    onClientToolCall: (call) => realtimeToolCallRef.current(call),
   })
+  const realtimeUserTextRef = useRef("")
+  realtimeUserTextRef.current = realtime.userTranscript
+  const startRealtimeVoice = realtime.start
+  const stopRealtimeVoice = realtime.stop
   const listeningRef = useRef<BackendListening | null>(null)
   const playbackRef = useRef<SpeechPlayback | null>(null)
   /** TTS 播放串行队列：边生成边播时，新句子必须排在旧句子后面。 */
@@ -160,6 +169,61 @@ export default function VoiceCallWindowPage() {
     voice: defaults.voice,
     voiceModelId: defaults.voiceModelId,
     speed: defaults.speed,
+  }
+
+  const handleRealtimeClientTool = useCallback(
+    async (call: { callId: string; name: string; arguments: string }) => {
+      if (endedRef.current) return
+      const agentId = Number(target.agentId) || undefined
+      const tools = getDialogueToolDefs(
+        agentId,
+        target.conversationId,
+      )
+      const toolCall = {
+        tool_call_id: call.callId,
+        name: call.name,
+        arguments: call.arguments || "{}",
+      }
+      setSpeechError("")
+      setToolStatus(
+        describeToolCall(toolCall.name, toolCall.arguments) || "正在执行…",
+      )
+
+      let content = ""
+      try {
+        const result = await executeAgentTool(toolCall, {
+          conversationId: target.conversationId,
+          exposedTools: tools,
+          availableTools: tools,
+          agentId,
+          agentName: target.agentName,
+          agentAvatar: target.avatarUrl,
+          userText: realtimeUserTextRef.current,
+          supportsInteraction: false,
+        })
+        content = result.content
+      } catch (error) {
+        content = JSON.stringify({
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      } finally {
+        setToolStatus("")
+      }
+
+      if (endedRef.current) return
+      const sent = await window.voiceRealtime?.sendToolResult({
+        call_id: call.callId,
+        content,
+      })
+      if (sent?.ok === false) {
+        setSpeechError("工具执行结果回传失败")
+      }
+    },
+    [target.agentId, target.agentName, target.avatarUrl, target.conversationId],
+  )
+  realtimeToolCallRef.current = (call) => {
+    void handleRealtimeClientTool(call)
   }
 
   const displayName = target.agentName || "角色"
@@ -322,7 +386,7 @@ export default function VoiceCallWindowPage() {
        * 和对话页保持同一种传法。
        */
       const toolIdsPayload = toToolIdsPayload(tools)
-      const localSkills = await buildSkillCatalogForRound().catch(() => [])
+      const skillOptions = await buildSkillCatalogForRound()
       let toolResults: ToolResultPayload[] = []
       /*
        * 工具轮上限：通话强调「快进快出」，但读文件、跑条命令这类任务
@@ -410,7 +474,7 @@ export default function VoiceCallWindowPage() {
               forceFinal || toolIdsPayload.toolIds.length === 0
                 ? undefined
                 : toolIdsPayload.toolIds,
-            localSkills: forceFinal ? undefined : localSkills,
+            ...(forceFinal ? {} : skillOptions),
             toolResults: toolResults.length ? toolResults : undefined,
             assistantReasoningContent: toolRoundReasoning || undefined,
             agentId: agentIdNum,
@@ -658,6 +722,7 @@ export default function VoiceCallWindowPage() {
   const startListening = useCallback(() => {
     if (listeningRef.current) return
     const instance = startBackendListening({
+      agentId: speechOptionsRef.current.agentId,
       onFinal: (text) => {
         if (endedRef.current) return
         /*
@@ -692,6 +757,24 @@ export default function VoiceCallWindowPage() {
     })
     listeningRef.current = instance
   }, [runTurn])
+
+  /**
+   * 角色选定全双工后只走实时模型；只有后端明确返回 classic 模式才启动
+   * STT + TTS。真实时连接失败时保留错误，不再静默切换链路。
+   */
+  const connectVoice = useCallback(() => {
+    void startRealtimeVoice().then((result) => {
+      if (endedRef.current) {
+        void stopRealtimeVoice()
+        return
+      }
+      if (result.ok) {
+        if (result.stream) setMicStream(result.stream)
+        return
+      }
+      if (result.fallback) startListening()
+    })
+  }, [startListening, startRealtimeVoice, stopRealtimeVoice])
 
   const hangUp = useCallback(() => {
     endedRef.current = true
@@ -734,7 +817,7 @@ export default function VoiceCallWindowPage() {
     }, 1000)
 
     /*
-     * 语音识别现在走后端 DeepSeek ASR，不再依赖浏览器的 Web Speech，
+     * 语音识别现在走后端 ASR，不再依赖浏览器的 Web Speech，
      * 所以「识别是否可用」只取决于麦克风权限，接通时按设置开麦即可。
      */
     const startMic = defaults.autoMicrophone
@@ -744,17 +827,7 @@ export default function VoiceCallWindowPage() {
     setMicrophoneOn(startMic)
     setSpeakerOn(startSpeaker)
     if (startMic) {
-      void realtime.start().then((result) => {
-        if (endedRef.current) {
-          void realtime.stop()
-          return
-        }
-        if (result.ok) {
-          if (result.stream) setMicStream(result.stream)
-          return
-        }
-        startListening()
-      })
+      void connectVoice()
     }
     // 顶栏置顶按钮和窗口实际状态对齐；窗口刚建好时主进程已按置顶打开。
     void window.voiceCallWindow
@@ -769,7 +842,7 @@ export default function VoiceCallWindowPage() {
   }, [])
 
   useEffect(() => {
-    if (realtime.active && realtime.error) setSpeechError(realtime.error)
+    if (realtime.error) setSpeechError(realtime.error)
   }, [realtime.active, realtime.error])
 
   useEffect(() => {
@@ -824,9 +897,10 @@ export default function VoiceCallWindowPage() {
     if (waitingReply) return "正在想…"
     if (speaking) return "正在说话…"
     if (recognizing) return "正在识别…"
+    if (realtime.error) return "连接失败"
     if (microphoneOn && !micStream) return "正在打开麦克风…"
     return microphoneOn ? "在听你说" : "麦克风已关闭"
-  }, [connecting, ended, micStream, microphoneOn, recognizing, realtime.active, realtime.assistantSpeaking, realtime.connecting, speaking, toolStatus, waitingReply])
+  }, [connecting, ended, micStream, microphoneOn, recognizing, realtime.active, realtime.assistantSpeaking, realtime.connecting, realtime.error, speaking, toolStatus, waitingReply])
 
   const toggleMicrophone = () => {
     const next = !micOnRef.current
@@ -855,7 +929,7 @@ export default function VoiceCallWindowPage() {
      */
     if (!listeningRef.current) {
       setSpeechError("")
-      startListening()
+      void connectVoice()
       return
     }
     if (!busyRef.current && !speaking) resumeListening()

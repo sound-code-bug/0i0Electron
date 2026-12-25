@@ -316,8 +316,8 @@ export default function SystemPanel({ settings, update, notify }: SettingsPanelP
           </SettingRow>
           <SettingRow
             icon={<Volume2 className="size-4" />}
-            label="朗读语速"
-            desc={`当前 ${settings.voiceCall.speed.toFixed(1)} 倍`}
+            label="语音语速"
+            desc={`基础 ${settings.voiceCall.speed.toFixed(1)} 倍；实时通话中模型可按情绪微调`}
           >
             <input
               type="range"

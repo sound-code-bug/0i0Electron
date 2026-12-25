@@ -70,25 +70,23 @@ export function mergeLoadedDialogueMessages(
    */
   const localCostMeta = new Map<
     string,
-    { elapsedMs?: number; remainingPoints?: number }
+    { elapsedMs?: number; remainingPoints?: number; voiceReply?: boolean }
   >();
   for (const message of localMessages) {
     if (message.role !== "ai") continue;
     const aiMessage = message as AiMessage;
     const elapsed = aiMessage.elapsedMs;
     const remainingPoints = aiMessage.remainingPoints;
-    if (
-      (typeof elapsed === "number" && Number.isFinite(elapsed)) ||
-      (typeof remainingPoints === "number" && Number.isFinite(remainingPoints))
-    ) {
+    const hasElapsed =
+      typeof elapsed === "number" && Number.isFinite(elapsed);
+    const hasRemaining =
+      typeof remainingPoints === "number" && Number.isFinite(remainingPoints);
+    const voiceReply = aiMessage.voiceReply === true;
+    if (hasElapsed || hasRemaining || voiceReply) {
       localCostMeta.set(messageKey(message), {
-        ...(typeof elapsed === "number" && Number.isFinite(elapsed)
-          ? { elapsedMs: elapsed }
-          : {}),
-        ...(typeof remainingPoints === "number" &&
-        Number.isFinite(remainingPoints)
-          ? { remainingPoints }
-          : {}),
+        ...(hasElapsed ? { elapsedMs: elapsed } : {}),
+        ...(hasRemaining ? { remainingPoints } : {}),
+        ...(voiceReply ? { voiceReply: true } : {}),
       });
     }
   }
@@ -106,6 +104,7 @@ export function mergeLoadedDialogueMessages(
       localCost.remainingPoints !== undefined
         ? { remainingPoints: localCost.remainingPoints }
         : {}),
+      ...(localCost.voiceReply ? { voiceReply: true } : {}),
     } as DialogueMessage;
   });
   /**

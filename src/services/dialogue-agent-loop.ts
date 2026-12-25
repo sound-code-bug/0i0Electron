@@ -30,14 +30,13 @@ import {
  * 再次退化成另一套简化链路。
  */
 
+interface SkillRoundOptions {
+  localSkills?: LocalSkillCandidate[]
+  skillAutoMatch?: boolean
+}
+
 const SKILL_CATALOG_TTL_MS = 30 * 1000
-const skillCatalogCache = new Map<
-  string,
-  {
-    at: number
-    candidates: LocalSkillCandidate[]
-  }
->()
+const skillCatalogCache = new Map<string, { at: number; options: SkillRoundOptions }>()
 const watchedSkillUids = new Set<string>()
 
 export function clearSkillCatalogCache(): void {
@@ -64,27 +63,26 @@ function watchSkillRegistry(uid: string): void {
  * 每轮请求只上报 id + 一句话描述；完整 SKILL.md 由模型通过 load_skill
  * 按需读取。缓存 30 秒，注册表热更新会主动失效。
  */
-export async function buildSkillCatalogForRound(): Promise<LocalSkillCandidate[]> {
-  const empty: LocalSkillCandidate[] = []
+export async function buildSkillCatalogForRound(): Promise<SkillRoundOptions> {
   const api = typeof window === 'undefined' ? undefined : window.skillTools
   const uid = getActiveSkillUserUid()
-  if (!api?.getRegistry || !uid) return empty
+  if (!api?.getRegistry || !uid) return {}
   watchSkillRegistry(uid)
   const cached = skillCatalogCache.get(uid)
   if (cached && Date.now() - cached.at < SKILL_CATALOG_TTL_MS) {
-    return cached.candidates
+    return cached.options
   }
   try {
     const result = await api.getRegistry(uid)
-    if (!result.ok || !result.data) {
-      return cached?.candidates ?? empty
+    if (!result.ok || result.data?.ownerUid !== uid || getActiveSkillUserUid() !== uid) return {}
+    const options = {
+      localSkills: buildAvailableSkillCandidates(result.data.entries),
+      skillAutoMatch: result.data.config?.routing?.skillAutoMatch !== false,
     }
-    const entries = result.data.entries || []
-    const candidates = buildAvailableSkillCandidates(entries)
-    skillCatalogCache.set(uid, { at: Date.now(), candidates })
-    return candidates
+    skillCatalogCache.set(uid, { at: Date.now(), options })
+    return options
   } catch {
-    return cached?.candidates ?? empty
+    return {}
   }
 }
 

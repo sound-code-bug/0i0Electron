@@ -79,7 +79,8 @@ import {
   normalizeSkillUserUid,
   setActiveSkillUserUid,
 } from "@/services/local-skill-identity";
-import { bindWechatBot, unbindWechatBot } from "@/services/api/client-user";
+import { unbindWechatBot } from "@/services/api/client-user";
+import { getRequestConfig, getToken } from "@/utils/request";
 import {
   clearUserScopedState,
   selectIsLoggedIn,
@@ -196,18 +197,12 @@ const DEFAULT_NAV_ITEMS: NavItem[] = [
     icon: Sparkles,
     section: "create",
   },
+  // 图片与视频生成合并为同一入口，进入后通过页面左上角菜单切换模式
   {
     key: "image",
-    label: "图片生成",
+    label: "图片/视频生成",
     path: "/imageGeneration",
     icon: ImagePlus,
-    section: "create",
-  },
-  {
-    key: "video",
-    label: "视频生成",
-    path: "/videoGeneration",
-    icon: Clapperboard,
     section: "create",
   },
   {
@@ -247,21 +242,22 @@ const DEFAULT_NAV_ITEMS: NavItem[] = [
  * ================================================================== */
 
 function sectionForPath(path: string): NavItem["section"] {
+  const pathname = path.split("?")[0];
   if (
-    path === "/personal" ||
-    path === "/voice-profiles" ||
-    path === "/recharge" ||
-    path === "/notifications" ||
-    path === "/login"
+    pathname === "/personal" ||
+    pathname === "/voice-profiles" ||
+    pathname === "/recharge" ||
+    pathname === "/notifications" ||
+    pathname === "/login"
   ) {
     return "account";
   }
   if (
-    path.startsWith("/chat/characters") ||
-    path.startsWith("/extensions") ||
-    path === "/scenes" ||
-    path === "/imageGeneration" ||
-    path === "/videoGeneration"
+    pathname.startsWith("/chat/characters") ||
+    pathname.startsWith("/extensions") ||
+    pathname === "/scenes" ||
+    pathname === "/imageGeneration" ||
+    pathname === "/videoGeneration"
   ) {
     return "create";
   }
@@ -277,7 +273,7 @@ function mobileSectionTitle(path: string): string {
   if (path.startsWith("/voice-profiles")) return "我的音色";
   if (path.startsWith("/chat")) return "对话";
   if (path.startsWith("/scenes")) return "我的创作";
-  if (path.startsWith("/videoGeneration")) return "视频生成";
+  if (path.startsWith("/imageGeneration")) return "图片/视频生成";
   return "0i0";
 }
 
@@ -296,13 +292,18 @@ function toNavItems(items: ClientMenuItem[]): NavItem[] {
     const iconKey = iconName
       ? Object.keys(ICONS).find((key) => key.toLowerCase() === iconName)
       : undefined;
+    // 旧版远程菜单仍可能给出独立的视频生成路由，统一收敛到生成页的视频模式
+    const path =
+      item.path === "/videoGeneration" || item.path === "/videoGeneration/"
+        ? "/imageGeneration?mode=video"
+        : item.path;
     return {
       key: `${item.id || "menu"}:${item.path}`,
       label: item.label,
-      path: item.path,
+      path,
       icon: iconKey ? ICONS[iconKey] : House,
       shortcut: index < 9 ? `Ctrl+${index + 1}` : undefined,
-      section: sectionForPath(item.path),
+      section: sectionForPath(path),
     };
   });
 }
@@ -963,7 +964,7 @@ function WechatBotPopover({
   /** 扫码确认：把网关凭据关联到平台账号，并开启消息长轮询 */
   const finishBind = useCallback(async (gateway: WechatGatewayApi) => {
     const credentials = await gateway.getBindCredentials();
-    if (!credentials?.botToken) {
+    if (!credentials?.connected) {
       setPhase("error");
       setErrorText("未获取到绑定凭据，请重新扫码");
       return;
@@ -971,11 +972,14 @@ function WechatBotPopover({
 
     let serverManaged = false
     try {
-      const bindResult = await bindWechatBot({
-        bot_token: credentials.botToken,
-        ...(credentials.nickname ? { nickname: credentials.nickname } : {}),
-        ...(credentials.avatar ? { avatar: credentials.avatar } : {}),
+      // 平台关联由主进程代理：bot_token 不出主进程，渲染层只给基址与登录 token
+      const bindResult = await gateway.bindPlatformAccount({
+        apiBase: getRequestConfig().baseURL,
+        authToken: getToken() ?? "",
       });
+      if (!bindResult.success) {
+        throw new Error(bindResult.error || "平台账号关联失败");
+      }
       serverManaged = bindResult.data?.gateway_mode === "server"
       await useAuthStore.getState().fetchUserInfo();
     } catch {
@@ -1648,6 +1652,8 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
       ...remote.filter(
         (item) =>
           !defaultPaths.has(item.path) &&
+          // 远程菜单遗留的视频生成入口也收敛到单一生成菜单
+          item.path !== "/imageGeneration?mode=video" &&
           item.path !== "/system-plugins" &&
           item.path !== "/computer-use",
       ),
@@ -1716,11 +1722,28 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
     ],
   );
 
-  const currentNav = navItems.find((item) =>
-    item.path === "/"
-      ? location.pathname === "/"
-      : location.pathname.startsWith(item.path),
-  );
+  const currentNav = useMemo(() => {
+    const [pathname, query] = [location.pathname, location.search];
+    const matches = (itemPath: string) => {
+      const [itemPathname, itemQuery] = itemPath.split("?");
+      const pathMatched =
+        itemPathname === "/"
+          ? pathname === "/"
+          : pathname.startsWith(itemPathname);
+      if (!pathMatched) return false;
+      if (!itemQuery) return true;
+      const want = new URLSearchParams(itemQuery);
+      const have = new URLSearchParams(query);
+      for (const [key, value] of want) {
+        if (have.get(key) !== value) return false;
+      }
+      return true;
+    };
+    return (
+      navItems.find((item) => item.path.includes("?") && matches(item.path)) ??
+      navItems.find((item) => !item.path.includes("?") && matches(item.path))
+    );
+  }, [navItems, location.pathname, location.search]);
 
   /** 移动端顶栏标题：没有对应一级菜单的子页面回落到板块名称 */
   const mobileTitle = currentNav?.label ?? mobileSectionTitle(location.pathname);

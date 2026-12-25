@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ImageOff, Images, Loader2, Plus, X } from 'lucide-react'
 import {
   getClientImageReferenceCounts,
@@ -154,9 +155,10 @@ export default function ReferencePickerDialog({
     </nav>
   )
 
-  return (
+  // 挂到 body，避免被页面进场动画残留的 transform 当成 fixed 包含块
+  return createPortal(
     <div
-      className="app-dialog-backdrop fixed inset-0 z-50 bg-black/60 backdrop-blur-sm"
+      className="app-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
@@ -164,7 +166,7 @@ export default function ReferencePickerDialog({
         aria-modal="true"
         aria-label="选择参考图"
         onClick={(event) => event.stopPropagation()}
-        className="settings-shell animate-page-enter fixed left-1/2 top-1/2 z-50 flex h-[min(640px,88vh)] w-[calc(100vw-48px)] max-w-[960px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[22px] border border-(--color-border) shadow-[0_32px_90px_-32px_rgba(0,0,0,0.6)]"
+        className="settings-shell animate-page-enter flex h-[min(640px,88vh)] w-full max-w-[960px] overflow-hidden rounded-[22px] border border-(--color-border) shadow-[0_32px_90px_-32px_rgba(0,0,0,0.6)]"
       >
         {/* 左侧维度导航：桌面固定栏，与设置窗口的侧栏一致 */}
         <aside className="hidden w-[204px] shrink-0 flex-col border-r border-(--color-border)/60 md:flex">
@@ -191,7 +193,7 @@ export default function ReferencePickerDialog({
               <h3 className="text-[14px] font-semibold text-(--color-text-primary)">
                 {activeLabel}
                 <span className="ml-1.5 text-[10.5px] font-normal text-(--color-text-secondary)">
-                  选中后填入该维度，可在左侧调节强度
+                  选中后填入该维度，可在生成设置中调节强度
                 </span>
               </h3>
               <p className="mt-0.5 truncate text-[11px] text-(--color-text-secondary)">
@@ -314,6 +316,7 @@ export default function ReferencePickerDialog({
           }}
         />
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

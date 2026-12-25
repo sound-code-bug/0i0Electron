@@ -34,7 +34,7 @@ const PAGE_ROUTES: Record<string, string> = {
   memory: '/memory',
   scenes: '/scenes',
   images: '/imageGeneration',
-  videos: '/videoGeneration',
+  videos: '/imageGeneration?mode=video',
   extensions: '/extensions',
   scheduled_tasks: '/scheduled-tasks',
   notifications: '/notifications',

@@ -450,7 +450,7 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
                     {currentCharacter.title}
                   </h1>
 
-                  <p className="mt-4 max-w-180 whitespace-pre-wrap text-xs leading-5 text-white">
+                  <p className="mt-4 max-w-180 whitespace-pre-wrap text-xs leading-5 text-white line-clamp-3 overflow-hidden">
                     {currentCharacter.desc}
                   </p>
 
@@ -620,10 +620,10 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
                 )}
 
                 {/* SOUL */}
-                <section className="mb-14">
+                {/* <section className="mb-14">
                   <div className="mb-3 text-[11px] uppercase tracking-[0.18em] text-(--character-modal-text-faint)">Soul</div>
                   <div className="text-[12px] leading-5 text-(--character-modal-text-muted) line-clamp-3">{currentCharacter.soul}</div>
-                </section>
+                </section> */}
 
                 {/* FOOTER */}
                 {visitOpen && (

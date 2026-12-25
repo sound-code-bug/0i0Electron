@@ -983,12 +983,12 @@ export default function Agents() {
       ? {
           eyebrow: "Characters",
           title: "角色广场",
-          description: "发现有个性、有背景故事的角色，开始一段对话",
+          description: "",
         }
       : {
           eyebrow: "Narrative",
           title: "剧情广场",
-          description: "从一段世界观出发，走进属于你的分支故事",
+          description: "",
         };
 
   const [agentSearch, setAgentSearch] = useState("");
@@ -1046,14 +1046,14 @@ export default function Agents() {
         <h1 className="text-[26px] font-bold tracking-tight text-(--color-text-primary) md:text-[32px]">
           {pageMeta.title}
         </h1>
-        <p className="text-[13px] text-(--color-text-secondary)">
+        {/* <p className="text-[13px] text-(--color-text-secondary)">
           {pageMeta.description}
-        </p>
+        </p> */}
       </header>
 
       <div className="flex shrink-0 items-center gap-3 self-start">
         {activeTab === "agents" && (
-          <div className="flex h-[34px] w-[190px] shrink-0 items-center rounded-full border border-(--color-border) bg-(--color-surface-raised) px-3">
+          <div className="flex h-10 w-64 shrink-0 items-center gap-2 rounded-full border border-white/10 bg-(--color-surface-raised) px-4 shadow-[var(--shadow-panel)] transition-colors focus-within:border-(--color-accent)/60">
             <input
               value={agentSearch}
               onChange={(event) => setAgentSearch(event.target.value)}
@@ -1072,7 +1072,7 @@ export default function Agents() {
                   setActiveTab(t.key);
                   void loadTab(t.key);
                 }}
-                className={`inline-flex h-9 items-center gap-2 rounded-full px-4 text-[12.5px] font-medium transition-all duration-300
+                className={`inline-flex h-10 items-center gap-2 rounded-full px-5 text-[12.5px] font-medium transition-all duration-300
                   ${
                     active
                       ? "bg-(--color-accent-strong) text-(--color-accent-fg)"
@@ -1114,7 +1114,7 @@ export default function Agents() {
   }, [activeTab]);
 
   return (
-    <div className="min-h-full p-4 text-(--color-text-primary) sm:p-6 lg:p-8">
+    <div className="min-h-full bg-[radial-gradient(900px_420px_at_75%_-10%,rgba(34,197,94,.10),transparent_60%)] p-4 text-(--color-text-primary) sm:p-6 lg:p-8">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-6">
         <div ref={contentRef} className="flex flex-col gap-6">
           {(activeTab === "agents" || activeTab === "stories") && (

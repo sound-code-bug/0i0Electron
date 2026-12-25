@@ -19,9 +19,9 @@ export interface VideoGenerateRequest {
   style?: string
   audio?: string
   negative_prompt?: string
-  duration?: 5 | 10
-  aspect_ratio?: '16:9' | '9:16' | '1:1'
-  resolution?: '480p' | '720p' | '1080p'
+  duration?: number
+  aspect_ratio?: string
+  resolution?: string
   reference_image?: string
 }
 
@@ -51,6 +51,8 @@ export interface VideoModelOptions {
   durations: number[]
   aspect_ratios: string[]
   resolutions: string[]
+  text_to_video_resolutions?: string[]
+  image_to_video_resolutions?: string[]
 }
 
 export interface VideoOptions extends VideoModelOptions {

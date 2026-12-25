@@ -19,6 +19,7 @@ import {
   RotateCw,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
+import { VoiceReply } from "./VoiceReply";
 import type { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -341,6 +342,7 @@ export default function Message({
     messageText,
     onSelectChoice,
   ]);
+  const [transcriptId, setTranscriptId] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -963,6 +965,9 @@ export default function Message({
         !hasRunningVideoTool);
     return { index, processLines, reply, replyImages, showBubble };
   });
+  const spokenText = item.voiceReply && !item.streaming && !item.voiceCall
+    ? renderedLines.map(({ reply }) => reply).join("\n").trim() : "";
+  const showTranscript = transcriptId === item.id;
   const inlineImageSources = new Set(
     renderedLines.flatMap((line) =>
       line.replyImages.map((image) => attachIdentity(image.url)),
@@ -1277,10 +1282,11 @@ export default function Message({
       elapsedMs={item.elapsedMs}
     />
   ) : null;
+  const compactVoiceMessage = Boolean(spokenText) && !showTranscript;
 
   return (
     <>
-      <div className="flex w-full items-start gap-2">
+      <div className={`${compactVoiceMessage ? "voice-message " : ""}flex w-full items-start gap-2`}>
         {avatarNode}
         <div className="min-w-0 flex-1">
           {/* 名字、记忆与气泡共用同一条左边缘，头像和标题并排。
@@ -1326,12 +1332,16 @@ export default function Message({
               onOpenLink={onOpenLink}
             />
 
+            {spokenText && (
+              <VoiceReply key={item.id} speechKey={item.lines.join("\n")} text={spokenText} agentId={agentId}
+                expanded={showTranscript} onExpand={(open) => setTranscriptId(open ? item.id : null)} />
+            )}
             {renderedLines.map(({ index, reply, replyImages, showBubble }) => (
               // key 跟着「合并块」的稳定标识走。用 item.id 时，工具轮每追加一条
               // 消息、owner 换成新消息，整段气泡就会重新挂载一次：展开的执行记录
               // 被收起、文字重新排版。改用 dialogueMessageKey 后节点原地更新。
               <div key={`${dialogueMessageKey(item)}-${index}`} className="space-y-1">
-                {showBubble && (
+                {showBubble && (!spokenText || showTranscript) && (
                   <div
                     className={`markdown-body w-fit max-w-[94%] sm:max-w-[85%] rounded-2xl rounded-tl-md border border-(--dlg-bubble-assistant-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 text-[14px] font-light leading-[1.7] text-(--dlg-text) shadow-[var(--dlg-bubble-assistant-shadow)] ${
                       item.voiceCall
@@ -1461,7 +1471,9 @@ export default function Message({
                 onSelect={onSelectChoice}
               />
             )}
-            {costMetaNode}
+            {costMetaNode && compactVoiceMessage ? (
+              <div className="voice-reply-meta">{costMetaNode}</div>
+            ) : costMetaNode}
           </div>
         </div>
       </div>
@@ -1476,4 +1488,3 @@ export default function Message({
     </>
   );
 }
-

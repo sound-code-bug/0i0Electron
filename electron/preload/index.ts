@@ -23,21 +23,79 @@ import type { DataExportApi } from '../../src/types/data-export'
 import type { TaskRunnerApi } from '../../src/types/task-runner'
 import type { SoulToolsApi } from '../../src/types/soul-tools'
 import type { DesktopControlApi } from '../../src/types/desktop-control'
+import type { AuthTokensApi } from '../../src/types/auth-tokens'
 
 // --------- IPC 通道白名单 ---------
 //
-// 渲染进程只能调用这里列出的通道。清单来自对 src/ 与 electron/ 里
-// `ipcRenderer.invoke('x')` / `.send('x')` / `.on('x')` 的全部引用扫描，
-// 以及本文件里 window.xxx 具名 API 内部使用的通道。
-// 新增主进程能力时必须同步在这里登记，否则渲染进程会收到明确的“未授权”错误。
-const ALLOWED_INVOKE = new Set<string>([
+// 两层白名单：
+// 1. 通用 ipcRenderer（window.ipcRenderer.invoke/send/on/off）只放行
+//    渲染层 src 里实际以通用方式调用的通道（GENERIC_*）。
+//    具名 API 专属通道（terminal:tool、desktop-control:*、model-keys:*
+//    等敏感能力）不再能经通用入口绕过具名包装直接调用。
+// 2. 本文件具名 API（window.xxx）内部走 NAMED_* 白名单；
+//    invokeChannel/sendChannel/onChannel/offChannel 校验
+//    NAMED ∪ GENERIC，通用入口额外收紧到 GENERIC。
+// 新增主进程能力时必须同步登记：具名 API 用到的进 NAMED_*，
+// 渲染层通用调用的进 GENERIC_*，否则会收到明确的“未授权”错误。
+
+/** 渲染层通用 ipcRenderer.invoke 实际使用的通道。 */
+const GENERIC_INVOKE = new Set<string>([
   'admin:elevate',
   'admin:status',
   'app:get-version',
   'auth:user-profile:sync',
   'browser:clear-session',
-  'cache:clear',
   'clipboard:write-image',
+  'image:download',
+  'image:read-data-url',
+  'memory:list-agents',
+  'memory:load-agent',
+  'memory:save-agent-soul',
+  'checkpoint:save',
+  'checkpoint:load',
+  'checkpoint:clear',
+  'conversation-list:load',
+  'conversation-list:save',
+  'message-cache:clear',
+  'message-cache:load',
+  'message-cache:save',
+  'soul:open-root',
+  'update:cancel-download',
+  'update:check',
+  'update:install',
+  'update:launch-installed',
+  'update:start-download',
+])
+
+/** 渲染层通用 ipcRenderer.send 实际使用的通道。 */
+const GENERIC_SEND = new Set<string>([
+  'client-chat-timing',
+])
+
+/** 渲染层通用 ipcRenderer.on/off 实际订阅的事件通道。 */
+const GENERIC_EVENT_CHANNELS = new Set<string>([
+  'auth:user-profile:changed',
+  // 渲染层 api 层以通用 ipcRenderer.on 订阅令牌变更通知（无载荷，仅触发重加载）
+  'auth-tokens:changed',
+  'browser:open-tab',
+  'main-process-message',
+  'reference-picker-window:initial-type',
+  'settings-window:initial-key',
+  'update:download-progress',
+  'update:downloaded',
+  'update:error',
+  'window:maximized',
+  'settings-window:changed',
+])
+
+/** 具名 API 内部使用的 invoke 通道（不经通用入口放行）。 */
+const NAMED_INVOKE = new Set<string>([
+  'auth-tokens:get',
+  'auth-tokens:set',
+  'auth-tokens:clear',
+  'wechat:bind-platform-account',
+  'app:quit',
+  'cache:clear',
   'data-export:downloads-directory',
   'data-export:save',
   'desktop-control:act',
@@ -53,52 +111,26 @@ const ALLOWED_INVOKE = new Set<string>([
   'desktop-control:windows',
   'desktop:tool',
   'external-browser:execute',
-  'image:download',
-  'image:read-data-url',
-  'memory-notes:context',
   'memory-notes:clear',
+  'memory-notes:context',
   'memory-notes:list',
   'memory-notes:open-vault',
   'memory-notes:read-by-title',
   'memory-notes:remove',
   'memory-notes:save',
-  'model-provider:probe',
   'model-keys:get',
+  'model-keys:remove',
   'model-keys:set',
   'model-keys:status',
-  'model-keys:remove',
-  'memory:list-agents',
-  'memory:load-agent',
-  'memory:save-agent-soul',
-  'checkpoint:save',
-  'checkpoint:load',
-  'checkpoint:clear',
-  'conversation-list:load',
-  'conversation-list:save',
-  'message-cache:clear',
-  'message-cache:load',
-  'message-cache:save',
+  'model-provider:probe',
   'notify:is-supported',
   'notify:show',
   'payment:close',
   'payment:open',
-  'wechat-login:open',
-  'wechat-login:close',
   'reference-picker-window:close',
   'reference-picker-window:open',
   'reference-picker-window:remove',
   'reference-picker-window:select',
-  'voice-call-window:open',
-  'voice-call-window:hangup',
-  'voice-call-window:state',
-  'voice-call-window:minimize',
-  'voice-call-window:close',
-  'voice-realtime:start',
-  'voice-realtime:stop',
-  'voice-realtime:mute',
-  'voice-realtime:unmute',
-  'voice-realtime:cancel',
-  'voice-realtime:audio',
   'settings-storage:load-memories',
   'settings-storage:load-settings',
   'settings-storage:save-memories',
@@ -109,6 +141,7 @@ const ALLOWED_INVOKE = new Set<string>([
   'settings-window:open',
   'skill-registry:get',
   'skill-registry:load',
+  'skill-registry:read-resource',
   'skill-registry:refresh',
   'skill:delete-local',
   'skill:get-root',
@@ -116,17 +149,28 @@ const ALLOWED_INVOKE = new Set<string>([
   'skill:run',
   'skill:save-local',
   'skill:sync-system-plugins',
-  'soul:open-root',
   'soul:read',
   'soul:write',
   'task:run-script',
   'terminal:cancel',
   'terminal:tool',
-  'update:cancel-download',
-  'update:check',
-  'update:install',
-  'update:launch-installed',
-  'update:start-download',
+  'voice-call-window:close',
+  'voice-call-window:get-always-on-top',
+  'voice-call-window:hangup',
+  'voice-call-window:minimize',
+  'voice-call-window:open',
+  'voice-call-window:set-always-on-top',
+  'voice-call-window:state',
+  'voice-realtime:audio',
+  'voice-realtime:cancel',
+  'voice-realtime:mute',
+  'voice-realtime:start',
+  'voice-realtime:stop',
+  'voice-realtime:tool-result',
+  'voice-realtime:unmute',
+  'web:tool',
+  'wechat-login:close',
+  'wechat-login:open',
   'wechat:cancel-bind',
   'wechat:get-bind-credentials',
   'wechat:get-status',
@@ -138,49 +182,48 @@ const ALLOWED_INVOKE = new Set<string>([
   'wechat:start-polling',
   'wechat:stop-polling',
   'wechat:unbind',
-  'web:tool',
   'window:control',
   'window:edit',
   'window:view',
-  'app:quit',
 ])
 
-/** 渲染进程 → 主进程的单向消息通道。 */
-const ALLOWED_SEND = new Set<string>([
-  'client-chat-timing',
+/** 具名 API 内部使用的 send 通道。 */
+const NAMED_SEND = new Set<string>([
   'notify:incoming',
   'notify:set-unread-count',
 ])
 
-/** 主进程 → 渲染进程的事件通道（on/off 只允许订阅这些）。 */
-const ALLOWED_EVENT_CHANNELS = new Set<string>([
-  'auth:user-profile:changed',
-  'browser:open-tab',
-  'main-process-message',
+/** 具名 API 内部订阅的事件通道。 */
+const NAMED_EVENT_CHANNELS = new Set<string>([
+  'auth-tokens:changed',
   'notification:clicked',
-  'reference-picker-window:initial-type',
-  'reference-picker-window:selected',
   'reference-picker-window:removed',
+  'reference-picker-window:selected',
+  'settings-window:changed',
+  'skill-registry:changed',
   'voice-call-window:closed',
   'voice-call-window:state',
   'voice-call-window:switch',
   'voice-realtime:event',
-  'skill-registry:changed',
-  'settings-window:changed',
-  'settings-window:initial-key',
-  'update:download-progress',
-  'update:downloaded',
-  'update:error',
   'wechat:message',
   'wechat:status',
-  'window:maximized',
+])
+
+const ALLOWED_INVOKE = new Set<string>([...GENERIC_INVOKE, ...NAMED_INVOKE])
+const ALLOWED_SEND = new Set<string>([...GENERIC_SEND, ...NAMED_SEND])
+const ALLOWED_EVENT_CHANNELS = new Set<string>([
+  ...GENERIC_EVENT_CHANNELS,
+  ...NAMED_EVENT_CHANNELS,
 ])
 
 function unauthorizedChannel(kind: string, channel: unknown): Error {
   return new Error(`IPC ${kind} 通道未授权：${String(channel)}`)
 }
 
-function invokeChannel(channel: string, ...args: unknown[]): Promise<any> {
+function invokeChannel(
+  channel: string,
+  ...args: unknown[]
+): Promise<any> {
   if (typeof channel !== 'string' || !ALLOWED_INVOKE.has(channel)) {
     return Promise.reject(unauthorizedChannel('invoke', channel))
   }
@@ -189,6 +232,25 @@ function invokeChannel(channel: string, ...args: unknown[]): Promise<any> {
 
 function sendChannel(channel: string, ...args: unknown[]): void {
   if (typeof channel !== 'string' || !ALLOWED_SEND.has(channel)) {
+    throw unauthorizedChannel('send', channel)
+  }
+  ipcRenderer.send(channel, ...args)
+}
+
+/** 通用 ipcRenderer.invoke：只放行 GENERIC_INVOKE，不含具名专属通道。 */
+function genericInvokeChannel(
+  channel: string,
+  ...args: unknown[]
+): Promise<any> {
+  if (typeof channel !== 'string' || !GENERIC_INVOKE.has(channel)) {
+    return Promise.reject(unauthorizedChannel('invoke', channel))
+  }
+  return ipcRenderer.invoke(channel, ...args)
+}
+
+/** 通用 ipcRenderer.send：只放行 GENERIC_SEND。 */
+function genericSendChannel(channel: string, ...args: unknown[]): void {
+  if (typeof channel !== 'string' || !GENERIC_SEND.has(channel)) {
     throw unauthorizedChannel('send', channel)
   }
   ipcRenderer.send(channel, ...args)
@@ -205,8 +267,9 @@ const eventWrapperMap = new WeakMap<
 function onChannel(
   channel: string,
   listener: (event: Electron.IpcRendererEvent, ...args: any[]) => void,
+  allowed: Set<string> = ALLOWED_EVENT_CHANNELS,
 ) {
-  if (typeof channel !== 'string' || !ALLOWED_EVENT_CHANNELS.has(channel)) {
+  if (typeof channel !== 'string' || !allowed.has(channel)) {
     throw unauthorizedChannel('event', channel)
   }
   const wrapped = (event: Electron.IpcRendererEvent, ...args: any[]) =>
@@ -218,8 +281,9 @@ function onChannel(
 function offChannel(
   channel: string,
   listener: (...args: any[]) => void,
+  allowed: Set<string> = ALLOWED_EVENT_CHANNELS,
 ): void {
-  if (typeof channel !== 'string' || !ALLOWED_EVENT_CHANNELS.has(channel)) {
+  if (typeof channel !== 'string' || !allowed.has(channel)) {
     throw unauthorizedChannel('event', channel)
   }
   const wrapped = eventWrapperMap.get(listener)
@@ -228,23 +292,28 @@ function offChannel(
 }
 
 // --------- Expose some API to the Renderer process ---------
-// 保持原有 on/off/send/invoke 签名，但只放行上面的白名单通道。
+// 保持原有 on/off/send/invoke 签名，但通用入口只放行 GENERIC_* 通道。
+// 通用入口只放行 GENERIC_*；具名专属通道必须走下面的 window.xxx API。
 contextBridge.exposeInMainWorld('ipcRenderer', {
   on(...args: Parameters<typeof ipcRenderer.on>) {
     const [channel, listener] = args
-    return onChannel(channel, (event, ...rest) => listener(event, ...rest))
+    return onChannel(
+      channel,
+      (event, ...rest) => listener(event, ...rest),
+      GENERIC_EVENT_CHANNELS,
+    )
   },
   off(...args: Parameters<typeof ipcRenderer.off>) {
     const [channel, ...omit] = args
-    return offChannel(channel, ...omit)
+    return offChannel(channel, ...omit, GENERIC_EVENT_CHANNELS)
   },
   send(...args: Parameters<typeof ipcRenderer.send>) {
     const [channel, ...omit] = args
-    return sendChannel(channel, ...omit)
+    return genericSendChannel(channel, ...omit)
   },
   invoke(...args: Parameters<typeof ipcRenderer.invoke>) {
     const [channel, ...omit] = args
-    return invokeChannel(channel, ...omit)
+    return genericInvokeChannel(channel, ...omit)
   },
 })
 
@@ -382,6 +451,8 @@ const voiceRealtimeApi: VoiceRealtimeApi = {
   unmute: () => invokeChannel('voice-realtime:unmute'),
   cancel: () => invokeChannel('voice-realtime:cancel'),
   sendAudio: (pcmBase64) => invokeChannel('voice-realtime:audio', pcmBase64),
+  sendToolResult: (payload) =>
+    invokeChannel('voice-realtime:tool-result', payload),
   onEvent: (callback) => {
     const listener = (_event: unknown, payload: unknown) =>
       callback(payload as Parameters<typeof callback>[0])
@@ -436,6 +507,14 @@ const modelKeysApi: ModelKeysApi = {
   remove: (providerId) => invokeChannel('model-keys:remove', providerId),
 }
 contextBridge.exposeInMainWorld('modelKeys', modelKeysApi)
+
+/** 登录令牌只存主进程 safeStorage 密文，渲染层启动时加载进内存缓存 */
+const authTokensApi: AuthTokensApi = {
+  get: () => invokeChannel('auth-tokens:get'),
+  set: (partial) => invokeChannel('auth-tokens:set', partial),
+  clear: () => invokeChannel('auth-tokens:clear'),
+}
+contextBridge.exposeInMainWorld('authTokens', authTokensApi)
 
 contextBridge.exposeInMainWorld('skillTools', {
   saveLocal: (payload: LocalSkillPayload, userUid: string) =>
@@ -499,6 +578,8 @@ const wechatGatewayApi: WechatGatewayApi = {
   cancelBind: () => invokeChannel('wechat:cancel-bind'),
   unbind: () => invokeChannel('wechat:unbind'),
   getBindCredentials: () => invokeChannel('wechat:get-bind-credentials'),
+  bindPlatformAccount: (params) =>
+    invokeChannel('wechat:bind-platform-account', params),
   startPolling: () => invokeChannel('wechat:start-polling'),
   stopPolling: () => invokeChannel('wechat:stop-polling'),
   setServerManaged: (enabled: boolean) =>

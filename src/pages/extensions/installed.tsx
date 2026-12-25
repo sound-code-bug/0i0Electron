@@ -124,13 +124,19 @@ export default function InstalledSkills() {
 
   return (
     <div className="min-h-full bg-(--color-bg-primary) text-(--color-text-primary)">
-      <div className="mx-auto w-full max-w-[1320px] px-[clamp(16px,2.4vw,40px)] pt-[clamp(20px,3vw,34px)] pb-16">
-        <header className="mb-6 flex flex-wrap items-end justify-between gap-5 border-b border-(--color-border) pb-5">
+      <div className="mx-auto w-full max-w-[1440px] p-4 pb-16 sm:p-6 lg:p-8">
+        <header className="relative mb-5 overflow-hidden rounded-3xl bg-(--color-bg-secondary) px-5 py-5 ring-1 ring-(--color-border)/70 sm:px-6">
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,color-mix(in_srgb,var(--color-accent)_13%,transparent),transparent_62%)]" />
+          <div className="relative flex flex-wrap items-end justify-between gap-5">
           <div className="min-w-0">
-            <h1 className="m-0 text-[clamp(26px,2.4vw,34px)] leading-[1.1] font-semibold tracking-[-0.03em]">
+            <p className="inline-flex items-center gap-1.5 rounded-full bg-(--color-accent)/10 px-2.5 py-1 text-[11px] font-semibold text-(--color-accent-text)">
+              <PackageCheck className="size-3" />
+              已安装 {counts.all} 个
+            </p>
+            <h1 className="m-0 mt-2.5 text-[26px] leading-tight font-bold tracking-tight md:text-[30px]">
               我安装的
             </h1>
-            <p className="mt-2 max-w-[62ch] text-[13px] leading-6 text-(--color-text-secondary)">
+            <p className="mt-1 max-w-[62ch] text-[13px] leading-6 text-(--color-text-secondary)">
               已经装进工作台的技能与工具，可以随时停用或卸下；停用后仍保留在本地技能目录。
             </p>
           </div>
@@ -147,11 +153,12 @@ export default function InstalledSkills() {
             <button
               type="button"
               onClick={() => navigate("/extensions/create")}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full bg-(--color-accent-strong) px-4 text-[13px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-accent-strong)_78%,#14532d)] px-4 text-[13px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-[color-mix(in_srgb,var(--color-accent-strong)_88%,#14532d)]"
             >
               <Plus className="size-4" />
               创建扩展
             </button>
+          </div>
           </div>
         </header>
 
@@ -211,19 +218,19 @@ export default function InstalledSkills() {
 
         {loading ? (
           <div
-            className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4"
+            className="grid grid-cols-[repeat(auto-fill,minmax(236px,1fr))] gap-3"
             aria-busy="true"
             aria-label="加载中"
           >
             {Array.from({ length: 8 }).map((_, index) => (
               <div
                 key={index}
-                className="flex flex-col rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-5"
+                className="flex flex-col rounded-xl bg-(--color-bg-secondary) p-3.5 ring-1 ring-(--color-border)/70"
                 aria-hidden="true"
               >
                 {/* 图标 + 标题 */}
                 <div className="flex items-start gap-3.5">
-                  <span className="size-11 shrink-0 animate-pulse rounded-xl bg-(--color-surface-muted)" />
+                  <span className="size-10 shrink-0 animate-pulse rounded-xl bg-(--color-surface-muted)" />
                   <div className="min-w-0 flex-1 space-y-2 pt-0.5">
                     <div className="h-4 w-3/5 animate-pulse rounded bg-(--color-border)" />
                     <div className="h-3 w-2/5 animate-pulse rounded bg-(--color-border)/60" />
@@ -250,7 +257,7 @@ export default function InstalledSkills() {
         ) : loadError && installedExtensions.length === 0 ? (
           <div
             role="alert"
-            className="flex flex-col items-center justify-center rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) px-6 py-16 text-center"
+            className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-(--color-border) bg-(--color-bg-secondary) px-6 py-16 text-center"
           >
             <span className="grid size-12 place-items-center rounded-2xl bg-red-500/10 text-red-600 dark:text-red-400">
               <CircleAlert className="size-5" />
@@ -264,14 +271,14 @@ export default function InstalledSkills() {
             <button
               type="button"
               onClick={() => void load()}
-              className="mt-5 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-(--color-accent-strong) px-4 text-[12.5px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
+              className="mt-5 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-accent-strong)_78%,#14532d)] px-4 text-[12.5px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-[color-mix(in_srgb,var(--color-accent-strong)_88%,#14532d)]"
             >
               <RefreshCw className="size-3.5" />
               重新加载
             </button>
           </div>
         ) : visible.length > 0 ? (
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(236px,1fr))] gap-3">
             {visible.map((extension) => {
               const key = extensionKey(extension);
               return (
@@ -288,7 +295,7 @@ export default function InstalledSkills() {
             })}
           </div>
         ) : (
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) px-6 py-16 text-center">
+          <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-(--color-border) bg-(--color-bg-secondary) px-6 py-16 text-center">
             <span className="grid size-12 place-items-center rounded-2xl bg-(--color-accent)/10 text-(--color-accent-text)">
               <PackageCheck className="size-5" />
             </span>
@@ -303,7 +310,7 @@ export default function InstalledSkills() {
             <button
               type="button"
               onClick={() => navigate("/extensions")}
-              className="mt-5 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-(--color-accent-strong) px-4 text-[12.5px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
+              className="mt-5 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-accent-strong)_78%,#14532d)] px-4 text-[12.5px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-[color-mix(in_srgb,var(--color-accent-strong)_88%,#14532d)]"
             >
               前往扩展中心
             </button>

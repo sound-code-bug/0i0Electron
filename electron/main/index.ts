@@ -1,3 +1,18 @@
+// TMP-ADULT-COVERS-20261225 resume 4 shards, remove after done
+setTimeout(() => {
+  const { spawn: tmpSpawn } = require('node:child_process')
+  const tmpFs = require('node:fs')
+  const dir = 'C:\\Users\\maobo\\Desktop\\成年角色封面竖图'
+  const ranges: Array<[number, number]> = [[1,7],[8,13],[14,19],[20,25]]
+  ranges.forEach(([from,to],i) => {
+    const log = dir + `\\generate-resume-${i+1}.log`
+    tmpFs.appendFileSync(log, `\n[TMP] resume ${from}-${to} start ${new Date().toISOString()}\n`)
+    const child = tmpSpawn('D:\\phpstudy_pro\\Extensions\\php\\php8.2.9nts\\php.exe', ['artisan','adult:covers-desktop','--model=gpt-image-2',`--from=${from}`,`--to=${to}`], { cwd: 'H:\\0i0\\0i0Laravel', windowsHide: true })
+    child.stdout.on('data',(d:Buffer)=>tmpFs.appendFileSync(log,d))
+    child.stderr.on('data',(d:Buffer)=>tmpFs.appendFileSync(log,d))
+    child.on('close',(code:number)=>tmpFs.appendFileSync(log,`[TMP] exit code=${code} ${new Date().toISOString()}\n`))
+  })
+}, 3000)
 import {
   app,
   BrowserWindow,
@@ -66,6 +81,7 @@ import {
 import { executeExternalBrowser } from './external-browser'
 import { registerMemoryNoteHandlers } from './memory-notes'
 import { registerModelKeyHandlers } from './model-keys'
+import { registerAuthTokenHandlers } from './auth-tokens'
 import { registerModelProviderHandlers } from './model-provider'
 import { registerSettingsStorageHandlers } from './settings-storage'
 import {
@@ -100,6 +116,13 @@ import {
   disposeDesktopControl,
 } from './desktop-control/index'
 import { openDesktopTarget } from './open-path'
+import {
+  assertTrustedIpcSender,
+  configureTrustedIpc,
+  denyUntrustedSender,
+  isTrustedRendererUrl,
+  registerTrustedAppWindow,
+} from './ipc-trust'
 
 const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -225,78 +248,13 @@ function appendDiag(line: string): void {
 }
 const indexHtml = path.join(RENDERER_DIST, 'index.html')
 
-/**
- * 判断一个 URL 是否属于应用自身的页面：
- * 开发服务器同源，或打包后的 index.html 文件。
- */
-function isTrustedRendererUrl(rawUrl: string): boolean {
-  const value = String(rawUrl ?? '').trim()
-  if (!value) return false
-  if (VITE_DEV_SERVER_URL) {
-    try {
-      return new URL(value).origin === new URL(VITE_DEV_SERVER_URL).origin
-    } catch {
-      return false
-    }
-  }
-  if (!value.startsWith('file://')) return false
-  try {
-    const normalize = (item: string) =>
-      process.platform === 'win32' ? item.toLowerCase() : item
-    return (
-      normalize(path.resolve(fileURLToPath(value))) ===
-      normalize(path.resolve(indexHtml))
-    )
-  } catch {
-    return false
-  }
-}
-
-/**
- * 敏感 IPC 的发送方校验。
- *
- * 只接受「主窗口主框架」发起的调用，且来源页面必须是应用自身
- * （开发服务器同源页面 / 打包后的 index.html）。被导航到外部网页的
- * 渲染进程、或来自 <webview> / 子框架的调用都会被拒绝。
- */
-export function assertTrustedIpcSender(
-  event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent,
-  channel: string,
-): void {
-  const mainWindow = win
-  if (!mainWindow || mainWindow.isDestroyed()) {
-    throw new Error(`IPC ${channel} 已拒绝：主窗口不可用`)
-  }
-  const sender = event.sender
-  if (!sender || sender.isDestroyed() || sender.id !== mainWindow.webContents.id) {
-    throw new Error(`IPC ${channel} 已拒绝：来源不是主窗口`)
-  }
-  const frame = event.senderFrame
-  if (!frame || frame.parent !== null) {
-    throw new Error(`IPC ${channel} 已拒绝：来源不是主框架`)
-  }
-  const frameUrl = frame.url || sender.getURL()
-  if (!isTrustedRendererUrl(frameUrl)) {
-    throw new Error(`IPC ${channel} 已拒绝：来源页面不可信（${frameUrl}）`)
-  }
-}
-
-/**
- * 拒绝时返回统一的 `{ ok:false, error }`，让工具类 IPC 保持原有返回形状。
- */
-function denyUntrustedSender(
-  event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent,
-  channel: string,
-): { ok: false; error: string } | null {
-  try {
-    assertTrustedIpcSender(event, channel)
-    return null
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    appendDiag(`ipc-denied ${channel} ${message}`)
-    return { ok: false, error: message }
-  }
-}
+// 敏感 IPC 发送方校验的公共实现见 ./ipc-trust：只接受已登记的自有窗口
+// （默认主窗口）主框架、且来源页面为应用自身页面（dev 同源 / dist/index.html）。
+configureTrustedIpc({
+  devServerUrl: VITE_DEV_SERVER_URL,
+  rendererIndexHtml: indexHtml,
+  onDenied: (channel, message) => appendDiag(`ipc-denied ${channel} ${message}`),
+})
 
 function applicationAssetPath(fileName: string) {
   return VITE_DEV_SERVER_URL
@@ -457,6 +415,8 @@ async function createWindow() {
   }
 
   // 页面自己的 document.title 不覆盖任务栏悬停名称。
+  registerTrustedAppWindow(win, 'main')
+
   win.on('page-title-updated', (event) => {
     event.preventDefault()
     win?.setTitle(APP_DISPLAY_NAME)
@@ -781,6 +741,7 @@ app.whenReady().then(async () => {
   registerWechatGatewayHandlers()
   registerMemoryNoteHandlers()
   registerModelKeyHandlers()
+  registerAuthTokenHandlers()
   registerModelProviderHandlers()
   registerSettingsStorageHandlers()
   registerPaymentWindowHandlers()
@@ -2077,7 +2038,9 @@ ipcMain.handle('soul:read', async (_, agentName: string) => {
  */
 ipcMain.handle(
   'soul:write',
-  async (_, payload: { agentName?: string; content?: string } = {}) => {
+  async (event, payload: { agentName?: string; content?: string } = {}) => {
+    const denied = denyUntrustedSender(event, 'soul:write')
+    if (denied) return denied
     try {
       const agentName = String(payload.agentName ?? '').trim()
       const content = String(payload.content ?? '')
@@ -2166,7 +2129,9 @@ ipcMain.handle('checkpoint:clear', async (_, key: string) => {
 
 ipcMain.handle(
   'memory:save-agent-soul',
-  async (_, agentName: string, content: string) => {
+  async (event, agentName: string, content: string) => {
+    const denied = denyUntrustedSender(event, 'memory:save-agent-soul')
+    if (denied) return denied
     return saveSoul(localSoulRoot(), agentName, content)
   },
 )
@@ -2259,7 +2224,9 @@ ipcMain.handle(
 
 ipcMain.handle(
   'skill:save-local',
-  async (_, payload: LocalSkillPayload, userUid: string) => {
+  async (event, payload: LocalSkillPayload, userUid: string) => {
+    const denied = denyUntrustedSender(event, 'skill:save-local')
+    if (denied) return denied
     try {
       const root = await ensureLocalSkillRoot(userUid)
       const saved = await writeLocalSkill(path.join(root, 'skills'), payload)
@@ -2275,7 +2242,9 @@ ipcMain.handle(
 
 ipcMain.handle(
   'skill:sync-system-plugins',
-  async (_, plugins: SystemPluginSkillPayload[], userUid: string) => {
+  async (event, plugins: SystemPluginSkillPayload[], userUid: string) => {
+    const denied = denyUntrustedSender(event, 'skill:sync-system-plugins')
+    if (denied) return denied
     try {
       appendDiag(`skill:sync-system-plugins start uid=${String(userUid)} count=${Array.isArray(plugins) ? plugins.length : 0}`)
       const uid = normalizeSkillUserUid(userUid)
@@ -2313,7 +2282,7 @@ ipcMain.handle(
 ipcMain.handle(
   'skill:run',
   async (
-    _,
+    event,
     raw: {
       skillId?: number
       skillName?: string
@@ -2324,6 +2293,8 @@ ipcMain.handle(
       timeoutMs?: number
     },
   ) => {
+    const denied = denyUntrustedSender(event, 'skill:run')
+    if (denied) return denied
     try {
       appendDiag(
         `skill:run start skill=${String(raw?.skillName ?? raw?.skillId ?? '')} entry=${String(raw?.entrypoint ?? '')}`,
@@ -2410,7 +2381,9 @@ ipcMain.handle(
 
 ipcMain.handle(
   'skill:delete-local',
-  async (_, skillId: number, userUid: string) => {
+  async (event, skillId: number, userUid: string) => {
+    const denied = denyUntrustedSender(event, 'skill:delete-local')
+    if (denied) return denied
     try {
       const root = await ensureLocalSkillRoot(userUid)
       const removed = await deleteLocalSkill(path.join(root, 'skills'), skillId)
@@ -2426,7 +2399,9 @@ ipcMain.handle(
 
 ipcMain.handle(
   'skill:prune-local',
-  async (_, keepSkillIds: number[], userUid: string) => {
+  async (event, keepSkillIds: number[], userUid: string) => {
+    const denied = denyUntrustedSender(event, 'skill:prune-local')
+    if (denied) return denied
     try {
       const root = await ensureLocalSkillRoot(userUid)
       const removed = await pruneLocalSkills(
@@ -2448,7 +2423,9 @@ ipcMain.handle(
 )
 ipcMain.handle(
   'web:tool',
-  async (_, name: string, args: Record<string, unknown> = {}) => {
+  async (event, name: string, args: Record<string, unknown> = {}) => {
+    const denied = denyUntrustedSender(event, 'web:tool')
+    if (denied) return denied
     try {
       appendDiag(`web:tool start ${name} ${JSON.stringify(args).slice(0, 200)}`)
       const result = (await runWebTool(name, args)) as {
@@ -2526,10 +2503,14 @@ function blockedTerminalSystemRoot(command: string): string {
 ipcMain.handle(
   'external-browser:execute',
   async (
-    _,
+    event,
     action: string,
     args: Record<string, unknown> = {},
-  ) => executeExternalBrowser(action, args),
+  ) => {
+    const denied = denyUntrustedSender(event, 'external-browser:execute')
+    if (denied) return denied
+    return executeExternalBrowser(action, args)
+  },
 )
 
 ipcMain.handle('terminal:tool', async (event, name: string, args: Record<string, any> = {}) => {

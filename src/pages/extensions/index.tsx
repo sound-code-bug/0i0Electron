@@ -33,11 +33,11 @@ function NavSkeleton() {
 function CardSkeleton() {
   return (
     <div
-      className="flex h-full flex-col rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-4"
+      className="flex h-full flex-col rounded-2xl bg-(--color-bg-secondary) p-5 ring-1 ring-(--color-border)/70"
       aria-hidden="true"
     >
       <div className="flex items-start gap-3">
-        <span className="size-11 shrink-0 animate-pulse rounded-xl bg-(--color-surface-muted)" />
+        <span className="size-12 shrink-0 animate-pulse rounded-2xl bg-(--color-surface-muted)" />
         <div className="min-w-0 flex-1 space-y-2 pt-0.5">
           <div className="h-3.5 w-3/5 animate-pulse rounded bg-(--color-border)" />
           <div className="h-2.5 w-2/5 animate-pulse rounded bg-(--color-border)/60" />
@@ -61,7 +61,7 @@ function CardSkeleton() {
 function ExtensionsSkeleton() {
   return (
     <div
-      className="grid grid-cols-1 gap-6 lg:grid-cols-[188px_minmax(0,1fr)] lg:gap-8"
+      className="grid grid-cols-1 gap-6 lg:grid-cols-[204px_minmax(0,1fr)] lg:gap-6"
       aria-busy="true"
       aria-label="加载中"
     >
@@ -102,7 +102,7 @@ function ExtensionsSkeleton() {
         </div>
 
         {/* 卡片网格 */}
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(232px,1fr))] gap-3.5">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(264px,1fr))] gap-4">
           {Array.from({ length: 8 }).map((_, index) => (
             <CardSkeleton key={index} />
           ))}
@@ -117,9 +117,11 @@ function ExtensionsSkeleton() {
 export default function ExtensionsPage() {
   const [extensions, setExtensions] = useState<Skill[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError("");
     try {
       const [publicResponse, mineResponse] = await Promise.all([
         getExtensions(),
@@ -143,9 +145,20 @@ export default function ExtensionsPage() {
             item,
           ]),
       );
-      // 本地精选技能不依赖服务端目录，直接并入商店展示。
-      const local = [...LOCAL_FEATURED_SKILLS];
-      setExtensions([...local, ...merged.values()]);
+      // 本地精选技能标注来源 source=featured；与后端 ID/名称冲突时以后端为准去重。
+      const backend = [...merged.values()];
+      const backendIds = new Set(backend.map((i) => i.id));
+      const backendNames = new Set(backend.map((i) => i.name));
+      const local = LOCAL_FEATURED_SKILLS.filter(
+        (i) => !backendIds.has(i.id) && !backendNames.has(i.name),
+      );
+      setExtensions([...local, ...backend]);
+    } catch (error) {
+      setLoadError(
+        error instanceof Error && error.message
+          ? error.message
+          : "扩展目录加载失败，请检查网络后重试",
+      );
     } finally {
       setLoading(false);
     }
@@ -158,7 +171,19 @@ export default function ExtensionsPage() {
   return (
     <div className="min-h-full bg-(--color-bg-primary) text-(--color-text-primary)">
       <div className="mx-auto w-full max-w-[1440px] p-4 sm:p-6 lg:p-8">
-        {loading ? <ExtensionsSkeleton /> : <SkillsView skills={extensions} />}
+        {loading ? (
+          <ExtensionsSkeleton />
+        ) : loadError ? (
+          <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-(--color-border) bg-(--color-bg-secondary)/60 px-6 py-16 text-center" role="alert">
+            <p className="text-[14px] font-semibold text-(--color-text-primary)">扩展目录没有加载出来</p>
+            <p className="mt-1 max-w-[48ch] text-[12px] leading-5 text-(--color-text-secondary)">{loadError}</p>
+            <button type="button" onClick={() => void load()} className="mt-4 inline-flex h-8 cursor-pointer items-center rounded-full bg-(--color-accent-strong) px-4 text-[12.5px] font-medium text-(--color-accent-fg)">
+              重新加载
+            </button>
+          </div>
+        ) : (
+          <SkillsView skills={extensions} />
+        )}
       </div>
     </div>
   );

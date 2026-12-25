@@ -3,6 +3,7 @@ import { getClientToken } from '@/services/api'
 import { clientFetch } from '@/services/api'
 import { resolveApiBaseURL } from '@/utils/request'
 import type { VoiceRealtimeEvent } from '@/types/voice-realtime'
+import { getDialogueToolDefs } from '@/services/dialogue-toolset'
 
 const INPUT_RATE = 16000
 const FRAME_SAMPLES = 320
@@ -32,6 +33,84 @@ function resample(input: Float32Array, fromRate: number, toRate: number): Float3
   return out
 }
 
+function microphoneErrorMessage(error: unknown): string {
+  const name = error instanceof Error ? error.name : ''
+  if (name === 'NotAllowedError') {
+    return '麦克风权限被拒绝，请在系统设置里允许本应用使用麦克风'
+  }
+  if (name === 'NotFoundError') {
+    return '没有找到可用的麦克风设备'
+  }
+  if (name === 'NotReadableError' || name === 'AbortError') {
+    return '麦克风无法读取，可能正被其他程序占用或蓝牙耳麦正在切换'
+  }
+  if (name === 'OverconstrainedError') {
+    return '麦克风不支持所需的音频参数'
+  }
+  return (
+    '无法打开麦克风：' +
+    (error instanceof Error ? error.message : String(error))
+  )
+}
+
+function normalizePlaybackSpeed(value: number): number {
+  return Math.min(2, Math.max(0.5, Number.isFinite(value) ? value : 1))
+}
+
+function sanitizeSeedToolSchema(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(sanitizeSeedToolSchema)
+  }
+  if (!value || typeof value !== 'object') return value
+  const output: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value)) {
+    if (
+      key === 'enum' &&
+      Array.isArray(entry) &&
+      entry.some((item) => typeof item !== 'string')
+    ) {
+      // Seed Realtime 的 Go schema 只接受字符串 enum，数字约束改由 description 表达。
+      continue
+    }
+    output[key] = sanitizeSeedToolSchema(entry)
+  }
+  return output
+}
+
+function toSeedToolDefinitions(definitions: unknown[]): unknown[] {
+  const result: unknown[] = []
+  for (const definition of definitions) {
+    if (!definition || typeof definition !== 'object') continue
+    const item = definition as {
+      description?: unknown
+      function?: {
+        description?: unknown
+        name?: unknown
+        parameters?: unknown
+      }
+      name?: unknown
+      parameters?: unknown
+      type?: unknown
+    }
+    const fn = item.function && typeof item.function === 'object'
+      ? item.function
+      : item
+    const name = String(fn.name ?? '').trim()
+    if (!name || name === 'set_realtime_speech_speed') continue
+    const parameters =
+      fn.parameters && typeof fn.parameters === 'object'
+        ? fn.parameters
+        : { type: 'object', properties: {} }
+    result.push({
+      type: 'function',
+      name,
+      description: String(fn.description ?? ''),
+      parameters: sanitizeSeedToolSchema(parameters),
+    })
+  }
+  return result
+}
+
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = ''
   const chunk = 0x8000
@@ -54,6 +133,12 @@ export function useRealtimeVoiceCall(options: {
   conversationId: string
   agentId?: string
   speakerOn: boolean
+  speed: number
+  onClientToolCall?: (call: {
+    callId: string
+    name: string
+    arguments: string
+  }) => void
 }) {
   const [active, setActive] = useState(false)
   const [connecting, setConnecting] = useState(false)
@@ -62,11 +147,22 @@ export function useRealtimeVoiceCall(options: {
   const [userTranscript, setUserTranscript] = useState('')
   const speakerOnRef = useRef(options.speakerOn)
   speakerOnRef.current = options.speakerOn
+  const manualSpeedRef = useRef(normalizePlaybackSpeed(options.speed))
+  const playbackSpeedRef = useRef(manualSpeedRef.current)
+  const clientToolHandlerRef = useRef(options.onClientToolCall)
+  clientToolHandlerRef.current = options.onClientToolCall
   const captureRef = useRef<{ stop: () => void } | null>(null)
   const playContextRef = useRef<AudioContext | null>(null)
   const playTimeRef = useRef(0)
   const userTextRef = useRef('')
   const assistantTextRef = useRef('')
+
+  useEffect(() => {
+    const next = normalizePlaybackSpeed(options.speed)
+    if (Math.abs(next - manualSpeedRef.current) < 0.001) return
+    manualSpeedRef.current = next
+    playbackSpeedRef.current = next
+  }, [options.speed])
 
   const stopPlayback = useCallback(() => {
     playTimeRef.current = 0
@@ -96,10 +192,12 @@ export function useRealtimeVoiceCall(options: {
     }
     const source = context.createBufferSource()
     source.buffer = buffer
+    source.playbackRate.value = playbackSpeedRef.current
     source.connect(context.destination)
     const startAt = Math.max(context.currentTime, playTimeRef.current)
     source.start(startAt)
-    playTimeRef.current = startAt + buffer.duration
+    playTimeRef.current =
+      startAt + buffer.duration / playbackSpeedRef.current
   }, [])
 
   const persistTurn = useCallback(
@@ -191,22 +289,34 @@ export function useRealtimeVoiceCall(options: {
     setAssistantSpeaking(false)
   }, [stopCapture, stopPlayback])
 
-  const start = useCallback(async (): Promise<{ ok: boolean; error?: string; stream?: MediaStream | null }> => {
+  const start = useCallback(async (): Promise<{
+    ok: boolean
+    error?: string
+    fallback?: boolean
+    stream?: MediaStream | null
+  }> => {
     const token = getClientToken()
     if (!token || !window.voiceRealtime) {
       return { ok: false, error: '实时通话不可用' }
     }
     setConnecting(true)
     setError('')
+    const agentId = Number(options.agentId) || undefined
+    const tools = toSeedToolDefinitions(
+      getDialogueToolDefs(agentId, options.conversationId),
+    )
     const result = await window.voiceRealtime.start({
       apiBase: resolveApiBaseURL(),
       token,
       conversationId: options.conversationId,
-      agentId: Number(options.agentId) || undefined,
+      agentId,
+      tools,
     })
     if (!result.ok) {
       setConnecting(false)
-      setError(result.error || '实时通话连接失败')
+      if (!result.fallback) {
+        setError(result.error || '实时通话连接失败')
+      }
       return result
     }
     try {
@@ -217,7 +327,7 @@ export function useRealtimeVoiceCall(options: {
     } catch (error) {
       await window.voiceRealtime.stop()
       setConnecting(false)
-      const message = error instanceof Error ? error.message : '无法打开麦克风'
+      const message = microphoneErrorMessage(error)
       setError(message)
       return { ok: false, error: message }
     }
@@ -235,6 +345,27 @@ export function useRealtimeVoiceCall(options: {
         setAssistantSpeaking(false)
         return
       }
+      if (event.type === 'turn-started') {
+        playbackSpeedRef.current = manualSpeedRef.current
+        return
+      }
+      if (event.type === 'playback-speed') {
+        playbackSpeedRef.current = normalizePlaybackSpeed(event.speed)
+        return
+      }
+      if (event.type === 'client-tool-call') {
+        clientToolHandlerRef.current?.({
+          callId: event.callId,
+          name: event.name,
+          arguments: event.arguments,
+        })
+        return
+      }
+      if (event.type === 'interrupted') {
+        stopPlayback()
+        setAssistantSpeaking(false)
+        return
+      }
       if (event.type === 'assistant-speaking') {
         setAssistantSpeaking(event.active)
         if (event.active) {
@@ -246,7 +377,15 @@ export function useRealtimeVoiceCall(options: {
         return
       }
       if (event.type === 'user-transcript') {
-        if (event.text) setUserTranscript(event.text)
+        if (!event.text) {
+          setUserTranscript('')
+        } else if (event.final) {
+          setUserTranscript(event.text)
+        } else {
+          setUserTranscript((current) =>
+            event.text.startsWith(current) ? event.text : `${current}${event.text}`,
+          )
+        }
         if (event.final && event.text.trim()) {
           persistTurn('user', event.text)
           userTextRef.current = ''
@@ -265,7 +404,7 @@ export function useRealtimeVoiceCall(options: {
         playPcm(event.pcm, event.sampleRate)
       }
     })
-  }, [persistTurn, playPcm])
+  }, [persistTurn, playPcm, stopPlayback])
 
   useEffect(() => () => {
     void stop()

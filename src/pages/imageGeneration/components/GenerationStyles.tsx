@@ -13,6 +13,14 @@ export default function GenerationStyles() {
         0%   { background-position: -400px 0; }
         100% { background-position: 400px 0; }
       }
+      @keyframes params-pop-in {
+        from { opacity: 0; transform: translateY(8px) scale(0.98); }
+        to   { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      @keyframes params-pop-out {
+        from { opacity: 1; transform: translateY(0) scale(1); }
+        to   { opacity: 0; transform: translateY(8px) scale(0.98); }
+      }
     `}</style>
   )
 }
