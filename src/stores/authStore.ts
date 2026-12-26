@@ -13,7 +13,8 @@ import { clearConversationMaxPermissions } from '@/services/conversation-max-per
 import { clearExecutionFirstModes } from '@/services/execution-first-mode'
 import { useNotificationStore } from '@/stores/notificationStore'
 import { clearAllBodyProfiles } from '@/utils/body-profile'
-import { onUnauthorized } from '@/utils/request'
+import { AUTH_EXPIRED_MESSAGE, onUnauthorized } from '@/utils/request'
+import { message } from '@/components/ui/message'
 
 /** 会话存储键（与旧版 localStorage 键一致，兼容已有本地数据） */
 const SESSION_KEY = 'auth:session'
@@ -317,14 +318,27 @@ if (typeof window !== 'undefined') {
 }
 
 /**
- * 401 登录失效（token 已被请求层清除）必须视为登出。
- *
- * 之前只清用户态数据、保留 session.user，导致左下角继续按本地会话显示“已登录”，
- * 而所有接口都在 401。这里同时清会话，侧栏会立即回到未登录状态；
- * 跳转仍由需要登录的页面（如 AuthGuard）决定，避免后台轮询把普通浏览打断。
+ * 401 登录失效（refresh 一次仍失败、token 已被请求层清除）必须视为登出：
+ * 清会话（access/refresh 一并清掉）、明确提示，并跳登录页重新登录。
+ * 游客本来就没有凭证时请求 401 不强制跳转，避免打断可选登录的浏览；
+ * 独立窗口（设置/通话等）只提示不跳转，由主窗口完成重新登录。
+ * 登录成功后 setClientAuthSession 写入新 token，请求层锁存自动解除。
  */
-onUnauthorized(() => {
+onUnauthorized(({ hadToken }) => {
+  const hadSession = hadToken || Boolean(useAuthStore.getState().user)
   useAuthStore.getState().clearSession()
+  if (!hadSession || typeof window === 'undefined') return
+  message.error(AUTH_EXPIRED_MESSAGE)
+  const hashPath = window.location.hash.replace(/^#/, '').split('?')[0]
+  const independentWindow = [
+    '/settings-window',
+    '/graph-preview',
+    '/reference-picker-window',
+    '/voice-call-window',
+  ].includes(hashPath)
+  if (!independentWindow && hashPath !== '/login') {
+    window.location.hash = '#/login?reason=auth-expired'
+  }
 })
 
 /**

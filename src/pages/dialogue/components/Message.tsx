@@ -19,7 +19,7 @@ import {
   RotateCw,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
-import { VoiceReply } from "./VoiceReply";
+import { VoiceReply, emotionEmoji } from "./VoiceReply";
 import type { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -96,6 +96,143 @@ function extractMarkdownImages(text: string): {
     .trim();
 
   return { text: cleaned, images };
+}
+
+
+/** 语音条渲染数据：从工具记录还原（工具结果随消息落库，刷新后仍在）。 */
+interface VoiceBarData {
+  key: string;
+  kind: "voice" | "preview";
+  text: string;
+  durationSeconds?: number;
+  expression?: string;
+  /** 模型决定的情绪与强度：语音条小标记 + 重播透传 */
+  emotion?: string;
+  intensity?: number;
+  /** voice_bar 缓存字段：有 audioUrl 重播直接播缓存，不按当前音色重新合成 */
+  audioUrl?: string;
+  audioPath?: string;
+  voiceProfileVersion?: string;
+  cacheKey?: string;
+  cacheHit?: boolean;
+}
+
+function parseToolJson(raw?: string): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+  } catch { return {}; }
+}
+
+/*
+ * speak_text / adjust_voice 只自动播放一次是不够的：播放完界面上什么都不留，
+ * 用户没法重听。此前 VoiceReply 只挂在 item.voiceReply 标记上，而该标记
+ * 从未被置 true，语音条因此从不渲染。这里改从工具记录派生：
+ * 新结果带 voice_bar（文本/时长/表情/情绪/强度 + audio_url/audio_path/
+ * voice_profile_version/cache_key/cache_hit 缓存字段），旧历史按工具参数兜底
+ * （speak_text 的 text、adjust_voice 的 preview_text 或默认试听句），
+ * 工具记录本身随消息持久化，刷新/重进会话语音条仍在、可点击重播。
+ */
+function voiceBarsFromTools(tools: ToolRecord[]): VoiceBarData[] {
+  const bars: VoiceBarData[] = [];
+  for (const tool of tools) {
+    if (tool.name !== "speak_text" && tool.name !== "adjust_voice") continue;
+    if (tool.status !== "done") continue;
+    const result = parseToolJson(tool.result);
+    if (result.ok === false) continue;
+    const args = parseToolJson(tool.args);
+    const bar = (result.voice_bar ?? {}) as Record<string, unknown>;
+    const preview = tool.name === "adjust_voice" || bar.kind === "preview";
+    const text = String(
+      bar.text ??
+        (preview
+          ? String(args.preview_text ?? "").trim() ||
+            "你好呀，这是我调整之后的声音，你听听喜不喜欢。"
+          : args.text ?? ""),
+    ).trim();
+    if (!text) continue;
+    const duration = Number(bar.duration_seconds ?? 0);
+    const rawIntensity = Number(bar.intensity ?? args.intensity);
+    bars.push({
+      key: tool.id || `${tool.name}-${bars.length}`,
+      kind: preview ? "preview" : "voice",
+      text,
+      durationSeconds: duration > 0 ? Math.ceil(duration) : undefined,
+      expression:
+        String(bar.expression ?? args.expression ?? "").trim() || undefined,
+      emotion:
+        String(bar.emotion ?? args.emotion ?? result.emotion ?? "").trim() ||
+        undefined,
+      intensity: Number.isFinite(rawIntensity)
+        ? Math.min(1, Math.max(0, rawIntensity))
+        : undefined,
+      audioUrl:
+        String(bar.audio_url ?? result.audio_url ?? "").trim() || undefined,
+      audioPath:
+        String(bar.audio_path ?? result.audio_path ?? "").trim() || undefined,
+      voiceProfileVersion:
+        String(
+          bar.voice_profile_version ?? result.voice_profile_version ?? "",
+        ).trim() || undefined,
+      cacheKey:
+        String(bar.cache_key ?? result.cache_key ?? "").trim() || undefined,
+      cacheHit:
+        typeof bar.cache_hit === "boolean"
+          ? bar.cache_hit
+          : typeof result.cache_hit === "boolean"
+            ? result.cache_hit
+            : undefined,
+    });
+  }
+  /*
+   * 去重：一次调音色里 adjust_voice 试听 + 随后的 speak_text 是同一件事，
+   * 只显示一条语音条，由 speak_text 承载；纯调音色（无 speak_text）时
+   * 保留试听那条保证可重播。相同文本的重复记录也只留一条。
+   */
+  const hasVoice = bars.some((bar) => bar.kind === "voice");
+  const seen = new Set<string>();
+  return bars.filter((bar) => {
+    if (hasVoice && bar.kind === "preview") return false;
+    // 同文本但不同音色版本/音频是两条不同的语音，不能按文本去重掉。
+    const dedupKey = [
+      bar.text,
+      bar.cacheKey ?? "",
+      bar.audioUrl ?? "",
+      bar.voiceProfileVersion ?? "",
+      bar.emotion ?? "",
+    ].join("::");
+    if (seen.has(dedupKey)) return false;
+    seen.add(dedupKey);
+    return true;
+  });
+}
+
+/**
+ * 表情由模型决定：finish_turn / 语音工具的 expression 参数，或消息字段。
+ * 缺 expression 时用同轮 emotion 兜底显示（仅显示层 emoji 映射，
+ * 情绪本身仍是模型给的，前端不判断情绪），保证表情与 emotion 一致。
+ */
+function expressionFromTools(tools: ToolRecord[]): string {
+  let emotionFallback = "";
+  for (let i = tools.length - 1; i >= 0; i -= 1) {
+    const tool = tools[i];
+    if (!["finish_turn", "speak_text", "adjust_voice"].includes(tool.name)) continue;
+    const args = parseToolJson(tool.args);
+    const result = parseToolJson(tool.result);
+    const bar = (result.voice_bar ?? {}) as Record<string, unknown>;
+    const value = String(
+      args.expression ?? bar.expression ?? result.expression ?? "",
+    ).trim();
+    if (value) return value.slice(0, 16);
+    if (!emotionFallback) {
+      const emotion = String(
+        args.emotion ?? bar.emotion ?? result.emotion ?? "",
+      ).trim();
+      emotionFallback = emotionEmoji(emotion) || emotion.slice(0, 16);
+    }
+  }
+  return emotionFallback;
 }
 
 const MARKDOWN_COMPONENTS: Components = {  p: ({ children }) => (
@@ -371,7 +508,11 @@ export default function Message({
     }
   }, [itemStreaming]);
   const [narrationExpanded, setNarrationExpanded] = useState(false);
-  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [failedAvatarSrc, setFailedAvatarSrc] = useState<string | null>(null);
+  // 头像地址/消息变化时重试加载，避免附件代理修复前的一次 404 永久锁死首字兜底。
+  useEffect(() => {
+    setFailedAvatarSrc(null);
+  }, [item.id, characterOverride?.avatarUrl, item.role === "ai" ? item.speakerAvatarUrl : undefined]);
   /** 点开的大图（Markdown 正文里的图片） */
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const copiedTimerRef = useRef<number | null>(null);
@@ -808,7 +949,7 @@ export default function Message({
     (item.speakerName
       ? dialogueCharacters.byName[item.speakerName]
       : undefined);
-  const character = characterOverride ??
+  const baseCharacter = characterOverride ??
     loadedCharacter ??
     characters[item.charId] ?? {
     id: item.charId,
@@ -819,6 +960,16 @@ export default function Message({
     status: "",
     emotion: "",
     avatarUrl: item.speakerAvatarUrl,
+  };
+  // 与会话列表同一数据源：任一来源有头像图就用图，speakerAvatarUrl 兜底，
+  // 避免 characterOverride 只有首字时把已有头像盖掉。
+  const character = {
+    ...baseCharacter,
+    avatarUrl:
+      baseCharacter.avatarUrl ||
+      item.speakerAvatarUrl ||
+      loadedCharacter?.avatarUrl ||
+      undefined,
   };
   const rawSpeakerName = item.speakerName?.trim() ?? "";
   const genericSpeaker =
@@ -893,17 +1044,18 @@ export default function Message({
   // 同回合的续段与上一段共用左侧留白，不再重复头像（也不画占位符），
   // 让「旁白 → 这一步的工具 → 下一句旁白」看起来是一段连续的过程。
   const continued = item.role === "ai" && item.continuedFromPrevious === true;
-  const avatarNode = storyMode ? null : character.avatarUrl && !avatarFailed ? (
+  const avatarSrc = character.avatarUrl ? attachUrl(character.avatarUrl) : "";
+  const avatarNode = storyMode ? null : avatarSrc && failedAvatarSrc !== avatarSrc ? (
       <img
-        src={attachUrl(character.avatarUrl)}
+        src={avatarSrc}
         alt={character.name}
-        onError={() => setAvatarFailed(true)}
-        className="h-8 w-8 max-w-none shrink-0 aspect-square rounded-md border border-(--dlg-border) object-cover"
+        onError={() => setFailedAvatarSrc(avatarSrc)}
+        className="h-8 w-8 max-w-none shrink-0 aspect-square rounded-lg border border-(--dlg-border) object-cover"
         style={continued ? { visibility: "hidden" } : undefined}
       />
     ) : (
       <span
-        className="flex size-8 shrink-0 items-center justify-center rounded-md border border-(--dlg-border) text-[11px] font-medium text-white"
+        className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-(--dlg-border) text-[11px] font-medium text-white"
         style={{
           background: character.color,
           ...(continued ? { visibility: "hidden" as const } : {}),
@@ -967,6 +1119,8 @@ export default function Message({
   });
   const spokenText = item.voiceReply && !item.streaming && !item.voiceCall
     ? renderedLines.map(({ reply }) => reply).join("\n").trim() : "";
+  const voiceBars = item.streaming || item.voiceCall ? [] : voiceBarsFromTools(toolList);
+  const expression = (item.expression || expressionFromTools(toolList)).trim();
   const showTranscript = transcriptId === item.id;
   const inlineImageSources = new Set(
     renderedLines.flatMap((line) =>
@@ -1180,6 +1334,55 @@ export default function Message({
       : undefined;
 
   /*
+   * 生图工具失败（上游 502、超时等）：占位槽只跟随 running 状态，
+   * 工具一结束占位就消失、又没有成品图顶替，界面退回「思考中」，
+   * 用户完全不知道图已经失败了。这里在占位原来的位置留一张失败卡，
+   * 占位淡出后无缝接上。同条消息里已有成功出图时不显示，避免
+   * 「先失败、重试成功」还挂着一张失败卡。
+   */
+  const failedImageTool =
+    !pendingImageTool &&
+    !interruptedImageTool &&
+    !item.imageUrl &&
+    !imagesAlreadyShown &&
+    !toolList.some(
+      (tool) => IMAGE_TOOL_NAMES.has(tool.name) && tool.status === "done",
+    )
+      ? [...toolList]
+          .reverse()
+          .find(
+            (tool) =>
+              IMAGE_TOOL_NAMES.has(tool.name) && tool.status === "error",
+          )
+      : undefined;
+  const failedImageHint = (() => {
+    if (!failedImageTool) return "";
+    const raw = String(failedImageTool.result ?? "");
+    let detail = raw;
+    try {
+      const parsed = JSON.parse(raw) as { error?: unknown };
+      if (typeof parsed.error === "string" && parsed.error.trim()) {
+        detail = parsed.error;
+      }
+    } catch {
+      // 结果不是 JSON 时按原文判断
+    }
+    if (/502|503|504|upstream|temporarily unavailable|暂时不可用/i.test(detail)) {
+      return "图片服务暂时不可用，这张没能生成出来。本次未扣积分，过一会儿让我再拍一张就好。";
+    }
+    if (/timed out|timeout|超时/i.test(detail)) {
+      return "连接图片服务超时，这张没能生成出来。本次未扣积分，可以让我再试一次。";
+    }
+    if (/审核|moderation|inappropriate|sensitive/i.test(detail)) {
+      return "这张没能通过图片审核。本次未扣积分，换个衣服或构图再拍吧。";
+    }
+    return "这张没能生成出来。本次未扣积分，可以让我再试一次。";
+  })();
+  // 失败/中断占位与生成占位同比例同尺寸，失败时原地换文案，高度不塌。
+  const failedImageAspect = imageAspectFromArgs(failedImageTool?.args);
+  const interruptedImageAspect = imageAspectFromArgs(interruptedImageTool?.args);
+
+  /*
    * 页面刷新会把正在执行的工具在历史转换时标成中断（没有可恢复的客户端 Promise）。
    * 如果服务端这一轮还在等结果（pendingToolCalls），这些调用其实还能继续：
    * 原 tool_call_id 和参数都在，重跑一次把结果回传就能续上整轮。
@@ -1211,10 +1414,8 @@ export default function Message({
   if (isEmptyAiShell) return null;
 
   /*
-   * 「只有执行记录、正文还没到」的中间态：按上面的 showBubble 判定不出空气泡，
-   * 结果只剩一行执行记录 + 一行耗时悬在消息列里，左边缘、圆角和底色都跟
-   * 上下有气泡包着的回答对不上。这里把它包进与正文气泡同款的容器，
-   * 让等待期间这一屏也读作「一条消息」，与上方已显示的回答气泡严格对齐。
+   * 「只有执行记录、正文还没到」的中间态与有正文时共用同一套紧凑小字
+   * 执行行（无气泡背景），全场景样式统一。
    */
   const hasVisibleTurnBody =
     renderedLines.some((line) => line.showBubble || line.replyImages.length > 0) ||
@@ -1224,16 +1425,12 @@ export default function Message({
     showVideoPlaceholder ||
     videoPlaceholderVisible ||
     Boolean(interruptedImageTool) ||
+    Boolean(failedImageTool) ||
     resumableInterruptedTools.length > 0 ||
     Boolean(waitingForUser) ||
     Boolean(item.webSearch) ||
     Boolean(fallbackChoice) ||
     toolList.some((tool) => !chipTools.includes(tool));
-  const workingOnlyShell =
-    item.role === "ai" &&
-    !hasVisibleTurnBody &&
-    !statusAreaActive &&
-    (chipTools.length > 0 || processLines.length > 0);
   /*
    * 状态区接管本回合过程时，只有执行记录、还没有正文的中间态整条不渲染：
    * 过程已经在状态区里说了，这里再留一个「名字 + 空行」只是重复占高度。
@@ -1284,6 +1481,73 @@ export default function Message({
   ) : null;
   const compactVoiceMessage = Boolean(spokenText) && !showTranscript;
 
+  /*
+   * 图片槽位固定排在回复文字前面，按发生顺序显示。
+   *
+   * 工具先跑、模型后回复：生成中占位在上、流式回复在下；回合收尾后
+   * 多段合并成一条消息，正文是工具之后的最终回复。如果这里仍按
+   * 「文字 → 占位」渲染，回复完文字就会翻到占位上面，顺序全乱。
+   * 占位、失败占位、成品图共用同一个槽位，位置从头到尾不动。
+   */
+  /*
+   * 正文里工具生成的成品图统一提到所有文字气泡前面。
+   * 只提到它所在那一行前面不够：回复有两段文字时，第一段仍在图上面，
+   * 变成「消息 → 图片 → 消息」，和生成时的「图片 → 消息 → 消息」对不上。
+   */
+  const hoistedToolImages = [
+    ...new Map(
+      renderedLines
+        .flatMap((line) => line.replyImages)
+        .filter((image) => imageAspectByUrl.has(attachIdentity(image.url)))
+        .map((image) => [attachIdentity(image.url), image] as const),
+    ).values(),
+  ];
+  const imageSlotNode = (
+    <>
+      {!failedImageTool &&
+        !interruptedImageTool &&
+        (showImagePlaceholder ||
+          (imagePlaceholderVisible &&
+            !item.imageUrl &&
+            !imagesAlreadyShown)) && (
+          <ImageGenerationPlaceholder
+            hint={imagePlaceholderHint}
+            aspect={imagePlaceholderAspect}
+          />
+        )}
+      {interruptedImageTool && (
+        <ImageGenerationPlaceholder
+          status="failed"
+          title="图片生成已中断"
+          hint="页面刷新后这张图没能拍完。想继续的话，让我再拍一张就好。"
+          aspect={interruptedImageAspect}
+        />
+      )}
+      {failedImageTool && (
+        <ImageGenerationPlaceholder
+          status="failed"
+          hint={failedImageHint}
+          aspect={failedImageAspect}
+        />
+      )}
+      {item.imageUrl && !inlineImageSources.has(attachIdentity(item.imageUrl)) && (
+        <ImageMessage
+          imageUrl={item.imageUrl}
+          initialRatio={imageAspectByUrl.get(attachIdentity(item.imageUrl))}
+          plain
+        />
+      )}
+      {hoistedToolImages.map((image, imageIndex) => (
+        <ImageMessage
+          key={`${item.id}-tool-img-${imageIndex}`}
+          imageUrl={image.url}
+          initialRatio={imageAspectByUrl.get(attachIdentity(image.url))}
+          plain
+        />
+      ))}
+    </>
+  );
+
   return (
     <>
       <div className={`${compactVoiceMessage ? "voice-message " : ""}flex w-full items-start gap-2`}>
@@ -1298,6 +1562,9 @@ export default function Message({
                 <span className="text-[12px] font-semibold leading-5" style={{ color: character.color }}>
                   {displayName}
                 </span>
+              )}
+              {!continued && expression && (
+                <span className="text-[13px] leading-5" title="表情" aria-label={`表情 ${expression}`}>{expression}</span>
               )}
               {liveStatus}
               {!continued && <MemoryBadge count={item.memoryUsed} />}
@@ -1314,29 +1581,45 @@ export default function Message({
              * 视线全被重复标签切碎。续段自己的工具记录仍然保留——那是这一步
              * 真实发生的事，不能丢。
              */}
-            {workingOnlyShell ? (
-              /*
-               * 只有执行记录、正文还没到的中间态：外面套一层与正文气泡
-               * 完全同款的容器（同边框/底色/圆角/内边距/阴影/最大宽度），
-               * 让这一屏的左边缘、宽度和圆角都跟上下有气泡的回答对齐，
-               * 而不是一坨裸排小字悬在对话流里。
-               */
-              <div className="w-fit max-w-[85%] rounded-2xl border border-(--dlg-bubble-assistant-border) bg-(--dlg-bubble-assistant-bg) px-3.5 py-2 shadow-[var(--dlg-bubble-assistant-shadow)]">
-                {chipsRow}
-              </div>
-            ) : hasChipsRow ? (
-              chipsRow
-            ) : null}
+            {/* 工具执行行全场景统一紧凑小字样式（无气泡背景），
+                无正文中间态与有正文时一致，不再套大气泡。 */}
+            {hasChipsRow ? chipsRow : null}
             <WebSearchSources
               summary={item.webSearch}
               onOpenLink={onOpenLink}
             />
 
-            {spokenText && (
+            {spokenText && voiceBars.length === 0 && (
               <VoiceReply key={item.id} speechKey={item.lines.join("\n")} text={spokenText} agentId={agentId}
                 expanded={showTranscript} onExpand={(open) => setTranscriptId(open ? item.id : null)} />
             )}
-            {renderedLines.map(({ index, reply, replyImages, showBubble }) => (
+            {voiceBars.map((bar) => (
+              <VoiceReply
+                key={bar.key}
+                speechKey={`${item.id}-${bar.key}-${bar.text}`}
+                text={bar.text}
+                agentId={agentId ?? item.agentId}
+                initialSeconds={bar.durationSeconds}
+                emotion={bar.emotion}
+                intensity={bar.intensity}
+                expression={bar.expression}
+                audioUrl={bar.audioUrl}
+                audioPath={bar.audioPath}
+                voiceProfileVersion={bar.voiceProfileVersion}
+                cacheKey={bar.cacheKey}
+                cacheHit={bar.cacheHit}
+                expanded={showTranscript}
+                onExpand={(open) => setTranscriptId(open ? item.id : null)}
+              />
+            ))}
+            {imageSlotNode}
+            {renderedLines.map(({ index, reply, replyImages, showBubble }) => {
+              // 工具生成的成品图已统一提到所有气泡前面（imageSlotNode），
+              // 这里只剩正文里其他图片，仍跟在气泡后面。
+              const otherImages = replyImages.filter(
+                (image) => !imageAspectByUrl.has(attachIdentity(image.url)),
+              );
+              return (
               // key 跟着「合并块」的稳定标识走。用 item.id 时，工具轮每追加一条
               // 消息、owner 换成新消息，整段气泡就会重新挂载一次：展开的执行记录
               // 被收起、文字重新排版。改用 dialogueMessageKey 后节点原地更新。
@@ -1366,7 +1649,7 @@ export default function Message({
                     )}
                   </div>
                 )}
-                {replyImages.map((image, imageIndex) => (
+                {otherImages.map((image, imageIndex) => (
                   <ImageMessage
                     key={`${item.id}-${index}-img-${imageIndex}`}
                     imageUrl={image.url}
@@ -1375,38 +1658,14 @@ export default function Message({
                   />
                 ))}
               </div>
-            ))}
-            {/*
-             * 图片一旦在正文里渲染出来，占位必须立刻让位。
-             * 只靠 imagePlaceholderVisible 的 600ms 延迟收尾，会出现
-             * 「图已经出现、下面还挂着一个空槽」的跳动——因为
-             * item.imageUrl 要等工具结果落定才写回，比 markdown 里的图慢半拍。
-             */}
-            {(showImagePlaceholder ||
-              (imagePlaceholderVisible &&
-                !item.imageUrl &&
-                !imagesAlreadyShown)) && (
-              <ImageGenerationPlaceholder
-                hint={imagePlaceholderHint}
-                aspect={imagePlaceholderAspect}
-              />
-            )}
+              );
+            })}
             {(showVideoPlaceholder ||
               (videoPlaceholderVisible && !item.video)) && (
               <VideoGenerationPlaceholder
                 hint={videoPlaceholderMeta.hint}
                 aspect={videoPlaceholderMeta.aspect}
               />
-            )}
-            {interruptedImageTool && (
-              <div className="flex w-fit max-w-full flex-col gap-1 rounded-2xl border border-dashed border-(--dlg-border) bg-(--dlg-surface)/60 px-3.5 py-2.5">
-                <span className="text-[12.5px] font-medium text-(--dlg-text)">
-                  图片生成已中断
-                </span>
-                <span className="text-[11px] leading-snug text-(--dlg-text-muted)">
-                  页面刷新后这张图没能拍完。想继续的话，让我再拍一张就好。
-                </span>
-              </div>
             )}
             {resumableInterruptedTools.length > 0 && onResumeTools && (
               <div className="flex w-fit max-w-full flex-col gap-1.5 rounded-2xl border border-dashed border-(--dlg-border) bg-(--dlg-surface)/60 px-3.5 py-2.5">
@@ -1434,13 +1693,6 @@ export default function Message({
                   登录好了我会自己继续，你不用特意叫我。
                 </p>
               </div>
-            )}
-            {item.imageUrl && !inlineImageSources.has(attachIdentity(item.imageUrl)) && (
-              <ImageMessage
-                imageUrl={item.imageUrl}
-                initialRatio={imageAspectByUrl.get(attachIdentity(item.imageUrl))}
-                plain
-              />
             )}
             {item.video && (
               <VideoMessage

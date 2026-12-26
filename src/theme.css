@@ -1,6 +1,6 @@
 @layer base {
   :root {
-    --color-accent: #16a34a; /* 强调填充：图标、进度条、装饰线（非文本） */
+    --color-accent: #24c67e; /* 主题色：强调填充、选中背景（非文本） */
     --color-accent-hover: #15803d;
     --color-accent-text: #166534; /* 强调文字：白底 7.0:1、绿底 6.3:1（WCAG AA） */
     --color-accent-strong: #15803d; /* 实心按钮底：配 --color-accent-fg 达 5.0:1 */
@@ -128,7 +128,7 @@
     --dlg-code-inline-bg: rgba(28, 27, 24, 0.06);
   }
   .dark {
-    --color-accent: #22c55e; /* 强调填充：图标、进度条、装饰线（非文本） */
+    --color-accent: #24c67e; /* 主题色：强调填充、选中背景（非文本） */
     --color-accent-hover: #4ade80;
     --color-accent-text: #4ade80; /* 强调文字：对比面板底 8.8:1（WCAG AA） */
     --color-accent-strong: #22c55e; /* 实心按钮底：配近黑文字达 10.3:1 */

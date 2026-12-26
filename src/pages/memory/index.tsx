@@ -255,12 +255,15 @@ export default function MemoryLoomPage() {
   const agentEntries = useMemo(() => {
     const byId = new Map<number, { id: number; name: string; count: number }>()
     for (const agent of agents) {
-      byId.set(agent.id, { id: agent.id, name: agent.name, count: 0 })
+      byId.set(agent.id, { id: agent.id, name: agent.name || '', count: 0 })
     }
     for (const item of [...cloudMemories.map(toLoomMemory), ...localNotes.map(fromLocalNote)]) {
       const current = byId.get(item.agentId)
-      if (current) current.count += 1
-      else byId.set(item.agentId, { id: item.agentId, name: item.agentName, count: 1 })
+      if (current) {
+        current.count += 1
+        // 角色列表/详情没给 name 时用记忆自带的角色名补齐，避免整页崩溃
+        if (!current.name) current.name = item.agentName || '角色'
+      } else byId.set(item.agentId, { id: item.agentId, name: item.agentName || '角色', count: 1 })
     }
     return [...byId.values()]
       .filter((entry) => entry.count > 0)
@@ -458,7 +461,7 @@ export default function MemoryLoomPage() {
                 <img className="agent-avatar" src={avatar} alt="" />
               ) : (
                 <span className="agent-avatar agent-initial" aria-hidden="true">
-                  {entry.name.slice(0, 1)}
+                  {(entry.name || '角').slice(0, 1)}
                 </span>
               )}
               <span className="agent-name">{entry.name}</span>

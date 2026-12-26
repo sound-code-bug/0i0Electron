@@ -7,6 +7,11 @@ import {
   type DialogueCharacterId,
 } from "../data";
 import { attachUrl } from "@/utils/attach";
+import { uploadClientImage } from "@/services/api/client-upload";
+import {
+  clearAvatarPreference,
+  saveAvatarPreference,
+} from "@/services/avatar-tools";
 import IdentityEditor from "./IdentityEditor";
 import { Switch } from "@/components/ui/switch";
 import { message } from "@/components/ui/message";
@@ -92,7 +97,46 @@ export default function CharacterIdentitySidebar({
     lastTabRequest.current = requestedTabNonce ?? 0;
     if (requestedTab) setPanelTab(requestedTab);
   }, [requestedTab, requestedTabNonce]);
+  const activeAgentId = Number(agentId ?? speaking);
   const [profileEditing, setProfileEditing] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const avatarFileRef = useRef<HTMLInputElement | null>(null);
+
+  // 手动换头像：上传图片后保存为当前用户的专属覆盖，
+  // 不改服务器默认头像；保存后广播事件刷新列表/气泡/角色卡。
+  const handleAvatarFile = async (file: File | undefined) => {
+    if (!file || !activeAgentId || avatarBusy) return;
+    setAvatarBusy(true);
+    try {
+      const uploaded = await uploadClientImage(file);
+      const path = uploaded.data?.path?.trim();
+      if (!path) throw new Error("上传未返回图片路径");
+      await saveAvatarPreference(activeAgentId, path, "upload");
+      message.success("专属头像已保存，服务器默认头像未改变");
+    } catch (error) {
+      message.error(
+        error instanceof Error ? error.message : "换头像失败",
+      );
+    } finally {
+      setAvatarBusy(false);
+      if (avatarFileRef.current) avatarFileRef.current.value = "";
+    }
+  };
+
+  const handleAvatarReset = async () => {
+    if (!activeAgentId || avatarBusy) return;
+    setAvatarBusy(true);
+    try {
+      await clearAvatarPreference(activeAgentId);
+      message.success("已恢复服务器默认头像");
+    } catch (error) {
+      message.error(
+        error instanceof Error ? error.message : "恢复默认头像失败",
+      );
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
   const identity = useDialogueIdentity();
   const { byId: loadedCharacters } = useDialogueCharactersContext();
   const authUserInfo = useAuthStore((state) => state.userInfo);
@@ -103,8 +147,7 @@ export default function CharacterIdentitySidebar({
   const userAvatarUrl = identity.currentLocalIdentity
     ? ""
     : identity.globalAvatarUrl;
-  const activeAgentId = Number(agentId ?? speaking);
-  const panelTabs = isStory ? STORY_PANEL_TABS : PANEL_TABS;
+    const panelTabs = isStory ? STORY_PANEL_TABS : PANEL_TABS;
 
   return (
     <div
@@ -152,7 +195,7 @@ export default function CharacterIdentitySidebar({
                 }}
               >
                 <div
-                  className="flex size-9 shrink-0 items-center justify-center rounded-md text-sm"
+                  className="flex size-9 shrink-0 items-center justify-center rounded-lg text-sm"
                   style={{
                     background: "#5B8DEF30",
                     border: "1px solid #5B8DEF50",
@@ -163,7 +206,7 @@ export default function CharacterIdentitySidebar({
                     <img
                       src={attachUrl(userAvatarUrl)}
                       alt={userName}
-                      className="size-full rounded-md object-cover"
+                      className="size-full rounded-lg object-cover"
                     />
                   ) : (
                     userAvatar
@@ -215,11 +258,13 @@ export default function CharacterIdentitySidebar({
                 (character.tagline && character.tagline !== character.name
                   ? character.tagline.trim()
                   : "");
+              // 头像优先级统一：当前会话生效头像（专属覆盖优先）
+              // > 角色详情缓存（服务器默认）。专属覆盖变化后
+              // roleplayCharacter 先更新，这里不能被旧缓存盖掉。
               const characterAvatarUrl =
+                roleplayCharacter?.avatarUrl ||
                 resolvedCharacter?.avatarUrl ||
-                (roleplayCharacter
-                  ? roleplayCharacter.avatarUrl
-                  : character.avatarUrl);
+                character.avatarUrl;
               const isSpeaking = speaking === memberId;
               return (
                 <button
@@ -239,7 +284,7 @@ export default function CharacterIdentitySidebar({
                   }}
                 >
                   <div
-                    className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-md text-sm"
+                    className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg text-sm"
                     style={{
                       background: `color-mix(in srgb, ${character.color} 18%, transparent)`,
                       border: `1px solid color-mix(in srgb, ${character.color} 38%, transparent)`,
@@ -250,7 +295,7 @@ export default function CharacterIdentitySidebar({
                       <img
                         src={attachUrl(characterAvatarUrl)}
                         alt={character.name}
-                        className="size-full rounded-md object-cover"
+                        className="size-full rounded-lg object-cover"
                       />
                     ) : (
                       character.avatar
@@ -284,6 +329,36 @@ export default function CharacterIdentitySidebar({
               );
             })}
           </div>
+
+          {Number.isFinite(activeAgentId) && activeAgentId > 0 && !isStory && (
+            <div className="mt-3 flex items-center gap-2">
+              <input
+                ref={avatarFileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                className="hidden"
+                onChange={(event) =>
+                  void handleAvatarFile(event.target.files?.[0])
+                }
+              />
+              <button
+                type="button"
+                disabled={avatarBusy}
+                onClick={() => avatarFileRef.current?.click()}
+                className="flex-1 rounded-lg border border-(--dlg-border-soft) bg-(--dlg-surface) px-2 py-1.5 text-[11px] text-(--dlg-text) transition-colors hover:bg-(--dlg-hover) disabled:opacity-50"
+              >
+                {avatarBusy ? "处理中…" : "换专属头像"}
+              </button>
+              <button
+                type="button"
+                disabled={avatarBusy}
+                onClick={() => void handleAvatarReset()}
+                className="flex-1 rounded-lg border border-(--dlg-border-soft) bg-(--dlg-surface) px-2 py-1.5 text-[11px] text-(--dlg-text-muted) transition-colors hover:bg-(--dlg-hover) disabled:opacity-50"
+              >
+                恢复默认头像
+              </button>
+            </div>
+          )}
 
           <div>
             {members.length === 0 &&
@@ -550,10 +625,10 @@ export default function CharacterIdentitySidebar({
                 <img
                   src={attachUrl(identity.globalAvatarUrl)}
                   alt="当前用户头像"
-                  className="size-9 shrink-0 rounded-md object-cover"
+                  className="size-9 shrink-0 rounded-lg object-cover"
                 />
               ) : (
-                <div className="flex size-9 items-center justify-center rounded-md bg-(--dlg-surface-strong) text-sm text-(--dlg-text-mid)">
+                <div className="flex size-9 items-center justify-center rounded-lg bg-(--dlg-surface-strong) text-sm text-(--dlg-text-mid)">
                   {identity.currentLocalIdentity?.avatar ||
                     identity.globalIdentity.avatar ||
                     identity.globalIdentity.name?.[0] ||

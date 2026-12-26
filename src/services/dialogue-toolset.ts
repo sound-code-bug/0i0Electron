@@ -15,6 +15,7 @@ import { INTERACTION_TOOLS } from '@/services/interaction-tools'
 import { getTerminalToolDefs } from '@/services/terminal-tools'
 import { getWechatGatewayToolDefs } from '@/services/wechat-tools'
 import { getVoiceToolDefs } from '@/services/voice-tools'
+import { getAvatarToolDefs } from '@/services/avatar-tools'
 import {
   getAgentSystemPermissions,
   permissionForTool,
@@ -40,20 +41,8 @@ import { PLAN_TASK_TOOL } from '@/services/task-orchestrator'
  *
  * 客户端负责上报“系统插件已启用且本机可执行”的工具，主模型在同一个
  * Agent Loop 中按需调用 list_capabilities / load_capability / load_skill。
- * 不存在另一条能力预路由来替它选择插件。
+ * 不存在另一条能力预路由来替它选择插件；工具选择全部由模型在 agent 循环中决定。
  */
-/**
- * 仅用于客户端维护“当前是否存在桌面任务”的会话状态。
- * 它不再参与任何工具裁剪；工具选择统一交给后端决策模型。
- */
-const DESKTOP_CONTROL_FOCUSED_TRIGGERS =
-  /桌面控制|操作电脑|控制电脑|电脑操作|操作桌面|控制桌面|操作一下|帮我操作|你来操作|你点一下|控制一下|观察屏幕|看屏幕|鼠标|键盘|窗口.*(?:点击|输入|拖拽|操作)|(?:点击|双击|右键|输入文字|键入|拖拽).*(?:屏幕|窗口|软件|应用|程序|微信|QQ)|(?:打开|启动|运行|点开|唤起|切换到|切到|换到|放到|提到|聚焦|回到|调出).{0,20}(?:微信|QQ|记事本|计算器|资源管理器|夸克|quark|chrome|edge|firefox|软件|应用|程序|客户端)|(?:把|将).{0,20}(?:微信|QQ|夸克|chrome|edge|firefox|软件|应用|程序|客户端).{0,16}(?:打开|启动|运行|点开|唤起|切到|换到|放到|提到|切出|弄出来)|(?:微信|QQ|夸克|chrome|edge|firefox).{0,12}(?:打开|启动|运行|点开|唤起|切到|换到|放到|提到|切出|操作|输入|点击)|微信.*(?:发(?:消息|送|给|一条|个|测试|文字|图片|文件)|操作|输入|点击)/i
-
-export function isDesktopControlRequest(text: string): boolean {
-  const value = String(text ?? '').trim()
-  return value.length > 0 && DESKTOP_CONTROL_FOCUSED_TRIGGERS.test(value)
-}
-
 /** 工具名：兼容各种 tool 结构 */
 function toolName(tool: unknown): string {
   if (!tool || typeof tool !== 'object') return ''
@@ -112,12 +101,19 @@ export function getDialogueToolDefs(
     ...(getClientActionToolDefs() as unknown as unknown[]),
     // 自建工具：缺什么就造一个，创建后本轮即可调用。
     ...(getToolBuilderToolDefs() as unknown[]),
+    // 语音/音色（speak_text、adjust_voice）：只是上报进可用工具池，
+    // 非常驻、首轮不下发；模型 load_capability(key="voice") 后由
+    // progressive-catalog 在下一轮展开，是否调用由大模型决策。
     ...(getVoiceToolDefs() as unknown as unknown[]),
+    // 专属头像覆盖（set_agent_avatar）：同上，在 media 组内按需展开，
+    // 非常驻；模型 load_capability(key="media") 后下一轮才出现。
+    ...(getAvatarToolDefs() as unknown as unknown[]),
     ...(INTERACTION_TOOLS as unknown as unknown[]),
     // 通用执行层：常驻。任何任务都可以写成脚本跑掉，
     // 不因为它没命中关键词就去开浏览器点后台。
     ...(getTaskRunnerToolDefs() as unknown[]),
-    // 出图：通用图片创作 + 角色本人照片。
+    // 出图/视频（generate_image、generate_selfie、generate_video）：
+    // 在 media 组内按需展开，非常驻、首轮不下发（见上）。
     ...(getImageToolDefs() as unknown[]),
     ...(getVideoToolDefs() as unknown[]),
     // 素材库浏览：模型的衣柜，查看和选择素材库中的图片名称

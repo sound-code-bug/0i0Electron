@@ -323,6 +323,15 @@ export default function Personal() {
           favoritesResponse,
         ]) => {
           if (!active) return;
+          // 积分只认 getUserPoints 的后端返回值；不可用时整页报错，不拿
+          // userInfo.points 等其它来源兜底显示。
+          if (
+            pointsResponse?.status !== 200 ||
+            !Number.isFinite(Number(pointsResponse?.data?.points))
+          ) {
+            setLoadError("积分服务暂时不可用，请稍后重试");
+            return;
+          }
           setOverviewData(overviewResponse?.data ?? null);
           setPointsData(pointsResponse?.data ?? null);
           setPersonalProfile(profileResponse?.data ?? null);
@@ -385,7 +394,7 @@ export default function Personal() {
   const joined = daysSince(userInfo.created_at);
   const level = userInfo.member_level ?? 1;
   const uid = String(userInfo.uid || userInfo.id || "—");
-  const points = userInfo.points ?? 0;
+  const points = pointsData?.points ?? 0;
 
   const usageMap = new Map(
     usageHistory.map((item) => [item.agent_id, { use_count: item.use_count }]),

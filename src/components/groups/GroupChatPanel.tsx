@@ -526,8 +526,8 @@ export default function GroupChatPanel({
     atAgentId?: number
     toolResults?: ToolResultPayload[]
     toolsForRequest?: unknown[]
+    expandedCapabilityKeys?: string[]
     localSkills?: LocalSkillCandidate[]
-    skillAutoMatch?: boolean
     userText?: string
     hadToolActivity?: boolean
     assistantReasoningContent?: string
@@ -604,6 +604,7 @@ export default function GroupChatPanel({
         toolsForRequest,
         requestTools,
         round,
+        input.expandedCapabilityKeys ?? [],
       )
     }
     const roundToolIdsPayload = forceFinalRound
@@ -617,19 +618,7 @@ export default function GroupChatPanel({
       ),
       ...(input.clientContext ?? {}),
       ...(round > 0 ? { tool_round: round } : {}),
-      /*
-       * 群聊此前漏传了这个标记：服务端收到 tool_results 后立刻把工具集裁成
-       * 只有 finish_turn，模型读完一次文件失败后就再也不能调用搜索或列目录。
-       * 普通续轮带上 force_final，服务端保留完整工具集；到安全阀上限再撤掉
-       * 标记并停止下发工具，让模型用 finish_turn 正常收尾。
-       */
-      ...(round > 0 &&
-      (input.toolResults?.length ?? 0) > 0 &&
-      !forceFinalRound
-        ? { force_final: true }
-        : {}),
     }
-    if (forceFinalRound) delete groupClientContext.force_final
 
     const { stream } = await streamGroupChat(
       uuid,
@@ -666,7 +655,6 @@ export default function GroupChatPanel({
           !input.groupRelay && input.localSkills && input.localSkills.length > 0
             ? input.localSkills
             : undefined,
-        skillAutoMatch: input.groupRelay ? undefined : input.skillAutoMatch,
         toolContinuation: round > 0,
         clientSoul: input.clientSoul,
         clientMemoryContext: input.clientMemoryContext,
@@ -934,7 +922,6 @@ export default function GroupChatPanel({
           userText,
           userImages: input.images,
           currentUserImages: input.images,
-          executionMode: 'tool_round',
           signal: input.signal,
           supportsInteraction: true,
         }))
@@ -975,6 +962,12 @@ export default function GroupChatPanel({
       atAgentId: responderAgentId,
       toolResults: finalizedRound.toolResults,
       toolsForRequest: finalizedRound.toolsForRequest,
+      expandedCapabilityKeys: Array.from(
+        new Set([
+          ...(input.expandedCapabilityKeys ?? []),
+          ...finalizedRound.expandedCapabilityKeys,
+        ]),
+      ),
       hadToolActivity: true,
       assistantReasoningContent: reasoning,
       images: input.images,

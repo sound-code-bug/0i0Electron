@@ -26,7 +26,6 @@ import { clientFetch } from "./index";
 import type { ApiResult } from "./index";
 import type { ApiResp } from "./client-characters";
 import type { ClientRuntimeContext } from "@/services/client-context";
-import type { SupervisionEvent } from "@/services/supervision";
 
 /** API 基地址：Web 走同源 /Api，Electron 自动使用正式域名。 */
 const API_BASE_URL = resolveApiBaseURL();
@@ -141,7 +140,11 @@ export interface Conversation {
   last_message_at: string;
   created_at: string;
   agent_name?: string | null;
+  /** 生效头像（专属覆盖优先，兼容旧字段） */
   agent_icon?: string | null;
+  agent_avatar_default?: string | null;
+  agent_avatar_override?: string | null;
+  effective_avatar?: string | null;
   last_message_content?: string;
   /** 微信式未读数：最后已读之后的对方消息数（进入会话即清零） */
   unread_count: number;
@@ -216,9 +219,6 @@ export interface ChatRequest {
   skillId?: number;
   /** 多个技能 id（可选） */
   skillIds?: number[];
-  /** 技能实时查询参数（可选）：技能接口的查询值，例如卡号/单号/关键词；
-   *  不传时后端从消息中自动提取 */
-  queryValue?: string;
   /** 指定 Agent ID（不传取默认 Agent） */
   agentId?: number;
   /**
@@ -242,14 +242,6 @@ export interface ChatRequest {
   tools?: unknown[];
   /** 工具 id 列表：聊天只传 id，服务端按注册表还原 schema */
   toolIds?: number[];
-  /** 强制模型进入工具循环；桌面任务未完成时持续要求下一次工具调用 */
-  toolChoice?:
-    | "auto"
-    | "none"
-    | "required"
-    | { type: "function"; function: { name: string } };
-  /** 使用后端数据库中的工具集，由后端 LLM 筛选本轮真正需要的工具 */
-  useAgentTools?: boolean;
   /** 本地工具执行结果（续传，可选） */
   toolResults?: ToolResultPayload[];
   /** 触发工具调用的助手思考内容（think 模式下必须随 tool_results 回传） */
@@ -258,8 +250,6 @@ export interface ChatRequest {
   stream?: boolean;
   /** 是否分段回复（可选，默认 true） */
   splitReply?: boolean;
-  /** 技能自动匹配（默认开启；关闭后只使用手动选中的 skillIds） */
-  skillAutoMatch?: boolean;
   /** 兼容旧客户端：已预加载的完整本地 SKILL.md 上下文 */
   localSkillContext?: string;
   /** 兼容旧客户端：已经渲染成文本的本地技能目录 */
@@ -322,15 +312,6 @@ export interface ChatRequest {
   /** 对话页的虚拟生命开关；为 false 时后端不注入情绪/关系/自主生活 */
   virtualLifeEnabled?: boolean;
   /**
-   * 任务轮「只说不做」的推动信号。
-   *
-   * 任务模式里模型有时只写一句过程旁白（「我先翻一下目录」）却不发起
-   * tool_call，客户端如果按「没工具调用 = 说完了」收尾，任务就断在半路。
-   * 置为 true 时服务端不重复落库用户消息、不做闲聊收缩，只在末尾追加
-   * 一段「直接动手，别只描述」的指令，让模型把这一轮继续做完。
-   */
-  taskNudge?: boolean;
-  /**
    * 本次请求是同一用户回合里的工具续轮。
    *
    * 置为 true 时 message 可以为空：服务端据此跳过决策模型、输入风控和
@@ -338,13 +319,6 @@ export interface ChatRequest {
    * 继续推理。不带这个标记时，空 message 仍会被拒绝。
    */
   toolContinuation?: boolean;
-  /**
-   * 本次推动轮的结构化触发原因。
-   *
-   * 只在 taskNudge 为 true 时带。服务端据此把「为什么推」落进
-   * agent_task_events，用于统计和排查；不参与任何决策。
-   */
-  supervisionEvent?: SupervisionEvent;
 }
 
 /** 本地工具调用结果（回传给后端继续工具循环） */
@@ -857,6 +831,9 @@ export type ConversationListResponse = ApiResult<ConversationPage>;
 
 export interface StartedConversation {
   agent_icon?: null | string;
+  agent_avatar_default?: null | string;
+  agent_avatar_override?: null | string;
+  effective_avatar?: null | string;
   agent_id: number;
   agent_name?: null | string;
   chat_mode: "roleplay" | "story" | string;
@@ -1540,7 +1517,6 @@ export async function streamChat(
       ...(params.localSkills && params.localSkills.length
         ? { local_skills: params.localSkills }
         : {}),
-      ...(params.queryValue ? { query_value: params.queryValue } : {}),
       ...(params.agentId ? { agent_id: params.agentId } : {}),
       // 自建模型：服务端按 model_id 找地址与参数，Key 只在这一个请求里
       ...(params.userModel ? { user_model: params.userModel } : {}),
@@ -1551,8 +1527,6 @@ export async function streamChat(
       ...(params.toolIds && params.toolIds.length
         ? { tool_ids: params.toolIds }
         : {}),
-      ...(params.toolChoice ? { tool_choice: params.toolChoice } : {}),
-      ...(params.useAgentTools ? { use_db_tools: 1 } : {}),
       ...(params.toolResults && params.toolResults.length
         ? {
             tool_results: params.toolResults.map(
@@ -1565,8 +1539,6 @@ export async function streamChat(
         : {}),
       stream: params.stream === false ? 0 : 1,
       split_reply: params.splitReply === false ? 0 : 1,
-      // 技能自动匹配：仅在显式关闭时传 0，默认交由后端按开启处理
-      ...(params.skillAutoMatch === false ? { skill_auto_match: 0 } : {}),
       ...(params.contextBindings && params.contextBindings.length
         ? { context_bindings: params.contextBindings }
         : {}),
@@ -1596,11 +1568,7 @@ export async function streamChat(
       ...(typeof params.virtualLifeEnabled === "boolean"
         ? { virtual_life_enabled: params.virtualLifeEnabled }
         : {}),
-      ...(params.taskNudge ? { task_nudge: 1 } : {}),
       ...(params.toolContinuation ? { tool_continuation: 1 } : {}),
-      ...(params.supervisionEvent
-        ? { supervision_event: params.supervisionEvent }
-        : {}),
     }),
     signal: effectiveSignal,
   });

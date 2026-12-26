@@ -6,7 +6,7 @@ import {
   createResponseRejectedInterceptor,
   getPendingManager,
 } from './interceptors'
-import { clearToken } from './token'
+import { clearToken, getToken, isAuthExpired, markAuthExpired } from './token'
 import type { ApiRequestConfig } from './types'
 
 /**
@@ -21,15 +21,21 @@ export const http = axios.create({
 
 /** ---------- 401 未授权处理 ---------- */
 
-type UnauthorizedHandler = () => void
+export interface UnauthorizedDetail {
+  /** 失效前本地是否确有凭证：游客请求 401 不应被强制跳登录页。 */
+  hadToken: boolean
+}
+type UnauthorizedHandler = (detail: UnauthorizedDetail) => void
 const unauthorizedHandlers = new Set<UnauthorizedHandler>()
 /**
  * 最近一次认证失败的时间。
  *
  * 主进程里可能同时有多个请求在跑（未读数、菜单、用户资料）。任何一个先失败都会
  * 触发登出，但其余请求可能更晚才返回 401；没有窗口期就会反复清会话、反复跳转。
+ * 去重按 hadToken 分开记：游客 401 不能吞掉紧随其后的真实登录失效通知。
  */
 let lastUnauthorizedAt = 0
+let lastUnauthorizedHadToken: boolean | null = null
 const UNAUTHORIZED_DEDUPE_MS = 3000
 
 /**
@@ -42,11 +48,21 @@ export function onUnauthorized(handler: UnauthorizedHandler): () => void {
 }
 
 function handleUnauthorized(): void {
+  const hadToken = Boolean(getToken())
+  // 先锁存再清 token：后续带凭证请求在请求层短路，停止轮询死循环；
+  // 登录成功写入新 token 时锁存自动解除。
+  markAuthExpired()
   clearToken()
   const now = Date.now()
-  if (now - lastUnauthorizedAt < UNAUTHORIZED_DEDUPE_MS) return
+  if (
+    hadToken === lastUnauthorizedHadToken &&
+    now - lastUnauthorizedAt < UNAUTHORIZED_DEDUPE_MS
+  ) {
+    return
+  }
   lastUnauthorizedAt = now
-  unauthorizedHandlers.forEach((fn) => fn())
+  lastUnauthorizedHadToken = hadToken
+  unauthorizedHandlers.forEach((fn) => fn({ hadToken }))
 }
 
 /** 供 fetch/SSE 等绕过 Axios 拦截器的链路在确认登录失效后触发统一清理。 */
@@ -169,17 +185,20 @@ function retryExecute(config: ApiRequestConfig): Promise<unknown> {
 
 http.interceptors.request.use(createRequestInterceptor())
 
+const authExpiredOptions = {
+  onUnauthorized: handleUnauthorized,
+  notify,
+  retry: retryExecute,
+  refreshToken: refreshTokenOnce,
+  preserveSessionOnRefreshFailure: () => preserveSessionOnRefreshFailure(),
+}
+
 http.interceptors.response.use(
   // 响应拦截器运行时返回提取后的 data（非 AxiosResponse），
   // 与 axios 的类型签名不一致，此处用 as never 绕过类型限制（社区标准做法）。
-  createResponseFulfilledInterceptor() as never,
-  createResponseRejectedInterceptor({
-    onUnauthorized: handleUnauthorized,
-    notify,
-    retry: retryExecute,
-    refreshToken: refreshTokenOnce,
-    preserveSessionOnRefreshFailure: () => preserveSessionOnRefreshFailure(),
-  }),
+  // 成功分支也要处理 HTTP 200 包装的 { status: 401, info: 'token…' }。
+  createResponseFulfilledInterceptor(authExpiredOptions) as never,
+  createResponseRejectedInterceptor(authExpiredOptions),
 )
 
 /** ---------- 通用请求方法（泛型支持） ---------- */
@@ -187,7 +206,7 @@ http.interceptors.response.use(
 /** 底层请求方法：其余方法均基于此封装 */
 export async function request<T = unknown>(config: ApiRequestConfig): Promise<T> {
   // 登录/token 刷新请求自身不能再次触发主动续签，避免递归。
-  if (!config.skipAuth && !config._skipAuthRefresh) {
+  if (!config.skipAuth && !config._skipAuthRefresh && !isAuthExpired()) {
     await ensureTokenFresh()
   }
   return http.request(config) as Promise<T>
@@ -373,7 +392,15 @@ export function cancelRequest(requestId: string): boolean {
 
 export { setBaseURL, setRequestConfig, getRequestConfig }
 export { resolveApiBaseURL } from './base-url'
-export { ErrorKind, RequestError, isRequestError, toRequestError } from './error'
+export {
+  AUTH_EXPIRED_MESSAGE,
+  ErrorKind,
+  RequestError,
+  isAuthExpiredMessage,
+  isAuthExpiredPayload,
+  isRequestError,
+  toRequestError,
+} from './error'
 export {
   setToken,
   getToken,
@@ -382,6 +409,10 @@ export {
   getTokenKey,
   setTokenHydrationHandler,
   ensureTokenHydrated,
+  normalizeToken,
+  isAuthExpired,
+  markAuthExpired,
+  clearAuthExpired,
 } from './token'
 export { setErrorReporter, resetReporter, reportError } from './reporter'
 export { serializeParams } from './interceptors'

@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { attachUrl } from '@/utils/attach'
@@ -82,7 +82,7 @@ export default function GroupAvatar({
     return (
       <span
         className={cn(
-          'grid shrink-0 place-items-center overflow-hidden rounded-xl border border-(--color-border) bg-(--color-bg-secondary) text-[11px] font-semibold text-(--color-text-secondary)',
+          'grid shrink-0 place-items-center overflow-hidden rounded-lg border border-(--color-border) bg-(--color-bg-secondary) text-[11px] font-semibold text-(--color-text-secondary)',
           className,
         )}
         style={{ width: size, height: size }}
@@ -153,7 +153,7 @@ export default function GroupAvatar({
   return (
     <span
       className={cn(
-        'relative inline-block shrink-0 overflow-hidden rounded-xl border border-(--color-border) bg-(--color-bg-secondary) align-middle',
+        'relative inline-block shrink-0 overflow-hidden rounded-lg border border-(--color-border) bg-(--color-bg-secondary) align-middle',
         className,
       )}
       style={{ width: size, height: size }}
@@ -195,12 +195,7 @@ export default function GroupAvatar({
               }}
             >
               {imageSource ? (
-                <img
-                  src={attachUrl(imageSource)}
-                  alt=""
-                  className="size-full object-cover"
-                  draggable={false}
-                />
+                <GroupAvatarImage src={attachUrl(imageSource)} fallback={text} />
               ) : (
                 <span
                   className="font-semibold leading-none"
@@ -214,5 +209,23 @@ export default function GroupAvatar({
         })}
       </span>
     </span>
+  )
+}
+
+
+/** 群头像单格图片：加载失败回退首字，地址变化后自动重试。 */
+function GroupAvatarImage({ src, fallback }: { src: string; fallback?: string }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  if (failedSrc === src) {
+    return <span className="font-semibold leading-none">{fallback}</span>
+  }
+  return (
+    <img
+      src={src}
+      alt=""
+      className="size-full object-cover"
+      draggable={false}
+      onError={() => setFailedSrc(src)}
+    />
   )
 }

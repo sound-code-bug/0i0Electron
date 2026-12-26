@@ -29,7 +29,7 @@ export default function AgentQuickCard({
         {conversation ? (
           <ConversationAvatar conversation={conversation} size="lg" />
         ) : (
-          <span className="grid size-10 place-items-center rounded-full bg-(--dlg-surface-strong) text-sm text-(--dlg-text-mid)">
+          <span className="grid size-10 place-items-center rounded-lg bg-(--dlg-surface-strong) text-sm text-(--dlg-text-mid)">
             {Array.from(title)[0] || "角"}
           </span>
         )}

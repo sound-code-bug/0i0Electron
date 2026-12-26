@@ -163,7 +163,6 @@ export interface GroupChatOptions {
     description: string
     kind: 'skill' | 'plugin'
   }>
-  skillAutoMatch?: boolean
   /** 同一用户回合里的工具续轮标记 */
   toolContinuation?: boolean
   /** 思考模式：auto / enabled / disabled */
@@ -231,7 +230,6 @@ export async function streamGroupChat(
       ...(options?.localSkills?.length
         ? { local_skills: options.localSkills }
         : {}),
-      ...(options?.skillAutoMatch === false ? { skill_auto_match: 0 } : {}),
       ...(options?.toolContinuation ? { tool_continuation: 1 } : {}),
       ...(options?.thinkingMode
         ? { thinking_mode: options.thinkingMode }
@@ -290,8 +288,6 @@ export async function streamGroupChat(
       speaker_agent_id: data.speaker_agent_id,
       speaker_name: data.speaker_name,
       speaker_icon: data.speaker_icon,
-      decision_analysis: data.decision_analysis,
-      intent_analysis: data.intent_analysis,
     })
     if (data.reasoning_content && !groupSilent) {
       emit('reasoning', { content: data.reasoning_content })

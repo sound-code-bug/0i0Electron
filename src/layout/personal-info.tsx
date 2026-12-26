@@ -17,6 +17,7 @@ import type { SettingsKey } from "@/components/settings/data";
 import { checkUpdateNow } from "@/components/update";
 import { useTheme } from "@/contexts/ThemeContext";
 import { selectIsLoggedIn, useAuthStore } from "@/stores/authStore";
+import { getUserPoints } from "@/services/api/client-points";
 import { attachUrl } from "@/utils/attach";
 import { cn } from "@/lib/utils";
 
@@ -52,6 +53,8 @@ export function PersonalInfo({
   const fetchUserInfo = useAuthStore((state) => state.fetchUserInfo);
   const [menuOpen, setMenuOpen] = useState(false);
   const [refreshingPoints, setRefreshingPoints] = useState(false);
+  const [accountPoints, setAccountPoints] = useState<number | null>(null);
+  const [pointsUnavailable, setPointsUnavailable] = useState(false);
   const userAreaRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -90,16 +93,30 @@ export function PersonalInfo({
     navigate("/login");
   };
 
-  /** 刷新账户信息（主要为了拿到最新积分余额） */
+  /**
+   * 刷新积分余额：与对话页/充值页同一权威接口 getUserPoints，
+   * 不读 userInfo.points 快照；不可用时明确提示，不显示旧余额兜底。
+   */
   const refreshPoints = useCallback(async () => {
     if (refreshingPoints) return;
     setRefreshingPoints(true);
     try {
-      await fetchUserInfo();
+      const response = await getUserPoints();
+      const value = Number(response.data?.points ?? NaN);
+      if (response.status !== 200 || !Number.isFinite(value)) {
+        setAccountPoints(null);
+        setPointsUnavailable(true);
+        return;
+      }
+      setAccountPoints(value);
+      setPointsUnavailable(false);
+    } catch {
+      setAccountPoints(null);
+      setPointsUnavailable(true);
     } finally {
       setRefreshingPoints(false);
     }
-  }, [fetchUserInfo, refreshingPoints]);
+  }, [refreshingPoints]);
 
   // 每次打开头像菜单时自动刷新一次积分，避免显示上次登录的旧余额
   useEffect(() => {
@@ -116,12 +133,14 @@ export function PersonalInfo({
   const displayAccount = userInfo?.account || "加载账户资料中";
   const displayUid =
     userInfo?.uid || (userInfo?.id ? String(userInfo.id) : "--");
-  const displayPoints = userInfo
-    ? (userInfo.points ?? 0).toLocaleString("zh-CN", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      })
-    : "--";
+  const displayPoints = pointsUnavailable
+    ? "积分服务暂时不可用"
+    : accountPoints !== null
+      ? accountPoints.toLocaleString("zh-CN", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })
+      : "--";
 
   if (!isLoggedIn) {
     return (
@@ -240,7 +259,7 @@ export function PersonalInfo({
           <div className={staticItemClass} role="menuitem">
             <Coins />
             <span>剩余积分</span>
-            <em>{displayPoints}</em>
+            <em title={displayPoints}>{displayPoints}</em>
             <button
               type="button"
               aria-label="刷新积分"

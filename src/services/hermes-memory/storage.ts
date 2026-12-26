@@ -116,6 +116,8 @@ async function saveLocal(snapshot: HermesSnapshot, uid: string): Promise<void> {
 async function syncToBackend(snapshot: HermesSnapshot, uid: string): Promise<void> {
   // 没有 uid 时只写本机匿名桶，绝不上传（避免污染账号记忆）。
   if (!uid || uid === ANON_UID) return
+  // 切账号竞态：快照属于旧 uid 时绝不用新账号 token 上传，避免串话。
+  if (currentHermesUid() !== uid) return
   try {
     await clientFetch(`${API_BASE_URL}${API_BASE}/sync`, {
       method: 'POST',
@@ -133,10 +135,16 @@ async function pullFromBackend(local: HermesSnapshot, uid: string): Promise<Herm
   try {
     const res = await clientFetch(`${API_BASE_URL}${API_BASE}/pull`)
     if (!res.ok) return local
-    const json = (await res.json().catch(() => null)) as { facts?: HermesFact[] } | null
-    if (!json?.facts?.length) return local
+    // 后端统一响应是 {status, info, data:{facts}}，旧代码读 json.facts
+    // 永远为空，换设备/重装后云端备份恢复不了。
+    const json = (await res.json().catch(() => null)) as {
+      facts?: HermesFact[]
+      data?: { facts?: HermesFact[] }
+    } | null
+    const remoteFacts = json?.data?.facts ?? json?.facts
+    if (!remoteFacts?.length) return local
     // 合并：后端事实优先（去重合并）
-    for (const remoteFact of json.facts) {
+    for (const remoteFact of remoteFacts) {
       const exists = local.facts.find((f) => isSameFact(f.content, remoteFact.content))
       if (exists) {
         hermesEngine.mergeTwoFacts(exists, remoteFact)

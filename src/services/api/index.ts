@@ -18,6 +18,10 @@ import {
   triggerUnauthorized,
   ErrorKind,
   isRequestError,
+  normalizeToken,
+  isAuthExpired,
+  isAuthExpiredPayload,
+  AUTH_EXPIRED_MESSAGE,
   post,
 } from '@/utils/request'
 
@@ -90,7 +94,7 @@ export function getClientRefreshToken(): string | null {
 }
 
 export function setClientRefreshToken(token: string | null | undefined): void {
-  memoryRefreshToken = token || null
+  memoryRefreshToken = normalizeToken(token)
   persistSessionPartial({ refreshToken: memoryRefreshToken })
 }
 
@@ -148,10 +152,13 @@ export function setClientAuthSession(data: {
 }): void {
   lastRefreshFailureRetryable = false
   lastRefreshFailureAt = 0
+  // 统一存裸 token：线上签发/旧存储若带 Bearer 前缀，请求时不能拼成
+  // Bearer Bearer …。setToken 写入新凭证同时解除登录失效锁存。
+  const accessToken = normalizeToken(data.token) ?? ''
   // 先更新内存缓存，再一次性把 access/refresh/到期时间回写主进程加密存储，
   // 避免分多次 partial 写在主进程串行队列里排队、窗口关闭时只落一半。
-  setToken(data.token, { persist: false })
-  memoryRefreshToken = data.refresh_token || null
+  setToken(accessToken, { persist: false })
+  memoryRefreshToken = normalizeToken(data.refresh_token)
   const expiresIn = Number(data.expires_in)
   const expiresAt = Number(data.expires_at)
   memoryExpiresAt =
@@ -161,14 +168,14 @@ export function setClientAuthSession(data: {
         ? expiresAt * 1000
         : null
   persistSessionPartial({
-    accessToken: data.token,
+    accessToken,
     refreshToken: memoryRefreshToken,
     expiresAt: memoryExpiresAt,
   })
   if (typeof window !== 'undefined') {
     window.dispatchEvent(
       new CustomEvent('0i0:auth-token-refreshed', {
-        detail: { token: data.token },
+        detail: { token: accessToken },
       }),
     )
   }
@@ -257,7 +264,7 @@ function applySessionToMemory(session: LegacyTokens): void {
   } else {
     clearToken({ persist: false })
   }
-  memoryRefreshToken = session.refreshToken
+  memoryRefreshToken = normalizeToken(session.refreshToken)
   memoryExpiresAt = session.expiresAt
 }
 
@@ -379,9 +386,13 @@ async function refreshClientAccessToken(): Promise<string | null> {
       },
     )
 
-    const nextToken = result?.data?.token
+    const nextToken = normalizeToken(result?.data?.token)
     if (result?.status !== 200 || !nextToken) {
-      lastRefreshFailureRetryable = ![401, 403].includes(Number(result?.status))
+      // refresh 自身返回 token 无效/过期（HTTP 401 或 200 包装）是明确失效，
+      // 不可重试保留会话，否则积分轮询会一直拿旧 token 打后端。
+      lastRefreshFailureRetryable =
+        ![401, 403].includes(Number(result?.status)) &&
+        !isAuthExpiredPayload(result)
       lastRefreshFailureAt = Date.now()
       if (lastRefreshFailureRetryable) scheduleRefreshRetry()
       return null
@@ -423,9 +434,18 @@ scheduleProactiveRefresh()
 
 /**
  * 带自动续签的 fetch 封装，供 SSE / 流式接口使用。
- * Axios 请求由统一响应拦截器处理；fetch 无法经过 Axios 拦截器，因此在这里重试一次。
+ * Axios 请求由统一响应拦截器处理；fetch 无法经过 Axios 拦截器，因此在这里
+ * 同样处理 HTTP 401 与 HTTP 200 包装的 { status: 401, info: 'token…' }：
+ * refresh 一次、重放一次，仍失败清 token 跳登录；登录失效锁存期间直接
+ * 返回合成 401，不再发请求（停止轮询死循环），登录成功后自动恢复。
  */
 export async function clientFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  if (isAuthExpired()) {
+    return new Response(
+      JSON.stringify({ status: 401, info: AUTH_EXPIRED_MESSAGE, data: null }),
+      { status: 401, headers: { 'Content-Type': 'application/json' } },
+    )
+  }
   await ensureClientTokenFresh()
   const doFetch = (): Promise<Response> => {
     const headers = new Headers(init.headers)
@@ -433,15 +453,30 @@ export async function clientFetch(input: RequestInfo | URL, init: RequestInit = 
     // 否则会 302 到 HTML 页面，fetch 跟随重定向后拿到 200 HTML，
     // 流式接口就会报「返回了非流式响应」这种看不出原因的错误。
     if (!headers.has('Accept')) headers.set('Accept', 'application/json')
+    // 统一 Authorization: Bearer <裸token>，覆盖调用方残留的旧头；
+    // 无 token 时删掉旧头，避免带失效凭证。
     const token = getToken()
     if (token) {
       headers.set('Authorization', `Bearer ${token}`)
+    } else {
+      headers.delete('Authorization')
     }
     return fetch(input, { ...init, headers })
   }
 
+  const isExpiredResponse = async (response: Response): Promise<boolean> => {
+    if (response.status === 401) return true
+    const contentType = response.headers.get('content-type') ?? ''
+    if (!contentType.includes('application/json')) return false
+    try {
+      return isAuthExpiredPayload(await response.clone().json())
+    } catch {
+      return false
+    }
+  }
+
   const response = await doFetch()
-  if (response.status !== 401) return response
+  if (!(await isExpiredResponse(response))) return response
 
   const nextToken = await refreshTokenOnce()
   if (!nextToken) {
@@ -450,7 +485,7 @@ export async function clientFetch(input: RequestInfo | URL, init: RequestInit = 
   }
 
   const retried = await doFetch()
-  if (retried.status === 401 && !lastRefreshFailureRetryable) {
+  if ((await isExpiredResponse(retried)) && !lastRefreshFailureRetryable) {
     triggerUnauthorized()
   }
   return retried

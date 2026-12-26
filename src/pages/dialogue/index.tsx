@@ -12,6 +12,8 @@ import { message } from "@/components/ui/message";
 import { useConfirm } from "@/components/ui/use-confirm";
 import { getClientToken } from "@/services/api";
 import { getUserPoints } from "@/services/api/client-points";
+import { useAuthStore } from "@/stores/authStore";
+import { ErrorKind, isRequestError } from "@/utils/request";
 import { getAgentDetail } from "@/services/api/client-characters";
 import { ackBatchProactive, toggleCurrent } from "@/services/api/client-proactive";
 import {
@@ -23,6 +25,10 @@ import {
   type Conversation,
 } from "@/services/api/client-chat";
 import { registerClientUiBridge, registerBrowserCallbacks } from "@/services/agent-tools";
+import {
+  AVATAR_PREFERENCE_CHANGED_EVENT,
+  type AvatarPreferenceChangedDetail,
+} from "@/services/avatar-tools";
 import { setBrowserSidebarActive } from "@/services/browser-tools";
 import {
   clearPendingHomeEntry,
@@ -332,6 +338,39 @@ export default function Dialogue() {
    * - `tail`：向上翻页拿到的更早一页（这批比本地已有的都旧）
    * 否则「只刷新第 1 页」会把最新的 20 条排到几十条旧会话后面。
    */
+  // 专属头像覆盖变化（工具换头像/角色卡手动换/恢复默认）即时刷新：
+  // 会话列表、消息气泡（characterOverride 源于 active 会话）、右侧角色卡
+  // 共用同一份 agentAvatarUrl，这里更新一处三处同步。
+  useEffect(() => {
+    const handleAvatarChanged = (event: Event) => {
+      const detail = (event as CustomEvent<AvatarPreferenceChangedDetail>)
+        .detail;
+      if (!detail?.agentId) return;
+      setConversations((current) =>
+        current.map((item) =>
+          item.type === "roleplay" && item.agentId === detail.agentId
+            ? {
+                ...item,
+                agentAvatarUrl: detail.effectiveAvatar || undefined,
+                agentAvatarOverride: detail.avatarOverride ?? "",
+                agentAvatarDefault:
+                  detail.defaultAvatar || item.agentAvatarDefault || "",
+              }
+            : item,
+        ),
+      );
+    };
+    window.addEventListener(
+      AVATAR_PREFERENCE_CHANGED_EVENT,
+      handleAvatarChanged,
+    );
+    return () =>
+      window.removeEventListener(
+        AVATAR_PREFERENCE_CHANGED_EVENT,
+        handleAvatarChanged,
+      );
+  }, []);
+
   const mergeServerConversations = useCallback(
     (items: Conversation[], position: "head" | "tail" = "head") => {
       setConversations((current) => {
@@ -841,28 +880,128 @@ export default function Dialogue() {
       cancelled = true;
     };
   }, [active?.agentId, active?.id, active?.type]);
-  // 账户积分：用于无积分时直接禁用发送
+  /*
+   * 账户积分：用于无积分时直接禁用发送，以后端 /client/user/points 为唯一权威。
+   *
+   * 历史消息上的 remainingPoints 是那条回复扣费当刻的快照，之后 TTS/工具/
+   * 主动消息再扣费不会回写它（曾出现气泡显示剩余 208、横幅却报积分已用完：
+   * 后端余额已被 TTS 扣到 0，气泡还停在旧快照）。所以这里必须在每轮
+   * 对话/工具扣费后、窗口聚焦时、以及定时轮询时向后端重拉，不能只在切会话
+   * 时拉一次；充值后也靠这条通道把「积分已用完」状态清掉。
+   */
   const [accountPoints, setAccountPoints] = useState<number | null>(null);
-  useEffect(() => {
-    if (!getClientToken()) return;
-    void getUserPoints()
-      .then((response) => {
-        const value = Number(response.data?.points ?? NaN);
-        setAccountPoints(Number.isFinite(value) ? value : null);
-      })
-      .catch(() => { });
-  }, [activeId]);
-  // 最近一条回复后的剩余积分，用于低余额提示
-  const latestRemainingPoints = (() => {
-    const list = active?.messages ?? [];
-    for (let i = list.length - 1; i >= 0; i -= 1) {
-      const message = list[i];
-      const value =
-        message?.role === "ai" ? message.remainingPoints : undefined;
-      if (typeof value === "number") return value;
+  const [accountPointsRefreshing, setAccountPointsRefreshing] =
+    useState(false);
+  // 积分服务不可用（线上不可达 / 计费服务异常）：明确报错，不拿历史快照兜底。
+  const [accountPointsUnavailable, setAccountPointsUnavailable] =
+    useState(false);
+  // 登录失效后暂停积分轮询：refresh 已失败并清 token 时继续每 20 秒
+  // 请求只会重复 401。重新登录（user 恢复）或 token 静默轮换成功后恢复。
+  const authUser = useAuthStore((state) => state.user);
+  const [pointsPollingPaused, setPointsPollingPaused] = useState(false);
+  const pointsPollingPausedRef = useRef(false);
+  // 回复完成后的余额刷新可能瞬时失败/竞态：警告延迟确认，避免闪现。
+  const pointsUnavailableTimerRef = useRef<number | null>(null);
+  const pointsRequestSeqRef = useRef(0);
+  const clearPointsUnavailable = useCallback(() => {
+    if (pointsUnavailableTimerRef.current !== null) {
+      window.clearTimeout(pointsUnavailableTimerRef.current);
+      pointsUnavailableTimerRef.current = null;
     }
-    return null;
-  })();
+    setAccountPointsUnavailable(false);
+  }, []);
+  const schedulePointsUnavailable = useCallback(() => {
+    if (pointsUnavailableTimerRef.current !== null) return;
+    pointsUnavailableTimerRef.current = window.setTimeout(() => {
+      pointsUnavailableTimerRef.current = null;
+      setAccountPointsUnavailable(true);
+    }, 3000);
+  }, []);
+  const setPointsPaused = useCallback((paused: boolean) => {
+    pointsPollingPausedRef.current = paused;
+    setPointsPollingPaused(paused);
+  }, []);
+  const refreshAccountPoints = useCallback(
+    async (silent = false): Promise<number | null> => {
+      if (pointsPollingPausedRef.current || !getClientToken()) return null;
+      if (!silent) setAccountPointsRefreshing(true);
+      const seq = ++pointsRequestSeqRef.current;
+      try {
+        const response = await getUserPoints();
+        if (seq !== pointsRequestSeqRef.current) return null;
+        const value = Number(response.data?.points ?? NaN);
+        if (response.status !== 200 || !Number.isFinite(value)) {
+          schedulePointsUnavailable();
+          return null;
+        }
+        setAccountPoints(value);
+        clearPointsUnavailable();
+        return value;
+      } catch (error) {
+        if (seq !== pointsRequestSeqRef.current) return null;
+        if (isRequestError(error) && error.kind === ErrorKind.Unauthorized) {
+          setPointsPaused(true);
+        }
+        schedulePointsUnavailable();
+        return null;
+      } finally {
+        if (!silent && seq === pointsRequestSeqRef.current) {
+          setAccountPointsRefreshing(false);
+        }
+      }
+    },
+    [setPointsPaused, clearPointsUnavailable, schedulePointsUnavailable],
+  );
+  // 登录成功 / token 轮换成功后恢复积分拉取与轮询。
+  useEffect(() => {
+    if (!authUser) return;
+    if (pointsPollingPausedRef.current) setPointsPaused(false);
+    void refreshAccountPoints(true);
+  }, [activeId, authUser, refreshAccountPoints, setPointsPaused]);
+  useEffect(() => {
+    const resume = () => {
+      if (!pointsPollingPausedRef.current) return;
+      setPointsPaused(false);
+      void refreshAccountPoints(true);
+    };
+    window.addEventListener("0i0:auth-token-refreshed", resume);
+    return () => window.removeEventListener("0i0:auth-token-refreshed", resume);
+  }, [refreshAccountPoints, setPointsPaused]);
+  useEffect(() => {
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "visible") {
+        void refreshAccountPoints(true);
+      }
+    };
+    // 对话 done 事件广播的扣费后余额先直接采用，再向后端确认一次，
+    // 覆盖同一轮里随后发生的 TTS/工具扣费。
+    const handlePointsUpdated = (event: Event) => {
+      const value = Number(
+        (event as CustomEvent<{ points?: unknown }>).detail?.points ?? NaN,
+      );
+      if (Number.isFinite(value)) {
+        setAccountPoints(value);
+        clearPointsUnavailable();
+        if (pointsPollingPausedRef.current) setPointsPaused(false);
+      }
+      void refreshAccountPoints(true);
+    };
+    window.addEventListener("focus", refreshIfVisible);
+    document.addEventListener("visibilitychange", refreshIfVisible);
+    window.addEventListener("points-updated", handlePointsUpdated);
+    // 兜底轮询：TTS 合成、主动消息等不走本页发送流程的扣费，
+    // 以及在其它窗口充值后，都靠它把余额与暂停状态同步回来。
+    // 登录失效暂停期间不建轮询定时器；恢复后 effect 重跑重新建。
+    const timer = pointsPollingPaused
+      ? null
+      : window.setInterval(refreshIfVisible, 20_000);
+    return () => {
+      window.removeEventListener("focus", refreshIfVisible);
+      document.removeEventListener("visibilitychange", refreshIfVisible);
+      window.removeEventListener("points-updated", handlePointsUpdated);
+      if (timer !== null) window.clearInterval(timer);
+    };
+  }, [pointsPollingPaused, refreshAccountPoints, clearPointsUnavailable]);
   /*
    * 这个会话里只要有一个成员在用自建模型，就不按积分拦截。
    *
@@ -878,10 +1017,31 @@ export default function Dialogue() {
         selection.kind !== "platform",
     );
   })();
+  /*
+   * 余额只认后端 /client/user/points 的返回值（线上权威），历史消息的
+   * remainingPoints 快照不参与判断：快照为 0 时若充值后后端余额已恢复，
+   * 横幅必须能清掉；快照不为 0 时也不能掩盖后端真实的余额不足。
+   * 「积分已用完」横幅只在后端返回真实余额不足（<= 0）时出现。
+   */
+  const effectivePoints = accountPoints;
   const outOfPoints =
-    !usingOwnModel &&
-    ((latestRemainingPoints !== null && latestRemainingPoints <= 0) ||
-      (accountPoints !== null && accountPoints <= 0));
+    !usingOwnModel && effectivePoints !== null && effectivePoints <= 0;
+  // 「查看余额」先真拉一次后端余额：已恢复就留在对话页（横幅随状态消失），
+  // 仍为 0 才去个人中心看明细。
+  const handleViewBalance = useCallback(async () => {
+    const value = await refreshAccountPoints();
+    if (value === null) {
+      message.error("积分服务暂时不可用，请稍后重试");
+      return;
+    }
+    if (value > 0) {
+      message.success(
+        `积分余额 ${value.toFixed(2)} 积分，可以继续对话了`,
+      );
+      return;
+    }
+    navigate("/personal");
+  }, [navigate, refreshAccountPoints]);
   const proactiveSchedule = useProactiveSchedule(activeId);
   const {
     pinnedIds,
@@ -1451,6 +1611,17 @@ export default function Dialogue() {
     isSending,
   );
 
+  // 每轮对话/工具扣费结束（isSending 落沿）后向后端重拉余额：done 事件的
+  // remaining_points 只覆盖对话本身，工具/TTS 等后续扣费要靠这次确认，
+  // 否则余额与「积分已用完」横幅会停在旧值。
+  const wasSendingRef = useRef(false);
+  useEffect(() => {
+    if (wasSendingRef.current && !isSending) {
+      void refreshAccountPoints(true);
+    }
+    wasSendingRef.current = isSending;
+  }, [isSending, refreshAccountPoints]);
+
 
   /*
    * 刷新后的补拉。
@@ -1908,16 +2079,17 @@ export default function Dialogue() {
                             onRemove={removeQueuedMessage}
                             onSendNow={sendQueuedMessageNow}
                           />
-                          {latestRemainingPoints !== null &&
-                            latestRemainingPoints > 0 &&
-                            latestRemainingPoints <= 30 && (
+                          {effectivePoints !== null &&
+                            effectivePoints > 0 &&
+                            effectivePoints <= 30 && (
                               <button
                                 type="button"
                                 onClick={() => navigate("/recharge")}
                                 className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
                               >
                                 <Coins className="size-3.5" />
-                                积分即将耗尽（剩余 {latestRemainingPoints}）· 去充值
+                                积分即将耗尽（积分余额剩余{" "}
+                                {effectivePoints.toFixed(2)}）· 去充值
                               </button>
                             )}
                           {!outOfPoints &&
@@ -1934,6 +2106,22 @@ export default function Dialogue() {
                                 暂无可选剧情提示，可以直接输入你的行动。
                               </div>
                             ))}
+                          {/* {accountPointsUnavailable && !usingOwnModel && (
+                            <div className="flex w-full items-center justify-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11.5px] text-red-600 dark:text-red-300">
+                              <span>积分服务暂时不可用，请稍后重试</span>
+                              <button
+                                type="button"
+                                disabled={accountPointsRefreshing}
+                                onClick={() => {
+                                  setPointsPaused(false);
+                                  void refreshAccountPoints();
+                                }}
+                                className="cursor-pointer font-medium underline underline-offset-2 disabled:cursor-wait disabled:opacity-60"
+                              >
+                                {accountPointsRefreshing ? "刷新中…" : "重试"}
+                              </button>
+                            </div>
+                          )} */}
                           {outOfPoints && (
                             <div className="overflow-hidden rounded-2xl border border-(--dlg-border) bg-(--dlg-surface) shadow-[0_18px_48px_-32px_rgba(0,0,0,0.45)]">
                               <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -1951,7 +2139,12 @@ export default function Dialogue() {
                                       </span>
                                     </div>
                                     <p className="mt-1 text-[11.5px] leading-4 text-(--dlg-text-muted)">
-                                      充值后即可继续发送消息，TA 还在等你回来。
+                                      积分余额{" "}
+                                      {effectivePoints !== null
+                                        ? effectivePoints.toFixed(2)
+                                        : "--"}{" "}
+                                      积分。充值后即可继续发送消息，TA
+                                      还在等你回来。
                                     </p>
                                   </div>
                                 </div>
@@ -1966,10 +2159,13 @@ export default function Dialogue() {
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => navigate("/personal")}
-                                    className="inline-flex h-8 cursor-pointer items-center justify-center rounded-lg border border-(--dlg-border) px-3 text-[12px] text-(--dlg-text-muted) transition-colors hover:border-(--dlg-text-muted)/40 hover:text-(--dlg-text) max-sm:flex-1"
+                                    disabled={accountPointsRefreshing}
+                                    onClick={() => void handleViewBalance()}
+                                    className="inline-flex h-8 cursor-pointer items-center justify-center rounded-lg border border-(--dlg-border) px-3 text-[12px] text-(--dlg-text-muted) transition-colors hover:border-(--dlg-text-muted)/40 hover:text-(--dlg-text) disabled:cursor-wait disabled:opacity-60 max-sm:flex-1"
                                   >
-                                    查看余额
+                                    {accountPointsRefreshing
+                                      ? "刷新中…"
+                                      : "查看余额"}
                                   </button>
                                 </div>
                               </div>

@@ -182,7 +182,26 @@ export function toDialogueReplyLines(
 
   return isScheduledTask || hasDocumentStructure
     ? [source]
-    : capRoleplayBubbles(dedupeRepeatedSegments(splitDialogueReplySegments(source)));
+    : capRoleplayBubbles(
+        hoistGeneratedImageSegments(
+          dedupeRepeatedSegments(splitDialogueReplySegments(source)),
+        ),
+      );
+}
+
+/**
+ * 工具生成的图片固定排在回复文字前面，与发生顺序一致。
+ *
+ * 存量消息里模型把图片 markdown 写在两段话中间，后端新数据已在落库时
+ * 置顶；这里对历史映射再归一化一次，流式、完成、刷新顺序都不翻。
+ * 只动独立成段的 ai-generated 工具图，正文里其他图片保持原位。
+ */
+function hoistGeneratedImageSegments(segments: string[]): string[] {
+  const isGeneratedImage = (segment: string) =>
+    /^!\[[^\]]*\]\([^)\s]*ai-generated\/[^)\s]*\)$/.test(segment.trim());
+  const images = segments.filter(isGeneratedImage);
+  if (images.length === 0) return segments;
+  return [...images, ...segments.filter((segment) => !isGeneratedImage(segment))];
 }
 
 /**
@@ -630,7 +649,13 @@ export function toDialogueConversation(
   }
 
   const agentName = item.agent_name?.trim() || item.title?.trim() || "角色";
-  const agentIcon = item.agent_icon?.trim() || "";
+  // 生效头像统一优先级：专属覆盖 > effective_avatar/agent_icon（后端已按此返回）> 服务器默认。
+  const agentIcon =
+    item.agent_avatar_override?.trim() ||
+    item.effective_avatar?.trim() ||
+    item.agent_icon?.trim() ||
+    item.agent_avatar_default?.trim() ||
+    "";
   const agentAvatarUrl = agentIcon && isAvatarUrl(agentIcon) ? agentIcon : "";
   const agentAvatar = agentAvatarUrl
     ? Array.from(agentName)[0] || "角"
@@ -645,6 +670,8 @@ export function toDialogueConversation(
     agentName,
     agentAvatar,
     agentAvatarUrl,
+    agentAvatarOverride: item.agent_avatar_override?.trim() || "",
+    agentAvatarDefault: item.agent_avatar_default?.trim() || "",
     agentColor: "#A78BFA",
     agentTagline: item.title || "角色对话",
     last: item.last_message_content ?? "",

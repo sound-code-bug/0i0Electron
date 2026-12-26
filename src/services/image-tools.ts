@@ -1,9 +1,6 @@
 
 import type { ToolResultPayload } from '@/services/api/client-chat'
-import { getConversationOutfitText, saveConversationOutfit } from '@/services/conversation-outfit'
-import { POSE_FULL_BODY_RE, wantsLibraryImage, type ImageStrategy } from '@/services/image-strategy'
-import { identityLockText, identityNegative } from '@/services/identity-override'
-import { composePrompt, quoteLayer, resolveTask } from '@/services/image-task'
+import { saveConversationOutfit } from '@/services/conversation-outfit'
 import { generateClientImage, getAgentInfo, type ImageReference } from '@/services/api/client-chat'
 import { getGroupMemberStates } from '@/services/api/client-groups'
 import { getAgents } from '@/services/api/client-characters'
@@ -13,11 +10,6 @@ import {
   effectiveBodyProfileFields,
   loadBodyReference,
 } from '@/utils/body-profile'
-import {
-  BACKGROUND_NEGATIVE_PROMPT,
-  enhanceBackground,
-  isPlainBackgroundRequest,
-} from '@/services/image-scene'
 import {
   clampImageForModel,
   classifyReferenceImage,
@@ -50,6 +42,13 @@ function imageFailureHint(info: string): string {
       "（衬衫、针织衫、外套、长裙、裤装），用衣物完整遮住上身和腿部，" +
       "去掉强调身体曲线、暴露、亲密接触的措辞，场景与取景保持不变。" +
       "最多重试 2 次；两次都不过审就如实说明「这身过不了图片审核，换个衣服或构图」，不要编造生成成功。"
+    )
+  }
+  if (/502|503|504|upstream|temporarily unavailable/i.test(text)) {
+    return (
+      "图片服务暂时不可用，后端已经自动重试过仍未成功（本次未扣积分）。" +
+      "不要把英文错误原文或 HTTP 状态码念给用户，也不要立刻原样再调用；" +
+      "如实告诉用户图片服务暂时忙、这张没生成出来，过一会儿可以再拍。"
     )
   }
   return text || "图片生成失败"
@@ -141,7 +140,7 @@ export const IMAGE_TOOLS = [
         '即使头像本身是二次元/CG，也要把同一个人转成真人照片；' +
         '只有用户明确要求动漫、油画、水彩、像素或 3D 时才改 style，不要擅自换画风。' +
         '背景地点写进 background，色调/光线/氛围写进 mood；不要每张都重复窗边、卧室、暖光、柔光。' +
-        '生成成功后必须把返回的 markdown 原样写进回复正文，图片才会显示在对话里；不要只发路径。' +
+        '生成成功后图片会由系统自动发进对话，不要把返回的 markdown 或路径写进回复正文。' +
         '生成的图片会另存到客户端安装目录 images/YYYYMMDD/，结果里的 local_path 是本地文件路径；' +
         '用户之后让你「再看一下那张图」「照着刚才那张再改」时，用 desktop_read_file 读 local_path 就能看到图片本身。',
       parameters: {
@@ -172,7 +171,7 @@ export const IMAGE_TOOLS = [
             description:
               '取景。用户说「上身效果」「半身」「看看这身」时用 upper_body；「全身」用 full_body；脸部特写用 close_up。' +
               '重要：姿势涉及坐姿、蹲、跪、趴、躺（例如「鸭子坐」「盘腿坐」「蹲着」）时必须用 full_body，' +
-              '因为这些姿势的腿和身体动作要完整入镜，半身取景会把姿势裁掉，用户看不到。不传则自动判断',
+              '因为这些姿势的腿和身体动作要完整入镜，半身取景会把姿势裁掉，用户看不到。取景由你根据用户要求明确填写，执行层不会替你判断',
           },
           style: {
             type: 'string',
@@ -202,6 +201,16 @@ export const IMAGE_TOOLS = [
             description:
               '画面里除你以外还要出现的人，只填用户点名的名字（如「和无限拍张自拍」填 ["无限"]）。不要编造用户没提的人',
           },
+          use_history_reference: {
+            type: 'boolean',
+            description:
+              '用户明确指代对话里出现过的姿势/服装素材图、且本轮没有重新附图时设为 true，执行层才会把历史素材图作为参考图组装进来。普通自拍不要设',
+          },
+          save_outfit: {
+            type: 'boolean',
+            description:
+              '本轮是换装/试穿、生成后应把这套衣服记为当前穿着时设为 true。普通自拍不要设',
+          },
         },
         required: ['scene'],
       },
@@ -217,11 +226,11 @@ export const IMAGE_TOOLS = [
         '必须忠实保留用户指定的主体、数量、构图、文字、场景和画风。' +
         '默认不要自动把主体替换成角色本人，也不要套用自拍取景或人物体型约束。' +
         '例外：用户要的是“合照 / 合影 / 群里这几个人 / 我们几个人 / 指定角色同框”时，' +
-        '画面里的人物必须是这些角色本人——工具会自动带上他们的头像作为参考图，' +
-        '并把对方名字填进 companions；' +
+        '画面里的人物必须是这些角色本人——把每一位同框角色的名字都填进 companions，' +
+        '执行层会按 companions 组装他们的头像作为参考图；' +
         '你只负责把 prompt 写清楚：谁在哪个位置、穿什么、做什么，不要另编长相描述。' +
         '用户提供参考图并要求基于参考图创作时，设置 use_user_image=true。' +
-        '生成成功后必须把返回的 markdown 原样写进回复正文。' +
+        '生成成功后图片会由系统自动发进对话，不要把返回的 markdown 写进回复正文。' +
         '如果画面里有坐姿、蹲、跪、趴、躺这类姿势，prompt 里必须写明「全身完整入镜」，' +
         '否则模型容易只画上半身，姿势动作看不出来。' +
         '生成的图片会另存到客户端安装目录 images/YYYYMMDD/，结果里的 local_path 是本地文件路径；' +
@@ -304,6 +313,11 @@ export const IMAGE_TOOLS = [
             type: 'boolean',
             description: '用户提供参考图并要求基于它创作时设为 true。',
           },
+          edit_source_image: {
+            type: 'boolean',
+            description:
+              '在用户提供的原图（或对话里上一张图）基础上只改指定部分时设为 true，并用 edit_scope / preserve 写清改什么、保留什么。新建图片不要设',
+          },
           companions: {
             type: 'array',
             items: { type: 'string' },
@@ -363,21 +377,6 @@ function parseArgs(raw: string): Record<string, unknown> {
   } catch {
     return {}
   }
-}
-
-/** 模型误发空参数时，用本轮原文恢复一个可执行的图片描述。 */
-function fallbackImagePrompt(
-  userText: unknown,
-  kind: 'selfie' | 'image',
-): string {
-  const text = String(userText ?? '')
-    .replace(/^生成图片[：:]\s*/u, '')
-    .trim()
-  if (text !== '') return text.slice(0, 4000)
-
-  return kind === 'selfie'
-    ? '角色在当前场景自然自拍，半身取景，保持头像中的同一人物外貌'
-    : '根据用户当前对话创作一张自然、完整的图片'
 }
 
 async function resolveAgentAvatar(context?: {
@@ -451,33 +450,17 @@ export interface ImageToolContext {
   agentAvatar?: string
   /** 群聊：本轮画面里可能要出现其他成员 */
   isGroup?: boolean
-  /** 本轮用户原文：模型误发空参数时用于恢复图片描述 */
-  userText?: string
   userImages?: string[]
   /** 同一批用户附图 + 各自用途：姿势(action)/服装(garment)/其它 */
   userImageRefs?: Array<{ type: string; image: string }>
   /** 对话历史里出现过的素材库参考图（姿势/服装/场景等），按维度归类 */
   historyImages?: Array<{ type: string; url: string }>
-  imageStrategy?: ImageStrategy
 }
 
 interface CastMember {
   name: string
   avatar: string
 }
-
-/** 「合照 / 我们 / 大家」这类必须逐个还原角色的请求 */
-const CAST_REQUEST_RE =
-  /合照|合影|合拍|集体照|全家福|你们[三四两]?个|我们[三四两二]?个|咱们|大家一起|一起拍|一起照|几个人|所有人/
-
-/**
- * 用户本轮是否在指代对话里出现过的图（素材库的姿势/衣服等）。
- *
- * 只有明确指代（「这个姿势」「那件衣服」「你挑的那套」）时才把历史素材图
- * 作为参考图，否则普通自拍会被历史姿势/服装污染。
- */
-const REFERS_HISTORY_RE =
-  /这个?姿势|那个?姿势|这姿势|那姿势|摆这个|摆那个|这个?动作|那个?动作|这身|那身|那件|这件|那套|这套|这条|穿这|穿那|刚才那张|上面那张|这张图|那张图|素材库里那|素材库那件|你选的|你挑的|挑的那/
 
 /**
  * 本轮画面里应该出现哪些角色、各自长什么样。
@@ -622,38 +605,10 @@ export async function executeImageTool(
   })
 
   const args = parseArgs(call.arguments)
-  /*
-   * 用户要领素材库里的现成图片（「挑一个发我」「选你喜欢的发给我」）时，
-   * 直接拒绝重新生成：模型手里有 browse_wardrobe，取素材图才是对的做法。
-   * 这里返回明确指引而不是静默失败，模型下一步会改用正确的工具。
-   */
-  if (
-    (call.name === 'generate_selfie' || call.name === 'generate_image') &&
-    wantsLibraryImage(String(context?.userText ?? ''))
-  ) {
-    return fail({
-      ok: false,
-      error:
-        '用户这一轮要的是素材库里那件东西的现成图片，不是新生成的照片。' +
-        '请调用 browse_wardrobe（可传 keyword 搜索、type 限定维度、offset 翻页）找到对应素材，' +
-        '再把它的 id 传给 browse_wardrobe 取图，并把返回的 markdown 原样写进回复正文。' +
-        '不要生成新图。',
-    })
-  }
   if (call.name === 'generate_image') {
-    if (
-      context?.imageStrategy &&
-      context.imageStrategy.intent !== 'image' &&
-      context.imageStrategy.intent !== 'retouch'
-    ) {
-      return fail({
-        ok: false,
-        error:
-          '本轮策略是角色本人照片，请调用 generate_selfie，不要用 generate_image 替换角色身份。',
-      })
-    }
-    // 修图：本轮以用户提供的原图为底，只改指定部分，不套角色身份
-    const isRetouch = context?.imageStrategy?.intent === 'retouch'
+    // 是否修图由模型参数决定（edit_source_image），执行层不按策略/关键词判断。
+    const isRetouch =
+      args.edit_source_image === true || args.edit_source_image === 'true'
     const rawPrompt = String(args.prompt ?? '').trim()
     const hasStructuredArgs =
       String(args.subject ?? '').trim() !== '' ||
@@ -671,16 +626,8 @@ export async function executeImageTool(
       .trim()
       .toLowerCase()
       .replace('×', 'x')
-    /*
-     * 模型填了 size 就听模型的：它看过用户原话和画面主体，比策略层的默认值更清楚
-     * 该用方形还是横图。只有模型没填时才落到策略建议，最后兜底 3:4 竖图。
-     */
-    let size =
-      requestedSize ||
-      (context?.imageStrategy?.sizeHint &&
-      ALLOWED_SIZES.has(context.imageStrategy.sizeHint)
-        ? context.imageStrategy.sizeHint
-        : '768x1024')
+    // 尺寸由模型参数决定；没填时用工具默认值 3:4 竖图。
+    let size = requestedSize || '768x1024'
     if (!ALLOWED_SIZES.has(size)) {
       return fail({
         ok: false,
@@ -727,19 +674,13 @@ export async function executeImageTool(
       }
     }
     // 修图沿用原图比例：用户没说比例时不要硬套 4:3，否则会被裁掉
-    if (
-      isRetouch &&
-      !requestedSize &&
-      !context?.imageStrategy?.sizeHint
-    ) {
+    if (isRetouch && !requestedSize) {
       const aspect = await readImageAspect(sourceImage)
       if (aspect) size = closestSizeForAspect(aspect)
     }
     const useUserImage =
       !isRetouch &&
-      (context?.imageStrategy?.useUserImage === true ||
-        args.use_user_image === true ||
-        args.use_user_image === 'true')
+      (args.use_user_image === true || args.use_user_image === 'true')
     /*
      * 通用创作也吃素材库的维度：用户选了「动作/场景/道具」再让画一张图，
      * 这些参考之前被整个丢掉，只剩一张没有说明的裸图。
@@ -769,35 +710,15 @@ export async function executeImageTool(
      * 之前这里完全不发角色参考图（只有可选的用户服装图），人物长相实际是模型
      * 现编的：四人合照出来四个人谁也不像，原因就在这里，不是提示词写得不够细。
      */
-    const sceneText = [
-      rawPrompt,
-      String(args.background ?? ''),
-      String(args.mood ?? ''),
-    ].join(' ')
+    // 同框人物只认模型填的 companions 参数，执行层不按画面文字猜人。
     const companionNames = isRetouch ? [] : readCompanionNames(args.companions)
     const cast = isRetouch ? [] : await resolveCast(context)
-    /*
-     * 只有「你们几个的合照」这种整体请求，才把在场角色全拉进来。
-     * 普通出图、修图都不塞角色：人物完全按用户原话和参考图来。
-     */
-    const wantsWholeGroup =
-      !isRetouch &&
-      Boolean(context?.isGroup) &&
-      CAST_REQUEST_RE.test(sceneText)
-    const namedCast = cast.filter(
-      (member) => member.name !== '' && sceneText.includes(member.name),
-    )
-    // 点名的人优先，其次才是被点到名的角色
     const companionCast = await resolveNamedCast(companionNames, cast)
     const desired: CastMember[] = []
     const pushCast = (member: CastMember) => {
       if (!desired.some((item) => item.name === member.name)) desired.push(member)
     }
     companionCast.forEach(pushCast)
-    namedCast.forEach(pushCast)
-    if (wantsWholeGroup) {
-      cast.forEach(pushCast)
-    }
     const chosenCast = desired.slice(0, 3)
     const castReferences: Array<{
       type: 'character'
@@ -824,30 +745,46 @@ export async function executeImageTool(
       ? '【原图修改】只修改用户指定的部分，其余必须与原图一致：人物身份、五官、脸型、发型、肤色、体型、构图、背景和光线都不要变；不要重画成另一个人，不要美颜或改变年龄。'
       : ''
 
-    /*
-     * 四层流水线：关键词（正则）→ 模型给的结构化参数 → 冲突处理 → 任务对象，
-     * 最后由 composePrompt 按「身份 / 主体 / 动作 / 场景 / 服装 / 道具 / 构图 /
-     * 文字 / 编辑约束 / 保留项 / 用户原话」的顺序拼成提示词。
-     */
-    const task = resolveTask({
-      userText: context?.userText,
-      args,
-      mode: isRetouch ? 'edit' : 'create',
-      framing: context?.imageStrategy?.framing,
-      style: isRetouch
-        ? 'none'
-        : (context?.imageStrategy?.style ?? readGeneralStyle(args.style)),
-      hasReference: castReferences.length > 0,
-    })
-    const composed = composePrompt(task, {
-      hasReference: castReferences.length > 0,
-      userText: context?.userText,
-      editBlock: retouchBlock,
-      identityExtra: castBlock,
-      corePrompt: rawPrompt,
-    })
-    const finalPrompt = composed.prompt
-    const composedNegative = [String(args.negative_prompt ?? '').trim(), composed.negative]
+    // 提示词只拼模型给的参数 + 参考图身份映射；执行层不做关键词抽取、
+    // 不覆盖模型参数。结构化字段按固定顺序附在 prompt 后。
+    const structured = [
+      ['主体', args.subject],
+      ['动作', args.action],
+      ['场景', args.scene],
+      ['服装', args.wardrobe],
+      ['道具', args.props],
+      ['光线', args.lighting],
+      ['背景', args.background],
+      ['氛围', args.mood],
+      ['数量', args.count],
+      ['画面文字', args.text_in_image],
+      ['修改范围', args.edit_scope],
+    ]
+      .map(([label, value]) => {
+        const text = String(value ?? '').trim()
+        return text ? `${label}：${text}` : ''
+      })
+      .filter(Boolean)
+    const preserve = Array.isArray(args.preserve)
+      ? args.preserve.map((item) => String(item ?? '').trim()).filter(Boolean)
+      : []
+    const avoid = Array.isArray(args.avoid)
+      ? args.avoid.map((item) => String(item ?? '').trim()).filter(Boolean)
+      : []
+    const style = isRetouch ? 'none' : readGeneralStyle(args.style)
+    const finalPrompt = [
+      rawPrompt,
+      ...structured,
+      preserve.length ? `必须保持不变：${preserve.join('、')}` : '',
+      retouchBlock,
+      castBlock,
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+    const composedNegative = [
+      String(args.negative_prompt ?? '').trim(),
+      avoid.length ? `不要出现：${avoid.join('、')}` : '',
+    ]
       .filter(Boolean)
       .join('，')
     // 修图时参考图只有原图一张；其余情况才是角色/同框人物
@@ -860,7 +797,7 @@ export async function executeImageTool(
         prompt: finalPrompt,
         source: 'conversation',
         size,
-        style: task.style,
+        style,
         negative_prompt: composedNegative || undefined,
         ...(images.length ? { images } : {}),
         ...(references.length ? { references } : {}),
@@ -879,7 +816,7 @@ export async function executeImageTool(
             image_url: imageUrl,
             markdown: `![图片](${imageUrl})`,
             message:
-              '图片已生成。把 markdown 字段原样写进回复，图片就会显示在对话里。',
+              '图片已生成并会由系统自动发进对话。不要把 markdown 写进回复，正文只写要说的话。',
           },
           imageUrl,
         ),
@@ -896,27 +833,8 @@ export async function executeImageTool(
     .trim()
     .toLowerCase()
     .replace('×', 'x')
-  const strategy = context?.imageStrategy
-  if (strategy?.intent === 'image') {
-    return fail({
-      ok: false,
-      error:
-        '本轮策略是通用图片创作，请调用 generate_image，不要强制生成角色本人照片。',
-    })
-  }
-  if (strategy?.intent === 'retouch') {
-    return fail({
-      ok: false,
-      error:
-        '本轮是修图：请调用 generate_image，它会以你的原图为底图只改指定部分；不要用 generate_selfie 重画成另一个人。',
-    })
-  }
-  const strategySizeHint =
-    strategy?.sizeHint && ALLOWED_SIZES.has(strategy.sizeHint)
-      ? strategy.sizeHint
-      : ''
-  // 模型显式指定的尺寸优先，其次策略建议，最后兜底 3:4 竖图
-  const effectiveSize = requestedSize || strategySizeHint || '768x1024'
+  // 尺寸由模型参数决定；没填时用工具默认值 3:4 竖图。
+  const effectiveSize = requestedSize || '768x1024'
   if (!ALLOWED_SIZES.has(effectiveSize)) {
     return fail({
       ok: false,
@@ -924,32 +842,12 @@ export async function executeImageTool(
         '默认使用 3:4 竖图 768x1024；只有画面更适合方形/横图，或用户明确指定时才使用 1024x1024、1024x768、1344x768',
     })
   }
-  const scene =
-    String(args.scene ?? '').trim() ||
-    fallbackImagePrompt(context?.userText, 'selfie')
+  const scene = String(args.scene ?? '').trim()
   const customPrompt = String(args.prompt ?? '').trim()
   const background = String(args.background ?? '').trim()
   const mood = String(args.mood ?? '').trim()
-  // 模型没显式给 framing 时，从画面描述里兜底识别上身/半身取景。
-  const modelFraming =
-    readFraming(args.framing) ||
-    (/半身|上身|腰部以上|胸部以上|胸以上|头肩/.test(`${scene} ${customPrompt}`)
-      ? 'upper_body'
-      : /特写|近景|脸部|面部/.test(`${scene} ${customPrompt}`)
-        ? 'close_up'
-        : '')
-  /*
-   * 姿势兜底：scene 里明确写了坐/蹲/跪/趴这类姿势时，必须全身入镜。
-   * 策略层和模型都可能把它判成上级取景（半身只画到腰部以上），
-   * 姿势的腿部动作会被整个裁掉——这是「鸭子坐」出不来姿势的直接原因。
-   */
-  const poseNeedsFullBody = POSE_FULL_BODY_RE.test(`${scene} ${customPrompt}`)
-  // 取景由策略层决定；Agent 传的 framing 只在没有策略时兜底。
-  const framing = poseNeedsFullBody
-    ? 'full_body'
-    : strategy
-      ? strategy.framing
-      : modelFraming
+  // 取景只认模型填的 framing 参数，执行层不按画面文字关键词改取景。
+  const framing = readFraming(args.framing)
   if (!scene && !customPrompt) {
     return fail({
       ok: false,
@@ -962,9 +860,7 @@ export async function executeImageTool(
   }
 
   const useUserImage =
-    strategy?.useUserImage === true ||
-    args.use_user_image === true ||
-    args.use_user_image === "true"
+    args.use_user_image === true || args.use_user_image === "true"
   /*
    * 本轮附图按用途拆开。用户常常一次发好几张：本人的样子、衣服单品、
    * 姿势线稿、取景照片。旧逻辑只取第一张当「服装参考」，姿势图根本没进
@@ -1011,16 +907,12 @@ export async function executeImageTool(
     return fail({ ok: false, error: '角色还没有头像，无法保证自拍和本人一致' })
   }
 
-  /*
-   * 历史参考图：用户说「穿那件衣服、摆这个姿势」时，衣服图和姿势图是之前
-   * 通过素材库发在对话里的，不在本轮 userImages 里。这里取出来转成参考图，
-   * 否则模型只能凭文字描述，鸭子坐会画成站姿、衣服颜色款式也会跑偏。
-   *
-   * 但只在用户本轮明确指代时才用：否则只要历史里出现过姿势图，
-   * 之后每张普通自拍都会被套上那个姿势，反而画错。
-   */
-  const refersHistory = REFERS_HISTORY_RE.test(String(context?.userText ?? ''))
-  const historyRefs = refersHistory ? context?.historyImages ?? [] : []
+  // 历史素材图只在模型明确设 use_history_reference 时组装，
+  // 执行层不按用户原文关键词猜测指代。
+  const useHistoryReference =
+    args.use_history_reference === true ||
+    args.use_history_reference === 'true'
+  const historyRefs = useHistoryReference ? context?.historyImages ?? [] : []
   const actionHistoryUrl = historyRefs.find((ref) => ref.type === 'action')?.url ?? ''
   const garmentHistoryUrl = historyRefs.find((ref) => ref.type === 'garment')?.url ?? ''
   // 本轮附了姿势图就以本轮为准，历史姿势图不再覆盖
@@ -1068,30 +960,15 @@ export async function executeImageTool(
 
   // 半身/全身照额外给一张身材参考：优先用用户上传的全身参考图，
   // 没有时退回完整头像（不裁脸），不让模型只拿到一张脸后自己编九头身。
-  const style = strategy?.style ?? readStyle(args.style)
+  const style = readStyle(args.style)
   const body = effectiveBodyProfileFields(context?.agentId)
-  // 严格体型模板只用于全身；自拍/换上半身用各自的策略模板。
+  // 严格体型模板只用于模型选定的全身取景。
   const strictBodyPrompt =
     `角色体型严格固定：身高 ${body.height}，头身比 ${body.headRatio}（头部不要过小），` +
     `体型${body.build}，${body.extra}，${body.waist}，${body.hips}，${body.bust}，${body.skin}。` +
     '绝对不要使用时装模特九头身或夸张长腿比例。'
-  const bodyPrompt =
-    framing === 'full_body'
-      ? strictBodyPrompt
-      : strategy?.intent === 'selfie'
-        ? '自拍策略：近景/半身优先，脸部与五官优先，保持头部和肩颈比例自然；全身比例在这里不强制，不要为了比例拉长身体或缩小头。'
-        : strategy?.intent === 'outfit'
-          ? '换装策略：优先展示服装版型和上身效果，保持同一张脸、发型和体型；不要为了展示衣服拉长身体。'
-          : ''
-  const backgroundSource = `${scene} ${customPrompt} ${background}`
-  const plainBackground = isPlainBackgroundRequest(backgroundSource)
-  const backgroundPrompt = enhanceBackground(
-    `${scene} ${customPrompt}`,
-    background,
-    context?.conversationId,
-    framing || undefined,
-    mood,
-  )
+  const bodyPrompt = framing === 'full_body' ? strictBodyPrompt : ''
+  const backgroundPrompt = [background, mood].filter(Boolean).join('，')
   const savedBodyReference = loadBodyReference(context?.agentId)
   let bodyReference = ''
   if (reference && (framing === 'full_body' || framing === 'upper_body')) {
@@ -1169,26 +1046,15 @@ export async function executeImageTool(
     framingPrompt = FRAMING_PROMPTS[framing]
   }
 
-  /*
-   * 当前穿着：换装/自拍之后这套衣服要延续下去。
-   * 以前只有当轮 prompt 记得衣服，下一轮模型只能凭记忆猜，于是会出现
-   * 图里穿护士裙、嘴上说女仆装这种前后不一致。
-   */
-  const storedOutfit = getConversationOutfitText(context?.conversationId)
-  const isOutfitTurn = strategy?.intent === 'outfit'
-  const savingOutfit = isOutfitTurn || Boolean(garmentRef)
-  const keepOutfitBlock =
-    !savingOutfit && storedOutfit
-      ? `【沿用当前穿着】角色此刻穿着：${storedOutfit}。本轮没有要求换装，必须保持这套衣服，不要换成别的。`
-      : ''
+  // 是否把本轮服装记为当前穿着由模型参数 save_outfit 决定；
+  // 用户给了服装参考图时同样记录（参考图组装状态，非意图判断）。
+  const savingOutfit =
+    args.save_outfit === true || args.save_outfit === 'true' || Boolean(garmentRef)
   const basePrompt = [
-    keepOutfitBlock,
     customPrompt || scene,
     backgroundPrompt,
     framingPrompt,
-    // 策略指令和身体模板都在讲取景/比例：非全身时留一条就够，
-    // 否则会出现「本轮是自拍：近景/半身优先…」+「自拍策略：近景/半身优先…」两段重复。
-    framing === 'full_body' ? bodyPrompt : (strategy?.directive || bodyPrompt),
+    bodyPrompt,
     bodyReference
       ? '如果有身材参考图：只提取参考图的身高、头身比、肩宽、腰胯和腿身比例，保持同一体型；不要复制参考图的面部、发型、服装、背景和姿势。'
       : '',
@@ -1198,12 +1064,9 @@ export async function executeImageTool(
     style === 'realistic'
       ? '真人写实照片：真实皮肤纹理与自然毛孔、真实衣物材质、自然光影和镜头景深，手机/相机实拍质感；参考头像如果是二次元/CG/3D，也要把同一个人转成真人实拍，不要保留插画或游戏建模质感。'
       : '',
-    // Layer 1 + Layer 6：外貌锁定，用户明确要改的字段优先于头像和历史设定
-    identityLockText({
-      hasReference: Boolean(reference),
-      hasCompanion: companionRefs.length > 0,
-      userText: context?.userText,
-    }),
+    reference
+      ? '人物身份以面部参考图为准：脸型、五官、发色、发型、瞳色保持一致，不要换成另一个人。'
+      : '',
     poseImage
       ? '如果有姿势参考图：必须逐点复现参考图的人体姿势——手臂抬起的高度与张开方向、手掌与手指姿势、头部倾角、上身朝向、腿部位置和重心。' +
         '不要改成比耶、剪刀手、叉腰、站直等其它动作，也不要只保留「手在脸旁」这类近似姿势。' +
@@ -1221,10 +1084,7 @@ export async function executeImageTool(
   ]
     .filter(Boolean)
     .join('\n\n')
-  // 原话兜底：模型常把「红毛衣、左手拿咖啡、桌上有蓝色马克杯」压成「喝咖啡」
-  const prompt = [basePrompt, quoteLayer(context?.userText)]
-    .filter(Boolean)
-    .join('\n\n')
+  const prompt = basePrompt
 
   const requestedModel = String(args.model ?? '').trim()
   const negativePrompt = [
@@ -1236,11 +1096,10 @@ export async function executeImageTool(
     style === 'realistic'
       ? '动漫、插画、二次元、3D渲染、CG、卡通、塑料皮肤、过度磨皮、绘画感、游戏建模、手办'
       : '',
-    identityNegative(companionRefs.length > 0),
+    companionRefs.length > 0 ? '不同角色特征混成一个人、互换身份、用陌生路人顶替同框角色' : '',
     poseImage
       ? '姿势偏离参考图、动作被简化、手臂放下、改成比耶、改成剪刀手、改成叉腰、站直、动作被裁切'
       : '',
-    plainBackground ? '' : BACKGROUND_NEGATIVE_PROMPT,
   ]
     .filter(Boolean)
     .join('，')
@@ -1336,7 +1195,7 @@ export async function executeImageTool(
           image_url: imageUrl,
           markdown: `![自拍](${imageUrl})`,
           message:
-            '图片已生成。把 markdown 字段原样写进回复，图片就会显示在对话里。',
+            '图片已生成并会由系统自动发进对话。不要把 markdown 写进回复，正文只写要说的话。',
         },
         imageUrl,
       ),

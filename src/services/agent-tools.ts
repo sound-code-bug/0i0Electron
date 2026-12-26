@@ -5,7 +5,6 @@ import {
   webSearchPage,
 } from '@/services/api/client-chat'
 import { withoutErrorToast } from '@/utils/request'
-import type { ImageStrategy } from '@/services/image-strategy'
 
 import { executeDesktopTool } from '@/services/desktop-tools'
 import { executeSkillScript } from '@/services/skill-runtime'
@@ -25,6 +24,11 @@ export const FINISH_TURN_TOOL_NAME = 'finish_turn'
  *
  * 不当成普通工具结果处理，是因为它产出的是"要说的话"而不是"工具产出"。
  * 循环会从结果的 payload 里取 speech 直接上屏，不再追加第二条消息。
+ * 后端若在 finish_turn 参数里新增自检字段（是否 actionable、用过哪些工具、
+ * 未用工具的原因等），前端只取 speech/tone 交付台词，其余字段不展示、
+ * 不影响上屏；自检由后端按原始调用参数审计。
+ * expression/emotion/intensity 是模型决定的感情标记：原样透传进结果，
+ * 供消息渲染在角色名旁显示与 emotion 一致的表情，前端不判断情绪。
  */
 function finishTurnCall(call: {
   tool_call_id: string
@@ -33,13 +37,25 @@ function finishTurnCall(call: {
 }): ToolResultPayload {
   let speech = ''
   let tone = ''
+  let expression = ''
+  let emotion = ''
+  let intensity: number | undefined
   try {
     const parsed = JSON.parse(call.arguments || '{}') as {
       speech?: unknown
       tone?: unknown
+      expression?: unknown
+      emotion?: unknown
+      intensity?: unknown
     }
     speech = String(parsed.speech ?? '').trim()
     tone = String(parsed.tone ?? '').trim()
+    expression = String(parsed.expression ?? '').trim().slice(0, 16)
+    emotion = String(parsed.emotion ?? '').trim().slice(0, 16)
+    const rawIntensity = Number(parsed.intensity)
+    intensity = Number.isFinite(rawIntensity)
+      ? Math.min(1, Math.max(0, rawIntensity))
+      : undefined
   } catch {
     speech = ''
   }
@@ -53,6 +69,9 @@ function finishTurnCall(call: {
       delivered: speech !== '',
       speech,
       ...(tone ? { tone } : {}),
+      ...(expression ? { expression } : {}),
+      ...(emotion ? { emotion } : {}),
+      ...(intensity !== undefined ? { intensity } : {}),
     }),
   }
 }
@@ -93,6 +112,10 @@ import {
   executeVoiceTool,
   isVoiceAvailable,
 } from '@/services/voice-tools'
+import {
+  AVATAR_TOOL_NAMES,
+  executeAvatarTool,
+} from '@/services/avatar-tools'
 import {
   isAgentSystemPermissionEnabled,
   permissionForTool,
@@ -216,10 +239,6 @@ export interface AgentToolContext {
    * 这些图要作为 action / garment 参考图一起发给图片模型。
    */
   historyImages?: Array<{ type: string; url: string }>
-  /** 策略层本轮判定的图片策略：决定取景/模板/约束，Agent 只负责执行 */
-  imageStrategy?: ImageStrategy
-  /** 本轮服务端下发的执行模式（fast_chat / context_chat / task / tool_round） */
-  executionMode?: string
   /** 中止信号：对话停止时让挂起的审批/选择立即结束 */
   signal?: AbortSignal
   /** 当前界面是否能渲染审批/选择卡片；无 UI 的入口必须拒绝敏感工具 */
@@ -444,7 +463,6 @@ async function dispatchAgentTool(
   if (rawCall.name === PLAN_TASK_TOOL_NAME) {
     return executePlanTaskTool(rawCall, {
       conversationId: context?.conversationId,
-      executionMode: context?.executionMode,
     })
   }
 
@@ -602,7 +620,10 @@ async function dispatchAgentTool(
     return executeSkillScript(call)
   }
   if (VOICE_TOOL_NAMES.has(call.name)) {
-    return executeVoiceTool(call, context?.signal)
+    return executeVoiceTool(call, context?.signal, context?.agentId)
+  }
+  if (AVATAR_TOOL_NAMES.has(call.name)) {
+    return executeAvatarTool(call, context)
   }
   if (CLIENT_ACTION_TOOL_NAMES.has(call.name)) {
     return executeClientActionTool(call, context)
@@ -741,7 +762,18 @@ export function describeToolCall(name: string, rawArgs: string): string {
     case 'wechat_gateway_send':
       return '发送微信消息：' + String(args.to ?? '')
     case 'speak_text':
-      return '用角色声音朗读：' + String(args.text ?? '').slice(0, 60)
+      return (
+        '用角色声音朗读' +
+        (String(args.emotion ?? '').trim()
+          ? `（${String(args.emotion).trim().slice(0, 16)}）`
+          : '') +
+        '：' +
+        String(args.text ?? '').slice(0, 60)
+      )
+    case 'adjust_voice':
+      return args.action === 'reset'
+        ? '恢复角色默认音色'
+        : '调整音色：' + String(args.request ?? (Array.isArray(args.descriptors) ? args.descriptors.join('、') : '')).slice(0, 60)
     case 'send_proactive_message':
       return '主动发送消息：' + String(args.content ?? '').slice(0, 80)
     case 'send_progress_message':

@@ -29,8 +29,13 @@ export function normalizeAttachPath(raw: string): string {
 function normalizeAbsoluteAttachUrl(raw: string): string {
   try {
     const url = new URL(raw)
-    if (!/^\/attach(?:\/attach)+(?=\/|$)/i.test(url.pathname)) return raw
+    if (!/^\/attach(?:\/|$)/i.test(url.pathname)) return raw
     url.pathname = url.pathname.replace(/^\/attach(?:\/attach)+(?=\/|$)/i, '/attach')
+    // 443 已改为官网静态站，不再提供 /attach；历史绝对地址改走 Laravel 附件端口。
+    if (url.hostname === '0i0.com.cn' && !url.port) {
+      url.protocol = 'https:'
+      url.port = '8088'
+    }
     return url.toString()
   } catch {
     return raw
@@ -44,7 +49,11 @@ export function attachUrl(raw: string): string {
   // 内置图标位于打包资源的 /icons 下，不属于附件服务，直接走同源静态资源。
   if (/^\/?icons\//i.test(raw)) return raw.startsWith('/') ? raw : `/${raw}`
 
-  const base = (import.meta.env.VITE_ATTACH_BASE_URL ?? '').replace(/\/$/, '')
+  const configuredBase = (import.meta.env.VITE_ATTACH_BASE_URL ?? '').replace(/\/$/, '')
+  const base =
+    configuredBase === 'https://0i0.com.cn' || configuredBase === 'http://0i0.com.cn'
+      ? 'https://0i0.com.cn:8088'
+      : configuredBase
   const path = normalizeAttachPath(raw)
   return base ? `${base}${path}` : path
 }

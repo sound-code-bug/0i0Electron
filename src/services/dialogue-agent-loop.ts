@@ -32,7 +32,6 @@ import {
 
 interface SkillRoundOptions {
   localSkills?: LocalSkillCandidate[]
-  skillAutoMatch?: boolean
 }
 
 const SKILL_CATALOG_TTL_MS = 30 * 1000
@@ -77,7 +76,6 @@ export async function buildSkillCatalogForRound(): Promise<SkillRoundOptions> {
     if (!result.ok || result.data?.ownerUid !== uid || getActiveSkillUserUid() !== uid) return {}
     const options = {
       localSkills: buildAvailableSkillCandidates(result.data.entries),
-      skillAutoMatch: result.data.config?.routing?.skillAutoMatch !== false,
     }
     skillCatalogCache.set(uid, { at: Date.now(), options })
     return options
@@ -91,13 +89,51 @@ export function collectExpandedCapabilityKeys(
   availableTools: unknown[],
 ): string[] {
   const names = loadedToolNames(tools)
-  const available = loadedToolNames(availableTools)
   const keys: string[] = []
   for (const key of localCapabilityKeys()) {
     const groupNames = capabilityToolNames([key])
-    const usable = groupNames.filter((name) => available.has(name))
-    if (usable.length > 0 && usable.some((name) => names.has(name))) {
+    // 已展开的 schema 本身就是证据：load_capability 执行时已经按
+    // availableTools 做过权限过滤，下一轮不能再要求 availableTools
+    // 里也有这些工具才承认展开——实测 available 池与展开结果不一致时，
+    // voice/media 工具会被这里整组丢掉，模型取了工具却拿不到。
+    if (groupNames.some((name) => names.has(name))) {
       keys.push(key)
+    }
+  }
+  return keys
+}
+
+/**
+ * 从 load_capability 的成功结果里提取已展开的能力组 key。
+ *
+ * 这是跨轮保持展开状态的权威来源：调用方把 key 累积起来，每轮
+ * compose 时显式传入，不再靠「当前工具集里有没有组内工具」反推。
+ * 反推在工具被映射成 tool_ids / 内联 schema 拆分后很容易断链。
+ */
+export function extractLoadedCapabilityKeys(
+  results: ReadonlyArray<ToolResultPayload>,
+): string[] {
+  const keys: string[] = []
+  for (const result of results) {
+    if (result.name !== 'load_capability') continue
+    try {
+      const payload = JSON.parse(result.content || '{}') as {
+        ok?: unknown
+        key?: unknown
+        tools?: unknown
+      }
+      if (payload.ok === false) continue
+      const key = String(payload.key ?? '').trim()
+      if (key && Array.isArray(payload.tools) && payload.tools.length > 0) {
+        if (!keys.includes(key)) keys.push(key)
+        continue
+      }
+      // 旧结果没有 key 字段时，从 arguments 里取模型传的 key。
+      const args = JSON.parse(result.arguments || '{}') as { key?: unknown }
+      const argKey = String(args.key ?? '').trim()
+      if (argKey && !keys.includes(argKey)) keys.push(argKey)
+    } catch {
+      // 解析失败的结果不产生展开状态，模型会看到失败并自行修正。
     }
   }
   return keys
@@ -111,10 +147,17 @@ export function composeProgressiveToolset(
   tools: unknown[],
   _round: number,
   availableTools: unknown[] = tools,
+  expandedCapabilityKeys: string[] = [],
 ): unknown[] {
+  const expanded = Array.from(
+    new Set([
+      ...expandedCapabilityKeys,
+      ...collectExpandedCapabilityKeys(tools, availableTools),
+    ]),
+  )
   return buildProgressiveTools({
     selectedCapabilityKeys: [],
-    expandedCapabilityKeys: collectExpandedCapabilityKeys(tools, availableTools),
+    expandedCapabilityKeys: expanded,
     availableTools,
     allowedTools: availableTools,
   })
@@ -125,11 +168,13 @@ export function buildAgentRoundTools(
   toolsForRequest: unknown[],
   availableTools: unknown[],
   round: number,
+  expandedCapabilityKeys: string[] = [],
 ): unknown[] {
   return composeProgressiveToolset(
     appendSelfBuiltTools(toolsForRequest),
     round,
     availableTools,
+    expandedCapabilityKeys,
   )
 }
 
@@ -146,8 +191,6 @@ export interface BuildAgentToolContextInput {
   currentUserImages?: string[]
   userImageRefs?: Array<{ type: string; image: string }>
   historyImages?: Array<{ type: string; url: string }>
-  imageStrategy?: AgentToolContext['imageStrategy']
-  executionMode?: string
   signal?: AbortSignal
   supportsInteraction?: boolean
 }
@@ -169,8 +212,6 @@ export function buildAgentToolContext(
     currentUserImages: input.currentUserImages,
     userImageRefs: input.userImageRefs,
     historyImages: input.historyImages,
-    imageStrategy: input.imageStrategy,
-    executionMode: input.executionMode,
     signal: input.signal,
     supportsInteraction: input.supportsInteraction,
   }
@@ -218,6 +259,7 @@ export function finalizeAgentToolRound(
 ): {
   toolResults: ToolResultPayload[]
   toolsForRequest: unknown[]
+  expandedCapabilityKeys: string[]
 } {
   const completed = completePendingToolResults(
     input.pendingCalls,
@@ -232,7 +274,15 @@ export function finalizeAgentToolRound(
     input.toolsForRequest,
     completed,
   )
-  return { toolResults, toolsForRequest }
+  const expandedCapabilityKeys = extractLoadedCapabilityKeys(completed)
+  if (expandedCapabilityKeys.length > 0) {
+    // 排查「取了工具下一轮却没有」：展开组与接回的工具名都打出来。
+    console.info('[dialogue-tools] capability expanded', {
+      keys: expandedCapabilityKeys,
+      tools: [...loadedToolNames(toolsForRequest)],
+    })
+  }
+  return { toolResults, toolsForRequest, expandedCapabilityKeys }
 }
 
 export function toolResultSucceeded(content: string): boolean {

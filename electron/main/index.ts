@@ -1,18 +1,3 @@
-// TMP-ADULT-COVERS-20261225 resume 4 shards, remove after done
-setTimeout(() => {
-  const { spawn: tmpSpawn } = require('node:child_process')
-  const tmpFs = require('node:fs')
-  const dir = 'C:\\Users\\maobo\\Desktop\\成年角色封面竖图'
-  const ranges: Array<[number, number]> = [[1,7],[8,13],[14,19],[20,25]]
-  ranges.forEach(([from,to],i) => {
-    const log = dir + `\\generate-resume-${i+1}.log`
-    tmpFs.appendFileSync(log, `\n[TMP] resume ${from}-${to} start ${new Date().toISOString()}\n`)
-    const child = tmpSpawn('D:\\phpstudy_pro\\Extensions\\php\\php8.2.9nts\\php.exe', ['artisan','adult:covers-desktop','--model=gpt-image-2',`--from=${from}`,`--to=${to}`], { cwd: 'H:\\0i0\\0i0Laravel', windowsHide: true })
-    child.stdout.on('data',(d:Buffer)=>tmpFs.appendFileSync(log,d))
-    child.stderr.on('data',(d:Buffer)=>tmpFs.appendFileSync(log,d))
-    child.on('close',(code:number)=>tmpFs.appendFileSync(log,`[TMP] exit code=${code} ${new Date().toISOString()}\n`))
-  })
-}, 3000)
 import {
   app,
   BrowserWindow,

@@ -1,9 +1,15 @@
 import type { AxiosError, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import { buildRequestKey, PendingManager } from './cancel'
 import { getRequestConfig } from './config'
-import { ErrorKind, RequestError, toRequestError } from './error'
+import {
+  AUTH_EXPIRED_MESSAGE,
+  ErrorKind,
+  RequestError,
+  isAuthExpiredPayload,
+  toRequestError,
+} from './error'
 import { reportRequestError } from './reporter'
-import { ensureTokenHydrated, getToken } from './token'
+import { ensureTokenHydrated, getToken, isAuthExpired } from './token'
 import type { ApiResponse, ApiRequestConfig } from './types'
 
 /**
@@ -77,16 +83,34 @@ export function createRequestInterceptor() {
     if (!config.skipAuth) {
       await ensureTokenHydrated()
     }
+    // 登录失效已确认（refresh 也失败）：带凭证请求直接短路，不再反复
+    // 打后端。登录/刷新请求（skipAuth / _skipAuthRefresh）不受影响，
+    // 登录成功写入新 token 后锁存自动解除。
+    if (isAuthExpired() && !config.skipAuth && !config._skipAuthRefresh) {
+      config._authExpiredBlocked = true
+      const blocked = new RequestError({
+        kind: ErrorKind.Unauthorized,
+        message: AUTH_EXPIRED_MESSAGE,
+        status: 401,
+        code: 401,
+      }) as RequestError & { config?: ApiRequestConfig }
+      blocked.config = config
+      throw blocked
+    }
     const timestamp = Date.now()
     config.headers.set('X-Request-At', String(timestamp))
     config._requestAt = timestamp
 
-    // 注入身份令牌
+    // 注入身份令牌：所有带凭证 API 请求统一 Authorization: Bearer <裸token>，
+    // 覆盖调用方可能残留的旧头；无 token 时删掉旧头，避免带失效凭证。
     if (!config.skipAuth) {
       const token = getToken()
       if (token) {
         config.headers.set('Authorization', `Bearer ${token}`)
         config._authToken = token
+      } else {
+        config.headers.delete('Authorization')
+        config._authToken = undefined
       }
     }
 
@@ -129,43 +153,7 @@ export function createRequestInterceptor() {
   }
 }
 
-/** ---------- 响应拦截器（成功分支） ---------- */
-
-/**
- * 成功响应统一处理：
- * - 标准 ApiResponse 结构：code 命中成功码 → 提取 data；否则抛出业务错误
- * - 非标准结构：原样返回（兼容未包装的接口）
- * - rawResponse: true 时返回原始 AxiosResponse（下载等场景）
- */
-export function createResponseFulfilledInterceptor() {
-  return (response: AxiosResponse): unknown => {
-    const config = response.config as ApiRequestConfig
-    cleanupPending(config)
-
-    if (config.rawResponse) return response
-
-    const payload: unknown = response.data
-
-    if (config.unwrapResponse !== false && isStandardApiResponse(payload)) {
-      const { code, message, data } = payload
-      const successCodes = config.successCodes ?? [0]
-      if (!successCodes.includes(code)) {
-        throw new RequestError({
-          kind: ErrorKind.Business,
-          message: message || getRequestConfig().messages[ErrorKind.Business],
-          status: response.status,
-          code,
-          data,
-        })
-      }
-      return data
-    }
-
-    return payload
-  }
-}
-
-/** ---------- 响应拦截器（失败分支） ---------- */
+/** ---------- 响应拦截器 ---------- */
 
 export interface ResponseRejectedOptions {
   /** 401 未授权处理（清 token + 跳转登录页） */
@@ -194,23 +182,164 @@ function retryDelayMs(attempt: number): number {
   return RETRY_BASE_MS * 2 ** (attempt - 1)
 }
 
+/** 登录失效的统一收尾：清凭证跳转 + 提示 + 上报，然后拒绝。 */
+function rejectAuthExpired(
+  config: ApiRequestConfig,
+  requestError: RequestError,
+  options: ResponseRejectedOptions,
+  preserveSession: boolean,
+): Promise<never> {
+  if (!config.skipUnauthorizedRedirect && !preserveSession) {
+    options.onUnauthorized()
+  }
+  // 401 只在用户主动操作（写请求）或显式 notifyUnauthorized 时弹提示，
+  // 轮询、后台刷新等 GET 请求保持静默；跳转登录页时另有明确提示。
+  const method = (config.method ?? 'get').toLowerCase()
+  if (
+    !config.skipErrorToast &&
+    (config.notifyUnauthorized === true || method !== 'get')
+  ) {
+    options.notify(AUTH_EXPIRED_MESSAGE, requestError)
+  }
+  if (!config.skipReport) {
+    if (options.report) {
+      options.report(requestError, config)
+    } else {
+      reportRequestError(requestError, {
+        url: config.url,
+        method: config.method,
+        requestId: config.requestId,
+      })
+    }
+  }
+  cleanupPending(config)
+  return Promise.reject(requestError)
+}
+
+/**
+ * 登录失效统一处理（HTTP 401 与 HTTP 200 包装 { status: 401, info } 共用）：
+ * 先 refresh 一次（并发共享同一 Promise），成功后用新 token 重放原请求一次；
+ * 仍失败则清 token 并触发登录跳转。刷新因网络/5xx 等暂时失败时保留会话，
+ * 不误踢用户。已用新 token 重放过仍 401 的，不再 refresh，直接登出。
+ */
+async function handleAuthExpired(
+  config: ApiRequestConfig,
+  requestError: RequestError,
+  options: ResponseRejectedOptions,
+): Promise<unknown> {
+  cleanupPending(config)
+
+  if (!config._authRetry) {
+    const usedToken = config._authToken ?? ''
+    const latestToken = getToken() ?? ''
+    // 并发请求里已有别的请求完成刷新：直接用最新 token 重放，不重复 refresh。
+    if (latestToken && usedToken && latestToken !== usedToken) {
+      return options.retry({
+        ...config,
+        signal: undefined,
+        _controller: undefined,
+        _authRetry: true,
+        _authToken: latestToken,
+      })
+    }
+
+    const nextToken = await options.refreshToken()
+    if (nextToken) {
+      return options.retry({
+        ...config,
+        signal: undefined,
+        _controller: undefined,
+        _authRetry: true,
+        _authToken: nextToken,
+      })
+    }
+    return rejectAuthExpired(
+      config,
+      requestError,
+      options,
+      Boolean(options.preserveSessionOnRefreshFailure?.()),
+    )
+  }
+
+  // 已重放过仍失效：新凭证也不被接受，明确登出，不再循环 refresh。
+  return rejectAuthExpired(config, requestError, options, false)
+}
+
+/**
+ * 成功响应统一处理：
+ * - 后端以 HTTP 200 包装 { status: 401, info: 'token 无效或已过期' } 时，
+ *   与 HTTP 401 一样先 refresh 一次、重放一次，仍失败清 token 跳登录；
+ * - 标准 ApiResponse 结构：code 命中成功码 → 提取 data；否则抛出业务错误
+ * - 非标准结构：原样返回（兼容未包装的接口）
+ * - rawResponse: true 时返回原始 AxiosResponse（下载等场景）
+ * 登录/注册/刷新自身（skipAuth / _skipAuthRefresh）的失败原样交给调用方。
+ */
+export function createResponseFulfilledInterceptor(
+  options: ResponseRejectedOptions,
+) {
+  return async (response: AxiosResponse): Promise<unknown> => {
+    const config = response.config as ApiRequestConfig
+    cleanupPending(config)
+
+    if (config.rawResponse) return response
+
+    const payload: unknown = response.data
+
+    if (
+      !config.skipAuth &&
+      !config._skipAuthRefresh &&
+      isAuthExpiredPayload(payload)
+    ) {
+      const body = payload as { data?: unknown }
+      return handleAuthExpired(
+        config,
+        new RequestError({
+          kind: ErrorKind.Unauthorized,
+          message: AUTH_EXPIRED_MESSAGE,
+          status: 401,
+          code: 401,
+          data: body.data,
+        }),
+        options,
+      )
+    }
+
+    if (config.unwrapResponse !== false && isStandardApiResponse(payload)) {
+      const { code, message, data } = payload
+      const successCodes = config.successCodes ?? [0]
+      if (!successCodes.includes(code)) {
+        throw new RequestError({
+          kind: ErrorKind.Business,
+          message: message || getRequestConfig().messages[ErrorKind.Business],
+          status: response.status,
+          code,
+          data,
+        })
+      }
+      return data
+    }
+
+    return payload
+  }
+}
+
 export function createResponseRejectedInterceptor(options: ResponseRejectedOptions) {
-  const {
-    onUnauthorized,
-    notify,
-    retry,
-    refreshToken,
-    preserveSessionOnRefreshFailure,
-    report,
-  } = options
+  const { notify, retry, report } = options
 
   return async (error: unknown): Promise<unknown> => {
     const axiosError = error as AxiosError
-    const config = (axiosError?.config ?? {}) as ApiRequestConfig | undefined
+    const config = (axiosError?.config ?? {}) as ApiRequestConfig
     const requestError = toRequestError(error)
 
+    // 登录失效锁存短路：静默拒绝，不再 refresh / 跳转 / 提示 / 上报，
+    // 积分轮询等后台请求不会形成重试死循环。
+    if (config._authExpiredBlocked) {
+      cleanupPending(config)
+      return Promise.reject(requestError)
+    }
+
     // 重试逻辑：网络/超时/5xx 且剩余次数 > 0 → 指数退避后重发
-    if (config && isRetryable(requestError.kind)) {
+    if (isRetryable(requestError.kind)) {
       const maxRetry = config.retry ?? 0
       const current = config._retryCount ?? 0
       if (current < maxRetry) {
@@ -230,41 +359,15 @@ export function createResponseRejectedInterceptor(options: ResponseRejectedOptio
       }
     }
 
-    // 401：优先刷新 token，并使用新 token 重放一次原请求。
-    // 多个并发 401 会共享 refreshToken() 内部的同一个 Promise，避免重复刷新。
+    // 登录失效（HTTP 401，或非 401 状态里包装的 token 无效/过期）：
+    // refresh 一次并重放一次，仍失败清 token 跳登录。
+    // 登录/注册/刷新自身不走这里，避免递归与误踢。
     if (
-      config &&
       requestError.kind === ErrorKind.Unauthorized &&
       !config.skipAuth &&
-      !config._skipAuthRefresh &&
-      !config._authRetry
+      !config._skipAuthRefresh
     ) {
-      cleanupPending(config)
-
-      const usedToken = config._authToken ?? ''
-      const latestToken = getToken() ?? ''
-      if (latestToken && usedToken && latestToken !== usedToken) {
-        const next: ApiRequestConfig = {
-          ...config,
-          signal: undefined,
-          _controller: undefined,
-          _authRetry: true,
-          _authToken: latestToken,
-        }
-        return retry(next)
-      }
-
-      const nextToken = await refreshToken()
-      if (nextToken) {
-        const next: ApiRequestConfig = {
-          ...config,
-          signal: undefined,
-          _controller: undefined,
-          _authRetry: true,
-          _authToken: nextToken,
-        }
-        return retry(next)
-      }
+      return handleAuthExpired(config, requestError, options)
     }
 
     // 取消 / 重复请求拦截：静默处理（不提示、不上报）
@@ -273,37 +376,20 @@ export function createResponseRejectedInterceptor(options: ResponseRejectedOptio
       return Promise.reject(requestError)
     }
 
-    // 401：清除凭证并触发登录跳转（路由守卫等场景可配置跳过，自行处理）
-    if (
-      requestError.kind === ErrorKind.Unauthorized
-      && !config?.skipUnauthorizedRedirect
-      && !preserveSessionOnRefreshFailure?.()
-    ) {
-      onUnauthorized()
-    }
-
-    // 全局错误提示：401 只在用户主动操作（写请求）或显式 notifyUnauthorized 时显示，
-    // 轮询、后台刷新等 GET 请求保持静默（requestError.message 已在 error.ts 归一化为固定文案）
-    const method = (config?.method ?? 'get').toLowerCase()
-    const notify401 =
-      requestError.kind === ErrorKind.Unauthorized &&
-      !config?.skipErrorToast &&
-      (config?.notifyUnauthorized === true || method !== 'get')
-    if (notify401) {
-      notify(requestError.message, requestError)
-    } else if (!config?.skipErrorToast && requestError.kind !== ErrorKind.Unauthorized) {
+    // 全局错误提示：登录类请求（skipAuth）的失败由表单自行提示，不重复弹。
+    if (!config.skipErrorToast && requestError.kind !== ErrorKind.Unauthorized) {
       notify(requestError.message, requestError)
     }
 
     // 错误上报
-    if (!config?.skipReport) {
+    if (!config.skipReport) {
       if (report) {
         report(requestError, config)
       } else {
         reportRequestError(requestError, {
-          url: config?.url,
-          method: config?.method,
-          requestId: config?.requestId,
+          url: config.url,
+          method: config.method,
+          requestId: config.requestId,
         })
       }
     }

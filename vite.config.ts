@@ -16,9 +16,8 @@ const APP_CONFIG = {
   },
   proxy: {
     apiPath: '/Api',
-    apiFallback: 'https://0i0.com.cn:8099/Api',
     attachPath: '/attach',
-    attachFallback: 'https://0i0.com.cn',
+    // /ws 代理没有环境变量覆盖分支，固定指向线上。
     websocketTarget: 'wss://0i0.com.cn:8092',
   },
 } as const
@@ -68,14 +67,12 @@ export default defineConfig(({ command, mode }) => {
   const isServe = command === 'serve'
   const isBuild = command === 'build'
   const sourcemap = isServe || !!process.env.VSCODE_DEBUG
-  const apiTarget = env.VITE_API_PROXY_TARGET || APP_CONFIG.proxy.apiFallback
+  const apiTarget = env.VITE_API_PROXY_TARGET
 
   // 页面统一访问同源 /attach，代理目标由环境变量决定。
   const attachTarget = (
     env.VITE_ATTACH_PROXY_TARGET ||
-    (env.VITE_ATTACH_BASE_URL && env.VITE_ATTACH_BASE_URL !== '/'
-      ? env.VITE_ATTACH_BASE_URL
-      : APP_CONFIG.proxy.attachFallback)
+    (env.VITE_ATTACH_BASE_URL !== '/' ? env.VITE_ATTACH_BASE_URL : '')
   ).replace(/\/$/, '')
 
   return {

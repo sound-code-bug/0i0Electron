@@ -55,6 +55,8 @@ export interface RequestExtendConfig extends AxiosRequestConfig {
   _authRetry?: boolean
   /** 内部字段：跳过 401 自动刷新（刷新 token 请求自身使用，避免递归） */
   _skipAuthRefresh?: boolean
+  /** 内部字段：登录失效锁存期间被请求层短路（静默拒绝，不再刷新/跳转） */
+  _authExpiredBlocked?: boolean
 }
 
 /** 业务侧统一使用的请求配置别名 */

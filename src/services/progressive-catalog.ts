@@ -40,16 +40,24 @@ const CAPABILITY_SUMMARIES: Record<string, string> = {
   system: '系统信息、进程、环境',
   terminal: '在本机或服务器执行命令与脚本',
   wechat_gateway: '读取并发送微信消息',
-  memory: '读写本地记忆笔记与 Agent 学习记录',
+  memory:
+    '本地记忆：remember_memory（记住用户要求记住的事、遗忘/删除记忆）、读写记忆笔记与 Agent 学习记录；'
+    + '用户要求记住/别忘了/忘掉/查以前记过的事，先 load_capability(key="memory") 再调用',
   schedule: '创建和管理定时任务',
   skills: '运行技能目录内的脚本、加载本地技能',
   api: '调用 0i0 服务端提供的接口',
   personal: '角色人格（SOUL）、拜访与生活记录',
-  media: '生成图片或短视频、查看素材库（衣柜服装/发型/动作）',
+  media:
+    '图片/视频/头像：set_agent_avatar（换头像/恢复默认头像）、generate_image（生成图片）、'
+    + 'generate_selfie（角色自拍/发自己的照片）、generate_video（生成视频）、查看素材库（衣柜服装/发型/动作）；'
+    + '用户要求换头像/出图/自拍/生成视频，先 load_capability(key="media") 再调用',
   browser:
     '打开网页、读取页面、点击与填表；browser_snapshot 可同时截取侧边浏览器当前画面；web_search / web_fetch 已常驻，可直接用',
   interaction: '向用户请求确认或选择（审批门禁）',
-  voice: '语音合成与识别',
+  voice:
+    '语音与音色：speak_text（用角色声音发语音/朗读）、adjust_voice（换声音/换音色：年轻一点、少女感、嗲一点、'
+    + '语速快慢、恢复默认音色）；用户要求说话/发语音/朗读/调音色，先 load_capability(key="voice") 再调用。'
+    + '发语音/试听必须带感情：emotion+intensity 必传（由你按情境决定，如开心/撒娇/委屈/温柔/兴奋/平静），expression 与 emotion 一致，文本带感情演绎不要平读；少女/亲昵人设嗲一点、亲昵一点',
 }
 
 const CAPABILITY_LABELS: Record<string, string> = {
@@ -63,18 +71,21 @@ const CAPABILITY_LABELS: Record<string, string> = {
   skills: '技能脚本',
   api: '服务端接口',
   personal: '人格与生活',
-  media: '图片、视频与素材',
+  media: '图片、视频、头像与素材',
   browser: '浏览器',
   interaction: '用户交互',
-  voice: '语音',
+  voice: '语音与音色',
 }
 
 /**
- * 会话开始就要摆在桌面上的工具：不给就可能「只说不做」或无法向用户确认。
- * 语音输出属于低风险且用户会直接提出「读一遍/用语音回答」的能力，
- * 首轮就要给出 speak_text，不能要求模型先猜能力组再走两轮展开。
+ * 会话开始就要摆在桌面上的工具：只有 interaction（向用户确认/选择）。
+ * speak_text / adjust_voice / set_agent_avatar 等业务工具非常驻，
+ * 分别留在 voice / media 能力组内，由大模型按能力索引与目录描述
+ * 自己 load_capability 取用；前端不做关键词意图判断、不替模型选组。
+ * 首轮模型靠 LIST/LOAD 工具描述与能力索引就知道该取哪个 key，
+ * 不需要先猜、也不允许因为「当前没看到工具」就拒绝用户。
  */
-const ALWAYS_ON_CAPABILITIES = new Set(['interaction', 'voice'])
+const ALWAYS_ON_CAPABILITIES = new Set(['interaction'])
 
 interface ToolDefLike {
   type?: string
@@ -134,14 +145,19 @@ export const LIST_CAPABILITIES_TOOL = {
   function: {
     name: LIST_CAPABILITIES_TOOL_NAME,
     description:
-      '列出本机还有哪些能力组（桌面控制、文件、浏览器、记忆、定时任务…），'
-      + '只返回组名和一句话说明，不含参数。当用户的要求可能需要你现在看不到的工具时，先调用它。',
+      '列出本机还有哪些能力组及每组包含的工具与触发场景（只返回目录，不含参数）。'
+      + '工作流：当前工具里没有能完成用户要求的工具时，先 list_capabilities 看目录，'
+      + '再 load_capability(key) 展开对应组，下一轮实际调用组内工具；没展开前不得以「没有这个功能/做不到」拒绝。'
+      + '常用 key：voice=speak_text 发语音/朗读 + adjust_voice 换声音/调音色（年轻一点/嗲一点/语速/恢复默认，发语音必带 emotion+intensity 感情、expression 与之一致、不要平读）；'
+      + 'media=set_agent_avatar 换头像 + generate_image/generate_selfie 出图 + generate_video 生成视频 + 素材库；'
+      + 'memory=remember_memory 记住/遗忘 + 记忆笔记；其余还有 files/desktop/browser/terminal/schedule 等。'
+      + '已经知道 key 时可跳过本工具，直接 load_capability。',
     parameters: {
       type: 'object',
       properties: {
         keyword: {
           type: 'string',
-          description: '可选：按关键词过滤能力组，例如「文件」「浏览器」',
+          description: '可选：按关键词过滤能力组，例如「语音」「头像」「文件」「浏览器」；不确定就不要传，拿全目录',
         },
       },
       required: [],
@@ -154,14 +170,18 @@ export const LOAD_CAPABILITY_TOOL = {
   function: {
     name: LOAD_CAPABILITY_TOOL_NAME,
     description:
-      '展开一个能力组，拿到该组工具的完整参数，下一轮才能调用。'
-      + '参数 key 取自 list_capabilities 的返回。',
+      '展开一个能力组，拿到该组工具的完整参数；展开后下一轮必须实际调用组内工具完成用户要求，'
+      + '不要只展开不调用、也不要展开后改口拒绝。key 取自能力索引或 list_capabilities 的返回，例如：'
+      + '用户要你说话/发语音/朗读/换声音/调音色（年轻一点/嗲一点/语速/恢复默认）→ key="voice"，下一轮调用 speak_text 或 adjust_voice（必带 emotion+intensity，expression 与 emotion 一致，带感情演绎不要平读）；'
+      + '用户要换头像/出图/自拍/生成视频/看素材库 → key="media"，下一轮调用 set_agent_avatar / generate_image / generate_selfie / generate_video；'
+      + '用户要记住/忘掉/查记忆 → key="memory"，下一轮调用 remember_memory 等记忆工具。'
+      + '当前没看到某个业务工具，只说明它还没展开，不代表没有这个能力。',
     parameters: {
       type: 'object',
       properties: {
         key: {
           type: 'string',
-          description: '能力组 key，例如 files / browser / desktop',
+          description: '能力组 key，例如 voice（语音/音色）/ media（头像/图片/视频）/ memory（记住/遗忘）/ files / browser / desktop',
         },
       },
       required: ['key'],
@@ -257,8 +277,18 @@ export function buildProgressiveTools(options: {
   const allowedNames = options.allowedTools
     ? loadedToolNames(options.allowedTools)
     : null
+  // 已展开组的工具不再按 allowedTools 二次过滤：load_capability 执行时
+  // 已经用 availableTools 做过权限过滤，展开成功即代表本机允许执行。
+  // 再过滤一次会在 available 池与展开结果不一致时把整组丢掉
+  // （实测 voice 组展开后下一轮只剩元工具）。未展开的常驻/选中组
+  // 仍按 allowedTools 过滤，权限口径不变。
+  const expandedDefs = capabilityToolDefs(options.expandedCapabilityKeys)
+  const otherKeys = [...keys].filter(
+    (key) => !options.expandedCapabilityKeys.includes(key),
+  )
   const defs = [
-    ...capabilityToolDefs([...keys]).filter(
+    ...expandedDefs,
+    ...capabilityToolDefs(otherKeys).filter(
       (tool) => !allowedNames || allowedNames.has(toolNameOf(tool)),
     ),
     ...passthrough,
@@ -328,7 +358,7 @@ export async function executeProgressiveTool(
     return finish({
       ok: true,
       capabilities: options,
-      note: '已展开的组会标 loaded: true。要使用某组的工具，先调用 load_capability。',
+      note: '已展开的组会标 loaded: true。要使用某组的工具，先 load_capability(key) 展开，下一轮实际调用组内工具；没展开前不得拒绝用户的要求。',
     })
   }
 
@@ -341,10 +371,13 @@ export async function executeProgressiveTool(
         capabilities: localCapabilityKeys(),
       })
     }
-    const available = loadedToolNames(availableTools)
-    const defs = capabilityToolDefs([key]).filter((tool) =>
-      available.has(toolNameOf(tool)),
-    )
+    // 展开只负责把 schema 交给模型，不等于授权执行：真正的权限门禁在
+    // agent-tools 执行分发处。实测 availableTools 池会因角色权限存储
+    // 与工具目录不一致而缺 voice/media 工具，这里再按 available 过滤
+    // 会把整组滤空、返回 ok:false，展开状态随之被丢弃，模型陷入
+    // list/load 循环却永远拿不到工具。因此展开返回组内全部 schema，
+    // 执行时再按权限拦截并给出明确拒绝结果。
+    const defs = capabilityToolDefs([key])
     if (defs.length === 0) {
       const availableKeys = capabilityOptions(currentTools, availableTools)
         .map((option) => option.key)
@@ -358,7 +391,7 @@ export async function executeProgressiveTool(
       ok: true,
       key,
       label: CAPABILITY_LABELS[key] ?? key,
-      note: '本组工具已在本轮之后生效，下一轮可以直接调用。',
+      note: '本组工具已展开，下一轮工具列表里会出现它们；下一轮必须实际调用其中能完成用户要求的工具，不要只展开不调用。',
       tools: defs,
     })
   }

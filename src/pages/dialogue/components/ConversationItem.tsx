@@ -45,24 +45,12 @@ export default function ConversationItem({
       aria-current={active ? "page" : undefined}
       title={display.title}
       className={cn(
-        "group relative flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left",
+        "group relative flex w-full cursor-pointer items-center gap-2.5 px-2.5 py-2.5 text-left",
         "transition-colors duration-150 outline-none",
         "focus-visible:ring-2 focus-visible:ring-(--color-accent)/35",
-        active
-          ? "bg-(--dlg-surface-strong) shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]"
-          : "hover:bg-(--dlg-hover)",
+        active ? "bg-(--color-accent) text-white" : "hover:bg-(--dlg-hover)",
       )}
     >
-      {active && (
-        <span
-          className="absolute inset-y-2.5 left-0 w-[2px] rounded-full"
-          style={{
-            background: display.color,
-            boxShadow: `0 0 10px color-mix(in srgb, ${display.color} 60%, transparent)`,
-          }}
-          aria-hidden="true"
-        />
-      )}
 
       <div className="relative">
         <ConversationAvatar conversation={conversation} size="lg" />
@@ -78,7 +66,10 @@ export default function ConversationItem({
         <div className="flex items-center gap-1.5">
           {pinned && (
             <Pin
-              className="size-3 shrink-0 text-(--dlg-text-faint)"
+              className={cn(
+                "size-3 shrink-0",
+                active ? "text-white/80" : "text-(--dlg-text-faint)",
+              )}
               strokeWidth={1.8}
               aria-label="已置顶"
             />
@@ -87,18 +78,28 @@ export default function ConversationItem({
             className={cn(
               "min-w-0 flex-1 truncate text-[12.5px] leading-4",
               active
-                ? "font-semibold text-(--dlg-text)"
+                ? "font-semibold text-white"
                 : "font-medium text-(--dlg-text-mid)",
             )}
           >
             {display.title}
           </span>
           {wechat && (
-            <span className="shrink-0 rounded-[4px] bg-[#07c160]/12 px-1 py-px text-[9px] font-medium text-[#07c160]">
+            <span
+              className={cn(
+                "shrink-0 rounded-[4px] px-1 py-px text-[9px] font-medium",
+                active ? "bg-white/20 text-white" : "bg-[#07c160]/12 text-[#07c160]",
+              )}
+            >
               微信
             </span>
           )}
-          <span className="shrink-0 text-[10px] tabular-nums text-(--dlg-text-faint)">
+          <span
+            className={cn(
+              "shrink-0 text-[10px] tabular-nums",
+              active ? "text-white/80" : "text-(--dlg-text-faint)",
+            )}
+          >
             {timeLabel}
           </span>
         </div>
@@ -108,9 +109,11 @@ export default function ConversationItem({
             <span
               className={cn(
                 "inline-flex min-w-0 flex-1 items-center gap-1.5 text-[11px] leading-4",
-                waitingForInteraction
-                  ? "text-amber-600"
-                  : "text-(--dlg-accent-text)",
+                active
+                  ? "text-white/90"
+                  : waitingForInteraction
+                    ? "text-amber-600"
+                    : "text-(--dlg-accent-text)",
               )}
               aria-label={
                 waitingForInteraction ? "等待你的选择" : "正在后台生成回复"
@@ -135,13 +138,23 @@ export default function ConversationItem({
             </span>
           )}
           {!generating && !waitingForInteraction && (
-            <p className="min-w-0 flex-1 truncate text-[11px] leading-4 text-(--dlg-text-muted)">
+            <p
+              className={cn(
+                "min-w-0 flex-1 truncate text-[11px] leading-4",
+                active ? "text-white/85" : "text-(--dlg-text-muted)",
+              )}
+            >
               {preview}
             </p>
           )}
           {conversation.proactiveEnabled && (
             <span
-              className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-(--color-accent)/10 px-1.5 py-px text-[9px] font-medium text-(--color-accent)"
+              className={cn(
+                "inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-px text-[9px] font-medium",
+                active
+                  ? "bg-white/20 text-white"
+                  : "bg-(--color-accent)/10 text-(--color-accent)",
+              )}
               title="主动回复已开启"
               aria-label="主动回复已开启"
             >
@@ -150,7 +163,12 @@ export default function ConversationItem({
             </span>
           )}
           {unread > 0 && (
-            <span className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-(--color-accent) px-1 text-[9px] font-semibold tabular-nums leading-none text-white">
+            <span
+              className={cn(
+                "flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[9px] font-semibold tabular-nums leading-none",
+                active ? "bg-white text-(--color-accent)" : "bg-(--color-accent) text-white",
+              )}
+            >
               {unread > 99 ? "99+" : unread}
             </span>
           )}

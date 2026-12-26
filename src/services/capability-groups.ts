@@ -23,6 +23,7 @@ import { getTaskRunnerToolDefs } from '@/services/task-runner-tools'
 import { getTerminalToolDefs } from '@/services/terminal-tools'
 import { getVisitToolDefs } from '@/services/visit-tools'
 import { getVoiceToolDefs } from '@/services/voice-tools'
+import { getAvatarToolDefs } from '@/services/avatar-tools'
 import { getWardrobeToolDefs } from '@/services/wardrobe-tools'
 import { getWechatGatewayToolDefs } from '@/services/wechat-tools'
 
@@ -57,14 +58,22 @@ export const CAPABILITY_TOOL_GROUPS: Record<string, ToolDefBuilder[]> = {
    * （「查看素材库（衣柜）里现成的服装、发型、动作…」），客户端这里漏了它，
    * 模型选完媒体能力后拿到的仍是空列表，只能嘴上说「我翻翻衣柜」而无法真的查。
    */
+  // media 组（非常驻，模型 load_capability(key="media") 后展开）：
+  // set_agent_avatar 换头像 + generate_image/generate_selfie 出图
+  // + generate_video 生成视频 + 素材库 + 客户端动作。
   media: [
     () => getImageToolDefs(),
     () => getVideoToolDefs(),
     () => getWardrobeToolDefs(),
+    () => getAvatarToolDefs(),
     () => getClientActionToolDefs(),
   ],
   browser: [() => (BROWSER_TOOLS as unknown as unknown[]), () => getClientUiToolDefs()],
   interaction: [() => (INTERACTION_TOOLS as unknown as unknown[])],
+  // voice 组（非常驻，模型 load_capability(key="voice") 后展开）：
+  // speak_text 发语音/朗读 + adjust_voice 换声音/调音色/恢复默认。
+  // 两者 schema 都要求 emotion+intensity（模型决定感情），expression 与之
+  // 一致；定义真源在 voice-tools.ts，这里只做组映射，不复制参数表。
   voice: [() => getVoiceToolDefs()],
   // 界面操作不归属任何服务端能力组，但常驻保留，这里列出来便于阅读。
   ui: [() => getClientUiToolDefs()],
@@ -85,6 +94,11 @@ function toolNameOf(tool: unknown): string {
  * 什么也没拿到，只能停在「我翻翻衣柜」这种表态上。
  */
 const CAPABILITY_KEY_ALIASES: Record<string, string> = {
+  avatar: 'media',
+  set_avatar: 'media',
+  voice_adjust: 'voice',
+  adjust_voice: 'voice',
+  speak: 'voice',
   image_generation: 'media',
   image_generate: 'media',
   image_assistant: 'media',
@@ -184,7 +198,9 @@ export function capabilityToolNames(capabilityKeys: string[]): string[] {
 
 /** 本机是否认识这个能力组（用于日志与调试）。 */
 export function hasCapabilityGroup(key: string): boolean {
-  return Boolean(CAPABILITY_TOOL_GROUPS[String(key ?? '').trim()])
+  // 先归一化别名（image_generation -> media 等），否则别名在前置校验
+  // 就被挡死，永远到不了 capabilityToolDefs 的归一化逻辑。
+  return Boolean(CAPABILITY_TOOL_GROUPS[normalizeCapabilityKey(key)])
 }
 
 /** 本机支持的能力组 key 清单。 */

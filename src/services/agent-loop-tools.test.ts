@@ -16,6 +16,7 @@ import {
   capabilityOptions,
   executeProgressiveTool,
 } from './progressive-catalog'
+import { toToolIdsPayload } from './tool-id-map'
 
 describe('appendLoadedCapabilityTools', () => {
   it('adds schemas returned by load_capability for the next round', () => {
@@ -148,7 +149,7 @@ describe('native skill calls across agent rounds', () => {
 
   function setup(mode: 'manual' | 'full' = 'manual') {
     const entries = ['inspect', 'summarize'].map((id) => ({ id, name: id, kind: 'skill', status: 'available' }))
-    const snapshot = { ownerUid: uid, entries, config: { routing: { skillAutoMatch: true } } }
+    const snapshot = { ownerUid: uid, entries, config: { routing: {} } }
     const getRegistry = vi.fn(async () => ({ ok: true, data: snapshot }))
     const loadRegistrySkill = vi.fn(async (id: string) => ({
       ok: true, data: { id, kind: 'skill', status: 'available', content: `instructions: ${id}` },
@@ -251,13 +252,11 @@ describe('native skill calls across agent rounds', () => {
     expect(readSkillResource).not.toHaveBeenCalled()
   })
 
-  it('keeps the catalog and routing switch together but checks live availability before loading', async () => {
+  it('keeps the catalog cached but checks live availability before loading', async () => {
     const { snapshot, getRegistry, loadRegistrySkill } = setup()
-    snapshot.config.routing.skillAutoMatch = false
     Object.assign(snapshot.entries[1], { enabled: false })
     const first = await buildSkillCatalogForRound()
     expect(first).toEqual({
-      skillAutoMatch: false,
       localSkills: [{ id: 'inspect', name: 'inspect', description: '', kind: 'skill' }],
     })
     expect(await buildSkillCatalogForRound()).toEqual(first)
@@ -272,7 +271,7 @@ describe('native skill calls across agent rounds', () => {
     snapshot.ownerUid = 'other'
     expect(await buildSkillCatalogForRound()).toEqual({})
     snapshot.ownerUid = uid
-    expect((await buildSkillCatalogForRound()).skillAutoMatch).toBe(true)
+    expect((await buildSkillCatalogForRound()).localSkills).toHaveLength(2)
   })
 
   it('rejects a mismatched skill or resource returned by IPC', async () => {
@@ -371,31 +370,159 @@ describe('progressive capability loading', () => {
     expect(tools.map(toolNameOf)).toContain('load_capability')
   })
 
-  it('exposes voice output from the first round without an extra capability load', () => {
+  // speak_text / adjust_voice / set_agent_avatar 非常驻：留在 voice / media
+  // 能力组内，首轮不下发，由大模型自己 load_capability 取用（无硬编码意图判断）。
+  const fakeTool = (name: string) => ({
+    type: 'function',
+    function: { name, description: name, parameters: { type: 'object', properties: {} } },
+  })
+  const availableTools = [
+    'speak_text',
+    'adjust_voice',
+    'set_agent_avatar',
+    'generate_image',
+    'generate_video',
+    'remember_memory',
+  ].map(fakeTool)
+
+  async function loadAndCompose(key: string) {
     vi.stubGlobal('window', {})
     vi.stubGlobal('Audio', function Audio() {})
     vi.stubGlobal('URL', { createObjectURL: () => 'blob:test' })
     try {
-      const speakText = {
-        type: 'function',
-        function: {
-          name: 'speak_text',
-          description: '朗读文字',
-          parameters: { type: 'object', properties: {} },
+      const initial = buildAgentRoundTools([], availableTools, 0)
+      const result = await executeProgressiveTool(
+        {
+          tool_call_id: `call_load_${key}`,
+          name: 'load_capability',
+          arguments: JSON.stringify({ key }),
         },
+        initial,
+        availableTools,
+      )
+      const payload = JSON.parse(result?.content ?? '{}') as {
+        ok?: boolean
+        tools?: unknown[]
       }
-      const tools = buildProgressiveTools({
-        selectedCapabilityKeys: [],
-        expandedCapabilityKeys: [],
-        availableTools: [executableTool, speakText],
-        allowedTools: [executableTool, speakText],
-      })
-
-      expect(tools.map(toolNameOf)).toContain('speak_text')
-      expect(tools.map(toolNameOf)).not.toContain('run_skill_script')
+      const next = buildAgentRoundTools(
+        appendLoadedCapabilityTools(initial, result ? [result] : []),
+        availableTools,
+        1,
+      )
+      return { initial, payload, next }
     } finally {
       vi.unstubAllGlobals()
     }
+  }
+
+  it('does not expose voice/avatar business tools in the first round', () => {
+    const initial = buildAgentRoundTools([], availableTools, 0)
+    const names = initial.map(toolNameOf)
+    expect(names).toContain('list_capabilities')
+    expect(names).toContain('load_capability')
+    expect(names).not.toContain('speak_text')
+    expect(names).not.toContain('adjust_voice')
+    expect(names).not.toContain('set_agent_avatar')
+    expect(names).not.toContain('generate_image')
+    expect(names).not.toContain('generate_video')
+  })
+
+  it('catalog summaries tell the model which key to load for voice/media/memory', () => {
+    const options = capabilityOptions([], availableTools)
+    const byKey = new Map(options.map((option) => [option.key, option]))
+    expect(byKey.get('voice')?.summary).toContain('adjust_voice')
+    expect(byKey.get('voice')?.summary).toContain('load_capability(key="voice")')
+    expect(byKey.get('media')?.summary).toContain('set_agent_avatar')
+    expect(byKey.get('media')?.summary).toContain('load_capability(key="media")')
+    expect(byKey.get('memory')?.summary).toContain('remember_memory')
+  })
+
+  it('load_capability(voice) puts speak_text + adjust_voice into the next request', async () => {
+    const { payload, next } = await loadAndCompose('voice')
+    expect(payload.ok).toBe(true)
+    expect(payload.tools?.map(toolNameOf)).toEqual(
+      expect.arrayContaining(['speak_text', 'adjust_voice']),
+    )
+    const names = next.map(toolNameOf)
+    expect(names).toContain('speak_text')
+    expect(names).toContain('adjust_voice')
+    expect(names).not.toContain('set_agent_avatar')
+    // 进请求的两条通道：已登记 id 的走 tool_ids（speak_text=94），
+    // 未登记 id 的带内联 schema（adjust_voice）；服务端合并两者。
+    const idsPayload = toToolIdsPayload(next)
+    expect(idsPayload.toolIds).toContain(94)
+    expect(idsPayload.fallbackDefs.map(toolNameOf)).toContain('adjust_voice')
+  })
+
+  it('keeps expanded voice tools even when available pool lacks them', async () => {
+    // 回归：实测 load_capability(voice) 成功后，下一轮请求只剩元工具。
+    // 展开状态必须显式跨轮传递，不能靠 availableTools 反推/二次过滤。
+    const { payload, next } = await loadAndCompose('voice')
+    const finalized = finalizeAgentToolRound({
+      pendingCalls: [
+        { tool_call_id: 'call_load_voice', name: 'load_capability', arguments: '{"key":"voice"}' },
+      ],
+      results: [
+        {
+          tool_call_id: 'call_load_voice',
+          name: 'load_capability',
+          arguments: '{"key":"voice"}',
+          content: JSON.stringify({ ok: true, key: 'voice', tools: payload.tools }),
+        },
+      ],
+      toolsForRequest: next,
+    })
+    expect(finalized.expandedCapabilityKeys).toEqual(['voice'])
+    const rebuilt = buildAgentRoundTools(
+      finalized.toolsForRequest,
+      [],
+      2,
+      finalized.expandedCapabilityKeys,
+    )
+    const names = rebuilt.map(toolNameOf)
+    expect(names).toContain('speak_text')
+    expect(names).toContain('adjust_voice')
+    const idsPayload = toToolIdsPayload(rebuilt)
+    expect(idsPayload.toolIds).toContain(94)
+    expect(idsPayload.fallbackDefs.map(toolNameOf)).toContain('adjust_voice')
+  })
+
+  it('load_capability(media) puts set_agent_avatar into the next request', async () => {
+    const { payload, next } = await loadAndCompose('media')
+    expect(payload.ok).toBe(true)
+    expect(payload.tools?.map(toolNameOf)).toContain('set_agent_avatar')
+    const names = next.map(toolNameOf)
+    expect(names).toContain('set_agent_avatar')
+    expect(names).toContain('generate_image')
+    expect(names).toContain('generate_video')
+    expect(names).not.toContain('speak_text')
+    expect(names).not.toContain('adjust_voice')
+    const idsPayload = toToolIdsPayload(next)
+    expect(idsPayload.toolIds).toEqual(expect.arrayContaining([105, 113]))
+    expect(idsPayload.fallbackDefs.map(toolNameOf)).toContain('set_agent_avatar')
+  })
+
+  it('finish_turn still delivers speech when backend adds self-check params', async () => {
+    // 自检参数名以服务端为准；前端只取 speech/tone 交付台词，
+    // 其余参数不展示、不影响上屏（此处用示例字段验证兼容性）。
+    const result = await executeAgentToolCall({
+      tool_call_id: 'call_finish',
+      name: 'finish_turn',
+      arguments: JSON.stringify({
+        speech: '好的，先生，已经换好啦',
+        actionable: true,
+        tools_used: ['adjust_voice'],
+        no_tool_reason: '',
+      }),
+    })
+    const payload = JSON.parse(result.content) as {
+      ok?: boolean
+      delivered?: boolean
+      speech?: string
+    }
+    expect(payload.ok).toBe(true)
+    expect(payload.delivered).toBe(true)
+    expect(payload.speech).toBe('好的，先生，已经换好啦')
   })
 
   it('registers the Agent Loop discovery tools without the legacy selector', () => {

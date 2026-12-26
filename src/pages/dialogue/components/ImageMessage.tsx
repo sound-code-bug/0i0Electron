@@ -5,6 +5,7 @@ import { downloadImage, imageFileName } from "@/utils/download";
 import ImagePreviewDialog from "@/components/composer/ImagePreviewDialog";
 import { useMediaFrame } from "@/hooks/use-media-frame";
 import {
+  CHAT_IMAGE_WIDTH,
   PREVIEW_MEDIA_MAX_HEIGHT,
   PREVIEW_MEDIA_MAX_WIDTH,
 } from "@/utils/media-layout";
@@ -78,7 +79,8 @@ export default function ImageMessage({ imageUrl, plain = false, fileName, initia
         style={{
           aspectRatio: String(ratio),
           maxWidth: "100%",
-          width: frame.width,
+          // 与生成占位共用统一宽度，出图前后同尺寸；横竖屏只差比例。
+          width: Math.min(frame.width, CHAT_IMAGE_WIDTH),
         }}
       >
         <button

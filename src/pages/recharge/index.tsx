@@ -1,5 +1,5 @@
 /** 兼容解包/未解包两种积分响应结构 */
-function readPointsBalance(res: any): number {
+function readPointsBalance(res: any): number | null {
   const value =
     res?.points ??
     res?.data?.points ??
@@ -7,7 +7,7 @@ function readPointsBalance(res: any): number {
     res?.balance ??
     null
   const number = Number(value)
-  return Number.isFinite(number) ? number : 0
+  return value !== null && Number.isFinite(number) ? number : null
 }
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BadgeCheck, Coins, ReceiptText } from 'lucide-react'
@@ -174,10 +174,12 @@ function parseRechargeOptions(raw: unknown): {
 
 export default function RechargePage() {
   const navigate = useNavigate()
-  // ── 积分余额：与侧边栏共用 authStore 中的用户信息，避免两处数据不一致 ──
+  // ── 积分余额：与对话页同一权威接口 getUserPoints（后端保证与线上一致），
+  // 不再读 userInfo.points，避免两处来源不同导致显示不一致 ──
   const fetchUserInfo = useAuthStore((state) => state.fetchUserInfo)
   const [points, setPoints] = useState(0)
   const [pointsLoading, setPointsLoading] = useState(true)
+  const [pointsUnavailable, setPointsUnavailable] = useState(false)
 
   const [optionsPayload, setOptionsPayload] = useState<unknown>(null)
   const parsedOptions = useMemo(() => parseRechargeOptions(optionsPayload), [optionsPayload])
@@ -230,15 +232,6 @@ export default function RechargePage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
-  const [apiError, setApiError] = useState<string | null>(null)
-
-  // ── 错误自动清除 ──
-  useEffect(() => {
-    if (!apiError) return
-    const t = setTimeout(() => setApiError(null), 5000)
-    return () => clearTimeout(t)
-  }, [apiError])
-
   // ── 页面挂载：拉取积分、套餐、记录 ──
   useEffect(() => {
     let cancelled = false
@@ -259,18 +252,23 @@ export default function RechargePage() {
     }
 
     async function loadData() {
-      const [userInfo, optionsRes] = await Promise.all([
-        fetchUserInfo(),
+      const [pointsRes, optionsRes] = await Promise.all([
+        getUserPoints().catch(() => null),
         loadRechargeOptionsSafe(),
       ])
 
       if (cancelled) return
 
-      // 积分：直接读取与侧边栏相同的用户信息，保证两处显示一致
-      if (userInfo) {
-        setPoints(Number(userInfo.points) || 0)
+      // 积分：只认后端积分接口；不可用时明确报错并显示 --，不拿本地数据兜底
+      const balance =
+        pointsRes && pointsRes.status === 200
+          ? readPointsBalance(pointsRes)
+          : null
+      if (balance !== null) {
+        setPoints(balance)
+        setPointsUnavailable(false)
       } else {
-        setApiError('获取积分信息失败，请稍后重试')
+        setPointsUnavailable(true)
       }
       setPointsLoading(false)
 
@@ -422,11 +420,23 @@ export default function RechargePage() {
       }
 
       if (res.status === 200) {
-        setPoints(readPointsBalance(res))
-        // 同步刷新用户信息，让侧边栏「剩余积分」与新余额保持一致
+        const nextPoints = readPointsBalance(res)
+        if (nextPoints !== null) {
+          setPoints(nextPoints)
+          setPointsUnavailable(false)
+        }
+        // 同步刷新用户信息，让侧边栏「剩余积分」与新余额保持一致；
+        // 同时广播给对话页，清掉「积分已用完 / 对话已暂停」状态。
         void fetchUserInfo()
+        window.dispatchEvent(
+          new CustomEvent('points-updated', {
+            detail: { points: nextPoints ?? undefined },
+          }),
+        )
         setSuccessMsg(
-          `充值成功，到账 ${res.data.recharged_points} 积分，当前余额 ${res.data.points} 积分`,
+          nextPoints !== null
+            ? `充值成功，到账 ${res.data.recharged_points} 积分，当前余额 ${nextPoints} 积分`
+            : `充值成功，到账 ${res.data.recharged_points} 积分`,
         )
         setTimeout(() => setSuccessMsg(null), 3000)
       } else {
@@ -454,8 +464,21 @@ export default function RechargePage() {
           if (pollTimerRef.current) window.clearInterval(pollTimerRef.current)
           setPendingOrder(null)
           const balance = await getUserPoints().catch(() => null)
-          if (balance) setPoints(readPointsBalance(balance))
+          const nextPoints =
+            balance && balance.status === 200
+              ? readPointsBalance(balance)
+              : null
+          if (nextPoints !== null) {
+            setPoints(nextPoints)
+            setPointsUnavailable(false)
+          }
           void fetchUserInfo()
+          // 广播给对话页，清掉「积分已用完 / 对话已暂停」状态。
+          window.dispatchEvent(
+            new CustomEvent('points-updated', {
+              detail: { points: nextPoints ?? undefined },
+            }),
+          )
           setSuccessMsg(`支付宝支付成功，到账 ${pendingOrder.points} 积分`)
           setTimeout(() => setSuccessMsg(null), 4000)
           return
@@ -507,11 +530,11 @@ export default function RechargePage() {
       description="充值积分或开通会员，按实际用量扣减"
       icon={Coins}
     >
-      <div className="workspace-canvas flex w-full max-w-[1200px] flex-col gap-5 pb-40">
+      <div className="workspace-canvas flex w-full max-w-300 flex-col gap-5 pb-40">
         {/* 状态提示：统一放顶部，flex gap 保证彼此与主内容都有间距 */}
-        {apiError && (
+        {pointsUnavailable && (
           <div className="flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-500">
-            {apiError}
+            积分服务暂时不可用，请稍后重试
           </div>
         )}
 
@@ -608,7 +631,9 @@ export default function RechargePage() {
             {/* 当前余额：全页最大的数字，选中套餐后实时给出「充值后」预览 */}
             <div className="flex w-[248px] shrink-0 flex-col gap-2.5 rounded-xl border border-[color-mix(in_srgb,var(--color-accent)_28%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_7%,var(--color-bg-primary))] px-4 py-3.5 backdrop-blur-sm">
               <div className="flex items-center justify-between gap-3">
-                <span className="text-[11px] text-(--color-text-secondary)">当前积分余额</span>
+                <span className="text-[11px] text-(--color-text-secondary)">
+                  当前积分余额
+                </span>
                 <Coins className="size-4 text-(--color-accent)" />
               </div>
               <div className="flex items-baseline gap-1.5">
@@ -617,13 +642,13 @@ export default function RechargePage() {
                 ) : (
                   <>
                     <span className="text-[30px] font-semibold leading-none tabular-nums tracking-tight text-(--color-accent)">
-                      {points.toLocaleString()}
+                      {pointsUnavailable ? '--' : points.toLocaleString()}
                     </span>
                     <span className="text-[11px] text-(--color-text-secondary)">积分</span>
                   </>
                 )}
               </div>
-              {order.amount > 0 && !pointsLoading && (
+              {order.amount > 0 && !pointsLoading && !pointsUnavailable && (
                 <p className="m-0 text-[10.5px] text-(--color-text-secondary)">
                   充值后共{' '}
                   <span className="font-medium tabular-nums text-(--color-text-primary)">
@@ -734,7 +759,7 @@ export default function RechargePage() {
         <div className="sticky bottom-0 z-20">
           <CheckoutPanel
             balance={points}
-            balanceLoading={pointsLoading}
+            balanceLoading={pointsLoading || pointsUnavailable}
             tab={tab}
             vipName={vip?.name}
             order={order}

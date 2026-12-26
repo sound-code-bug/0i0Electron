@@ -50,12 +50,12 @@ export default function ConversationQuickMenu({
         aria-label="展开会话列表"
         aria-expanded={hovered}
         title="展开会话列表 · 悬停查看最近聊天"
-        className="group/avatar relative grid size-8 cursor-pointer place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/40"
+        className="group/avatar relative grid size-8 cursor-pointer place-items-center rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/40"
       >
         {active ? (
           <ConversationAvatar conversation={active} size="md" />
         ) : (
-          <span className="grid size-8 place-items-center rounded-full border border-dashed border-(--dlg-border-strong)/60 text-(--dlg-text-muted)">
+          <span className="grid size-8 place-items-center rounded-lg border border-dashed border-(--dlg-border-strong)/60 text-(--dlg-text-muted)">
             <MessageCircle className="size-3.5" strokeWidth={1.7} />
           </span>
         )}

@@ -31,7 +31,6 @@ import {
   conversationModelKey,
 } from '@/stores/modelStore'
 import { loadLocalMemoryContext } from '@/services/local-memory-context'
-import { isObviousFastChat } from '@/services/fast-chat'
 import type { ChatOptions, MessageView, MessageVersion } from '../types'
 import type { RealtimeEvent } from '@/services/realtime'
 
@@ -262,7 +261,7 @@ export function useChatStream({
   /** 发起一轮后端对话（SSE 流式或非流式 JSON） */
   const runTurn = useCallback(
     async (opts: { message?: string; uuid?: string; toolResults?: ToolResultPayload[] }) => {
-      const { streamMode, segmentedMode, skillAutoMatch, thinkingMode } = options
+      const { streamMode, segmentedMode, thinkingMode } = options
       // 后台关掉「支持输出思考」的模型一律按 disabled 发送：
       // 界面也不再提供开关，这里兜住旧版本/旧设置留下的 enabled。
       const effectiveThinkingMode =
@@ -288,18 +287,19 @@ export function useChatStream({
         hasAgentTools() && capabilitiesRef.current.functionCall !== false
       /** 后台关闭「联网查询」后，检索类工具一个都不上报 */
       const webSearchEnabled = capabilitiesRef.current.webSearch !== false
-      /** 自主工具轮次：允许「搜索 → 读页 → 再搜」这类多步研究，不设轮次上限 */
+      /** 自主工具轮次：允许「搜索 → 读页 → 再搜」这类多步研究；上限仅作安全阀 */
       let toolRound = 0
       const usedToolNames = new Set<string>()
       let forceFinal = false
       let pendingToolImages: string[] = []
-      const obviousFastChat = isObviousFastChat(String(opts.message ?? ''))
 
       try {
         console.log('chat uuid:', opts.uuid || conversationIdRef.current || conversationUuid || '(无)')
 
         // 工具循环：模型自主调用本地工具（联网研究 / 桌面文件）→ 前端执行 → 回传后端继续
         for (;;) {
+          // 轮次上限安全阀：到上限后只发一次不带工具的收尾请求。
+          if (toolRound >= 200) forceFinal = true
           const shouldSendTools = agentToolDefsEnabled && !forceFinal
           // 工具集与本地记忆上下文并发准备；工具选择由主模型在循环中完成。
           const [routedTools, clientMemoryContext] = await Promise.all([
@@ -311,9 +311,8 @@ export function useChatStream({
                   }),
                 ).then((defs) => appendSelfBuiltTools(defs))
               : Promise.resolve([]),
-            toolRound === 0 && obviousFastChat
-              ? Promise.resolve('')
-              : loadLocalMemoryContext(pendingMessage),
+            // 本地记忆每轮照常加载，不按消息内容跳过。
+            loadLocalMemoryContext(pendingMessage),
           ])
           const routedToolDefs = routedTools
           /*
@@ -340,14 +339,10 @@ export function useChatStream({
               conversationUuid: conversationIdRef.current || opts.uuid || undefined,
               stream: streamMode,
               splitReply: segmentedMode,
-              skillAutoMatch,
               thinkingMode: effectiveThinkingMode,
               skillIds: skillIds && skillIds.length ? skillIds : undefined,
-              // 技能实时查询值：把用户消息原文传给后端，由后端技能解析器提取卡号/单号等参数
-              queryValue: pendingMessage,
               agentId: agentId && agentId > 0 ? agentId : undefined,
               tools: forceFinal ? undefined : routedToolDefs,
-              useAgentTools: shouldSendTools ? true : undefined,
               toolResults: pendingToolResults,
               // 工具产生的画面一律不进 images（那张通道会落盘），
               // 只有用户显式允许时才作为本轮私有输入发送。

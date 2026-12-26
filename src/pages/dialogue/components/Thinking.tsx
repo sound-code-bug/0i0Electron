@@ -331,11 +331,11 @@ export default function Thinking({
         src={attachUrl(character.avatarUrl)}
         alt={character.name}
         onError={() => setAvatarFailed(true)}
-        className="size-8 shrink-0 rounded-md border border-(--dlg-border) object-cover"
+        className="size-8 shrink-0 rounded-lg border border-(--dlg-border) object-cover"
       />
     ) : (
       <span
-        className="flex size-8 shrink-0 items-center justify-center rounded-md border border-(--dlg-border) text-[13px] font-medium text-white"
+        className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-(--dlg-border) text-[13px] font-medium text-white"
         style={{ background: character.color }}
         aria-hidden="true"
       >

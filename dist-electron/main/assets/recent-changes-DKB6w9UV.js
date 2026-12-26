@@ -1,0 +1,68 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+//#region electron/main/recent-changes.ts
+/**
+* 两轮对话之间真正被改过的文件。
+*
+* 脚本类工具（node / python / 终端命令）不会告诉调用方自己写了什么，
+* 所以这里按修改时间扫一遍常见目录，只收 since 之后动过的文件。
+* 有明确的时间窗，不会把「只读」的文件误报成改动。
+*/
+var SKIP_DIRS = /* @__PURE__ */ new Set([
+	"node_modules",
+	".git",
+	".cache",
+	".npm",
+	"dist",
+	"dist-electron",
+	"build",
+	"release",
+	"AppData",
+	"Application Data",
+	"Windows",
+	"Program Files",
+	"Program Files (x86)",
+	"ProgramData",
+	"0i0-memory"
+]);
+async function collectRecentChanges(roots, sinceMs, limit = 40) {
+	const since = Number.isFinite(sinceMs) && sinceMs > 0 ? sinceMs - 1500 : 0;
+	if (!since) return [];
+	const found = [];
+	const deadline = Date.now() + 500;
+	async function walk(dir, depth) {
+		if (found.length >= limit || Date.now() > deadline || depth > 4) return;
+		let entries;
+		try {
+			entries = await fs.readdir(dir, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		for (const entry of entries) {
+			if (found.length >= limit || Date.now() > deadline) return;
+			const full = path.join(dir, entry.name);
+			if (entry.isDirectory()) {
+				if (SKIP_DIRS.has(entry.name)) continue;
+				await walk(full, depth + 1);
+				continue;
+			}
+			if (!entry.isFile()) continue;
+			try {
+				const stat = await fs.stat(full);
+				if (stat.mtimeMs >= since) found.push({
+					path: full,
+					modified_at: stat.mtime.toISOString()
+				});
+			} catch {}
+		}
+	}
+	for (const root of roots) {
+		if (!root) continue;
+		await walk(root, 0);
+	}
+	return found;
+}
+//#endregion
+export { collectRecentChanges };
+
+//# sourceMappingURL=recent-changes-DKB6w9UV.js.map

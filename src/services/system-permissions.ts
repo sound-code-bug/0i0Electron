@@ -358,7 +358,7 @@ export function permissionForTool(
     return 'execute'
   }
   if (toolName === 'camera_look') return 'camera'
-  if (toolName === 'speak_text') return 'voice'
+  if (toolName === 'speak_text' || toolName === 'adjust_voice') return 'voice'
   if (
     toolName === 'send_proactive_message' ||
     toolName === 'send_progress_message'

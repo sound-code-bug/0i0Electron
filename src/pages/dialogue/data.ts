@@ -62,7 +62,12 @@ export interface RoleplayConversation extends DialogueConversationBase {
   charId: DialogueCharacterId;
   agentName?: string;
   agentAvatar?: string;
+  /** 生效头像（用户专属覆盖优先，其次服务器默认） */
   agentAvatarUrl?: string;
+  /** 用户专属头像覆盖路径（没有则为空） */
+  agentAvatarOverride?: string;
+  /** 服务器默认头像路径（永不被专属覆盖改写） */
+  agentAvatarDefault?: string;
   agentColor?: string;
   agentTagline?: string;
 }
@@ -207,6 +212,8 @@ export interface AiMessage {
   agentId?: number;
   /** 语音通话结束记录，在正文前显示线性电话图标 */
   voiceCall?: boolean;
+  /** 模型在 finish_turn / 语音工具里决定的表情（emoji 或简短表情词），消息旁渲染 */
+  expression?: string;
 }
 
 export type DialogueMessage = NarrationMessage | UserMessage | AiMessage;

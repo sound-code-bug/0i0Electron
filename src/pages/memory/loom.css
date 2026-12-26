@@ -908,8 +908,9 @@
 .spool-hint { margin: 12px 0 0; font-size: 12px; line-height: 1.6; color: var(--ink-3); }
 
 .rel-editor { margin-top: 10px; padding: 10px 0 2px; border-top: 1px dashex var(--rule-soft); }
-.rel-editor .slider-row { display: flex; align-items: center; gap: 10px; }
-.rel-editor input[type="range"] { flex: 1; accent-color: var(--accent); }
+.rel-editor .slider-row { display: flex; flex-direction: column; gap: 6px; }
+.rel-editor .slider-head { display: flex; align-items: center; justify-content: space-between; }
+.rel-editor input[type="range"] { width: 100%; accent-color: var(--accent); }
 .rel-editor .slider-val { font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); min-width: 34px; text-align: right; }
 
 /* ============ 底栏 ============ */

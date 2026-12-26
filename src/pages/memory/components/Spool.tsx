@@ -135,7 +135,10 @@ export default function Spool({
               {editing && (
                 <div className="rel-editor">
                   <div className="slider-row">
-                    <span className="rel-word">线有多紧</span>
+                    <div className="slider-head">
+                      <span className="rel-word">线有多紧</span>
+                      <span className="slider-val">{link.score.toFixed(2)}</span>
+                    </div>
                     <input
                       type="range"
                       min={10}
@@ -144,7 +147,6 @@ export default function Spool({
                       aria-label="这根线的强度"
                       onChange={(event) => onTension(key, Number(event.target.value) / 100)}
                     />
-                    <span className="slider-val">{link.score.toFixed(2)}</span>
                   </div>
                 </div>
               )}

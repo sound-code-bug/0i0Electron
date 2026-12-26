@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { attachUrl } from "@/utils/attach";
 import GroupAvatar from "@/components/groups/GroupAvatar";
@@ -27,8 +28,8 @@ interface ConversationAvatarProps {
 }
 
 /**
- * 会话头像：角色会话用圆形；群聊用成员头像拼图（含当前用户）；
- * 剧情用圆角方形，有图片用图片，没有图片用服务端给的首字 + 身份色。
+ * 会话头像：统一圆角方形；群聊用成员头像拼图（含当前用户）；
+ * 有图片用图片，没有图片用服务端给的首字 + 身份色。
  */
 export default function ConversationAvatar({
   conversation,
@@ -37,6 +38,11 @@ export default function ConversationAvatar({
   active = false,
 }: ConversationAvatarProps) {
   const display = getConversationDisplay(conversation);
+  const [imageFailed, setImageFailed] = useState(false);
+
+  useEffect(() => {
+    setImageFailed(false);
+  }, [display.avatarUrl]);
 
   if (conversation.type === "group") {
     const members = conversation.memberProfiles?.length
@@ -59,7 +65,7 @@ export default function ConversationAvatar({
     <span
       className={cn(
         "relative flex shrink-0 items-center justify-center overflow-hidden font-medium",
-        display.isGroup ? "rounded-xl" : "rounded-full",
+        "rounded-lg",
         SIZE_CLASSES[size],
         active &&
           "ring-2 ring-(--color-accent)/55 ring-offset-2 ring-offset-(--dlg-panel)",
@@ -72,11 +78,12 @@ export default function ConversationAvatar({
       }}
       aria-hidden="true"
     >
-      {display.avatarUrl ? (
+      {display.avatarUrl && !imageFailed ? (
         <img
           src={attachUrl(display.avatarUrl)}
           alt=""
           className="size-full object-cover"
+          onError={() => setImageFailed(true)}
         />
       ) : (
         <span className="leading-none">{display.avatar}</span>

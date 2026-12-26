@@ -112,10 +112,10 @@ function MemberStateCard({
             <img
               src={avatar}
               alt={member.name}
-              className="h-9 w-9 rounded-full object-cover ring-1 ring-(--dlg-border)"
+              className="h-9 w-9 rounded-lg object-cover ring-1 ring-(--dlg-border)"
             />
           ) : (
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-(--dlg-hover) text-xs text-(--dlg-text-muted)">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-(--dlg-hover) text-xs text-(--dlg-text-muted)">
               {(member.name || "?").slice(0, 1)}
             </div>
           )}

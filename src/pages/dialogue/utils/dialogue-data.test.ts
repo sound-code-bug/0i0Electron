@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import type { AiMessage } from '../data'
-import { applyReasoningVisibility, endDialogueStreaming } from './dialogue-data'
+import {
+  applyReasoningVisibility,
+  endDialogueStreaming,
+  toDialogueReplyLines,
+} from './dialogue-data'
 
 describe('endDialogueStreaming', () => {
   it('keeps cached running tools while server history is still syncing', () => {
@@ -57,6 +61,23 @@ describe('endDialogueStreaming', () => {
   })
 })
 
+
+describe('toDialogueReplyLines', () => {
+  it('hoists tool-generated images before reply text', () => {
+    const content =
+      '爸！成了成了！\n\n![自拍](/attach/ai-generated/20261226/a.jpg)\n\n新模型管用呀。'
+    expect(toDialogueReplyLines(content)).toEqual([
+      '![自拍](/attach/ai-generated/20261226/a.jpg)',
+      '爸！成了成了！',
+      '新模型管用呀。',
+    ])
+  })
+
+  it('keeps non-generated images in place', () => {
+    const content = '看这张\n\n![图](/attach/avatar/x.jpg)\n\n怎么样'
+    expect(toDialogueReplyLines(content)[1]).toBe('![图](/attach/avatar/x.jpg)')
+  })
+})
 
 describe('applyReasoningVisibility', () => {
   it('hides live or saved reasoning while preserving the answer and tool activity', () => {

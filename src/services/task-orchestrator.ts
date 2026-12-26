@@ -81,7 +81,7 @@ function parseArgs(raw: string): Record<string, unknown> {
  */
 export async function executePlanTaskTool(
   call: { tool_call_id: string; name: string; arguments: string },
-  context?: { conversationId?: string; executionMode?: string },
+  context?: { conversationId?: string },
 ): Promise<ToolResultPayload> {
   const args = parseArgs(call.arguments);
   const goal = String(args.goal ?? "").trim();
@@ -123,7 +123,6 @@ export async function executePlanTaskTool(
       uuid: conversationId,
       goal,
       steps,
-      execution_mode: String(context?.executionMode ?? ""),
     });
 
     const data = (response?.data ?? null) as Record<string, unknown> | null;

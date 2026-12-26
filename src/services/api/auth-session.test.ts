@@ -47,8 +47,8 @@ describe('client auth session storage', () => {
     })
 
     api.setClientAuthSession({
-      token: 'access-1',
-      refresh_token: 'refresh-1',
+      token: 'Bearer access-1',
+      refresh_token: 'Bearer refresh-1',
       expires_at: Math.floor(Date.now() / 1000) + 3600,
     })
 
@@ -99,6 +99,49 @@ describe('client auth session storage', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(api.getClientToken()).toBe('access-2')
     expect(api.getClientRefreshToken()).toBe('refresh-2')
+
+    api.clearClientAuthSession()
+    globalThis.fetch = originalFetch
+  })
+
+  it('refreshes and replays fetch after HTTP 200 wrapped token expiry', async () => {
+    const api = await import('./index')
+    const requestApi = await import('@/utils/request')
+    const originalFetch = globalThis.fetch
+    const seenAuth: Array<string | null> = []
+    const fetchMock = vi.fn(async (_input: unknown, init?: RequestInit) => {
+      seenAuth.push(new Headers(init?.headers).get('Authorization'))
+      return seenAuth.length === 1
+        ? new Response(
+            JSON.stringify({ status: 401, info: 'token 无效或已过期', data: null }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        : new Response('ok', { status: 200 })
+    })
+    globalThis.fetch = fetchMock as typeof fetch
+    requestApi.http.defaults.adapter = async (config) => ({
+      data: {
+        status: 200,
+        info: 'token 刷新成功',
+        data: { token: 'access-2', refresh_token: 'refresh-2', expires_in: 3600 },
+      },
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config,
+    })
+    api.setClientAuthSession({
+      token: 'Bearer access-1',
+      refresh_token: 'refresh-1',
+      expires_in: 3600,
+    })
+
+    const response = await api.clientFetch('http://localhost/stream')
+
+    expect(response.status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(seenAuth).toEqual(['Bearer access-1', 'Bearer access-2'])
+    expect(api.getClientToken()).toBe('access-2')
 
     api.clearClientAuthSession()
     globalThis.fetch = originalFetch

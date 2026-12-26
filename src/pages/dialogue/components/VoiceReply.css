@@ -83,6 +83,15 @@
   align-items: center;
 }
 
+/* 情绪小标记：简洁不抢眼，不加横线、不标注试听。 */
+.voice-reply-emotion {
+  flex: none;
+  color: var(--dlg-text-muted, #97958f);
+  font: 500 11px/1 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
 .voice-reply-text {
   height: 26px;
   padding: 0 8px;

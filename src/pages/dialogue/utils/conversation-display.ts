@@ -36,10 +36,19 @@ export function getConversationDisplay(
     };
   }
 
+  const rawAvatar = conversation.avatar?.trim() || "";
+  const avatarUrl =
+    /^(https?:|data:|file:|\/)/i.test(rawAvatar) ||
+    /\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(rawAvatar)
+      ? rawAvatar
+      : undefined;
   return {
     title: conversation.title,
-    avatar:
-      conversation.avatar || (conversation.type === "group" ? "群" : "剧"),
+    avatar: avatarUrl
+      ? Array.from(conversation.title)[0] ||
+        (conversation.type === "group" ? "群" : "剧")
+      : rawAvatar || (conversation.type === "group" ? "群" : "剧"),
+    avatarUrl,
     color: conversation.color || "#64748B",
     isGroup: conversation.type === "group",
   };

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, MessageSquareText, PenTool, ShieldCheck } from 'lucide-react'
 import LoginForm from './components/LoginForm'
 import RegisterForm from './components/RegisterForm'
@@ -26,6 +26,8 @@ export function getSessionUser(): SessionUser | null {
 
 export default function LoginPage() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const authExpired = searchParams.get('reason') === 'auth-expired'
   const [mode, setMode] = useState<FormMode>('login')
   const [oauthProvider, setOauthProvider] = useState<OAuthProviderConfig | null>(null)
   const [profileSetupOpen, setProfileSetupOpen] = useState(false)
@@ -179,6 +181,15 @@ export default function LoginPage() {
               </button>
             ))}
           </div>
+
+          {authExpired && (
+            <div
+              role="alert"
+              className="mb-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-400"
+            >
+              登录已失效，请重新登录
+            </div>
+          )}
 
           <div key={mode} className="animate-form-enter">
             {mode === 'login' && <LoginForm callbacks={callbacks} />}

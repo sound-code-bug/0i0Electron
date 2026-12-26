@@ -49,9 +49,11 @@ export enum ErrorKind {
 /** 各错误分类的默认提示文案 */
 export type ErrorMessages = Record<ErrorKind, string>
 
+export const AUTH_EXPIRED_MESSAGE = '登录已失效，请重新登录'
+
 export const DEFAULT_ERROR_MESSAGES: ErrorMessages = {
   [ErrorKind.Business]: '请求失败，请稍后重试',
-  [ErrorKind.Unauthorized]: '您的账号未登录 暂不支持此功能，登录后重试',
+  [ErrorKind.Unauthorized]: AUTH_EXPIRED_MESSAGE,
   [ErrorKind.Forbidden]: '权限不足，无法执行此操作',
   [ErrorKind.NotFound]: '请求的资源不存在',
   [ErrorKind.Server]: '服务器开小差了，请稍后重试',
@@ -98,6 +100,31 @@ export class RequestError<T = unknown> extends Error {
 /** 判断是否为统一封装的 RequestError */
 export function isRequestError(error: unknown): error is RequestError {
   return error instanceof RequestError
+}
+
+const AUTH_EXPIRED_MESSAGE_PATTERN =
+  /(token|令牌|登录).{0,16}(无效|过期|失效|expired|invalid)|((无效|过期|失效|expired|invalid).{0,16}(token|令牌))|未登录|请先登录|unauthenticated|unauthorized/i
+
+/** info/message 是否明确表示登录凭证已失效（后端可能以 HTTP 200 包装返回）。 */
+export function isAuthExpiredMessage(message: unknown): boolean {
+  return typeof message === 'string' && AUTH_EXPIRED_MESSAGE_PATTERN.test(message)
+}
+
+/**
+ * 判断响应体是否为登录失效：兼容 HTTP 401，以及后端 { status: 401, info }
+ * / { code: 401, message } 这类 HTTP 200 包装。只看 status/code 与
+ * info/message，不把普通业务失败误判为登出。
+ */
+export function isAuthExpiredPayload(payload: unknown): boolean {
+  if (typeof payload !== 'object' || payload === null) return false
+  const body = payload as {
+    status?: unknown
+    code?: unknown
+    info?: unknown
+    message?: unknown
+  }
+  if (Number(body.status) === 401 || Number(body.code) === 401) return true
+  return isAuthExpiredMessage(body.info) || isAuthExpiredMessage(body.message)
 }
 
 const HTTP_KIND_MAP: Record<number, ErrorKind> = {
@@ -147,25 +174,28 @@ export function toRequestError<T = unknown>(error: unknown): RequestError<T> {
     })
   }
 
-  // 有响应：按 HTTP 状态码分类
-  const kind =
-    status !== undefined
+  // 有响应：按 HTTP 状态码分类；后端也可能在非 401 HTTP 状态里包装
+  // { status: 401, info: 'token 无效或已过期' }，同样按登录失效处理。
+  const authExpired = status === 401 || isAuthExpiredPayload(responseData)
+  const kind = authExpired
+    ? ErrorKind.Unauthorized
+    : status !== undefined
       ? (HTTP_KIND_MAP[status] ?? (status >= 500 ? ErrorKind.Server : ErrorKind.Unknown))
       : ErrorKind.Unknown
 
   // 优先取后端 info / message，最后回退 axios 默认消息
-  const backendMsg = responseData?.info
-  // 401 未登录统一使用固定友好文案，避免暴露后端原始 message / axios 状态码
+  const backendMsg = responseData?.info || responseData?.message
+  // 登录失效统一使用固定文案，避免把后端原始 token 错误直接抛给用户
   const message =
     kind === ErrorKind.Unauthorized
-      ? DEFAULT_ERROR_MESSAGES[ErrorKind.Unauthorized]
+      ? AUTH_EXPIRED_MESSAGE
       : (backendMsg || axiosError.message || DEFAULT_ERROR_MESSAGES[kind])
 
   return new RequestError<T>({
     kind,
     message,
-    status,
-    code: responseData?.code ?? status,
+    status: authExpired ? 401 : status,
+    code: authExpired ? 401 : (responseData?.code ?? status),
     data: responseData?.data,
     raw: axiosError,
   })

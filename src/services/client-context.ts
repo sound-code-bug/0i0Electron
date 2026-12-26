@@ -22,33 +22,17 @@ export interface ClientRuntimeContext {
   body_profile?: string
   /** 角色此刻的穿着（会话级状态，换装后回写） */
   current_outfit?: string
-  /** 策略层本轮判定的图片策略摘要（只读决策，Agent 只执行） */
-  image_strategy?: string
   /** 当前是本次用户回合里的第几轮工具续轮（0 表示首轮），用于提示模型别把轮次耗在侦察上 */
   tool_round?: number
-  /** 兼容旧协议：true 表示保留工具，允许续轮。 */
+  /** 轮次上限安全阀：true 时后端强制收尾，只留 finish_turn。普通工具续轮不带。 */
   force_final?: boolean
   /**
    * 当前请求来自独立语音通话窗口。
    *
-   * 后端据此收敛回复长度、复用记忆召回、跳过思考模式和输入风控；
+   * 后端据此收敛回复长度（通话场景事实，非意图判定）；
    * 但它不再意味着「没有工具」——通话窗同样会下发并执行工具。
    */
   voice_call?: boolean
-  /**
-   * 语音通话的纯聊天快速轮。
-   *
-   * 客户端确定性快速路径判定这轮不需要任何工具时置 true，后端据此跳过决策模型
-   * 与记忆召回这两项固定开销。工具轮必须保持 false。
-   */
-  voice_call_fast?: boolean
-  /**
-   * 普通聊天的寒暄快速轮。
-   *
-   * 客户端用确定性规则判定「嗯」「在吗」「谢谢」这类消息才置 true，
-   * 服务端据此跳过决策模型与输入风控。任何任务关键词都不会带这个标记。
-   */
-  casual_fast?: boolean
   /** 终端与本地工具的审批模式：full 表示完全访问，不需要逐项确认 */
   approval_mode?: 'manual' | 'auto' | 'full'
   /** 私有画面是否允许随请求发给模型（关闭时完全没有像素） */

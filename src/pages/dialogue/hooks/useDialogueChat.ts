@@ -31,27 +31,15 @@ import {
   toolResultSucceeded,
 } from "@/services/dialogue-agent-loop";
 import { finishComputerUseTask } from "@/services/computer-use-recorder";
-import { isObviousFastChat } from "@/services/fast-chat";
-import {
-  getDialogueToolDefs,
-  isDesktopControlRequest,
-} from "@/services/dialogue-toolset";
+import { getDialogueToolDefs } from "@/services/dialogue-toolset";
 import { appendLoadedCapabilityTools, appendSelfBuiltTools } from "@/services/agent-loop-tools";
 import { toToolIdsPayloadAsync } from "@/services/tool-id-map";
-import { DESKTOP_CONTROL_TOOL_NAMES } from "@/services/desktop-control-tools";
 import { canSendPrivateImages } from "@/services/private-image-policy";
 import { isExecutionFirstMode } from "@/services/execution-first-mode";
 import { collectWorkspaceMap } from "@/services/workspace-map";
 import {
   isSilentDesktopVisionTool,
 } from "@/services/desktop-vision";
-import {
-  formatImageStrategy,
-  refineImageStrategy,
-  resolveImageEdit,
-  resolveImageFollowUp,
-  resolveImageStrategy,
-} from "@/services/image-strategy";
 import { ConversationRequestRegistry } from "../utils/conversation-request-registry";
 import { syncClientReplyToWechat } from "@/services/wechat-sync";
 import {
@@ -63,7 +51,6 @@ import {
 import type {
   DialogueCharacterId,
   DialogueConversation,
-  DialogueMessage,
 } from "../data";
 import { buildOutgoingMessage, splitAttachmentMarkers } from "../utils/composer";
 import {
@@ -83,9 +70,7 @@ import {
   splitDsmlText,
 } from "@/utils/dsml";
 import { extractToolHistoryReply } from "../utils/tool-history";
-import { pendingVoiceReply } from "../components/VoiceReply";
 import { stripImageMarkdownByUrl } from "@/utils/markdown";
-import { mergeLoadedDialogueMessages } from "../utils/history";
 import {
   applyStageEvent,
   createPreviewStages,
@@ -128,28 +113,33 @@ import {
   buildChatUserModel,
   conversationModelKey,
 } from "@/stores/modelStore";
-import { urlToDataUrl } from "@/utils/image-reference";
-import {
-  isPrivateChatImage,
-  loadChatImageDataUrl,
-} from "@/services/chat-images";
-import {
-  claimsUnverifiedVideoWork,
-  isExplicitVideoRequest,
-} from "../utils/video-intent";
-import {
-  buildSupervisionEvent,
-  type SupervisionEvent,
-} from "@/services/supervision";
-
 import { effectiveBodyProfile } from "@/utils/body-profile";
+import {
+  collectHistoryReferenceImages,
+  getLastUserImageRefs,
+  getLastUserImages,
+  recoverRecentUserImages,
+  rememberConversationImages,
+} from "../utils/reference-images";
+export {
+  clearLastUserImages,
+  collectHistoryReferenceImages,
+} from "../utils/reference-images";
+import {
+  dialogueMessageSignature,
+  isComputerControlTool,
+  loadDesktopTasks,
+  mergeServerHistory,
+  persistDesktopTasks,
+  type DesktopTaskState,
+} from "../utils/desktop-task";
 
 /**
  * 可以并发执行的只读工具。
  *
  * 只放「不产生副作用、也不参与跨调用状态判断」的调用：
  * - 不包含 desktop_peek：本轮只允许截一次屏，两个并发会互相看不见标记
- * - 不包含 generate_*：本轮只允许出一张图，判断依赖前一条的执行结果
+ * - 不包含 generate_*：出图有计费与参考图组装状态，须串行后处理
  * - 不包含写入 / 终端 / 桌面控制：顺序和副作用都有意义
  * 这些工具最多只会命中「重复失败」拦截，不涉及出图、桌面任务这些状态。
  */
@@ -161,334 +151,6 @@ const PARALLEL_SAFE_TOOL_NAMES = new Set([
   "web_fetch",
 ]);
 
-/**
- * 每个会话最近一次用户发送的图片（data URL）。
- * 后续「照着这件衣服再生成」时，输入框里已经没有附件了，需要从这里取参考图。
- */
-const lastUserImagesByConversation = new Map<string, string[]>();
-/**
- * 同一批附图 + 各自用途。素材库选的图自带维度（garment/action/scene…），
- * 直接粘贴的图记成 `other`，由出图工具按画面特征再判一次。
- */
-const lastUserImageRefsByConversation = new Map<
-  string,
-  Array<{ type: string; image: string }>
->();
-
-/** 参考图缓存上限：只保留最近 20 个会话，避免长聊无限占用内存 */
-const MAX_CONVERSATION_IMAGE_CACHE = 20;
-
-function rememberConversationImages(
-  conversationId: string,
-  images: string[],
-  refs: Array<{ type: string; image: string }> = [],
-): void {
-  if (!conversationId) return;
-  const keptImages = images.slice(0, 4);
-  const keptRefs = (
-    refs.length > 0
-      ? refs
-      : keptImages.map((image) => ({ type: "other", image }))
-  ).slice(0, 4);
-  // LRU：先删后插，把刚用到的会话移到末尾
-  lastUserImagesByConversation.delete(conversationId);
-  lastUserImagesByConversation.set(conversationId, keptImages);
-  lastUserImageRefsByConversation.delete(conversationId);
-  lastUserImageRefsByConversation.set(conversationId, keptRefs);
-  while (lastUserImagesByConversation.size > MAX_CONVERSATION_IMAGE_CACHE) {
-    const oldest = lastUserImagesByConversation.keys().next().value;
-    if (oldest === undefined) break;
-    lastUserImagesByConversation.delete(oldest);
-    lastUserImageRefsByConversation.delete(oldest);
-  }
-}
-
-function getLastUserImages(conversationId: string): string[] {
-  const images = lastUserImagesByConversation.get(conversationId);
-  if (!images) return [];
-  lastUserImagesByConversation.delete(conversationId);
-  lastUserImagesByConversation.set(conversationId, images);
-  return images;
-}
-
-function getLastUserImageRefs(
-  conversationId: string,
-): Array<{ type: string; image: string }> {
-  const refs = lastUserImageRefsByConversation.get(conversationId);
-  if (!refs) return [];
-  lastUserImageRefsByConversation.delete(conversationId);
-  lastUserImageRefsByConversation.set(conversationId, refs);
-  return refs;
-}
-
-/** 清理参考图缓存：传会话 id 只清该会话，不传清空全部（会话删除 / 登出时调用） */
-export function clearLastUserImages(conversationId?: string): void {
-  if (!conversationId) {
-    lastUserImagesByConversation.clear();
-    lastUserImageRefsByConversation.clear();
-    return;
-  }
-  lastUserImagesByConversation.delete(conversationId);
-  lastUserImageRefsByConversation.delete(conversationId);
-}
-
-/**
- * 从对话历史里收集最近出现过的素材库参考图（姿势/服装/场景等）。
- *
- * 用户说「穿那个衣服、摆这个姿势」时，那些图是之前 AI 通过素材库发出来的，
- * 不在本轮 userImages 里。这里按素材路径里的维度归类，供出图时作为
- * action / garment 参考图一起发给图片模型。
- */
-export function collectHistoryReferenceImages(
-  messages: DialogueMessage[],
-): Array<{ type: string; url: string }> {
-  const found: Array<{ type: string; url: string }> = []
-  const seen = new Set<string>()
-  /* 最近一张 AI 生成图单独记一份：用户说「把刚才那张改成…」时它就是修图底图 */
-  let latestGenerated = ''
-  for (let i = messages.length - 1; i >= 0 && found.length < 4; i -= 1) {
-    const message = messages[i]
-    const lines =
-      message.role === "ai"
-        ? message.lines
-        : message.role === "narration"
-          ? [message.text]
-          : [];
-    for (const line of lines) {
-      for (const match of line.matchAll(/!\[[^\]]*\]\(([^)\s]+)[^)]*\)/g)) {
-        const url = match[1];
-        // 素材库路径自带维度：attach/reference/<type>/xxx.webp
-        const type = (/\/reference\/([a-z]+)\//i.exec(url)?.[1] ?? "").toLowerCase();
-        if (!type) {
-          // AI 自己出过的图（attach/... 或外链）：修图时用作底图
-          if (message.role === "ai" && latestGenerated === "") latestGenerated = url;
-          continue;
-        }
-        if (seen.has(type)) continue;
-        seen.add(type);
-        found.push({ type, url });
-        if (found.length >= 4) break;
-      }
-      if (found.length >= 4) break;
-    }
-  }
-  if (latestGenerated !== "" && !seen.has("generated")) {
-    found.push({ type: "generated", url: latestGenerated });
-  }
-  return found;
-}
-
-/**
- * 从会话历史里取回用户最近一次发的图，转成 dataURL。
- *
- * 出图工具（generate_selfie / generate_image）在 use_user_image 或需要
- * 服装参考时必须拿到像素，而这份缓存是模块级 Map，刷新页面就清空。
- * 用户说「穿昨天那件再拍一张」时本轮没有新图，缓存又空了，工具只能
- * 回一句「请重新发送参考图」——所以这里退到历史消息里找。
- *
- * 只取最近一条带图的用户消息，最多 4 张；单张加载失败不影响其余。
- */
-async function recoverRecentUserImages(
-  messages: DialogueMessage[] | undefined,
-): Promise<string[]> {
-  if (!messages?.length) return [];
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const item = messages[index];
-    if (item.role !== "user") continue;
-    const urls: string[] = [];
-    for (const attachment of item.attachments ?? []) {
-      if (!attachment.isImage || !attachment.url) continue;
-      urls.push(attachment.url);
-      if (urls.length >= 4) break;
-    }
-    if (urls.length === 0) continue;
-    // 并发读取，保持 urls 顺序；单张失败返回 null 后过滤，不影响其余。
-    const dataUrls = (
-      await Promise.all(
-        urls.map(async (url) => {
-          try {
-            // 私有聊天图片（attach/private-chat）要带登录态取；
-            // 公开附件仍然走原来的直链转换。
-            const dataUrl = isPrivateChatImage(url)
-              ? await loadChatImageDataUrl(url)
-              : await urlToDataUrl(url);
-            return dataUrl.startsWith("data:image/") ? dataUrl : null;
-          } catch {
-            // 单张加载失败（文件被清理、代理不可达）不影响其余
-            return null;
-          }
-        }),
-      )
-    ).filter((value): value is string => value !== null);
-    return dataUrls;
-  }
-  return [];
-}
-
-const DESKTOP_CONTINUATION_PATTERN =
-  /^(?:(?:那|你|再|帮我|麻烦)\s*)*(?:可以|行|好|嗯|对(?:的|呀|啊)?|是(?:的|啊)?|没错|继续|再来|再试(?:一次|一下|试)?|试试(?:看)?|重试(?:一次|一下)?|重新(?:打开|试)(?:一次|一下)?|打开|弄一下|修一下|按这个|照这个|就这样)(?:来|做|吧|呀|啊|呢|哦|看看|试试|一次|一下|的|[。！？!?，,\s])*$/i;
-
-const DESKTOP_STOP_PATTERN =
-  /^(?:(?:先|暂时)\s*)?(?:停|停止|停下|结束|取消|算了|不用了|不做了|完成了?|已完成|做好了|可以了)(?:吧|呀|啊|呢|哦|[。！？!?，,\s])*$/i;
-
-const DESKTOP_FOLLOW_UP_PATTERN =
-  /为什么|因为什么|怎么办|怎么回事|怎么会|原因|找不到|没找到|失败|不行|再看看|查一下|确认一下|重新查|重新看/i;
-
-const DESKTOP_TASK_TTL_MS = 60 * 60 * 1000;
-const DESKTOP_TASK_STORAGE_KEY = "0i0.desktop-task-state.v1";
-
-interface DesktopTaskState {
-  goal: string;
-  startedAt: number;
-  updatedAt: number;
-  successfulActions: number;
-}
-
-function isDesktopContinuation(text: string): boolean {
-  return DESKTOP_CONTINUATION_PATTERN.test(String(text ?? "").trim());
-}
-
-function isDesktopStopRequest(text: string): boolean {
-  return DESKTOP_STOP_PATTERN.test(String(text ?? "").trim());
-}
-
-function isDesktopFollowUpQuestion(text: string): boolean {
-  return DESKTOP_FOLLOW_UP_PATTERN.test(String(text ?? "").trim());
-}
-
-function isComputerControlTool(name: string): boolean {
-  // computer_use 开启真实桌面会话；其余动作由 desktop-control-tools 维护。
-  return name === "computer_use" || DESKTOP_CONTROL_TOOL_NAMES.has(name);
-}
-
-function isDesktopExecutionRequest(text: string): boolean {
-  const value = String(text ?? "").trim();
-  if (!isDesktopControlRequest(value)) return false;
-  const asksCapability =
-    /(?:能不能|可不可以|可以|会不会|是否会|能).{0,8}(?:操作|控制).{0,4}(?:电脑|桌面)/i.test(
-      value,
-    );
-  const hasConcreteAction =
-    /打开|启动|运行|点开|唤起|切到|换到|放到|提到|输入|点击|发送|发给|操作一下|帮我操作|你来操作/i.test(
-      value,
-    );
-  return !asksCapability || hasConcreteAction;
-}
-
-function dialogueMessageSignature(message: DialogueMessage): string {
-  return `${message.role}\u0000${dialogueMessageText(message).trim()}`;
-}
-
-/**
- * 服务端历史与本地消息的增量合并。
- *
- * 回复完成后拿到的服务端历史只作为「已落库」的权威版本，不能整体替换 messages：
- * - 服务端已有同文/同 id 的消息时以服务端为准（去重）；
- * - 保留本地尚未落库的乐观消息（负 id 的刚发送用户气泡）与 streaming 末尾消息；
- * - 保留本地已加载的更早历史（分页加载过、不在本次 60 条窗口内的消息）。
- */
-function mergeServerHistory(
-  localMessages: DialogueMessage[],
-  serverMessages: DialogueMessage[],
-  suppressedSignatures?: Set<string>,
-): DialogueMessage[] {
-  // 失败轮次的旧回复不进时间线：用户已经重发，它夹在两条用户消息中间。
-  const visibleServerMessages = suppressedSignatures?.size
-    ? serverMessages.filter(
-        (m) =>
-          m.role !== "ai" ||
-          !suppressedSignatures.has(dialogueMessageSignature(m)),
-      )
-    : serverMessages;
-  // 乐观消息 / streaming 末尾消息的去重与保留复用历史加载的同一套规则
-  const merged = mergeLoadedDialogueMessages(visibleServerMessages, localMessages);
-
-  const serverIds = new Set(
-    visibleServerMessages.map((message) => message.id),
-  );
-  const serverSignatures = new Set(
-    visibleServerMessages.map(dialogueMessageSignature),
-  );
-  const serverTimestamps = visibleServerMessages
-    .map((message) => message.timestamp)
-    .filter((value): value is number => typeof value === "number" && value > 0);
-  if (serverTimestamps.length === 0) return merged;
-  const earliestServerTimestamp = Math.min(...serverTimestamps);
-
-  // 比服务端窗口更早的本地历史：mergeLoadedDialogueMessages 会丢弃，需要单独前置
-  const olderLocal = localMessages.filter((message) => {
-    if (message.id <= 0 || serverIds.has(message.id)) return false;
-    if ("streaming" in message && message.streaming === true) return false;
-    if (serverSignatures.has(dialogueMessageSignature(message))) return false;
-    return (
-      typeof message.timestamp === "number" &&
-      message.timestamp > 0 &&
-      message.timestamp < earliestServerTimestamp
-    );
-  });
-  if (olderLocal.length === 0) return merged;
-
-  return [...olderLocal, ...merged];
-}
-
-function loadDesktopTasks(): Map<string, DesktopTaskState> {
-  const tasks = new Map<string, DesktopTaskState>();
-  if (typeof window === "undefined") return tasks;
-  try {
-    const raw = window.localStorage.getItem(DESKTOP_TASK_STORAGE_KEY);
-    if (!raw) return tasks;
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const now = Date.now();
-    for (const [conversationId, value] of Object.entries(parsed)) {
-      if (!conversationId || !value || typeof value !== "object") continue;
-      const row = value as Record<string, unknown>;
-      const updatedAt = Number(row.updatedAt);
-      const startedAt = Number(row.startedAt);
-      if (
-        !Number.isFinite(updatedAt) ||
-        !Number.isFinite(startedAt) ||
-        now - updatedAt > DESKTOP_TASK_TTL_MS
-      ) {
-        continue;
-      }
-      tasks.set(conversationId, {
-        goal: String(row.goal ?? ""),
-        startedAt,
-        updatedAt,
-        successfulActions: Math.max(
-          0,
-          Math.trunc(Number(row.successfulActions) || 0),
-        ),
-      });
-    }
-  } catch {
-    // Corrupt local state must not block chat.
-  }
-  return tasks;
-}
-
-function persistDesktopTasks(tasks: Map<string, DesktopTaskState>): void {
-  if (typeof window === "undefined") return;
-  try {
-    const now = Date.now();
-    const payload: Record<string, DesktopTaskState> = {};
-    for (const [conversationId, task] of tasks) {
-      if (now - task.updatedAt <= DESKTOP_TASK_TTL_MS) {
-        payload[conversationId] = task;
-      }
-    }
-    if (Object.keys(payload).length > 0) {
-      window.localStorage.setItem(
-        DESKTOP_TASK_STORAGE_KEY,
-        JSON.stringify(payload),
-      );
-    } else {
-      window.localStorage.removeItem(DESKTOP_TASK_STORAGE_KEY);
-    }
-  } catch {
-    // Storage quota/privacy errors must not interrupt desktop execution.
-  }
-}
 
 interface QueuedDialogueMessage {
   id: string;
@@ -631,25 +293,9 @@ export function useDialogueChat({
   }, []);
   const [sendingIds, setSendingIds] = useState<Set<string>>(() => new Set());
   const [initialDesktopTasks] = useState(loadDesktopTasks);
-  // 同一句话刚刚出过图：跨「重发的同一轮」也拦住重复生成。
-  // 只靠单次 send 内部的标志位不够——客户端把同一句当成新轮重发时会重置。
-  const generatedImageTurnRef = useRef<{ key: string; at: number } | null>(
-    null,
-  );
   const desktopTasksRef = useRef<Map<string, DesktopTaskState>>(
     initialDesktopTasks,
   );
-  const getActiveDesktopTask = useCallback((conversationId: string) => {
-    if (!conversationId) return null;
-    const task = desktopTasksRef.current.get(conversationId);
-    if (!task) return null;
-    if (Date.now() - task.updatedAt > DESKTOP_TASK_TTL_MS) {
-      desktopTasksRef.current.delete(conversationId);
-      persistDesktopTasks(desktopTasksRef.current);
-      return null;
-    }
-    return task;
-  }, []);
   /**
    * 本轮对话结束（成功、报错或为空）后，必须释放仍在屏幕上的电脑控制。
    * 否则模型已经结束回复，红框和“正在操作电脑”状态仍会停留，用户却已经
@@ -1200,7 +846,6 @@ export function useDialogueChat({
     const fileIds = collectAttachmentFileIds(attachments);
     const localFiles = collectAttachmentLocalFiles(attachments);
     const text = buildOutgoingMessage(textArg ?? "", attachmentNames);
-        const videoRequestedThisTurn = isExplicitVideoRequest(text);
     // 正文里的附件标记只发给后端，气泡里用纯文本 + attachments 字段展示，避免重复。
     turnStartedAtRef.current = Date.now();
     const displayText = splitAttachmentMarkers(text).text;
@@ -1377,14 +1022,12 @@ export function useDialogueChat({
       reportClientTiming('first_content', { round })
     }
 
-    const obviousFastChat =
-      !resumingInteraction && isObviousFastChat(text);
     const lifeEnabledNow = lifeEnabledRef.current;
 
-    const identityPromise =
-      lifeEnabledNow && !obviousFastChat && !resumingInteraction
-        ? loadIdentityContext().catch(() => "")
-        : Promise.resolve("");
+    // identity / 本地记忆每轮照常加载，不按消息内容做任何快速路径跳过。
+    const identityPromise = lifeEnabledNow
+      ? loadIdentityContext().catch(() => "")
+      : Promise.resolve("");
     const soulPromise = agentName
       ? loadAgentMemory(soulKey).catch(() => null)
       : Promise.resolve(null);
@@ -1536,85 +1179,6 @@ export function useDialogueChat({
         : cachedUserImageRefs.length > 0
           ? cachedUserImageRefs
           : recoveredUserImages.map((image) => ({ type: "other", image }));
-
-    // 策略层只做判断：本轮是不是图片请求、该用哪套取景/模板。
-    // 判 null 时下面不会给 Agent 下发 generate_selfie。
-    // 「要4:3」「再试试」「不是这张」这类追问不含图片关键词，
-    // 但上一轮刚出过图；继承上一轮的取景/尺寸，不能把图片工具掐掉。
-    const lastImageContext = (() => {
-      const messages = active?.messages ?? [];
-      let lastUserIndex = -1;
-      for (let index = messages.length - 1; index >= 0; index -= 1) {
-        if (messages[index].role === "user") {
-          lastUserIndex = index;
-          break;
-        }
-      }
-      // 只认最后一次用户消息之后的回复，旧图片不能污染后续无关追问。
-      const currentTurn = messages.slice(lastUserIndex + 1);
-      for (let index = currentTurn.length - 1; index >= 0; index -= 1) {
-        const item = currentTurn[index];
-        if (item.role !== "ai") continue;
-        const tool = (item.tools ?? []).find(
-          (entry) =>
-            entry.name === "generate_selfie" ||
-            entry.name === "generate_image",
-        );
-        if (tool) {
-          let framing = "";
-          let size = "";
-          try {
-            const parsed = JSON.parse(tool.args || "{}") as Record<
-              string,
-              unknown
-            >;
-            framing = String(parsed.framing ?? "");
-            size = String(parsed.size ?? "");
-          } catch {
-            // 旧记录参数不可解析时按半身处理。
-          }
-          return {
-            // 自拍也是可编辑的底图：多轮修改要带上「上一轮是自拍」这个信息
-            intent:
-              tool.name === "generate_image"
-                ? ("image" as const)
-                : ("selfie" as const),
-            framing: framing || "upper_body",
-            size,
-          };
-        }
-        if (item.imageUrl) {
-          return {
-            intent: "selfie" as const,
-            framing: "upper_body",
-            size: "",
-          };
-        }
-      }
-      return null;
-    })();
-    const hasUserImage = userImagesForTools.length > 0;
-    const baseImageStrategy = resolveImageStrategy(text, hasUserImage);
-    const imageStrategy =
-      baseImageStrategy ??
-      (lastImageContext
-        ? // 上一轮出过图时先看是不是「单点修改」，再看是不是比例/重试类追问
-          resolveImageEdit(
-            text,
-            lastImageContext.intent,
-            hasUserImage,
-          ) ??
-          resolveImageFollowUp(
-            text,
-            lastImageContext.intent,
-            lastImageContext.framing,
-            lastImageContext.size,
-            hasUserImage,
-          )
-        : null);
-    // 决策模型的 image_intent 随 start 事件回来时校正本地策略；即使本地
-    // 规则没识别出通用图片请求，也可以按模型判断启用 generate_image。
-    let effectiveImageStrategy = imageStrategy;
 
     // ID 必须在 state updater 外生成。React StrictMode 会重复执行 updater，
     // 在 updater 内生成会让同一条乐观消息拿到不稳定/重复的负数 ID。
@@ -1781,47 +1345,6 @@ export function useDialogueChat({
 
     void (async () => {
       try {
-        const currentDesktopTask = getActiveDesktopTask(conversationId);
-        const desktopStopRequest = isDesktopStopRequest(text);
-        const recentDesktopOperation = (active?.messages ?? [])
-          .slice(-16)
-          .some(
-            (item) =>
-              (item.role === "user" &&
-                isDesktopExecutionRequest(item.text)) ||
-              (item.role === "ai" &&
-                Boolean(
-                  item.tools?.some((tool) =>
-                    isComputerControlTool(tool.name),
-                  ),
-                )),
-          );
-        if (desktopStopRequest) {
-          desktopTasksRef.current.delete(conversationId);
-          void window.desktopControl?.stop().catch(() => undefined);
-        } else if (currentDesktopTask) {
-          desktopTasksRef.current.set(conversationId, {
-            ...currentDesktopTask,
-            goal: isDesktopExecutionRequest(text)
-              ? text
-              : currentDesktopTask.goal,
-            updatedAt: Date.now(),
-            successfulActions: currentDesktopTask.successfulActions,
-          });
-        } else if (
-          isDesktopExecutionRequest(text) ||
-          (recentDesktopOperation &&
-            (isDesktopContinuation(text) || isDesktopFollowUpQuestion(text)))
-        ) {
-          const now = Date.now();
-          desktopTasksRef.current.set(conversationId, {
-            goal: text,
-            startedAt: now,
-            updatedAt: now,
-            successfulActions: 0,
-          });
-        }
-        persistDesktopTasks(desktopTasksRef.current);
         // 执行优先模式：客户端只扩大“本机允许执行”的工具范围，
         // 不再由任何前置路由替主模型决定本轮该看见哪些能力。
         // 执行优先只认用户开关，虚拟生命/电脑感知不再无条件升级。
@@ -1862,18 +1385,15 @@ export function useDialogueChat({
         // 没有登记 id 的工具回退带完整 schema，链路永远可用。
         // 注意：映射在每轮请求前重新做（见 roundToolIdsPayload），
         // 因为动态注册表有 TTL，工具集也会随轮次变化。
+        // 本回合模型已 load_capability 展开的能力组（跨轮累积）。
+        // 下一轮 compose 显式传入，不靠工具集反推，避免展开工具在
+        // tool_ids/内联拆分后断链（实测 voice 组展开后下一轮只剩元工具）。
+        let expandedCapabilityKeys: string[] = [];
         let toolResults: ToolResultPayload[] = [...initialToolResults];
         let toolRoundReasoning = "";
         let forceFinal = false;
-        /**
-         * 本回合是否属于「任务」执行模式（后端 start 事件回传）。
-         *
-         * 任务轮里模型最容易犯的毛病不是乱调工具，而是只写一句过程旁白
-         * —「我先翻一下目录」「行，我接着看说明文件」— 却漏掉真正的
-         * tool_call。这时前端如果按「没有工具调用 = 说完了」直接收尾，
-         * 用户看到的就是任务干到一半突然没下文。所以要用这个标记区分：
-         * 任务轮把旁白推回去让它动手，闲聊轮照常结束。
-         */
+        // forceFinal 仅为本地轮次上限安全阀（见 MAX_TOOL_ROUNDS），
+        // 不随请求下发任何协议收尾字段；是否继续调工具由模型决定。
         /**
          * 收尾闭环交付的台词。
          *
@@ -1882,175 +1402,14 @@ export function useDialogueChat({
          * 是一个结构化动作，而不是「再续一段消息」的副产物。
          */
         let finishSpeech = "";
-        let executionMode = "";
-        /** 任务轮里「只说话没动手」的续跑次数，避免模型反复空转时无限循环 */
-        let nudgeRound = 0;
-        // 执行优先模式允许更多次「只说不做」推动，但上限要克制：
-        // 推太多会把已经给出的阶段性表述反复打回，用户看到的是被催着往下走。
-        const MAX_NUDGE_ROUNDS = executionFirst ? 3 : 2;
-        /**
-         * 已经动过手、但这一轮明显在放弃或转闲聊时的续推次数。
-         *
-         * 之前只推「一次工具都没调」的情况：模型调一次搜索没找到，就写
-         * 「不刷了，全是猫和跳舞的」然后转去问「你忙不忙，陪我说两句」，
-         * 因为已经用过工具，落了 finalReplyText 直接收尾。执行优先下这种
-         * 中途放弃同样要推回去，但次数要小，避免反复烧积分。
-         */
-        let postToolNudgeRound = 0;
-        const MAX_POST_TOOL_NUDGES = 2;
-        /**
-         * 「我做不了」这类认输一共只推一次。
-         *
-         * 实测：用户问「能不能查到 Hermes 怎么查的」，模型答「查不到，它没公开」——
-         * 这是一个完整回答，却因为句子里有「查不到」被判成推脱，被连着推了 8 次，
-         * 同一段话改着标点上了 9 条屏、扣了 9 次积分。认输推一次还不改口，就是真做不了。
-         */
-        let cannotAccessNudgeRound = 0;
-        const MAX_CANNOT_ACCESS_NUDGES = 1;
-        let videoNudgeRound = 0;
-        const MAX_VIDEO_NUDGES = 1;
-        const looksLikeAbandoningTask = (value: string): boolean => {
-          const text = value.trim();
-          if (!text) return false;
-          if (
-            /不(?:刷|找|翻|弄|干|看了)|先停|不灵|没用|找不到|跟这个.{0,6}不搭/.test(
-              text,
-            )
-          ) {
-            return true
-          }
-          // 执行任务中途把话题拐到闲聊，是最典型的偏题信号。
-          return /陪我说|陪我聊|忙不忙|有点闷|说两句/.test(text)
-        };
-        /**
-         * 任务轮里「一次都没动手就先认输」的回复。
-         *
-         * 「这个我还真看不到」「我手上没有能看积分的工具」「只有客户端那边才知道」
-         * 这类话意味着它一行都没查就开始推脱。looksLikeProcessNarration 认的是
-         * 「我这就去」的假动作，这里认的是「我做不了」的提前认输——两种都该推回去
-         * 让它真的调一次工具，而不是把推脱的话当最终答复交给用户。
-         *
-         * 只在本轮一个工具都没调过时才成立：真查过再报查不到，是正常结果。
-         */
-        const claimsCannotAccess = (value: string): boolean => {
-          const text = value.trim();
-          if (!text) return false;
-          /*
-           * 直接说「我查不了」不能因为补了两句解释就当成完成答复。
-           *
-           * 实测「查一下我的 IP」被答成「我查不了你的 IP。要是我这边能看到……」，
-           * 两句话都像完整回答，于是没有推模型调用 terminal_exec；下一轮它反而
-           * 编造了已经执行命令的结果。真正的完整解释仍用原因词排除；即使误判，
-           * 下面也只允许推动一次，不会再把同一段话连续上屏、重复扣积分。
-           */
-          if (/因为|原因|一是|二是|具体|解释|文档|公开|我这边用的是|接口是/.test(text)) {
-            return false;
-          }
-          return /看不到|看不见|瞧不见|拿不到|取不到|查不了|查不到|没有[^。，！？!?\n]{0,12}工具|没有权限|没法查|没法看|无法查询|无法访问|无法操作|我这边(?:没有|碰不到|看不到)|只有客户端|你自己去|你得自己去/.test(
-            text,
-          );
-        };
-        /*
-         * 只负责协调、询问、收尾的元工具：它们本身推进不了任何实际任务。
-         * 本轮工具集里如果只剩这些，说明模型手里没有能干活的手——再推它
-         * 「直接动手」也只会把同一句话再说一遍，白白重复上屏、重复扣积分。
-         */
-        const NON_EXECUTABLE_TOOL_NAMES = new Set([
-          'select_capability',
-          'list_capabilities',
-          'load_capability',
-          'load_skill',
-          'ask_user_choice',
-          'request_user_approval',
-          'send_progress_message',
-          'finish_turn',
-        ]);
-        const toolDefinitionName = (tool: unknown): string => {
-          const fn = (tool as { function?: { name?: unknown } } | null)
-            ?.function;
-          return typeof fn?.name === "string" ? fn.name : "";
-        };
-        /** 本轮是否有真正能动手的工具（不含元工具/交互工具）。 */
-        const hasExecutableTool = (tools: unknown[]): boolean =>
-          tools.some((tool) => {
-            const name = toolDefinitionName(tool);
-            return name !== "" && !NON_EXECUTABLE_TOOL_NAMES.has(name);
-          });
-        /*
-         * 是不是「过程旁白」而不是「完整答复」。
-         *
-         * 只有旁白才值得推回去动手，例如「行，我接着看说明文件」。
-         * 一旦模型已经给出成段结论、建议或反问，这一轮就是说完了；
-         * 再推只会让它把同一段话换个标点再说一遍——实测出现过同一句
-         * 回复连着上屏三遍、每遍都重新扣积分。
-         */
-        const looksLikeProcessNarration = (value: string): boolean => {
-          const text = value.trim();
-          if (!text || text.length > 60) return false;
-          // 多句成段、以反问收尾，都说明这是完整答复而不是开场旁白。
-          if ((text.match(/[。！？!?]/g) ?? []).length >= 2) return false;
-          if (/[？?]$/.test(text)) return false;
-          // 结论/建议/情绪收尾的口吻：出现这些词就不再当旁白推回去。
-          if (
-            /总之|结论|综上|建议你|你可以|目前|暂时|只能|如果|随时|其实|说实话|确实|不过/.test(
-              text,
-            )
-          ) {
-            return false;
-          }
-          return /我先|我去|我来|我看看|我看下|我查|我翻|我读|我打开|我试|我弄|让我|稍等|马上|这就|正在|开始|接着|继续|先看|先查|先读|先翻/.test(
-            text,
-          );
-        };
-        /** 下一次请求是否要带推动标记（发出后立即消费掉） */
-        let nudgePending = false;
-        /**
-         * 下一次推动请求要带的结构化触发原因（发出后立即消费掉）。
-         *
-         * 只描述「为什么推」，不改变任何推动逻辑：原有的上限、去重和收尾行为
-         * 全部照旧。服务端落进 agent_task_events 供统计与排查。
-         */
-        let supervisionPending: SupervisionEvent | null = null;
-        /** 最近一句只说不做的旁白：推动无效时作为兜底正文，避免空气泡 */
-        let lastNarration = "";
-        /** 和上一次被推回去的旁白是不是同一句（模型卡住复读的判据）。 */
-        const isSameNarration = (value: string): boolean => {
-          if (lastNarration === "") return false;
-          /**
-           * 只比「完全一样」挡不住复读：模型每次改两个词、换个动作描写，
-           * 就会绕过去。这里去掉括号动作和标点后按二元组重合率比一遍，
-           * 语义几乎相同的段落也当成同一句，直接收尾。
-           */
-          const core = (s: string) =>
-            s
-              .replace(/（[^）]*）/g, "")
-              .replace(/\([^)]*\)/g, "")
-              .replace(/[\s，。！？、；：“”"'‘’（）《》【】…—,.!?;:]/g, "");
-          const a = core(lastNarration);
-          const b = core(value);
-          if (a === b) return true;
-          if (!a || !b) return false;
-          if (a.includes(b) || b.includes(a)) return true;
-          const bigrams = (s: string) => {
-            const set = new Set<string>();
-            for (let i = 0; i < s.length - 1; i += 1) set.add(s.slice(i, i + 2));
-            return set;
-          };
-          const ga = bigrams(a);
-          const gb = bigrams(b);
-          if (ga.size === 0 || gb.size === 0) return false;
-          let shared = 0;
-          ga.forEach((gram) => {
-            if (gb.has(gram)) shared += 1;
-          });
-          return shared / Math.min(ga.size, gb.size) >= 0.6;
-        };
+        let finishExpression = "";
         // 经验沉淀的信号累计（跨工具轮）：本轮跑了多少次工具续轮、用到哪些工具
         let usedToolRounds = 0;
         const usedToolNames = new Set<string>();
         // 摄像头等客户端工具产生的图片，在下一次模型请求中作为多模态输入发送。
         const pendingCameraImages: string[] = [];
-        // 电脑感知每次用户回合最多截一张；即使模型重复请求，也不再读取屏幕。
+        // 安全/计费保留项（非意图判断）：电脑感知每次用户回合最多截一张，
+        // 最小化私有画面外发并避免重复截图计费；模型重复请求时拒绝第二次。
         let desktopPeekUsed = false;
         /*
          * 同一轮里连续出现完全相同的工具调用并失败时，再调一次结果不会变。
@@ -2090,11 +1449,6 @@ export function useDialogueChat({
          */
         let generatedVideoSettled: DialogueVideo | undefined;
         let generatedVideoMessageId: number | null = null;
-        // 同一用户回合内是否已经成功出过图。出图后的续轮里模型容易因为
-        // 「本轮图片策略」仍在提示词里、或被回注的成品图触发，反复再调一次
-        // generate_selfie，表现为「一直在生成图片」。这里做一次性闸门。
-        let imageGeneratedThisTurn = false;
-        let videoGeneratedThisTurn = false;
         /**
          * 工具轮安全阀：多步任务（联网研究 / 桌面控制 / 改代码）需要较多轮次，
          * 但任何情况都不该无限循环。
@@ -2113,7 +1467,6 @@ export function useDialogueChat({
         // 模型需要时走 read_local_memory 工具按需读取本地笔记）。
         const identityContext = await identityPromise;
         reportClientTiming('context_ready', {
-          fastChat: obviousFastChat,
           identityChars: identityContext.length,
         })
         // 工具轮有明确上限：多步任务可以连续推进，但超过 MAX_TOOL_ROUNDS
@@ -2173,7 +1526,16 @@ export function useDialogueChat({
             toolsForRequest,
             requestTools,
             round,
+            expandedCapabilityKeys,
           );
+          console.info('[dialogue-tools] round tools', {
+            round,
+            expandedCapabilityKeys,
+            tools: toolsForRequest.map(
+              (tool) =>
+                (tool as { function?: { name?: string } })?.function?.name,
+            ),
+          });
           // 每次请求使用独立气泡，保留工具轮次里的文字、思考和工具状态，
           // 不能复用并清空上一条消息，否则中间内容会全部消失。
           streamingMessageId = conversationMessageBaseId + round * 1000;
@@ -2252,9 +1614,11 @@ export function useDialogueChat({
               selfieMarkdown !== "" &&
               generatedImageMessageId !== null &&
               generatedImageMessageId === streamingMessageId;
+            // 图片固定在正文最前，与后端落库归一化后的格式一致，
+            // 历史同步替换本地消息时顺序不翻。
             const composed =
               imageOwnsThisBubble && !text.includes(selfieMarkdown)
-                ? [text, selfieMarkdown].filter(Boolean).join("\n\n")
+                ? [selfieMarkdown, text].filter(Boolean).join("\n\n")
                 : text;
             // 不再因为「只有推理文本」就创建气泡（推理过程不展示）
             if (!composed && roundTools.length === 0) {
@@ -2264,13 +1628,9 @@ export function useDialogueChat({
             // 流式期间交给实时面板展示，收尾时才挂到气泡上，
             // 避免同一段推理在面板和气泡里各出现一次。
             const replyLines = toDialogueReplyLines(composed);
-            // 正常文字对话默认只回文字：仅用户本轮明确要求语音/朗读时才转语音条。
-            const explicitVoiceRequest = /语音|朗读|读一遍|读出来|念一遍|念出来|说给我听|用声音|发语音|voice message|read (it |this )?aloud/i.test(displayText);
-            const voiceReply = final && explicitVoiceRequest && !storyMode && !!assistantText.trim() && !usedToolNames.has("speak_text");
+            // 是否发语音由模型调用 speak_text / adjust_voice 决定，
+            // 前端不再按用户原文关键词把正文转成语音条或自动朗读。
             const messageId = streamingMessageId;
-            if (voiceReply && !abortController.signal.aborted && activeIdRef.current === conversationId) {
-              pendingVoiceReply.key = replyLines.join("\n");
-            }
             const messageReasoning =
               !streaming && assistantReasoning
                 ? assistantReasoning
@@ -2281,7 +1641,8 @@ export function useDialogueChat({
                 const messages = [...conversation.messages];
                 const aiMessage = {
                   id: messageId,
-                  voiceReply,
+                  voiceReply: false,
+                  expression: finishExpression || undefined,
                   role: "ai" as const,
                   agentId: activeAgentId,
                   charId: speaking,
@@ -2434,11 +1795,7 @@ export function useDialogueChat({
               }
             });
 
-          reportClientTiming('request_start', {
-            round,
-            // 工具选择由后端决策模型完成，客户端不强制指定插件或工具。
-            toolChoice: "decision-model",
-          })
+          reportClientTiming('request_start', { round })
           /*
            * sse_open：从发出请求到拿到响应头。
            *
@@ -2455,8 +1812,7 @@ export function useDialogueChat({
            * 没刷新过时，所有非内置工具都会退化成内联 schema，一旦内联列表非空，
            * 服务端就会丢掉整包 tool_ids（旧逻辑），工具于是整批消失。
            */
-          // 普通对话在最终正文落地后统一朗读，避免工具先播一次再自动重播。
-          toolsForRequest = toolsForRequest.filter((tool) => toolDefinitionName(tool) !== "speak_text");
+          // speak_text / adjust_voice 与其它工具一样正常下发，由模型决定是否调用。
           const roundToolIdsPayload = await toToolIdsPayloadAsync(toolsForRequest)
           /*
            * 本轮用哪个模型：会话里选了自建模型就把本机 Key 一起带上。
@@ -2478,7 +1834,7 @@ export function useDialogueChat({
                * 续轮不再重发用户原文。
                *
                * 以前每一轮工具续跑都把同一句用户消息再发一次，服务端据此
-               * 当成「用户又说了一遍」：重跑决策模型、重跑输入风控、重做
+               * 当成「用户又说了一遍」：重跑后端准备、重跑输入风控、重做
                * 记忆召回，还按新回合重新算历史窗口。线上日志里每轮固定多花
                * 两秒准备时间，跑二十轮就是四十多秒纯空转，用户看到的就是
                * 「一直在想，没有下文」。
@@ -2552,30 +1908,7 @@ export function useDialogueChat({
                 ...(workspaceMapForTurn?.text
                   ? { workspace_map: workspaceMapForTurn.text }
                   : {}),
-                /*
-                 * 寒暄快速轮：只认确定性规则（services/fast-chat），
-                 * 任何任务关键词都会退回去走完整链路。服务端据此跳过
-                 * 决策模型和输入风控，省掉约 3.5 秒固定开销。
-                 * 续轮、收尾轮、有工具结果时不带——那些轮的意图早就定过，
-                 * 而且服务端会用「上一轮有没有未完成工具轮」再卡一次。
-                 */
-                ...(round === 0 &&
-                !toolResults.length &&
-                !forceFinal &&
-                obviousFastChat
-                  ? { casual_fast: true }
-                  : {}),
-                // 收尾闭环：这一轮的工具结果意味着上一轮的工具阶段结束，
-                // 服务端据此只下发 finish_turn，并要求模型必须调用它。
-                ...(toolResults.length > 0 && !forceFinal
-                  ? { force_final: true }
-                  : {}),
-                // 收尾轮已经不下发工具，不能再提示“下一步必须动手”，否则模型只会
-                // 继续写工具调用标记，最后被后端剔除成空回复。
-                ...(forceFinal ? {} : { tool_round: round }),
-                ...(effectiveImageStrategy
-                  ? { image_strategy: formatImageStrategy(effectiveImageStrategy) }
-                  : {}),
+                ...(forceFinal ? { force_final: true } : { tool_round: round }),
                 ...(options.deferredWhileAsleep
                   ? { deferred_while_asleep: true }
                   : {}),
@@ -2585,20 +1918,11 @@ export function useDialogueChat({
               // 覆盖跨会话事实召回，本地笔记仍可经 read_local_memory 工具按需读取。
               identityContext: identityContext || undefined,
               virtualLifeEnabled: lifeEnabledNow,
-              // 推动标记只对紧接着的这一次请求有效，发出去就消费掉。
-              ...(nudgePending ? { taskNudge: true } : {}),
-              // 结构化触发原因：只随推动轮上报，服务端落库供统计与排查。
-              ...(nudgePending && supervisionPending
-                ? { supervisionEvent: supervisionPending }
-                : {}),
               // 续轮显式声明：message 为空时服务端据此走「同一轮继续」。
               ...(round > 0 || toolResults.length ? { toolContinuation: true } : {}),
             },
             abortController.signal,
           );
-          if (nudgePending) nudgePending = false;
-          supervisionPending = null;
-
           reportClientTiming('sse_open', {
             round,
             openMs: Math.round(performance.now() - sseOpenStartedAt),
@@ -2617,10 +1941,6 @@ export function useDialogueChat({
                 }
                 if (event === "start") {
                   reportClientTiming('sse_start', { round })
-                  // 后端回传本轮执行模式：任务轮需要「只说不做」时推它一把。
-                  if (typeof payload.execution_mode === "string") {
-                    executionMode = payload.execution_mode
-                  }
                   /*
                    * 请求真正跑起来了：撤掉「没送达」标记。
                    *
@@ -2635,23 +1955,6 @@ export function useDialogueChat({
                   markUserMessageFailed(conversationId, text, false)
                   // 收到 start 即视为服务端已受理这次发言，后续失败不再按「没送达」处理。
                   serverAccepted = true
-                  // 决策模型 的图片辅助判断随首包回来：本地判出图片意图时才校正，
-                  // 不改首包已经下发的工具集。
-                  const analysis = payload.intent_analysis as
-                    | Record<string, unknown>
-                    | undefined;
-                  if (analysis) {
-                    const refined = refineImageStrategy(
-                      effectiveImageStrategy,
-                      String(analysis.image_intent ?? ""),
-                      String(analysis.image_style ?? ""),
-                      userImagesForTools.length > 0,
-                    );
-                    // 本轮已出图就不要再把策略补回来，否则续轮又会照策略重画。
-                    if (refined && !imageGeneratedThisTurn) {
-                      effectiveImageStrategy = refined;
-                    }
-                  }
                   // 首包到达：把后端的准备阶段合并进已有时间线。
                   // 首轮会把占位计划收尾；工具轮只追加本轮「思考」行，不重置整条列表。
                   setThinkingStages((current) =>
@@ -3310,184 +2613,15 @@ export function useDialogueChat({
           // 只看有没有实际工具调用。即使 awaiting_tools 事件在弱网/代理下丢失，
           // 也不能把已经收到的 tool_call 丢掉——否则服务端会留下永远不完成的工具轮。
           if (pendingToolCalls.length === 0) {
-            /*
-             * 任务轮「只说不做」：模型只写了一句过程旁白（「行，我接着看说明文件」），
-             * 却没有任何 tool_call。以前这里直接当成说完了收尾，任务就断在半路，
-             * 用户必须自己再发一句「继续」——这正是「不像 Codex / Hermes 能自己跑完」
-             * 的观感来源。
-             *
-             * 现在任务轮先推它一把：把刚才那句旁白留在气泡里，带上 task_nudge
-             * 重跑一轮，并明确要求直接动手。推两次还不动手，就按它说的收尾，
-             * 不再无限重试；闲聊轮（fast_chat / context_chat）完全不介入。
-             */
-            /*
-             * 判定必须看「这一轮之前到底动过手没有」，不能只看有没有文字。
-             *
-             * 模型读完一堆文件后的正常总结同样没有 tool_call。把总结当成旁白
-             * 推回去，它会以为任务没完成、又去翻一遍，用户就会看到同样的意思
-             * 连着出现两三条（实测出现过：总结之后又自动续了两轮）。
-             *
-             * 只在 usedToolRounds === 0 时推——那才是「一句话都没动手」。
-             * 已经执行过工具的轮次，模型没有新调用就是在收尾，直接放行。
-             */
-            const isTaskRound =
-              executionFirst ||
-              executionMode === "task" ||
-              executionMode === "tool_round";
-            const neverUsedTool = usedToolRounds === 0;
-            const hasVisibleText =
-              assistantText.trim() !== "" &&
-              !assistantText.includes("<||DSML||");
-            /*
-             * 两个治本门槛，防止「同一句回复反复上屏、反复扣积分」：
-             * 1. 本轮除元工具/交互工具外没有任何能干活的手，推也推进不了任务；
-             * 2. 模型给出的已经是完整答复（成段结论、建议或反问），不是过程旁白；
-             * 3. 和上一次被推回去的旁白逐字相同，说明模型卡住复读，再推只会再来一遍。
-             * 任一不满足就当作说完了直接收尾。
-             */
-            const cannotAccess = claimsCannotAccess(assistantText);
-            const processNarration =
-              !cannotAccess && looksLikeProcessNarration(assistantText);
-            const hasGenerateVideoTool = toolsForRequest.some(
-              (tool) => toolDefinitionName(tool) === "generate_video",
-            );
-            const missingVideoToolCall =
-              videoRequestedThisTurn &&
-              hasGenerateVideoTool &&
-              !videoGeneratedThisTurn &&
-              !usedToolNames.has("generate_video");
-            const unverifiedVideoClaim =
-              missingVideoToolCall &&
-              claimsUnverifiedVideoWork(assistantText);
-            const nudgeBudgetLeft = cannotAccess
-              ? cannotAccessNudgeRound < MAX_CANNOT_ACCESS_NUDGES
-              : nudgeRound < MAX_NUDGE_ROUNDS;
-            if (
-              unverifiedVideoClaim &&
-              hasVisibleText &&
-              videoNudgeRound < MAX_VIDEO_NUDGES
-            ) {
-              videoNudgeRound += 1;
-              nudgePending = true;
-              supervisionPending = buildSupervisionEvent({
-                trigger: "unverified_video_claim",
-                expectedAction: "generate_video",
-                actualAction: "claims_submitted",
-                attempt: videoNudgeRound,
-                maxAttempts: MAX_VIDEO_NUDGES,
-                toolRounds: usedToolRounds,
-                toolNames: usedToolNames,
-                executionMode,
-                narration: assistantText,
-              });
-              lastNarration = assistantText.trim();
-              assistantText = "";
-              visibleAssistantText = "";
-              pendingAssistantText = "";
-              toolResults = [];
-              toolRoundReasoning = "";
-              continue;
-            }
-            if (
-              isTaskRound &&
-              !forceFinal &&
-              neverUsedTool &&
-              hasVisibleText &&
-              hasExecutableTool(toolsForRequest) &&
-              (processNarration || cannotAccess) &&
-              !isSameNarration(assistantText) &&
-              nudgeBudgetLeft
-            ) {
-              nudgeRound += 1;
-              if (cannotAccess) cannotAccessNudgeRound += 1;
-              nudgePending = true;
-              supervisionPending = buildSupervisionEvent({
-                trigger: cannotAccess ? "cannot_access" : "process_narration",
-                expectedAction: "any_tool",
-                actualAction: "none",
-                attempt: cannotAccess ? cannotAccessNudgeRound : nudgeRound,
-                maxAttempts: cannotAccess
-                  ? MAX_CANNOT_ACCESS_NUDGES
-                  : MAX_NUDGE_ROUNDS,
-                toolRounds: usedToolRounds,
-                toolNames: usedToolNames,
-                executionMode,
-                narration: assistantText,
-              });
-              /*
-               * 这一句旁白已经上屏，记下来当作「推动失败时的兜底正文」：
-               * 推两次仍然只有旁白，就直接把最后一句当作最终答复收尾，
-               * 否则气泡会被清空，用户看到一条没有内容的回复。
-               */
-              lastNarration = assistantText.trim();
-              assistantText = "";
-              visibleAssistantText = "";
-              pendingAssistantText = "";
-              /*
-               * 这一轮没有新的工具结果：上一批结果已经在上一轮随 tool_call 回传过。
-               * 再原样发一次，服务端会在历史里重复挂一组同样的 tool_calls，
-               * 既浪费 token，也可能被上游判定为协议错误。
-               */
-              toolResults = [];
-              toolRoundReasoning = "";
-              continue;
-            }
-            /*
-             * 执行优先下的「中途放弃」推动：工具确实用过，但这一轮只是在
-             * 说放弃或把话题拐去闲聊，目标并没有完成。推回去让它换关键词、
-             * 翻页或换工具继续；推两次仍不动手就按它说的收尾，不无限循环。
-             */
-            if (
-              executionFirst &&
-              usedToolRounds > 0 &&
-              !forceFinal &&
-              postToolNudgeRound < MAX_POST_TOOL_NUDGES &&
-              hasVisibleText &&
-              hasExecutableTool(toolsForRequest) &&
-              !isSameNarration(assistantText) &&
-              looksLikeAbandoningTask(assistantText)
-            ) {
-              postToolNudgeRound += 1;
-              nudgePending = true;
-              supervisionPending = buildSupervisionEvent({
-                trigger: "task_abandoned",
-                expectedAction: "any_tool",
-                actualAction: "text_only",
-                attempt: postToolNudgeRound,
-                maxAttempts: MAX_POST_TOOL_NUDGES,
-                toolRounds: usedToolRounds,
-                toolNames: usedToolNames,
-                executionMode,
-                narration: assistantText,
-              });
-              lastNarration = assistantText.trim();
-              assistantText = "";
-              visibleAssistantText = "";
-              pendingAssistantText = "";
-              toolResults = [];
-              toolRoundReasoning = "";
-              continue;
-            }
-            if (unverifiedVideoClaim) {
-              assistantText =
-                "这次视频没有真正提交成功：模型没有调用视频生成工具，我不会把正文里的“已提交”当成真实结果。你可以再发一次，我会重新尝试调用。";
-              visibleAssistantText = assistantText;
-              pendingAssistantText = "";
-            }
+            // 无 tool_call 即本轮结束：前端不再按正文关键词判定
+            // 「只说不做 / 认输 / 视频未提交」并推动续轮。
             finalReplyText = extractToolHistoryReply(assistantText).trim();
-            if (!finalReplyText) finalReplyText = lastNarration;
-            /*
-             * 已经执行过工具，但模型收尾时一个字都没有：不能只留一条执行记录
-             * 就结束，用户看不到“到底拿到没有”。补一句状态说明，同时不伪造结果。
-             */
-            if (!finalReplyText && isTaskRound) {
+            if (!finalReplyText && usedToolRounds > 0) {
               finalReplyText =
                 "这一步还没拿到结果，我先如实告诉你：目前没有可以交付的答案。\n你说「继续」，我换个方向再试。";
               assistantText = finalReplyText;
               visibleAssistantText = finalReplyText;
             }
-            // 剧情模式若整轮没收到任何 story_* 内容（典型是风控拦截只回了普通
-            // chunk），强制把正文落成普通气泡，否则用户只会看到一个空气泡。
             commitAssistantText(
               false,
               storyMode &&
@@ -3509,7 +2643,7 @@ export function useDialogueChat({
           setThinkingTools([...turnThinkingTools]);
 
           const results: ToolResultPayload[] = [];
-          /** 执行参数每次现取，避免出图后 effectiveImageStrategy 被置空却仍用旧快照 */
+          /** 执行参数每次现取（工具集会随能力展开变化） */
           const buildToolExecOptions = () =>
             buildAgentToolContext({
               conversationId,
@@ -3529,9 +2663,6 @@ export function useDialogueChat({
               currentUserImages: images,
               userImageRefs: userImageRefsForTools,
               historyImages: collectHistoryReferenceImages(active?.messages ?? []),
-              imageStrategy: effectiveImageStrategy ?? undefined,
-              // create_task_plan 登记任务时带上本轮执行模式，供服务端统计。
-              executionMode,
               signal: abortController.signal,
               supportsInteraction: true,
             });
@@ -3540,7 +2671,7 @@ export function useDialogueChat({
            * tool_call_id 暂存，下面那个串行循环执行到它时直接取用。
            *
            * 不把整个循环改成并发，是因为循环里累积了重复失败签名、本轮只截一次屏、
-           * 只出一张图、桌面任务进度这些跨调用状态，逐条后处理不能乱序。
+           * 桌面任务进度这些跨调用状态，逐条后处理不能乱序。
            * 把「执行」提前并发、「后处理」仍按原顺序走，语义与原先一致，
            * 只是「同时读三个文件」这种最常见的轮次不再串行等待。
            */
@@ -3594,9 +2725,12 @@ export function useDialogueChat({
               try {
                 const parsed = JSON.parse(call.arguments || "{}") as {
                   speech?: unknown;
+                  expression?: unknown;
                 };
                 const speech = String(parsed.speech ?? "").trim();
                 if (speech !== "") finishSpeech = speech;
+                const expr = String(parsed.expression ?? "").trim();
+                if (expr !== "") finishExpression = expr.slice(0, 16);
               } catch {
                 // 参数不是合法 JSON 时忽略，后端会在响应体里再给一次
               }
@@ -3614,24 +2748,6 @@ export function useDialogueChat({
             if (call.name === "desktop_peek" && !desktopPeekUsed) {
               desktopPeekUsed = true;
             }
-            // 本轮已经出过图，模型还要再生成一次：直接拒绝并让它复用成品，
-            // 否则每一续轮都重新画一张，看起来就是「一直在生成图片」。
-            // 同一句话在 3 分钟内刚出过图时也拦（覆盖客户端把同一句当新轮重发）。
-            const sameSentenceRecentImage =
-              generatedImageTurnRef.current?.key ===
-                `${conversationId}::${text.trim()}` &&
-              Date.now() - (generatedImageTurnRef.current?.at ?? 0) < 180_000;
-            const repeatedImageGeneration =
-              (call.name === "generate_selfie" ||
-                call.name === "generate_image") &&
-              (imageGeneratedThisTurn || sameSentenceRecentImage);
-            const repeatedVideoGeneration =
-              call.name === "generate_video" && videoGeneratedThisTurn;
-            const taskBeforeStop = getActiveDesktopTask(conversationId);
-            const blockedPrematureStop =
-              call.name === "desktop_control_stop" &&
-              Boolean(taskBeforeStop) &&
-              (taskBeforeStop?.successfulActions ?? 0) === 0;
             let result: ToolResultPayload;
             if (call.name === "computer_use") {
               const current = desktopTasksRef.current.get(conversationId);
@@ -3657,17 +2773,6 @@ export function useDialogueChat({
                   previous_error: (previousFailure ?? "").slice(0, 600),
                 }),
               };
-            } else if (blockedPrematureStop) {
-              result = {
-                tool_call_id: call.tool_call_id,
-                name: call.name,
-                arguments: call.arguments,
-                content: JSON.stringify({
-                  ok: false,
-                  error:
-                    "TASK_NOT_COMPLETE: 还没有完成任何桌面操作，不能结束任务。请继续 observe/act 直到目标完成。",
-                }),
-              };
             } else if (repeatedDesktopPeek) {
               result = {
                 tool_call_id: call.tool_call_id,
@@ -3677,32 +2782,6 @@ export function useDialogueChat({
                   ok: false,
                   error:
                     "本轮已经看过一次屏幕。请直接根据刚才的截图继续回答，不要重复截图。",
-                }),
-              };
-            } else if (repeatedVideoGeneration) {
-              result = {
-                tool_call_id: call.tool_call_id,
-                name: call.name,
-                arguments: call.arguments,
-                content: JSON.stringify({
-                  ok: false,
-                  error:
-                    "本轮已经生成过视频。不要再生成第二个版本，直接根据已返回的视频回复用户。",
-                }),
-              };
-            } else if (repeatedImageGeneration) {
-              result = {
-                tool_call_id: call.tool_call_id,
-                name: call.name,
-                arguments: call.arguments,
-                content: JSON.stringify({
-                  ok: false,
-                  error:
-                    (generatedSelfie?.markdown
-                      ? `本轮已经生成过图片，成品是：${generatedSelfie.markdown}\n`
-                      : "本轮已经生成过图片。\n") +
-                    "不要再重新生成或换个参数重画。现在直接把这句 markdown 原样写进正文回复用户，" +
-                    "并补一句自然的说明即可。",
                 }),
               };
             } else {
@@ -3759,25 +2838,12 @@ export function useDialogueChat({
                   generatedImageMarkdown = parsed.markdown;
                   generatedImageUrl = parsed.image_url;
                   generatedImageMessageId = streamingMessageId;
-                  imageGeneratedThisTurn = true;
-                  // 记到 hook 级别的 ref 上：即使客户端把同一句当成新轮重发，
-                  // 也不会再画第二张。
-                  generatedImageTurnRef.current = {
-                    key: `${conversationId}::${text.trim()}`,
-                    at: Date.now(),
-                  };
-                  // 关键：出图成功后立刻摘掉「本轮图片策略」。这条策略会随
-                  // 每一续轮重新写进系统提示（含 tool=generate_selfie 和
-                  // 「策略层已决定，Agent 只执行」），模型会照着再画一张，
-                  // 于是每轮都生成图片、永远收不了尾。
-                  effectiveImageStrategy = null;
                 }
               } catch {
                 // 工具结果不是 JSON 时忽略兜底，不影响正常流程。
               }
             }
             if (result.name === "generate_video" && toolResultSucceeded(result.content)) {
-              videoGeneratedThisTurn = true;
               // 视频已经在工具结果里了：马上挂到出视频这条气泡上，
               // 占位槽由播放器直接顶替。等 done 里那份要晚好几轮。
               try {
@@ -3877,6 +2943,12 @@ export function useDialogueChat({
           });
           toolResults = finalizedRound.toolResults;
           toolsForRequest = finalizedRound.toolsForRequest;
+          expandedCapabilityKeys = Array.from(
+            new Set([
+              ...expandedCapabilityKeys,
+              ...finalizedRound.expandedCapabilityKeys,
+            ]),
+          );
           // 本轮工具调用结束，续轮计数 +1（供 skill-distill 门禁用）
           usedToolRounds += 1;
 
@@ -3911,6 +2983,7 @@ export function useDialogueChat({
               toolsForRequest,
               round,
               requestTools,
+              expandedCapabilityKeys,
             );
           }
 

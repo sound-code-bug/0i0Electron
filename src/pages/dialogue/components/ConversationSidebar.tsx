@@ -204,7 +204,7 @@ export default function ConversationSidebar({
         </div>
 
         <div
-          className="dialogue-scroll min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-1.5 pb-2"
+          className="dialogue-scroll min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pb-2"
           onScroll={(event) => {
             const target = event.currentTarget;
             if (

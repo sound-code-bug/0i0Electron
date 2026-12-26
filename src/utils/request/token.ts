@@ -14,6 +14,34 @@
 let memoryToken: string | null = null
 
 /**
+ * 登录失效锁存：确认 refresh 也失败后置位，后续带凭证的 API 请求在
+ * 请求层直接短路，不再反复打后端（积分轮询等）。登录/刷新成功写入
+ * 新 token 时自动解除，恢复正常请求。
+ */
+let authExpired = false
+
+export function markAuthExpired(): void {
+  authExpired = true
+}
+
+export function isAuthExpired(): boolean {
+  return authExpired
+}
+
+export function clearAuthExpired(): void {
+  authExpired = false
+}
+
+/** 统一存裸 token：剥掉后端/旧存储可能带上的 Bearer 前缀（可重复）。 */
+export function normalizeToken(
+  token: string | null | undefined,
+): string | null {
+  if (typeof token !== 'string') return null
+  const normalized = token.trim().replace(/^(?:Bearer\s+)+/i, '').trim()
+  return normalized || null
+}
+
+/**
  * 旧版 localStorage 存储键。仅用于 api 层首次启动迁移时定位旧明文，
  * 新代码不再往这个键写入任何东西。
  */
@@ -70,7 +98,9 @@ export function setToken(
   token: string,
   options?: { persist?: boolean },
 ): void {
-  memoryToken = token || null
+  memoryToken = normalizeToken(token)
+  // 写入新凭证（登录 / 注册 / refresh 成功 / 启动水合）即恢复请求。
+  if (memoryToken) authExpired = false
   if (options?.persist !== false) persistAccessToken(memoryToken)
 }
 

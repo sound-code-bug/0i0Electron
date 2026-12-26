@@ -202,7 +202,9 @@ async function resolveReferenceImage(
   if (/^(?:data:|https?:\/\/)/i.test(raw)) return raw
 
   const resolved = await urlToDataUrl(attachUrl(raw))
-  if (!resolved.startsWith('[image omitted]')) {
+  // urlToDataUrl 成功返回 data:image/...，失败抛错；旧判断写反了，
+  // 相对路径参考图（角色头像/历史图）读成功反而报错。
+  if (!resolved.startsWith('data:image/')) {
     throw new Error('首帧参考图没有读取到有效图片数据')
   }
   return resolved
@@ -321,14 +323,17 @@ export async function executeVideoTool(
     source: 'conversation',
   }
 
+  let createdTaskId = ''
   try {
     const created = await createClientVideoTask(request)
     if (created.status !== 200 || !created.data?.task_id) {
       throw new Error(created.info || '视频任务创建失败')
     }
 
+    createdTaskId = String(created.data.task_id)
     const deadline = Date.now() + 8 * 60_000
     let task: VideoTask = created.data
+    let pollFailures = 0
     while (
       task.status === 'queued' ||
       task.status === 'running'
@@ -337,11 +342,19 @@ export async function executeVideoTool(
         throw new Error('视频生成超时，任务可能仍在上游处理，请稍后重试查询')
       }
       await wait(4_000, context?.signal)
-      const current = await getClientVideoTask(task.task_id)
-      if (current.status !== 200 || !current.data) {
-        throw new Error(current.info || '视频任务查询失败')
+      // 单次轮询失败（网络抖动/上游瞬时错误）不终止工具：任务还在
+      // 上游跑，放弃轮询会诱发模型重新生成、重复扣费。连续失败 3 次才放弃。
+      try {
+        const current = await getClientVideoTask(task.task_id)
+        if (current.status !== 200 || !current.data) {
+          throw new Error(current.info || '视频任务查询失败')
+        }
+        task = current.data
+        pollFailures = 0
+      } catch (pollError) {
+        pollFailures += 1
+        if (pollFailures >= 3) throw pollError
       }
-      task = current.data
     }
 
     if (task.status !== 'succeeded' || !task.video_url) {
@@ -375,6 +388,15 @@ export async function executeVideoTool(
       content: JSON.stringify({
         ok: false,
         error: error instanceof Error ? error.message : String(error),
+        // 已建任务时把 task_id 带回：任务可能仍在上游处理并最终扣费，
+        // 模型不得因为超时/取消就重新调用 generate_video。
+        ...(createdTaskId
+          ? {
+              task_id: createdTaskId,
+              status: 'running',
+              hint: '该视频任务已创建且可能仍在处理，不要重新生成；请告诉用户稍后在会话中查看结果。',
+            }
+          : {}),
       }),
     }
   }

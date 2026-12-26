@@ -27,7 +27,6 @@ import { useVoiceCallDefaults } from "@/components/settings/useSettings"
 import VoiceWave from "@/pages/dialogue/components/VoiceWave"
 import { splitForSpeech, synthesizeSpeech } from "@/services/voice-speech"
 import { useRealtimeVoiceCall } from "@/pages/dialogue/hooks/useRealtimeVoiceCall"
-import { isVoiceLowLatencyChat } from "@/services/fast-chat"
 import { buildChatUserModel, conversationModelKey } from "@/stores/modelStore"
 
 /**
@@ -498,13 +497,6 @@ export default function VoiceCallWindowPage() {
                 false,
               ),
               voice_call: true,
-              ...(toolResults.length && !forceFinal ? { force_final: true } : {}),
-              /*
-               * 普通口语闲聊走快速通道：后端跳过决策模型。生图、天气、技能
-               * 和操作类词语不带这个标记，避免为了快把工具裁掉。
-               */
-              voice_call_fast:
-                round === 0 && !forceFinal && isVoiceLowLatencyChat(text),
               // 收尾轮不能再说「继续动手」，否则模型只会输出被剔除的调用标记。
               ...(forceFinal || round === 0 ? {} : { tool_round: round }),
             },

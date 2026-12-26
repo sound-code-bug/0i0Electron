@@ -126,9 +126,19 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
   { name: 'list_scheduled_tasks', permission: 'tasks' },
   { name: 'resolve_scheduled_task', permission: 'tasks' },
 
+  // ── 语音与音色（voice 组内，非常驻：模型 load_capability(key="voice") 后展开；
+  //    schema 在 voice-tools.ts，发语音/试听必带 emotion+intensity） ──
+  { name: 'speak_text', permission: 'voice' },
+  { name: 'adjust_voice', permission: 'voice' },
+
+  // ── 图片/视频/头像（media 组内，非常驻：模型 load_capability(key="media") 后展开） ──
+  { name: 'set_agent_avatar' },
+  { name: 'generate_image' },
+  { name: 'generate_selfie' },
+  { name: 'generate_video' },
+
   // ── 其他 ───────────────────────────────────────────────────────────
   { name: 'camera_look', permission: 'camera' },
-  { name: 'speak_text', permission: 'voice' },
   { name: 'call_api', alwaysKeep: true },
 ]
 

@@ -153,14 +153,37 @@ function normalizePath(raw: string): string {
   path = path.replace(/^\/?api\/v1/i, '')
   path = path.replace(/^\/?Api/i, '')
   if (path !== '' && !path.startsWith('/')) path = `/${path}`
-  return path
+  // 校验前解码并规范化 dot-segment：/client/%2e%2e/users、
+  // /client/../users 这类形态字符串校验看不出来，服务端却会规范化。
+  // 解码失败/含反斜杠/编码斜杠直接返回空串，由调用方拒绝。
+  if (path.includes('\\') || /%2f|%5c/i.test(path)) return ''
+  try {
+    const decoded = decodeURIComponent(path)
+    const normalized = new URL(decoded, 'http://placeholder.invalid').pathname
+    return normalized
+  } catch {
+    return ''
+  }
 }
+
+const ALLOWED_HEADERS = new Set([
+  'accept',
+  'accept-language',
+  'content-type',
+  'x-requested-with',
+])
 
 function normalizeHeaders(value: unknown): Record<string, string> {
   if (!value || typeof value !== 'object') return {}
+  // 只放行无害头：Authorization/Cookie 等由请求层统一管理，模型不得自带。
   return Object.fromEntries(
     Object.entries(value as Record<string, unknown>)
-      .filter(([, headerValue]) => headerValue !== undefined && headerValue !== null)
+      .filter(
+        ([key, headerValue]) =>
+          headerValue !== undefined &&
+          headerValue !== null &&
+          ALLOWED_HEADERS.has(key.toLowerCase()),
+      )
       .map(([key, headerValue]) => [key, String(headerValue)]),
   )
 }
@@ -210,7 +233,7 @@ export async function executeApiTool(call: {
   if (absolute) {
     try {
       const target = new URL(path)
-      routePath = target.pathname.replace(/^\/Api/i, '')
+      routePath = decodeURIComponent(target.pathname).replace(/^\/Api/i, '')
       sameOrigin = target.origin === window.location.origin
       if (!sameOrigin && BLOCKED_PRIVATE_HOST.test(target.hostname)) {
         return fail(
@@ -255,7 +278,7 @@ export async function executeApiTool(call: {
     }>({
       url: path,
       method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
-      params: method === 'GET' ? query : undefined,
+      params: Object.keys(query).length > 0 ? query : undefined,
       data: method === 'GET' ? undefined : args.body,
       headers,
       rawResponse: true,
@@ -268,7 +291,7 @@ export async function executeApiTool(call: {
     const status = Number(response?.status)
     const ok = Number.isFinite(status)
       ? status >= 200 && status < 300
-      : true
+      : false
 
     return {
       tool_call_id: call.tool_call_id,
