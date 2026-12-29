@@ -23,6 +23,8 @@ export interface VoiceProfile {
   is_default: boolean
   provider_message: string
   sample_name: string
+  points_charged?: number
+  clone_points?: number
   created_at: string | null
   last_checked_at: string | null
 }
@@ -49,6 +51,8 @@ export function createVoiceProfile(input: {
   modelId: number
   languageCode?: string
   consent: boolean
+  // 每次提交生成、重试复用，防重复克隆/重复扣 300 积分。
+  idempotencyKey: string
 }) {
   return upload<LegacyResult<VoiceProfile>>(
     '/client/voice-profiles',
@@ -60,6 +64,7 @@ export function createVoiceProfile(input: {
         model_id: String(input.modelId),
         language_code: input.languageCode || 'zh-CN',
         consent: input.consent ? '1' : '0',
+        idempotency_key: input.idempotencyKey,
       },
     },
   )

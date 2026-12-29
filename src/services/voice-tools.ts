@@ -59,7 +59,7 @@ export const VOICE_TOOLS = [
     function: {
       name: 'adjust_voice',
       description:
-        '调整你自己的声音。每个角色有默认音色；用户对当前音色不满意、或想要某种感觉时调用，例如“声音年轻一点”“嗲一点”“语速慢点”“俏皮一点”“换个声音”“恢复默认音色”。系统会在角色默认音色（或已保存的专属音色）基础上调整音色/语速/风格，播放一段试听，并保存为该用户对该角色的专属音色，后续语音消息与语音通话都用它。用户说满意/就这个时不用再调用；不满意就按新要求再调用一次。用户提出调整时必须调用本工具，不得以角色人设拒绝或只口头答应；调用完成后再以角色口吻问用户满意吗。'
+        '调整你自己的声音。每个角色有默认音色；用户对当前音色不满意、或想要某种感觉时调用，例如“声音年轻一点”“嗲一点”“语速慢点”“俏皮一点”“换个声音”“恢复默认音色”。系统会在角色默认音色（或已保存的专属音色）基础上调整音色/语速/风格，播放一段试听，并保存为该用户对该角色的专属音色，后续语音消息与语音通话都用它。用户说满意/就这个时不用再调用；不满意就按新要求再调用一次。用户提出调整时必须调用本工具，不得以角色人设拒绝或只口头答应；调用完成后再以角色口吻问用户满意吗。计费：真调音色设计成功扣 300 积分（失败不扣）；只改语速/情绪等参数不扣；余额不足会拒绝且不调上游，不要原样重试，先告诉用户充值。调用后把工具结果里的扣费情况如实告诉用户。'
         + '感情要求（试听也算发语音，每次必带，由你决定）：必须传 emotion 和 intensity，expression 必须与 emotion 一致；preview_text 要带感情演绎地写、带语气词和停顿，不要平读默认句。少女/亲昵人设试听默认嗲一点、亲昵一点，让用户一听就感受到感情。',
       parameters: {
         type: 'object',
@@ -393,6 +393,8 @@ async function executeAdjustVoiceTool(
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           agent_id: agentId,
+          // 工具调用 id 作幂等键：同请求重试不重复设计/扣费。
+          idempotency_key: call.tool_call_id,
           descriptors: Array.isArray(args.descriptors)
             ? args.descriptors.map(String)
             : [],
@@ -420,6 +422,7 @@ async function executeAdjustVoiceTool(
         descriptors?: string[]
         changed?: boolean
         note?: string
+        points_charged?: number
         voice_profile_version?: string | number
         profile_version?: string | number
         version?: string | number
@@ -473,10 +476,14 @@ async function executeAdjustVoiceTool(
         text: preview.text,
         expression: String(args.expression ?? '').trim() || undefined,
       },
+      points_charged: data.points_charged ?? 0,
+      note: data.note ?? '',
       hint:
         action === 'reset'
           ? '已恢复角色默认音色并播放试听。问用户这个声音可以吗。'
-          : '已保存为专属音色并播放试听。问用户满意吗，不满意可以继续调。',
+          : (data.points_charged ?? 0) > 0
+            ? '已保存为专属音色并播放试听，本次音色设计已扣 300 积分，要如实告诉用户。问用户满意吗，不满意可以继续调（再次真设计再扣 300 积分）。'
+            : '已保存为专属音色并播放试听，本次未扣音色设计积分。问用户满意吗，不满意可以继续调。',
     })
   } catch (error) {
     return wrap({

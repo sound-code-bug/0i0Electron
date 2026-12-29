@@ -6,6 +6,7 @@ import {
   clearClientAuthSession,
   ensureAuthSessionHydrated,
   getClientToken,
+  revokeClientAuthSession,
 } from '@/services/api/index'
 import { clearCachedMessages } from '@/services/message-cache'
 import { resetInteractionStore } from '@/services/interaction-tools'
@@ -19,16 +20,30 @@ import { message } from '@/components/ui/message'
 /** 会话存储键（与旧版 localStorage 键一致，兼容已有本地数据） */
 const SESSION_KEY = 'auth:session'
 
+/** 登录/注册响应 data 里绝不能落盘的令牌类字段 */
+const TOKEN_FIELDS = [
+  'token',
+  'access_token',
+  'refresh_token',
+  'expires_in',
+  'expires_at',
+] as const
+
 /**
- * 持久化前剔除 token：access token 只存主进程 safeStorage 密文 + 内存缓存，
- * localStorage 里的会话只保留 _source 等非敏感字段判断登录态。
+ * 持久化前剔除全部令牌类字段：access/refresh token 只存主进程
+ * safeStorage 密文 + 内存缓存，localStorage 里的会话只保留 _source
+ * 等非敏感字段判断登录态。LoginForm/RegisterForm 把响应 data 整体
+ * 展开进 SessionUser，只删 token 会把 refresh_token/expires_* 明文
+ * 落盘（且是登录时的旧值，轮换后也不会更新）。
  * 内存中的 user 仍可带 token（部分页面用它做缓存隔离），但绝不落盘。
  */
 function stripTokenFromUser(
   user: SessionUser | null,
 ): SessionUser | null {
-  if (!user || !('token' in user)) return user
-  const { token: _token, ...rest } = user
+  if (!user) return user
+  if (!TOKEN_FIELDS.some((field) => field in user)) return user
+  const rest = { ...(user as Record<string, unknown>) }
+  for (const field of TOKEN_FIELDS) delete rest[field]
   return rest as SessionUser
 }
 
@@ -123,8 +138,12 @@ interface AuthState {
   user: SessionUser | null
   /** 写入登录会话（登录 / 注册 / OAuth 成功时调用） */
   setSession: (user: SessionUser) => void
-  /** 清除会话（退出登录 / 401 时调用） */
-  clearSession: () => void
+  /**
+   * 清除会话（退出登录 / 401 时调用）。
+   * 默认先通知后端撤销 refresh token（失败不阻塞本地清理）；
+   * 401 登录失效时令牌已无效，传 { revoke: false } 跳过撤销请求。
+   */
+  clearSession: (options?: { revoke?: boolean }) => void
 
   /** 用户详细信息（来自 /client/users/info，所有组件共享，避免重复请求） */
   userInfo: UserInfo | null
@@ -182,7 +201,10 @@ export const useAuthStore = create<AuthState>()(
         // 不主动拉取会一直显示未登录（鸡生蛋问题）。
         void get().fetchUserInfo()
       },
-      clearSession: () => {
+      clearSession: (options) => {
+        // 登出撤销必须在清本地令牌前同步抓取 refresh token 发出；
+        // 请求失败不阻塞下面的本地登出清理（见 revokeClientAuthSession）。
+        if (options?.revoke !== false) revokeClientAuthSession()
         clearClientAuthSession()
         // 先清用户态再清会话：避免其它订阅者在 user 变 null 时读到旧账号数据
         clearUserScopedState()
@@ -266,13 +288,16 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: SESSION_KEY,
-      // 只持久化业务数据，跳过函数；user 里的 token 必须剔除，
-      // 令牌持久化走主进程 safeStorage（见 services/api 的水合/迁移）。
+      // 只持久化业务数据，跳过函数；user 里的 token/refresh_token/
+      // expires_* 必须剔除，令牌持久化走主进程 safeStorage
+      // （见 services/api 的水合/迁移）。
       partialize: (state) => ({ user: stripTokenFromUser(state.user) }),
       // merge 收到的 persisted 是 zustand 已解包后的 state（即 { user }），
       // 不能再取一层 .state，否则会解成 undefined 导致刷新后登录态丢失。
-      // 旧版持久化数据里 user.token 是明文：水合时一并剔除（迁移由 api 层
-      // 在模块加载时同步抓取旧值完成），避免它再被写回 localStorage。
+      // 旧版持久化数据里 user.token/refresh_token/expires_* 是明文：
+      // 水合时一并剔除，避免再被写回 localStorage；存量明文的原地
+      // 清理重写由 api 层水合完成（见 services/api 的
+      // removeLegacyTokenKeys，access token 迁移在模块加载时同步抓取）。
       merge: (persisted, current) => {
         const restored = (persisted ?? {}) as Partial<AuthState>
         return {
@@ -326,7 +351,8 @@ if (typeof window !== 'undefined') {
  */
 onUnauthorized(({ hadToken }) => {
   const hadSession = hadToken || Boolean(useAuthStore.getState().user)
-  useAuthStore.getState().clearSession()
+  // 401 时令牌已被后端判定失效，不再发登出撤销请求
+  useAuthStore.getState().clearSession({ revoke: false })
   if (!hadSession || typeof window === 'undefined') return
   message.error(AUTH_EXPIRED_MESSAGE)
   const hashPath = window.location.hash.replace(/^#/, '').split('?')[0]

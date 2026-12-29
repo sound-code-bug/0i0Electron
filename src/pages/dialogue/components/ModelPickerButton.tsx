@@ -133,6 +133,7 @@ export default function ModelPickerButton({
   const platformModels = usePlatformModels();
   const syncFromServer = useModelStore((state) => state.syncFromServer);
   const syncError = useModelStore((state) => state.syncError);
+  const syncStatus = useModelStore((state) => state.syncStatus);
   // 群聊按成员存，避免 A 的选择套到 B 身上
   const selectionKey = agentId ? `${conversationKey}::${agentId}` : conversationKey;
   const selection = useConversationModel(selectionKey);
@@ -161,7 +162,12 @@ export default function ModelPickerButton({
     if (!open) setKeyword("");
   }, [open]);
 
-  // 打开时拉一次清单：后台加了模型或停了模型，这里要跟着变
+  // 挂载时先预拉清单，打开面板时已有数据，不出现先空白再填充
+  useEffect(() => {
+    void syncFromServer();
+  }, [syncFromServer]);
+
+  // 打开时再拉一次清单：后台加了模型或停了模型，这里要跟着变
   useEffect(() => {
     if (!open) return;
     void syncFromServer();
@@ -372,14 +378,25 @@ export default function ModelPickerButton({
             </div>
           </div>
 
-          <div className="scrollbar-none max-h-[19rem] overflow-y-auto p-1.5">
+          <div className="scrollbar-none max-h-[19rem] min-h-[9rem] overflow-y-auto p-1.5">
             {visibleGroups.length === 0 && (
               <p className="px-2.5 py-4 text-center text-[11px] text-(--dlg-text-muted)">
                 没有匹配的模型
               </p>
             )}
 
-            {platformModels.length === 0 && (
+            {platformModels.length === 0 && syncStatus === "loading" && (
+              <div aria-hidden="true" className="space-y-1 px-2.5 py-1">
+                {[0, 1, 2].map((row) => (
+                  <div
+                    key={row}
+                    className="h-7 animate-pulse rounded-md bg-(--dlg-surface)"
+                  />
+                ))}
+              </div>
+            )}
+
+            {platformModels.length === 0 && syncStatus !== "loading" && (
               <p className="px-2.5 pb-1 text-[10.5px] text-(--dlg-text-faint)">
                 {syncError
                   ? `平台模型清单读取失败：${syncError}`

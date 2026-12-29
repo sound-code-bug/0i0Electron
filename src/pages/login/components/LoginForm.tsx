@@ -144,7 +144,6 @@ export default function LoginForm({ callbacks }: Props) {
         code,
       });
 
-      console.log("result", result);
       if (result.status === 200) {
         // 只记住用户名；密码不写入本机存储。
         if (rememberUsername) writeSavedUsername(username);

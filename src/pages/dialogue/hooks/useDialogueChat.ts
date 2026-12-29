@@ -1478,6 +1478,43 @@ export function useDialogueChat({
          */
         let livePointsCarry = 0;
         /*
+         * 本轮真实消耗的回合级累加器（与 livePointsCarry 同理，放在工具轮
+         * 循环外）：done 里的 points_consumed 只是那一轮模型 token 费，
+         * 生图 / 自拍 / 视频 / 语音等工具费是各工具接口单独扣的，不在 done 里。
+         * 以前每轮 chargedPoints = 本轮 done 的值、工具轮一重置就丢，
+         * 最终气泡只显示最后一轮模型费，工具费全漏算（余额其实已扣）。
+         * 现在每轮 done 的模型费累加进来，工具结果的
+         * points_consumed ?? points_charged 按 tool_call_id 去重累加，
+         * 最终气泡显示回合总和。只做展示汇总，不重复扣费。
+         */
+        let turnPointsTotal = 0;
+        let turnRemainingPoints: number | undefined;
+        const countedPointKeys = new Set<string>();
+        const normalizeChargedPoints = (value: unknown): number => {
+          const points = Number(value);
+          return Number.isFinite(points) && points > 0
+            ? Math.round(points * 100) / 100
+            : 0;
+        };
+        /*
+         * 按一组去重键计入一笔工具费：任一键已计过就整笔跳过。
+         * 视频同一笔费会出现在工具结果和 done.video 两处，
+         * 两处都带 video:url / video:task 键，只计一次。
+         * 费用为 0 / 缺失时不登记键，留给另一处带真实值时再计。
+         */
+        const addCountedToolPoints = (
+          keys: string[],
+          value: unknown,
+        ): boolean => {
+          const points = normalizeChargedPoints(value);
+          if (points <= 0 || keys.length === 0) return false;
+          if (keys.some((key) => countedPointKeys.has(key))) return false;
+          keys.forEach((key) => countedPointKeys.add(key));
+          turnPointsTotal =
+            Math.round((turnPointsTotal + points) * 100) / 100;
+          return true;
+        };
+        /*
          * 起点已在显示「思考中」时取过，这里不能重新取 Date.now()；
          * 否则等待阶段已经显示的秒数会在最终气泡里少一截。
          */
@@ -1544,9 +1581,13 @@ export function useDialogueChat({
           let assistantText = "";
           let assistantReasoning = "";
           let visibleAssistantText = "";
-          let chargedPoints = 0;
+          // 从回合累加器起步：本轮 done / 工具费都往总和上加，不再每轮清零。
+          // pointsSettled 本轮先关着，流式期间仍显示实时估算，done / 工具
+          // 结算后再切到真实总和。
+          let chargedPoints = turnPointsTotal;
           let pointsSettled = false;
-          let remainingPoints: number | undefined;
+          let donePointsCounted = false;
+          let remainingPoints: number | undefined = turnRemainingPoints;
           let settledVideo: DialogueVideo | undefined;
           let pendingAssistantText = "";
           let streamTimer: number | null = null;
@@ -1716,11 +1757,16 @@ export function useDialogueChat({
           ) => {
             const expected = replyText.trim();
             if (!expected) return;
+            // 调用时回合已收尾，快照总和：持久化单条消息的
+            // points_consumed 只有最后一轮模型费，不能再拿它覆盖
+            // 已含工具费的回合总和，只在本地没有更大值时回填。
+            const turnTotalAtSync = turnPointsTotal;
             window.setTimeout(async () => {
               try {
-                const response = await getConversationMessages(conversationId, {
-                  limit: 20,
-                });
+                const [response, latestUserInfo] = await Promise.all([
+                  getConversationMessages(conversationId, { limit: 20 }),
+                  useAuthStore.getState().fetchUserInfo(),
+                ]);
                 const persisted = [...(response.data?.messages ?? [])]
                   .reverse()
                   .find(
@@ -1728,27 +1774,74 @@ export function useDialogueChat({
                       message.role === "assistant" &&
                       message.content.trim() === expected,
                   );
-                if (!persisted) return;
-                setConversations((current) =>
-                  current.map((conversation) =>
-                    conversation.id === conversationId
-                      ? {
-                          ...conversation,
-                          messages: conversation.messages.map((message) =>
-                            message.id === localMessageId &&
-                            message.role === "ai"
-                              ? {
-                                  ...message,
-                                  pointsConsumed:
-                                    Number(persisted.points_consumed) || 0,
-                                }
-                              : message,
-                          ),
-                        }
-                      : conversation,
-                  ),
+                const persistedPoints =
+                  Number(persisted?.points_consumed) || 0;
+                // 剩余积分以 fetchUserInfo 的最新余额为准回刷气泡，
+                // 与横幅 / 侧边栏读的 userInfo.points 保持一致。
+                const latestRemainingRaw = Number(
+                  latestUserInfo?.points ??
+                    useAuthStore.getState().userInfo?.points ??
+                    NaN,
                 );
-                void useAuthStore.getState().fetchUserInfo();
+                const latestRemaining = Number.isFinite(latestRemainingRaw)
+                  ? latestRemainingRaw
+                  : undefined;
+                if (!persisted && latestRemaining === undefined) return;
+                setConversations((current) =>
+                  current.map((conversation) => {
+                    if (conversation.id !== conversationId) {
+                      return conversation;
+                    }
+                    // 后台历史同步可能已把本地气泡换成服务端 id，
+                    // 按 id 找不到时退回同文的最后一条 ai 气泡。
+                    let targetIndex = conversation.messages.findIndex(
+                      (message) =>
+                        message.id === localMessageId &&
+                        message.role === "ai",
+                    );
+                    if (targetIndex < 0) {
+                      for (
+                        let i = conversation.messages.length - 1;
+                        i >= 0;
+                        i -= 1
+                      ) {
+                        const message = conversation.messages[i];
+                        if (
+                          message.role === "ai" &&
+                          dialogueMessageText(message).trim() === expected
+                        ) {
+                          targetIndex = i;
+                          break;
+                        }
+                      }
+                    }
+                    if (targetIndex < 0) return conversation;
+                    return {
+                      ...conversation,
+                      messages: conversation.messages.map(
+                        (message, index) => {
+                          if (index !== targetIndex || message.role !== "ai") {
+                            return message;
+                          }
+                          const nextPoints = Math.max(
+                            message.pointsConsumed ?? 0,
+                            turnTotalAtSync,
+                            persistedPoints,
+                          );
+                          return {
+                            ...message,
+                            pointsConsumed:
+                              nextPoints > 0
+                                ? nextPoints
+                                : message.pointsConsumed,
+                            remainingPoints:
+                              latestRemaining ?? message.remainingPoints,
+                          };
+                        },
+                      ),
+                    };
+                  }),
+                );
               } catch {
                 // 积分回填失败时保留实时气泡，不影响继续聊天。
               }
@@ -2174,6 +2267,32 @@ export function useDialogueChat({
                   const videoAlreadyShown =
                     generatedVideoUrl !== "" &&
                     generatedVideoSettled?.url === generatedVideoUrl;
+                  /*
+                   * done.video 的 points_consumed 与 generate_video 工具
+                   * 结果里是同一笔视频费：按 url / task_id 去重，只计一次。
+                   * 工具结果没带费用时这里补计；续轮 done 重带同一视频
+                   * 也不会重复累加。
+                   */
+                  const doneVideoKeys: string[] = [];
+                  if (generatedVideoUrl) {
+                    doneVideoKeys.push(`video:url:${generatedVideoUrl}`);
+                  }
+                  const doneVideoTaskId = String(
+                    generatedVideo?.task_id ?? "",
+                  ).trim();
+                  if (doneVideoTaskId) {
+                    doneVideoKeys.push(`video:task:${doneVideoTaskId}`);
+                  }
+                  if (
+                    addCountedToolPoints(
+                      doneVideoKeys,
+                      generatedVideo?.points_consumed ??
+                        generatedVideo?.points_charged,
+                    )
+                  ) {
+                    chargedPoints = turnPointsTotal;
+                    pointsSettled = true;
+                  }
                   if (generatedVideoUrl && !videoAlreadyShown) {
                     settledVideo = {
                       url: generatedVideoUrl,
@@ -2206,9 +2325,17 @@ export function useDialogueChat({
                         ) / 100,
                       )
                     : 0;
+                  // 每轮 done 的模型费都累加进回合总和（同一轮 done
+                  // 重放只计一次），不再赋值覆盖掉前几轮与工具费。
+                  if (hasChargedPoints && !donePointsCounted) {
+                    donePointsCounted = true;
+                    turnPointsTotal =
+                      Math.round((turnPointsTotal + charged) * 100) / 100;
+                  }
                   const remainingRaw = Number(payload.remaining_points ?? NaN);
                   if (Number.isFinite(remainingRaw)) {
                     remainingPoints = remainingRaw;
+                    turnRemainingPoints = remainingRaw;
                     // 侧边栏/设置里的积分余额读的是 authStore.userInfo，
                     // 扣费后要立即写回，否则余额会一直停在旧值。
                     const store = useAuthStore.getState();
@@ -2223,7 +2350,8 @@ export function useDialogueChat({
                     );
                   }
                   if (hasChargedPoints || Number.isFinite(remainingRaw)) {
-                    chargedPoints = charged;
+                    // 气泡显示回合总和：各轮模型费 + 已结算工具费。
+                    chargedPoints = turnPointsTotal;
                     pointsSettled = true;
                     commitAssistantText(false);
                     // 旧后端没有 remaining_points 时兜底拉一次最新余额
@@ -2798,6 +2926,80 @@ export function useDialogueChat({
             // resumePendingTools 用它复用结果，不再把有副作用的工具跑第二遍。
             executedToolResultsRef.current.set(call.tool_call_id, result);
             results.push({ ...result });
+            /*
+             * 工具费通用汇总：生图 / 自拍 / 视频 / 语音等工具在各自接口
+             * 已真实扣费，结果里带 points_consumed（或 points_charged），
+             * done 的模型费里不含这笔。按 tool_call_id 去重累加进回合
+             * 总和；视频另登记 url / task_id 键，与 done.video 去重。
+             * remaining_points 同步回刷气泡与横幅余额。
+             */
+            try {
+              const parsed = JSON.parse(result.content) as Record<
+                string,
+                unknown
+              >;
+              if (parsed && typeof parsed === "object" && parsed.ok !== false) {
+                const nested =
+                  parsed.data && typeof parsed.data === "object"
+                    ? (parsed.data as Record<string, unknown>)
+                    : null;
+                const pointKeys = [
+                  `tool:${
+                    result.tool_call_id ||
+                    `${result.name}:${result.content}`
+                  }`,
+                ];
+                if (result.name === "generate_video") {
+                  const videoUrl = String(
+                    parsed.video_url ?? parsed.url ?? nested?.video_url ?? "",
+                  ).trim();
+                  if (videoUrl) pointKeys.push(`video:url:${videoUrl}`);
+                  const taskId = String(
+                    parsed.task_id ?? nested?.task_id ?? "",
+                  ).trim();
+                  if (taskId) pointKeys.push(`video:task:${taskId}`);
+                }
+                if (
+                  addCountedToolPoints(
+                    pointKeys,
+                    parsed.points_consumed ??
+                      parsed.points_charged ??
+                      nested?.points_consumed ??
+                      nested?.points_charged,
+                  )
+                ) {
+                  chargedPoints = turnPointsTotal;
+                  pointsSettled = true;
+                }
+                const toolRemainingRaw = Number(
+                  parsed.remaining_points ??
+                    parsed.remainingPoints ??
+                    nested?.remaining_points ??
+                    nested?.remainingPoints ??
+                    NaN,
+                );
+                if (Number.isFinite(toolRemainingRaw)) {
+                  turnRemainingPoints = toolRemainingRaw;
+                  remainingPoints = toolRemainingRaw;
+                  if (turnPointsTotal > 0) {
+                    chargedPoints = turnPointsTotal;
+                    pointsSettled = true;
+                  }
+                  const store = useAuthStore.getState();
+                  const info = store.userInfo;
+                  if (info && info.points !== toolRemainingRaw) {
+                    store.setUserInfo({ ...info, points: toolRemainingRaw });
+                  }
+                  window.dispatchEvent(
+                    new CustomEvent("points-updated", {
+                      detail: { points: toolRemainingRaw },
+                    }),
+                  );
+                }
+              }
+            } catch {
+              // 工具结果不是 JSON 时没有可汇总的费用，不影响正常流程。
+            }
             if (isComputerControlTool(result.name)) {
               const succeeded = toolResultSucceeded(result.content);
               if (result.name === "desktop_control_stop" && succeeded) {

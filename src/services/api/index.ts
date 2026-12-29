@@ -38,6 +38,14 @@ const CLIENT_REFRESH_TOKEN_KEY = 'haoka:client_refresh_token'
 const CLIENT_TOKEN_EXPIRES_AT_KEY = 'haoka:client_token_expires_at'
 /** 旧版会话持久化键（zustand persist），旧数据里 user.token 也是明文，一并迁移 */
 const LEGACY_SESSION_KEY = 'auth:session'
+/** auth:session 的 user 里绝不能残留的令牌类字段（存量明文清理用） */
+const PERSISTED_TOKEN_FIELDS = [
+  'token',
+  'access_token',
+  'refresh_token',
+  'expires_in',
+  'expires_at',
+] as const
 const REFRESH_AHEAD_MS = 5 * 60 * 1000
 const REFRESH_RETRY_MS = 60 * 1000
 const REFRESH_FAILURE_BACKOFF_MS = 30 * 1000
@@ -197,12 +205,47 @@ export function clearClientAuthSession(): void {
 }
 
 
+/**
+ * 登出撤销：把当前 refresh token 交后端 POST /client/logout 撤销，
+ * 避免本地清掉后旧 refresh token 仍可在别处换取新 access token。
+ * 必须在 clearClientAuthSession 清本地令牌之前调用：同步抓取内存里的
+ * access/refresh token 后 fire-and-forget 发出，失败（离线/后端异常/
+ * 令牌已失效）一律忽略，绝不阻塞本地登出清理。
+ * skipAuth + 显式带旧 Authorization：本地清理紧接着会清内存 token，
+ * 若靠拦截器按内存注入，请求真正发出时头已被删；skipAuth 同时绕过
+ * 登录失效锁存与主动续签，_skipAuthRefresh 防止 401 时递归刷新重放。
+ */
+export function revokeClientAuthSession(): void {
+  const accessToken = normalizeToken(getToken())
+  const refreshToken = memoryRefreshToken
+  if (!accessToken && !refreshToken) return
+  void post(
+    '/client/logout',
+    refreshToken ? { refresh_token: refreshToken } : undefined,
+    {
+      repeatable: true,
+      skipAuth: true,
+      skipUnauthorizedRedirect: true,
+      skipErrorToast: true,
+      skipReport: true,
+      _skipAuthRefresh: true,
+      headers: accessToken
+        ? { Authorization: `Bearer ${accessToken}` }
+        : undefined,
+    },
+  ).catch(() => {
+    /* 撤销失败不阻塞本地登出清理 */
+  })
+}
+
 /** ---------- 启动水合与旧明文迁移 ---------- */
 
 interface LegacyTokens {
   accessToken: string | null
   refreshToken: string | null
   expiresAt: number | null
+  /** auth:session 的 user 里是否残留令牌类明文字段（需原地清理重写） */
+  sessionHasTokenFields?: boolean
 }
 
 /** 同步读取旧版 localStorage 明文（含 auth:session 里持久化的 user.token）。 */
@@ -214,14 +257,22 @@ function readLegacyTokens(): LegacyTokens {
   }
   try {
     let accessToken = localStorage.getItem(CLIENT_TOKEN_KEY)
-    if (!accessToken) {
-      const raw = localStorage.getItem(LEGACY_SESSION_KEY)
-      const parsed = raw ? (JSON.parse(raw) as unknown) : null
-      const user = (parsed as { state?: { user?: { token?: unknown } } } | null)
-        ?.state?.user
-      if (typeof user?.token === 'string' && user.token) {
+    let sessionHasTokenFields = false
+    const raw = localStorage.getItem(LEGACY_SESSION_KEY)
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null
+    const user = (
+      parsed as { state?: { user?: Record<string, unknown> | null } } | null
+    )?.state?.user
+    if (user && typeof user === 'object') {
+      sessionHasTokenFields = PERSISTED_TOKEN_FIELDS.some(
+        (field) => field in user,
+      )
+      if (!accessToken && typeof user.token === 'string' && user.token) {
         accessToken = user.token
       }
+      // 不把 user.refresh_token 当迁移来源：那是登录时展开进会话的旧值，
+      // 可能已被轮换撤销；权威 refresh token 只认 safeStorage 密文与
+      // 旧版 haoka:client_refresh_token 键，会话里的只清理、不使用。
     }
     const expiresAt = Number(localStorage.getItem(CLIENT_TOKEN_EXPIRES_AT_KEY))
     return {
@@ -229,9 +280,41 @@ function readLegacyTokens(): LegacyTokens {
       refreshToken: localStorage.getItem(CLIENT_REFRESH_TOKEN_KEY) || null,
       expiresAt:
         Number.isFinite(expiresAt) && expiresAt > 0 ? expiresAt : null,
+      sessionHasTokenFields,
     }
   } catch {
     return empty
+  }
+}
+
+/**
+ * 原地抹掉 auth:session 的 user 里残留的令牌类明文字段并重写。
+ * auth:session 本身由 authStore 继续持久化（partialize 已剔除全部
+ * 令牌类字段），这里只清存量旧数据，保留其余会话字段。
+ */
+function scrubPersistedSessionTokenFields(
+  fields: readonly string[] = PERSISTED_TOKEN_FIELDS,
+): void {
+  try {
+    const raw = localStorage.getItem(LEGACY_SESSION_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw) as {
+      state?: { user?: Record<string, unknown> | null }
+    }
+    const user = parsed?.state?.user
+    if (!user || typeof user !== 'object') return
+    let changed = false
+    for (const field of fields) {
+      if (field in user) {
+        delete user[field]
+        changed = true
+      }
+    }
+    if (changed) {
+      localStorage.setItem(LEGACY_SESSION_KEY, JSON.stringify(parsed))
+    }
+  } catch {
+    /* 本地存储不可用时忽略 */
   }
 }
 
@@ -240,22 +323,10 @@ function removeLegacyTokenKeys(): void {
     localStorage.removeItem(CLIENT_TOKEN_KEY)
     localStorage.removeItem(CLIENT_REFRESH_TOKEN_KEY)
     localStorage.removeItem(CLIENT_TOKEN_EXPIRES_AT_KEY)
-    // auth:session 本身由 authStore 继续持久化（已剔除 token），这里只在
-    // 其中仍含明文 token 时把 token 字段抹掉，保留其余会话字段。
-    const raw = localStorage.getItem(LEGACY_SESSION_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw) as {
-        state?: { user?: Record<string, unknown> | null }
-      }
-      const user = parsed?.state?.user
-      if (user && 'token' in user) {
-        delete user.token
-        localStorage.setItem(LEGACY_SESSION_KEY, JSON.stringify(parsed))
-      }
-    }
   } catch {
     /* 本地存储不可用时忽略 */
   }
+  scrubPersistedSessionTokenFields()
 }
 
 function applySessionToMemory(session: LegacyTokens): void {
@@ -283,9 +354,14 @@ async function hydrateAuthSession(): Promise<void> {
   )
   const api = typeof window !== 'undefined' ? window.authTokens : undefined
 
+  // auth:session 里可能只残留 refresh_token/expires_* 明文（token 已被
+  // partialize 剔除、旧版 haoka:* 键也早已清掉），此时 hasLegacy 为
+  // false，但存量明文仍必须在启动水合时清理重写。
+  const hasPersistedTokenFields = Boolean(legacy.sessionHasTokenFields)
+
   if (!api) {
     applySessionToMemory(legacy)
-    if (hasLegacy) removeLegacyTokenKeys()
+    if (hasLegacy || hasPersistedTokenFields) removeLegacyTokenKeys()
     scheduleProactiveRefresh()
     return
   }
@@ -295,17 +371,23 @@ async function hydrateAuthSession(): Promise<void> {
     if (stored.accessToken || stored.refreshToken) {
       applySessionToMemory(stored)
       // 密文已是权威来源，旧明文无论新旧都清掉。
-      if (hasLegacy) removeLegacyTokenKeys()
+      if (hasLegacy || hasPersistedTokenFields) removeLegacyTokenKeys()
     } else if (hasLegacy) {
       applySessionToMemory(legacy)
       await api.set(legacy)
       removeLegacyTokenKeys()
     } else {
       applySessionToMemory(stored)
+      if (hasPersistedTokenFields) removeLegacyTokenKeys()
     }
   } catch {
     // IPC / 加密异常：先用旧明文维持登录态，保留明文待下次启动再迁移。
+    // 但 auth:session 里的 refresh_token/expires_* 是登录时旧值、从不
+    // 作为迁移来源，仍立即抹掉；只保留 user.token 供下次迁移重试。
     applySessionToMemory(legacy)
+    scrubPersistedSessionTokenFields(
+      PERSISTED_TOKEN_FIELDS.filter((field) => field !== 'token'),
+    )
   }
   scheduleProactiveRefresh()
 }

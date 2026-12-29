@@ -56,6 +56,29 @@ function imageFailureHint(info: string): string {
 
 export const IMAGE_TOOL_NAMES = new Set(['generate_selfie', 'generate_image'])
 
+/**
+ * 生图接口已在后端真实扣费，响应 data 里带 points_consumed / remaining_points。
+ * 工具结果必须原样透传这两个字段，对话层才能把图片费计入本轮总消耗；
+ * 以前只读 image_url，图片费就从气泡的「本轮消耗」里漏掉了（余额其实已扣）。
+ * 字段缺失 / 非有限值时不写，避免把 undefined 塞进工具结果。
+ */
+function imagePointsFields(
+  data:
+    | { points_consumed?: number; remaining_points?: number | null }
+    | undefined,
+): Record<string, number> {
+  const fields: Record<string, number> = {}
+  if (data?.points_consumed !== null && data?.points_consumed !== undefined) {
+    const consumed = Number(data.points_consumed)
+    if (Number.isFinite(consumed)) fields.points_consumed = consumed
+  }
+  if (data?.remaining_points !== null && data?.remaining_points !== undefined) {
+    const remaining = Number(data.remaining_points)
+    if (Number.isFinite(remaining)) fields.remaining_points = remaining
+  }
+  return fields
+}
+
 type SelfieFraming = 'upper_body' | 'full_body' | 'close_up'
 
 type ImageStyle =
@@ -229,7 +252,11 @@ export const IMAGE_TOOLS = [
         '画面里的人物必须是这些角色本人——把每一位同框角色的名字都填进 companions，' +
         '执行层会按 companions 组装他们的头像作为参考图；' +
         '你只负责把 prompt 写清楚：谁在哪个位置、穿什么、做什么，不要另编长相描述。' +
-        '用户提供参考图并要求基于参考图创作时，设置 use_user_image=true。' +
+        '用户提供参考图并要求基于参考图创作新画面时，设置 use_user_image=true。' +
+        '但用户要求修改他提供的这张图本身（扩图、加贴纸/涂鸦/文字、换背景、修瑕疵、局部调整）时，必须设置 edit_source_image=true，不要用 use_user_image 代替：' +
+        'edit_source_image 才会把原图作为编辑底图、只改指定部分；use_user_image 只是参考创作，会把衣服和场景一起重绘。' +
+        '修图时 prompt 只写要改什么（如「向四周扩图并在脸颊加腮红贴纸」），不要重新描述人物、服装和场景，subject/scene/wardrobe 等结构化字段留空，' +
+        'preserve 逐项填 ["人物","服装","场景","构图"] 中未要求改变的部分，edit_scope 写清只改哪一处。' +
         '生成成功后图片会由系统自动发进对话，不要把返回的 markdown 写进回复正文。' +
         '如果画面里有坐姿、蹲、跪、趴、躺这类姿势，prompt 里必须写明「全身完整入镜」，' +
         '否则模型容易只画上半身，姿势动作看不出来。' +
@@ -606,9 +633,13 @@ export async function executeImageTool(
 
   const args = parseArgs(call.arguments)
   if (call.name === 'generate_image') {
-    // 是否修图由模型参数决定（edit_source_image），执行层不按策略/关键词判断。
+    // 是否修图由模型参数决定，执行层不按策略/关键词判断。
+    // 模型填了 edit_scope（只改哪一处）即表明是在原图上修改，
+    // 即使漏填 edit_source_image 也按修图走底图，避免误走参考创作重绘。
     const isRetouch =
-      args.edit_source_image === true || args.edit_source_image === 'true'
+      args.edit_source_image === true ||
+      args.edit_source_image === 'true' ||
+      String(args.edit_scope ?? '').trim() !== ''
     const rawPrompt = String(args.prompt ?? '').trim()
     const hasStructuredArgs =
       String(args.subject ?? '').trim() !== '' ||
@@ -742,7 +773,7 @@ export async function executeImageTool(
     }
     const castBlock = buildIdentityPrompt(resolvedCast)
     const retouchBlock = isRetouch
-      ? '【原图修改】只修改用户指定的部分，其余必须与原图一致：人物身份、五官、脸型、发型、肤色、体型、构图、背景和光线都不要变；不要重画成另一个人，不要美颜或改变年龄。'
+      ? '【原图修改】以原图为唯一底图，只修改用户指定的部分，其余必须与原图逐项一致：人物身份、五官、脸型、发型、肤色、体型、服装款式/颜色/材质、场景与陈设、构图、背景和光线都不要变；扩图时只向外扩展画布并延续原有背景与衣物，原图区域内容保持原样；不要重画成另一个人，不要换衣服，不要换场景，不要美颜或改变年龄。'
       : ''
 
     // 提示词只拼模型给的参数 + 参考图身份映射；执行层不做关键词抽取、
@@ -773,10 +804,10 @@ export async function executeImageTool(
       : []
     const style = isRetouch ? 'none' : readGeneralStyle(args.style)
     const finalPrompt = [
-      rawPrompt,
-      ...structured,
-      preserve.length ? `必须保持不变：${preserve.join('、')}` : '',
       retouchBlock,
+      rawPrompt,
+      ...(isRetouch ? structured.filter((line) => line.startsWith('修改范围') || line.startsWith('画面文字')) : structured), 
+      preserve.length ? `必须保持不变：${preserve.join('、')}` : '',
       castBlock,
     ]
       .filter(Boolean)
@@ -814,6 +845,7 @@ export async function executeImageTool(
           {
             ok: true,
             image_url: imageUrl,
+            ...imagePointsFields(response.data),
             markdown: `![图片](${imageUrl})`,
             message:
               '图片已生成并会由系统自动发进对话。不要把 markdown 写进回复，正文只写要说的话。',
@@ -1193,6 +1225,7 @@ export async function executeImageTool(
         {
           ok: true,
           image_url: imageUrl,
+          ...imagePointsFields(res.data),
           markdown: `![自拍](${imageUrl})`,
           message:
             '图片已生成并会由系统自动发进对话。不要把 markdown 写进回复，正文只写要说的话。',

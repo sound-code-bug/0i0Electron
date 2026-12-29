@@ -61,6 +61,8 @@ export default function VoiceProfilesPage() {
   const [consent, setConsent] = useState(false)
   const [error, setError] = useState('')
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  // 本次复刻提交的幂等键：失败重试复用同一键，成功后清空。
+  const cloneKeyRef = useRef('')
   const previewUrlRef = useRef('')
 
   const defaultProfile = useMemo(
@@ -114,6 +116,20 @@ export default function VoiceProfilesPage() {
       setError('请填写名称、选择模型、上传样本并确认声音授权')
       return
     }
+    // 花积分先确认：成功扣 300，失败不扣，余额不足不调上游。
+    if (
+      !window.confirm(
+        '音色克隆成功将扣 300 积分，失败不扣；余额不足会直接拒绝。确定开始复刻吗？',
+      )
+    ) {
+      return
+    }
+    if (!cloneKeyRef.current) {
+      cloneKeyRef.current =
+        typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : `clone-${Date.now()}-${Math.floor(Math.random() * 1e9)}`
+    }
     setSubmitting(true)
     setError('')
     try {
@@ -122,9 +138,16 @@ export default function VoiceProfilesPage() {
         name: name.trim(),
         modelId,
         consent,
+        idempotencyKey: cloneKeyRef.current,
       })
       if (result.status !== 200) throw new Error(result.info || '创建失败')
-      message.success('音色复刻任务已创建')
+      cloneKeyRef.current = ''
+      message.success(
+        result.info ||
+          ((result.data?.points_charged ?? 0) > 0
+            ? '音色复刻任务已创建，已扣 300 积分'
+            : '音色复刻任务已创建'),
+      )
       setFile(null)
       setName('')
       setConsent(false)
@@ -207,7 +230,7 @@ export default function VoiceProfilesPage() {
               我的音色
             </h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--color-text-secondary)]">
-              上传声音样本并绑定复刻模型。设为默认后，语音通话会优先使用这个音色。
+              上传声音样本并绑定复刻模型。每次成功克隆扣 300 积分，失败不扣。设为默认后，语音通话会优先使用这个音色。
             </p>
           </div>
           <div className="rounded-full border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 py-1.5 text-xs text-[var(--color-text-secondary)]">
@@ -424,7 +447,7 @@ export default function VoiceProfilesPage() {
                 ) : (
                   <ShieldCheck className="size-4" />
                 )}
-                {submitting ? '正在创建复刻任务' : '开始复刻'}
+                {submitting ? '正在创建复刻任务' : '开始复刻（成功扣 300 积分）'}
               </button>
             </div>
           </aside>

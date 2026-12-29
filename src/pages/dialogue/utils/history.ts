@@ -70,22 +70,33 @@ export function mergeLoadedDialogueMessages(
    */
   const localCostMeta = new Map<
     string,
-    { elapsedMs?: number; remainingPoints?: number; voiceReply?: boolean }
+    {
+      elapsedMs?: number;
+      remainingPoints?: number;
+      pointsConsumed?: number;
+      voiceReply?: boolean;
+    }
   >();
   for (const message of localMessages) {
     if (message.role !== "ai") continue;
     const aiMessage = message as AiMessage;
     const elapsed = aiMessage.elapsedMs;
     const remainingPoints = aiMessage.remainingPoints;
+    const pointsConsumed = aiMessage.pointsConsumed;
     const hasElapsed =
       typeof elapsed === "number" && Number.isFinite(elapsed);
     const hasRemaining =
       typeof remainingPoints === "number" && Number.isFinite(remainingPoints);
+    const hasPoints =
+      typeof pointsConsumed === "number" &&
+      Number.isFinite(pointsConsumed) &&
+      pointsConsumed > 0;
     const voiceReply = aiMessage.voiceReply === true;
-    if (hasElapsed || hasRemaining || voiceReply) {
+    if (hasElapsed || hasRemaining || hasPoints || voiceReply) {
       localCostMeta.set(messageKey(message), {
         ...(hasElapsed ? { elapsedMs: elapsed } : {}),
         ...(hasRemaining ? { remainingPoints } : {}),
+        ...(hasPoints ? { pointsConsumed } : {}),
         ...(voiceReply ? { voiceReply: true } : {}),
       });
     }
@@ -103,6 +114,22 @@ export function mergeLoadedDialogueMessages(
       ...(aiMessage.remainingPoints === undefined &&
       localCost.remainingPoints !== undefined
         ? { remainingPoints: localCost.remainingPoints }
+        : {}),
+      /*
+       * 本地气泡的 pointsConsumed 是回合总和（各轮模型费 + 生图等
+       * 工具费），服务端单条消息只有最后一轮模型费。历史同步时
+       * 取较大者，否则刚汇总好的总消耗会被单条值冲掉、工具费又漏了。
+       */
+      ...(Math.max(
+        localCost.pointsConsumed ?? 0,
+        aiMessage.pointsConsumed ?? 0,
+      ) > 0
+        ? {
+            pointsConsumed: Math.max(
+              localCost.pointsConsumed ?? 0,
+              aiMessage.pointsConsumed ?? 0,
+            ),
+          }
         : {}),
       ...(localCost.voiceReply ? { voiceReply: true } : {}),
     } as DialogueMessage;
