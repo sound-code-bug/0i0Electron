@@ -369,7 +369,7 @@ export default function Personal() {
         icon={UserRound}
         contentClassName="scrollbar-none"
       >
-        <div className="workspace-canvas">
+        <div className="mx-auto w-full max-w-[1080px] px-6 py-10 sm:px-8">
           <LoginRequiredState />
         </div>
       </AppPageShell>
@@ -500,7 +500,7 @@ export default function Personal() {
       icon={UserRound}
       contentClassName="scrollbar-none"
     >
-      <div className="workspace-canvas flex w-full flex-col gap-5 pb-10">
+      <div className="mx-auto flex w-full max-w-[1080px] flex-col gap-6 px-6 py-8 pb-12 sm:px-8 lg:py-10">
         {/* ① 个人资料横幅：把原左侧资料卡的信息收编为页面锚点 */}
         <ProfileHero
           name={name}
@@ -518,11 +518,11 @@ export default function Personal() {
         />
 
         {/* ② 左侧导航 rail + 右侧内容区 */}
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:gap-6">
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:gap-8">
         {/* ═════════ 左：导航 rail ═════════ */}
         <aside className="lg:sticky lg:top-0 lg:w-[204px] lg:shrink-0">
-          <div className="rounded-2xl bg-(--color-bg-secondary) p-3">
-            <p className="hidden px-3 pb-2 pt-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-(--color-text-secondary) lg:block">
+          <div className="rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary) p-3">
+            <p className="hidden px-3 pb-2 pt-1 text-[11px] font-medium text-(--color-text-secondary) lg:block">
               个人中心
             </p>
             <nav
@@ -561,7 +561,7 @@ export default function Personal() {
           </div>
 
           {/* 会员权益：从原资料卡收编，作为 rail 的补充信息 */}
-          <div className="mt-4 hidden rounded-2xl bg-(--color-bg-secondary) p-4 lg:block">
+          <div className="mt-4 hidden rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary) p-5 lg:block">
             <div className="flex items-center gap-2 text-[13px] font-semibold text-(--color-text-primary)">
               <Sparkles className="size-3.5 text-(--color-accent)" />
               会员权益
@@ -600,11 +600,8 @@ export default function Personal() {
         {/* ═════════ 右：标签内容 ═════════ */}
         <section className="flex min-w-0 flex-1 flex-col">
           {/* 内容区标题：标题层级上移，去掉悬浮 Tab 条 */}
-          <div className="mb-4">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-(--color-accent)">
-              My Profile
-            </p>
-            <h2 className="mt-1 text-[19px] font-semibold tracking-[-0.02em] text-(--color-text-primary)">
+          <div className="mb-5 px-1">
+            <h2 className="text-[19px] font-semibold tracking-[-0.02em] text-(--color-text-primary)">
               {activeTab.label}
             </h2>
             <p className="mt-1 text-[12px] leading-5 text-(--color-text-secondary)">
@@ -743,18 +740,9 @@ function ProfileHero({
   onLogout: () => void;
 }) {
   return (
-    <section className="relative overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) px-5 py-5 sm:px-6 sm:py-6">
-      {/* 品牌绿柔光：只做质感，不改主色 */}
-      <div
-        className="pointer-events-none absolute -right-20 -top-28 size-72 rounded-full bg-[radial-gradient(circle,color-mix(in_srgb,var(--color-accent)_16%,transparent),transparent_70%)]"
-        aria-hidden
-      />
-      <div
-        className="pointer-events-none absolute -bottom-32 left-1/3 size-72 rounded-full bg-[radial-gradient(circle,color-mix(in_srgb,var(--color-accent)_7%,transparent),transparent_70%)]"
-        aria-hidden
-      />
+    <section className="rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary) px-6 py-6 sm:px-7">
 
-      <div className="relative flex flex-wrap items-start justify-between gap-6">
+      <div className="flex flex-wrap items-start justify-between gap-6">
         {/* 身份信息 */}
         <div className="flex min-w-0 items-center gap-4">
           <div className="grid size-[72px] shrink-0 place-items-center overflow-hidden rounded-2xl border border-[color-mix(in_srgb,var(--color-accent)_20%,var(--color-border))] bg-(--color-surface-muted)">
@@ -765,10 +753,7 @@ function ProfileHero({
             )}
           </div>
           <div className="min-w-0">
-            <p className="m-0 text-[10px] font-semibold uppercase tracking-[0.16em] text-(--color-accent)">
-              My Profile
-            </p>
-            <div className="mt-1 flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="m-0 truncate text-[22px] font-semibold tracking-[-0.02em] text-(--color-text-primary)">
                 {name}
               </h1>
@@ -789,7 +774,7 @@ function ProfileHero({
         </div>
 
         {/* 积分余额 + 主要操作 */}
-        <div className="flex w-[248px] shrink-0 flex-col gap-2.5 rounded-xl border border-[color-mix(in_srgb,var(--color-accent)_28%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_7%,var(--color-bg-primary))] px-4 py-3.5">
+        <div className="flex w-[248px] shrink-0 flex-col gap-2.5 rounded-xl border border-(--color-border)/70 bg-(--color-surface-muted)/70 px-4 py-4">
           <div className="flex items-center justify-between gap-3">
             <span className="text-[11px] text-(--color-text-secondary)">
               当前积分余额
@@ -797,7 +782,7 @@ function ProfileHero({
             <Coins className="size-4 text-(--color-accent)" />
           </div>
           <div className="flex items-baseline gap-1.5">
-            <span className="text-[30px] font-semibold leading-none tabular-nums tracking-tight text-(--color-accent)">
+            <span className="text-[30px] font-semibold leading-none tabular-nums tracking-tight text-(--color-text-primary)">
               {formatNumber(points)}
             </span>
             <span className="text-[11px] text-(--color-text-secondary)">积分</span>
@@ -832,11 +817,11 @@ function ProfileHero({
       </div>
 
       {/* 核心数据：原资料卡统计上移，去掉写死的「收藏 0」 */}
-      <div className="relative mt-6 grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="mt-7 grid grid-cols-2 gap-3 border-t border-(--color-border)/70 pt-6 sm:grid-cols-4">
         {stats.map((item) => (
           <div
             key={item.label}
-            className="rounded-xl bg-(--color-surface-muted) px-4 py-3"
+            className="rounded-xl bg-(--color-surface-muted)/70 px-4 py-3.5"
           >
             <p className="m-0 text-[22px] font-semibold leading-none tabular-nums text-(--color-text-primary)">
               {formatNumber(item.value)}
@@ -868,7 +853,7 @@ function PanelCard({
 }) {
   return (
     <div
-      className={`rounded-[18px] bg-(--color-bg-secondary) p-5 ${className}`}
+      className={`rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary) p-6 ${className}`}
     >
       {(title || extra) && (
         <div className="mb-4 flex items-center justify-between gap-2">
@@ -954,7 +939,7 @@ function OverviewPanel({
         {kpis.map((k) => (
           <div
             key={k.label}
-            className="rounded-[18px] bg-(--color-bg-secondary) p-5"
+            className="rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary) p-6"
           >
             <div className="flex items-start justify-between gap-2">
               <span className="text-[11.5px] text-(--color-text-secondary)">
@@ -1395,7 +1380,7 @@ function InvitePanel({
 
   return (
     <div className="space-y-4">
-      <section className="overflow-hidden rounded-[18px] bg-(--color-bg-secondary)">
+      <section className="overflow-hidden rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary)">
         <div className="flex flex-col gap-4 border-b border-(--color-border) p-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
             <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-(--color-accent-text)">
@@ -1472,7 +1457,7 @@ function InvitePanel({
         {stats.map((item) => (
           <div
             key={item.label}
-            className="rounded-[18px] bg-(--color-bg-secondary) p-5"
+            className="rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary) p-6"
           >
             <div className="flex items-center justify-between">
               <span className="text-[11.5px] text-(--color-text-secondary)">
@@ -1703,7 +1688,7 @@ function AccountPanel({
         {assets.map((a) => (
           <div
             key={a.label}
-            className="rounded-[18px] bg-(--color-bg-secondary) p-5"
+            className="rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary) p-6"
           >
             <div className="flex items-center justify-between">
               <span className="text-[12px] text-(--color-text-secondary)">
@@ -2113,7 +2098,7 @@ function SettingsPanel({ onLogout }: { onLogout: () => void }) {
       <button
         type="button"
         onClick={onLogout}
-        className="flex w-full items-center justify-center gap-1.5 rounded-[18px] bg-(--color-bg-secondary) py-3 text-[12.5px] text-(--color-text-secondary) transition-colors hover:text-red-500 dark:hover:text-red-400"
+        className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary) py-3.5 text-[12.5px] text-(--color-text-secondary) transition-colors hover:text-red-500 dark:hover:text-red-400"
       >
         <LogOut className="size-3.5" />
         退出登录
@@ -2134,7 +2119,7 @@ function WorkRow({
   onTagClick: (t: string) => void;
 }) {
   return (
-    <li className="group rounded-2xl bg-(--color-surface-muted) p-4 transition-colors hover:bg-[color-mix(in_srgb,var(--color-accent)_9%,var(--color-surface-muted))]">
+    <li className="group rounded-2xl border border-(--color-border)/60 bg-(--color-bg-secondary) p-4 transition-colors hover:border-(--color-accent)/40">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">

@@ -1,0 +1,165 @@
+{
+  "builtAt": "2026-12-30T09:57:20.987223Z",
+  "files": [
+    {
+      "file": "app.js",
+      "bytes": 86502,
+      "sha256": "e20b4b290c346a428d028358533ae50b8550460b60abdafe754f8a2d31cbd650"
+    },
+    {
+      "file": "assets/background.webp",
+      "bytes": 60618,
+      "sha256": "063e09d817ff41be2e2dd75f0539f3ede82d838704956b794c40ca4243ad9d35"
+    },
+    {
+      "file": "assets/character/annoyed_1.webp",
+      "bytes": 174990,
+      "sha256": "8196a0ae5dab8b0881f3ab2cc4e01ee7bca88eaa3a502d6902d1d5564b31410f"
+    },
+    {
+      "file": "assets/character/annoyed_2.webp",
+      "bytes": 173502,
+      "sha256": "e021db1fe90bbbbf2e267ce72057cb3f86a444ed1eb8107cf8602b068ab86a12"
+    },
+    {
+      "file": "assets/character/annoyed_3.webp",
+      "bytes": 174680,
+      "sha256": "68f181cd81d14cc35a14b02b00597c98645dd5354fbf8954704848f4249794c8"
+    },
+    {
+      "file": "assets/character/asking_hug.webp",
+      "bytes": 193906,
+      "sha256": "abab204ffb95729583834d5795be560b8c074be7868c2371b18e72a2a1677951"
+    },
+    {
+      "file": "assets/character/blink.webp",
+      "bytes": 169676,
+      "sha256": "832ab6d0dc7950411beba728d1f5918e6f7b7ca6d8d385df711a6b9006973e19"
+    },
+    {
+      "file": "assets/character/crying.webp",
+      "bytes": 181094,
+      "sha256": "ecaca66ec8131cb1820aaefc4acc6309ab207efaedb9dd28d6ef6de6627014ba"
+    },
+    {
+      "file": "assets/character/feeding_base.webp",
+      "bytes": 174180,
+      "sha256": "ca06b3489749c15b86fd8c949678eb8ead6953b50766365ae339989a117e046d"
+    },
+    {
+      "file": "assets/character/feeding_chew.webp",
+      "bytes": 175448,
+      "sha256": "580da4d48d3dfa684649203edd3ddb71517161ecc62732ce012aea03f6bfe655"
+    },
+    {
+      "file": "assets/character/feeding_ready.webp",
+      "bytes": 185474,
+      "sha256": "549ac2304896b7365d3772bd9b784dfe3a607054727a689fb3aaa875b8f6865f"
+    },
+    {
+      "file": "assets/character/hugging.webp",
+      "bytes": 193300,
+      "sha256": "ce00376dc5fd8cf449a246001ccb4ffd918f5ee13e77566f32d7bdcb2e937873"
+    },
+    {
+      "file": "assets/character/idle.webp",
+      "bytes": 221300,
+      "sha256": "26be0e6b8d6bc8b2d47c7cfc80bac2d5e1be6d524c73e099a4070777e2b044af"
+    },
+    {
+      "file": "assets/character/listening.webp",
+      "bytes": 170976,
+      "sha256": "5d1b2e24c0e567c742659493a23c80cdf3e0eafe00cade8c46debdbe8c7be5cc"
+    },
+    {
+      "file": "assets/character/petting.webp",
+      "bytes": 175294,
+      "sha256": "468665eb8eed09158701728947d1bf821007ec64180d48a74921f61becd777e3"
+    },
+    {
+      "file": "assets/character/pinch_left.webp",
+      "bytes": 173704,
+      "sha256": "3c7a724ad7d81692808fc21084bcf37a2cea4871d34fa72b8c60d872018bd01a"
+    },
+    {
+      "file": "assets/character/pinch_right.webp",
+      "bytes": 173088,
+      "sha256": "080dda5837ad8b1555f99dbb0af1a2c8e398331adb7704c39e7e12fc60723895"
+    },
+    {
+      "file": "assets/character/spoon_empty.webp",
+      "bytes": 29506,
+      "sha256": "3896e1b5041a119c0081bab19f2ecd551e037c5b19b54e59cdf55d1ef2bc0792"
+    },
+    {
+      "file": "assets/character/spoon_loaded.webp",
+      "bytes": 32678,
+      "sha256": "4ce713733219f3bb941d3eb738602644a64c37584fa2d5742223cd07f2629006"
+    },
+    {
+      "file": "assets/character/study.webp",
+      "bytes": 184298,
+      "sha256": "ee8192bf25ac17f3d3480854c3d26b1e7e381e1fbd963e02fff2c4a2948303cb"
+    },
+    {
+      "file": "assets/character/study_tired.webp",
+      "bytes": 183992,
+      "sha256": "b33946beca1fadbeac593dcb09568cdd3f9db631ff0ddc210566510ecbcd758d"
+    },
+    {
+      "file": "assets/fonts/BarlowCondensed-Medium.ttf",
+      "bytes": 103360,
+      "sha256": "262bd143292ce479ee0cd09a42b47ab173fca8e9c6eb5ed0b5c8a845bc371d17"
+    },
+    {
+      "file": "assets/fonts/BarlowCondensed-OFL.txt",
+      "bytes": 4377,
+      "sha256": "186d750eb496a4c17a76385f82be6aea2ac1cf2de074a811d63786cf374ea73f"
+    },
+    {
+      "file": "assets/fonts/BarlowCondensed-Regular.ttf",
+      "bytes": 102480,
+      "sha256": "583cec5da3b84bc4dc7c9c72e2a565c94d34e431518b19d7e250b7830ad5f996"
+    },
+    {
+      "file": "assets/fonts/Oxanium-OFL.txt",
+      "bytes": 4384,
+      "sha256": "fe17c0f2581d71b4e1ea7e636e7f4877c29223e11bb1dd1a871e8c3f2a86336b"
+    },
+    {
+      "file": "assets/fonts/Oxanium-Variable.ttf",
+      "bytes": 43536,
+      "sha256": "2ce01d946e1e1ffc8d7eecfffbda8623bedd63eaf811a20488c4b69af45babb0"
+    },
+    {
+      "file": "audio-host.js",
+      "bytes": 1245,
+      "sha256": "8f467540500d4b4b767345f45f2920dace28145fc1a93895de0568fbccd782dd"
+    },
+    {
+      "file": "index.html",
+      "bytes": 18800,
+      "sha256": "4c41080415d61e24c40d9e895ed82afb37b8dcbffd57052b5a9ab2ce03340968"
+    },
+    {
+      "file": "layout.css",
+      "bytes": 8251,
+      "sha256": "0370c488bbaf3e4ce94f99fac76bf24b8408c644d2f67200ef0013a45309d3c0"
+    },
+    {
+      "file": "preview.gif",
+      "bytes": 433784,
+      "sha256": "1fde6a40bc6aa9685cf240c75f02895e0f1ef16277570c55eaf52539dcfb4f79"
+    },
+    {
+      "file": "project.json",
+      "bytes": 7181,
+      "sha256": "b4ebeb49388f012a3ab2ef4752b259b0186787a3e952b975e5c326b7ff088e15"
+    },
+    {
+      "file": "style.css",
+      "bytes": 28497,
+      "sha256": "2dc04fbe897715b97129f0343f4626980e085d2563c0c83cdaec5050fb4aa54a"
+    }
+  ]
+}

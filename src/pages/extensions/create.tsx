@@ -406,11 +406,10 @@ function ExtensionCreateContent() {
 
   return (
     <div className="relative min-h-full bg-(--color-bg-primary) text-(--color-text-primary)">
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-64 bg-[radial-gradient(ellipse_at_top,color-mix(in_srgb,var(--color-accent)_9%,transparent),transparent_70%)]" />
 
       {/* ═════════ 顶栏 ═════════ */}
       <header className="sticky top-0 z-20 border-b border-(--color-border)/60 bg-(--color-bg-primary)/80 backdrop-blur-xl">
-        <div className="mx-auto flex h-16 max-w-5xl items-center gap-3 px-5 sm:px-8">
+        <div className="mx-auto flex h-16 w-full max-w-[1200px] items-center gap-3 px-6 lg:px-10">
           <button
             type="button"
             onClick={() => navigate(backTarget)}
@@ -473,7 +472,7 @@ function ExtensionCreateContent() {
       </header>
 
       {/* ═════════ 主体 ═════════ */}
-      <main className="relative mx-auto grid max-w-6xl gap-8 px-5 pb-20 pt-8 sm:px-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-10">
+      <main className="relative mx-auto grid w-full max-w-[1200px] gap-8 px-6 pb-20 pt-10 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-12 lg:px-10">
         <div className="min-w-0">
           {loading ? (
             <div className="flex min-h-64 items-center justify-center gap-2 text-[12px] text-(--color-text-secondary)">
@@ -939,9 +938,8 @@ export default function ExtensionCreate() {
     <RequireLogin
       fallback={
     <div className="relative min-h-full bg-(--color-bg-primary) text-(--color-text-primary)">
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-64 bg-[radial-gradient(ellipse_at_top,color-mix(in_srgb,var(--color-accent)_9%,transparent),transparent_70%)]" />
       <header className="sticky top-0 z-20 border-b border-(--color-border)/60 bg-(--color-bg-primary)/80 backdrop-blur-xl">
-        <div className="mx-auto flex h-16 max-w-5xl items-center gap-3 px-5 sm:px-8">
+        <div className="mx-auto flex h-16 w-full max-w-[1200px] items-center gap-3 px-6 lg:px-10">
           <button
             type="button"
             onClick={() => navigate(backTarget)}
@@ -969,7 +967,7 @@ export default function ExtensionCreate() {
           </div>
         </div>
       </header>
-      <main className="relative mx-auto max-w-6xl px-5 pb-20 pt-8 sm:px-8">
+      <main className="relative mx-auto w-full max-w-[1200px] px-6 pb-20 pt-10 lg:px-10">
         <LoginRequiredState />
       </main>
     </div>

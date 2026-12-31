@@ -271,7 +271,7 @@ export default function LoginForm({ callbacks }: Props) {
       <Button
         type="submit"
         disabled={submitting}
-        className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-(--color-accent) text-sm font-semibold text-white transition-all hover:bg-(--color-accent-hover) active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60"
+        className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-(--color-accent-strong) text-sm font-medium text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover) active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60"
       >
         {submitting && <Loader2 className="size-4 animate-spin" />}
         {submitting ? "登录中…" : "登 录"}
@@ -282,7 +282,7 @@ export default function LoginForm({ callbacks }: Props) {
         <Button
           type="button"
           onClick={() => callbacks.onSwitch("register")}
-          className="flex items-center gap-1 font-medium text-(--color-accent) transition-opacity hover:opacity-80"
+          className="flex items-center gap-1 font-medium text-(--color-accent-text) transition-opacity hover:opacity-80"
         >
           <KeyRound className="size-3.5" />
           立即注册

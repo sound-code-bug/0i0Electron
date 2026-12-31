@@ -646,25 +646,31 @@ type PopoverPlacement = "down" | "side";
 
 /** 通知 / 微信 Botclaw 弹窗在菜单栏与侧边栏两种场景下共用的参数 */
 interface SidebarPopoverProps {
-  /** 侧边栏折叠时隐藏（与用户区「外观」按钮的折叠策略一致） */
+  /** 图标栏模式：触发按钮放大为圆形，功能保持可用 */
   collapsed?: boolean;
   placement?: PopoverPlacement;
 }
 
-/** 触发按钮：菜单栏保持次级按钮观感，侧边栏对齐「外观」按钮 */
-function popoverTriggerClass(placement: PopoverPlacement): string {
+/** 触发按钮：菜单栏保持次级按钮观感，侧边栏与主菜单同为圆形图标按钮 */
+function popoverTriggerClass(
+  placement: PopoverPlacement,
+  collapsed = false,
+): string {
   return cn(
-    "relative flex size-7 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent transition-colors",
+    "relative flex shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent transition-colors",
     placement === "side"
-      ? "rounded-[7px] text-(--color-sidebar-muted) hover:bg-white/[0.07] hover:text-(--color-sidebar-text) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-accent)"
-      : "rounded-md text-(--color-text-secondary) hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)",
+      ? cn(
+          "rounded-full text-(--color-sidebar-muted) hover:bg-(--color-sidebar-hover) hover:text-(--color-sidebar-text) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-accent)",
+          collapsed ? "size-10 [&>svg]:size-5" : "size-8 [&>svg]:size-4",
+        )
+      : "size-7 rounded-md text-(--color-text-secondary) hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)",
   );
 }
 
 /** 弹窗面板定位：向下（菜单栏）或向右（侧边栏） */
 function popoverPanelClass(placement: PopoverPlacement, width: string): string {
   return cn(
-    "absolute z-[80] overflow-hidden rounded-xl border border-(--color-border) bg-(--color-bg-secondary) shadow-xl",
+    "absolute z-[80] overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-surface-raised) shadow-(--shadow-panel)",
     width,
     placement === "side"
       ? "bottom-0 left-[calc(100%+16px)]"
@@ -746,14 +752,14 @@ function NotificationsPopover({
   return (
     <div
       ref={ref}
-      className={cn("relative", collapsed && "hidden max-[900px]:block")}
+      className="relative"
     >
-      {/* 触发按钮 */}
+      {/* 触发按钮：图标栏下同样保留，竖排在头像上方 */}
       <button
         type="button"
         title="消息通知"
         onClick={() => setOpen((v) => !v)}
-        className={popoverTriggerClass(placement)}
+        className={popoverTriggerClass(placement, collapsed)}
       >
         {unread > 0 ? (
           <BellRing className="size-3.5" />
@@ -761,7 +767,12 @@ function NotificationsPopover({
           <Bell className="size-3.5" />
         )}
         {unread > 0 && (
-          <span className="absolute -right-0.5 -top-0.5 flex min-w-[13px] items-center justify-center rounded-full bg-(--color-accent) px-1 text-[9px] font-bold leading-[13px] text-white">
+          <span
+            className={cn(
+              "absolute flex min-w-[13px] items-center justify-center rounded-full bg-(--color-accent) px-1 text-[9px] font-bold leading-[13px] text-white",
+              collapsed ? "right-0 top-0" : "-right-0.5 -top-0.5",
+            )}
+          >
             {unread > 9 ? "9+" : unread}
           </span>
         )}
@@ -1163,13 +1174,13 @@ function WechatBotPopover({
   return (
     <div
       ref={ref}
-      className={cn("relative", collapsed && "hidden max-[900px]:block")}
+      className="relative"
     >
       <button
         type="button"
         title="微信 Botclaw"
         onClick={() => setOpen((v) => !v)}
-        className={popoverTriggerClass(placement)}
+        className={popoverTriggerClass(placement, collapsed)}
       >
         <QrCode className="size-3.5" />
         {bound && isLoggedIn && (
@@ -1376,11 +1387,11 @@ export function AppPageShell({
       {header && (
         <header
           className="
-            relative z-10 flex min-h-[72px] flex-none items-center justify-between gap-6
-            border-b border-(--color-border)
-            bg-[color-mix(in_srgb,var(--color-bg-secondary)_90%,transparent)]
-            px-[clamp(18px,2.4vw,32px)] py-[13px] backdrop-blur-[16px]
-            max-[900px]:min-h-[62px] max-[900px]:px-3.5 max-[900px]:py-2.5
+            relative z-10 flex min-h-[60px] flex-none items-center justify-between gap-6
+            border-b border-(--color-border)/60
+            bg-(--color-bg-secondary)
+            px-[clamp(20px,3vw,40px)] py-3
+            max-[900px]:min-h-[56px] max-[900px]:px-4 max-[900px]:py-2.5
           "
           data-reveal
         >
@@ -1388,10 +1399,8 @@ export function AppPageShell({
             {Icon && (
               <span
                 className="
-                  grid size-9 flex-none place-items-center rounded-[9px]
-                  border border-[color-mix(in_srgb,var(--color-accent)_18%,var(--color-border))]
-                  bg-[color-mix(in_srgb,var(--color-accent)_8%,var(--color-bg-secondary))]
-                  text-(--color-accent) [&>svg]:size-4 max-[640px]:hidden
+                  grid size-8 flex-none place-items-center rounded-lg
+                  text-(--color-text-secondary) [&>svg]:size-[18px] max-[640px]:hidden
                 "
                 aria-hidden
               >
@@ -1399,14 +1408,14 @@ export function AppPageShell({
               </span>
             )}
             <div className="min-w-0">
-              <p className="m-0 mb-0.5 text-[9px] font-bold uppercase tracking-[0.12em] text-(--color-accent)">
+              <p className="sr-only">
                 {eyebrow}
               </p>
-              <h1 className="m-0 text-[17px] font-[640] leading-[1.3] tracking-[-0.01em] text-(--color-text-primary) max-[640px]:text-[15px]">
+              <h1 className="m-0 text-xl font-semibold leading-[1.3] tracking-[-0.01em] text-(--color-text-primary) max-[640px]:text-base">
                 {title}
               </h1>
               {description && (
-                <p className="mt-0.5 overflow-hidden text-[10px] text-ellipsis whitespace-nowrap text-(--color-text-secondary) max-[900px]:hidden">
+                <p className="mt-1 overflow-hidden text-xs text-ellipsis whitespace-nowrap text-(--color-text-secondary) max-[900px]:hidden">
                   {description}
                 </p>
               )}
@@ -1493,7 +1502,8 @@ interface MainLayoutProps {
 }
 
 export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  // 主菜单默认极窄图标栏，底部按钮可展开回完整菜单
+  const [collapsed, setCollapsed] = useState(true);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   // 窗口最大化 / 全屏时外壳要收掉圆角和描边，否则四角会透出桌面
   const [windowMaximized, setWindowMaximized] = useState(false);
@@ -1795,17 +1805,18 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
           <>
             <div
               className={cn(
-                "relative z-40 flex-none transition-[width] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)]",
+                // 宽屏不裁切：图标栏的通知 / 微信弹层要向右伸出栏外；窄屏抽屉仍裁切
+                "relative z-40 shrink-0 overflow-visible transition-[width] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] max-[900px]:overflow-hidden",
                 // 窄屏：脱离文档流变成抽屉，宽度跟着视口走，最宽 268px
                 "max-[900px]:fixed max-[900px]:bottom-0 max-[900px]:left-0 max-[900px]:z-45",
                 "max-[900px]:w-[min(84vw,268px)] max-[900px]:max-w-[calc(100vw_-_56px)]",
                 "max-[900px]:shadow-[0_18px_60px_rgba(0,0,0,0.38)]",
                 "max-[900px]:transition-transform max-[900px]:duration-[220ms] max-[900px]:ease-[cubic-bezier(0.22,1,0.36,1)]",
                 showMenuBar ? "max-[900px]:top-9" : "max-[900px]:top-0",
-                collapsed ? "w-[72px]" : "w-[228px]",
+                collapsed ? "w-[68px] min-w-[68px]" : "w-[216px] min-w-[216px]",
                 mobileNavOpen
                   ? "max-[900px]:translate-x-0"
-                  : "max-[900px]:translate-x-[-102%]",
+                  : "max-[900px]:invisible max-[900px]:translate-x-[-110%]",
               )}
               data-collapsed={collapsed ? "true" : "false"}
               data-mobile-open={mobileNavOpen ? "true" : "false"}
@@ -1849,9 +1860,14 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
           </>
         )}
 
-        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md">
+        <div
+          className={cn(
+            "app-main-panel relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+            (hideSidebar || navHidden) && "app-main-panel--inset-left",
+          )}
+        >
           {!hideSidebar && !navHidden && !hideMobileSection && (
-            <div className="hidden max-[900px]:flex max-[900px]:min-h-12 max-[900px]:flex-none max-[900px]:items-center max-[900px]:justify-between max-[900px]:gap-3 max-[900px]:border-b max-[900px]:border-(--color-border) max-[900px]:bg-(--color-bg-secondary) max-[900px]:px-3 max-[900px]:py-[7px]">
+            <div className="hidden max-[900px]:flex max-[900px]:min-h-12 max-[900px]:flex-none max-[900px]:items-center max-[900px]:justify-between max-[900px]:gap-3 max-[900px]:border-b max-[900px]:border-(--color-border)/60 max-[900px]:bg-(--color-bg-secondary) max-[900px]:px-3 max-[900px]:py-[7px]">
               <button
                 type="button"
                 className="hidden size-8 cursor-pointer place-items-center rounded-lg border border-(--color-border) bg-(--color-bg-primary) text-(--color-text-secondary) max-[900px]:grid"
@@ -1865,7 +1881,7 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
               </strong> */}
               <span
                 className={cn(
-                  "inline-flex h-6 items-center gap-1.5 rounded-full border border-(--color-border) bg-(--color-bg-secondary) px-2 text-[9px] text-(--color-text-secondary)",
+                  "inline-flex h-6 items-center gap-1.5 rounded-md bg-(--color-surface-muted) px-2 text-[11px] text-(--color-text-secondary)",
                   isLoggedIn &&
                     "border-[color-mix(in_srgb,var(--color-accent)_28%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_7%,var(--color-bg-secondary))] text-(--color-accent)",
                 )}

@@ -26,6 +26,18 @@ export const TERMINAL_APPROVAL_MODE_OPTIONS: Array<{
 
 const STORAGE_KEY = 'terminal-approval-mode'
 const listeners = new Set<() => void>()
+let storageBound = false
+
+/** 跨窗口同步：设置独立窗口改了模式，主窗口靠 storage 事件刷新。 */
+function bindStorageSync(): void {
+  if (storageBound || typeof window === 'undefined') return
+  storageBound = true
+  window.addEventListener('storage', (event) => {
+    if (event.key === null || event.key === STORAGE_KEY) {
+      listeners.forEach((listener) => listener())
+    }
+  })
+}
 // 对话模型默认拥有完整操作能力。用户仍可在输入区切回自动/手动审核。
 // 旧用户已经保存的模式保持不变。
 let fallbackMode: TerminalApprovalMode = 'full'
@@ -58,9 +70,16 @@ export function setTerminalApprovalMode(mode: TerminalApprovalMode): void {
   listeners.forEach((listener) => listener())
 }
 
-function subscribe(listener: () => void): () => void {
+export function subscribeTerminalApprovalMode(
+  listener: () => void,
+): () => void {
+  bindStorageSync()
   listeners.add(listener)
   return () => listeners.delete(listener)
+}
+
+function subscribe(listener: () => void): () => void {
+  return subscribeTerminalApprovalMode(listener)
 }
 
 export function useTerminalApprovalMode(): TerminalApprovalMode {

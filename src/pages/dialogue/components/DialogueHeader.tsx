@@ -109,7 +109,7 @@ export default function DialogueHeader({
     : statusText;
 
   return (
-    <header className="dialogue-header relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-(--dlg-border-soft) bg-(--dlg-panel) px-2.5">
+    <header className="dialogue-header relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-(--dlg-border-soft) bg-(--dlg-bg) px-4">
       <div className="flex min-w-0 flex-1 items-center gap-1">
         {leftOpen ? (
           <DialogueIconButton
@@ -136,14 +136,13 @@ export default function DialogueHeader({
                 className="size-1.5 shrink-0 rounded-full"
                 style={{
                   background: accentColor,
-                  boxShadow: `0 0 8px color-mix(in srgb, ${accentColor} 55%, transparent)`,
                 }}
                 aria-hidden="true"
               />
             )}
             <h1
               title={title}
-              className="truncate text-[13px] font-semibold leading-4 tracking-[-0.01em] text-(--dlg-text)"
+              className="truncate text-sm font-semibold leading-4 tracking-[-0.01em] text-(--dlg-text)"
             >
               {title}
             </h1>
@@ -180,7 +179,7 @@ export default function DialogueHeader({
           {callMenuOpen && (
             <div
               role="menu"
-              className="absolute right-0 top-full z-50 mt-1 w-36 overflow-hidden rounded-lg border border-(--dlg-border) bg-(--dlg-panel) p-1 shadow-[0_16px_40px_-24px_rgba(0,0,0,0.8)]"
+              className="absolute right-0 top-full z-50 mt-1.5 w-36 overflow-hidden rounded-xl border border-(--dlg-border) bg-(--dlg-panel-solid) p-1 shadow-(--shadow-panel)"
             >
               <button
                 type="button"

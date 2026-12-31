@@ -42,8 +42,8 @@ export default function SettingSelect({
     >
       <Select.Trigger
         className={cn(
-          'flex h-8 cursor-pointer items-center justify-between gap-2 rounded-lg border border-(--color-border) bg-(--color-bg-primary) px-2.5 text-xs text-(--color-text-primary) outline-none transition-colors',
-          'hover:border-(--color-accent)/40 focus-visible:border-(--color-accent) data-[popup-open]:border-(--color-accent)',
+          'flex h-8 cursor-pointer items-center justify-between gap-2 rounded-full border border-transparent bg-(--settings-muted-surface) px-3.5 text-[12.5px] text-(--color-text-primary) outline-none transition-colors',
+          'hover:bg-(--settings-hover) focus-visible:border-(--color-accent)/60 data-[popup-open]:border-(--color-accent)/60',
           'data-[disabled]:cursor-not-allowed data-[disabled]:opacity-60',
           className,
         )}
@@ -67,7 +67,7 @@ export default function SettingSelect({
             className={cn(
               // 弹层用 surface-raised（主题里专给弹窗/下拉的浮起色）：
               // 设置卡片是 bg-secondary，同色会让下拉看起来"糊"在卡片上
-              'max-h-72 w-max min-w-(--anchor-width) max-w-[380px] overflow-y-auto rounded-xl border border-(--color-border) bg-(--color-surface-raised) p-1 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.28),0_2px_8px_-4px_rgba(0,0,0,0.12)] outline-none',
+              'max-h-72 w-max min-w-(--anchor-width) max-w-[380px] overflow-y-auto rounded-[14px] border border-(--settings-hairline) bg-(--color-surface-raised) p-1.5 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.28),0_2px_8px_-4px_rgba(0,0,0,0.12)] outline-none',
               'origin-(--transform-origin) transition-[transform,opacity] duration-100 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0',
             )}
           >
@@ -80,7 +80,7 @@ export default function SettingSelect({
                 <Select.Item
                   key={option.value}
                   value={option.value}
-                  className="flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-xs text-(--color-text-primary) outline-none transition-colors data-[highlighted]:bg-(--color-accent)/10 data-[selected]:text-(--color-accent-text)"
+                  className="flex cursor-pointer items-center justify-between gap-3 rounded-[9px] px-2.5 py-2 text-[12.5px] text-(--color-text-primary) outline-none transition-colors data-[highlighted]:bg-(--settings-hover) data-[selected]:text-(--color-accent-text)"
                 >
                   <span className="min-w-0">
                     <Select.ItemText>

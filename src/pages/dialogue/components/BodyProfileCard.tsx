@@ -87,31 +87,29 @@ export default function BodyProfileCard({ agentId }: { agentId: number }) {
   const preview = effectiveBodyProfile(agentId);
 
   return (
-    <details className="mt-3 rounded-xl border border-(--dlg-border-soft) bg-(--dlg-surface)/60">
-      <summary className="flex cursor-pointer select-none list-none items-center gap-2 px-3 py-2 text-[11px] text-(--dlg-text-muted) [&::-webkit-details-marker]:hidden">
-        <span className="font-medium text-(--dlg-text-mid)">体型设定</span>
-        <span className="text-[10px] text-(--dlg-text-faint)">全身照比例</span>
+    <details open>
+      <summary className="flex cursor-pointer select-none list-none items-center gap-2 py-1 text-[12px] text-(--dlg-text-muted) [&::-webkit-details-marker]:hidden">
+        <span className="text-[13px] font-semibold tracking-[0.01em] text-(--dlg-text)">体型设定</span>
+        <span className="text-[10.5px] text-(--dlg-text-faint)">全身照比例</span>
         <span
-          className={`ml-auto rounded-full px-1.5 py-px text-[9px] ${
-            customized
-              ? "bg-(--color-accent)/10 text-(--color-accent)"
-              : "bg-(--dlg-surface-strong) text-(--dlg-text-faint)"
+          className={`ml-auto text-[11px] font-medium ${
+            customized ? "text-(--color-accent)" : "text-(--dlg-text-faint)"
           }`}
         >
           {customized ? "自定义" : "默认 172cm"}
         </span>
       </summary>
 
-      <div className="space-y-2.5 border-t border-(--dlg-border-soft) px-3 pb-3 pt-2.5">
-        <div className="grid grid-cols-2 gap-1.5">
+      <div className="space-y-4 pt-4">
+        <div className="grid grid-cols-2 gap-x-2.5 gap-y-3">
           {BODY_PROFILE_FIELDS.map((field) => {
             const full = field === "bust" || field === "waist" || field === "hips" || field === "extra";
             return (
               <label
                 key={field}
-                className={`flex flex-col gap-1 ${full ? "col-span-2" : ""}`}
+                className={`flex flex-col gap-1.5 ${full ? "col-span-2" : ""}`}
               >
-                <span className="text-[9.5px] text-(--dlg-text-faint)">
+                <span className="text-[10.5px] font-medium text-(--dlg-text-muted)">
                   {BODY_FIELD_LABELS[field]}
                 </span>
                 <input
@@ -122,7 +120,7 @@ export default function BodyProfileCard({ agentId }: { agentId: number }) {
                     if (event.key === "Enter") event.currentTarget.blur();
                   }}
                   placeholder={BODY_FIELD_PLACEHOLDERS[field]}
-                  className="h-7 w-full rounded-md border border-(--dlg-border-soft) bg-(--dlg-panel) px-2 text-[11px] text-(--dlg-text) outline-none transition-colors placeholder:text-(--dlg-text-faint) focus:border-(--color-accent)/45"
+                  className="h-8 w-full rounded-lg border border-(--dlg-border-soft) bg-(--dlg-surface) px-2.5 text-[12px] text-(--dlg-text) outline-none transition-colors placeholder:text-(--dlg-text-faint) focus:border-(--color-accent)/45 focus:bg-(--dlg-panel)"
                 />
               </label>
             );
@@ -133,7 +131,7 @@ export default function BodyProfileCard({ agentId }: { agentId: number }) {
           <button
             type="button"
             onClick={fillDefaults}
-            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-(--dlg-border) px-2 text-[10.5px] text-(--dlg-text-muted) transition-colors hover:border-(--color-accent)/45 hover:text-(--dlg-text)"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-(--dlg-border-soft) px-3 text-[11px] font-medium text-(--dlg-text-muted) transition-colors hover:border-(--color-accent)/35 hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
           >
             <RotateCcw className="size-3" strokeWidth={1.8} />
             填入默认（172cm 苗条）
@@ -142,32 +140,32 @@ export default function BodyProfileCard({ agentId }: { agentId: number }) {
             <button
               type="button"
               onClick={clearAll}
-              className="text-[10px] text-(--dlg-text-faint) transition-colors hover:text-(--dlg-text-muted)"
+              className="cursor-pointer px-1 text-[11px] text-(--dlg-text-faint) transition-colors hover:text-(--dlg-text-muted)"
             >
               清空
             </button>
           )}
         </div>
 
-        <div className="rounded-lg bg-(--dlg-surface) px-2.5 py-1.5">
-          <span className="text-[9.5px] text-(--dlg-text-faint)">生效描述</span>
-          <p className="mt-0.5 text-[10.5px] leading-relaxed text-(--dlg-text-mid)">
+        <div className="rounded-xl bg-(--dlg-surface) px-3.5 py-3">
+          <span className="text-[10.5px] font-medium text-(--dlg-text-muted)">生效描述</span>
+          <p className="mt-1 text-[11.5px] leading-[1.7] text-(--dlg-text-mid)">
             {preview}
           </p>
         </div>
 
-        <div className="flex items-center gap-2 border-t border-(--dlg-border-soft) pt-2.5">
+        <div className="flex items-center gap-2.5 border-t border-(--dlg-border-soft) pt-4">
           {reference ? (
             <img
               src={reference}
               alt="全身参考"
-              className="h-14 w-11 shrink-0 rounded-md border border-(--dlg-border) object-cover"
+              className="h-14 w-11 shrink-0 rounded-lg border border-(--dlg-border-soft) object-cover"
             />
           ) : null}
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
-            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-(--dlg-border) px-2 text-[10.5px] text-(--dlg-text-muted) transition-colors hover:border-(--color-accent)/45 hover:text-(--dlg-text)"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-(--dlg-border-soft) px-3 text-[11px] font-medium text-(--dlg-text-muted) transition-colors hover:border-(--color-accent)/35 hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
           >
             <ImagePlus className="size-3" strokeWidth={1.8} />
             {reference ? "更换全身参考图" : "上传全身参考图"}
@@ -177,17 +175,14 @@ export default function BodyProfileCard({ agentId }: { agentId: number }) {
               type="button"
               onClick={removeReference}
               aria-label="移除全身参考图"
-              className="grid size-7 cursor-pointer place-items-center rounded-md text-(--dlg-text-faint) transition-colors hover:bg-(--dlg-hover) hover:text-red-500"
+              className="grid size-8 cursor-pointer place-items-center rounded-full text-(--dlg-text-faint) transition-colors hover:bg-(--dlg-hover) hover:text-red-500"
             >
               <Trash2 className="size-3" strokeWidth={1.8} />
             </button>
           )}
         </div>
 
-        <p className="text-[10px] leading-relaxed text-(--dlg-text-faint)">
-          字段可逐项填写，留空用默认值；上传全身参考图后比例会更稳定。
-        </p>
-        {error && <p className="text-[10px] text-red-500">{error}</p>}
+        {error && <p className="text-[10.5px] leading-[1.6] text-red-500">{error}</p>}
 
         <input
           ref={fileRef}

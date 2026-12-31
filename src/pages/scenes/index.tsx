@@ -482,17 +482,12 @@ export default function Scenes() {
 
   return (
     <div className="min-h-full bg-(--color-bg-primary) text-(--color-text-primary)">
-      <div className="mx-auto w-full max-w-[1320px] px-[clamp(16px,2.4vw,40px)] pt-[clamp(20px,3vw,34px)] pb-16">
+      <div className="mx-auto w-full max-w-[1200px] px-6 pt-8 pb-20">
         {/* ───── 页头 ───── */}
-        <header className="mb-6 flex flex-wrap items-end justify-between gap-5 border-b border-(--color-border) pb-5">
-          <div className="min-w-0">
-            <h1 className="m-0 text-[clamp(26px,2.4vw,34px)] leading-[1.1] font-semibold tracking-[-0.03em]">
-              我的创作
-            </h1>
-            <p className="mt-2 max-w-[62ch] text-[13px] leading-6 text-(--color-text-secondary)">
-              角色、剧情和技能扩展都收在这里；点开一件继续打磨，或者从右上角新建。
-            </p>
-          </div>
+        <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
+          <h1 className="m-0 text-[26px] leading-[1.25] font-semibold">
+            我的创作
+          </h1>
 
           {isLoggedIn && (
           <div ref={createMenuRef} className="relative shrink-0">
@@ -501,7 +496,7 @@ export default function Scenes() {
               onClick={() => setCreateMenuOpen((open) => !open)}
               aria-haspopup="menu"
               aria-expanded={createMenuOpen}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full bg-(--color-accent-strong) px-5 text-[13px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-(--color-accent-strong) px-4 text-[13px] font-medium text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover) focus-visible:ring-2 focus-visible:ring-(--color-accent)/60 focus-visible:outline-none"
             >
               <Plus className="size-4" />
               新建创作
@@ -557,7 +552,7 @@ export default function Scenes() {
           <div
             role="tablist"
             aria-label="创作类型"
-            className="inline-flex w-fit items-center gap-1 rounded-full border border-(--color-border) bg-(--color-surface-muted)/60 p-1"
+            className="inline-flex w-fit items-center gap-0.5 rounded-lg bg-(--color-surface-muted)/70 p-1"
           >
             {TABS.map(({ key, label }) => {
               const active = category === key;
@@ -569,7 +564,7 @@ export default function Scenes() {
                   aria-selected={active}
                   onClick={() => changeCategory(key)}
                   className={
-                    "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12.5px] whitespace-nowrap transition-colors " +
+                    "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-3.5 text-[12.5px] whitespace-nowrap transition-colors " +
                     (active
                       ? "bg-(--color-bg-secondary) font-medium text-(--color-text-primary) shadow-[0_1px_2px_rgba(16,24,40,0.08)]"
                       : "text-(--color-text-secondary) hover:text-(--color-text-primary)")
@@ -578,8 +573,8 @@ export default function Scenes() {
                   {label}
                   <span
                     className={
-                      "tabular-nums " +
-                      (active ? "text-(--color-accent-text)" : "text-(--color-text-secondary)")
+                      "text-[10.5px] tabular-nums " +
+                      (active ? "opacity-70" : "opacity-60")
                     }
                   >
                     {counts[key]}
@@ -591,16 +586,16 @@ export default function Scenes() {
 
           <div className="flex flex-wrap items-center gap-2.5">
             {category === "skill" && (
-              <div className="inline-flex items-center gap-0.5 rounded-full border border-(--color-border) bg-(--color-bg-secondary) p-1">
+              <div className="inline-flex items-center gap-0.5 rounded-lg bg-(--color-surface-muted)/70 p-1">
                 {SKILL_ORIGINS.map(({ key, label }) => (
                   <button
                     key={key}
                     type="button"
                     onClick={() => void changeSkillOrigin(key)}
                     className={
-                      "h-7 shrink-0 cursor-pointer rounded-full px-3 text-[12px] transition-colors " +
+                      "h-7 shrink-0 cursor-pointer rounded-md px-3 text-[12px] transition-colors " +
                       (skillOrigin === key
-                        ? "bg-(--color-surface-muted) font-medium text-(--color-text-primary)"
+                        ? "bg-(--color-bg-secondary) font-medium text-(--color-text-primary) shadow-[0_1px_2px_rgba(16,24,40,0.08)]"
                         : "text-(--color-text-secondary) hover:text-(--color-text-primary)")
                     }
                   >
@@ -618,7 +613,7 @@ export default function Scenes() {
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
                 placeholder="搜索名称或描述"
-                className="h-10 w-full rounded-full border border-(--color-border) bg-(--color-bg-secondary) pr-3 pl-9 text-[12.5px] text-(--color-text-primary) outline-none transition-colors placeholder:text-(--color-text-secondary) focus:border-(--color-accent)/55"
+                className="h-9 w-full rounded-lg border border-(--color-border)/70 bg-(--color-bg-secondary) pr-3 pl-9 text-[13px] text-(--color-text-primary) outline-none transition-colors placeholder:text-(--color-text-secondary) focus:border-(--color-accent)/60"
               />
             </label>
           </div>
@@ -626,26 +621,23 @@ export default function Scenes() {
 
         {/* ───── 卡片网格 ───── */}
         {loading ? (
-          <CardGridSkeleton count={10} coverClassName="aspect-[4/5]" className="grid-cols-2 gap-4 gap-y-7 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5" />
+          <CardGridSkeleton count={10} coverClassName="aspect-[4/5] rounded-xl" className="grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5" />
         ) : visible.length > 0 ? (
-          <div className="grid grid-cols-2 gap-4 gap-y-7 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
             {/* 新建入口，作为网格的第一张卡 */}
             <button
               type="button"
               onClick={goCreate}
               className="group flex cursor-pointer flex-col text-left"
             >
-              <span className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-(--color-border) bg-(--color-bg-secondary) text-(--color-text-secondary) transition-colors group-hover:border-(--color-accent)/50 group-hover:text-(--color-accent-text)">
-                <span className="grid size-11 place-items-center rounded-full bg-(--color-accent)/10 text-(--color-accent-text) transition-transform group-hover:scale-105">
-                  <Plus className="size-5" />
-                </span>
-                <span className="text-[12.5px] font-medium">新建创作</span>
+              <span className="flex aspect-[4/5] w-full items-center justify-center rounded-xl border border-dashed border-(--color-border) bg-(--color-bg-secondary)/60 text-(--color-text-secondary) transition-colors group-hover:border-(--color-accent)/50 group-hover:text-(--color-accent-text)">
+                <Plus className="size-6" strokeWidth={1.6} />
               </span>
-              <span className="mt-3 block text-[14px] font-semibold text-(--color-text-primary)">
-                从一张白纸开始
+              <span className="mt-3 block text-[13.5px] font-medium text-(--color-text-primary)">
+                新建创作
               </span>
               <span className="mt-1 block text-[12px] leading-5 text-(--color-text-secondary)">
-                角色、剧情，或者一个可安装的技能扩展
+                角色、剧情或技能扩展
               </span>
             </button>
 
@@ -713,56 +705,38 @@ function Card({
   onDelete: () => void;
   onUpload: () => void;
 }) {
-  const hue = item.name ? (item.name.charCodeAt(0) * 7) % 360 : 200;
   const isAgentSkill = item.category === 3 && item.skillOrigin === "agent";
   const audit =
     isAgentSkill
-      ? { label: "Agent 创建", tone: "bg-blue-500/12 text-blue-600 dark:text-blue-400" }
+      ? { label: "Agent 创建", dot: "bg-(--color-text-muted)" }
       : item.auditStatus === -2
-        ? { label: "未上传", tone: "bg-slate-500/12 text-slate-600 dark:text-slate-300" }
+        ? { label: "未上传", dot: "bg-(--color-text-muted)" }
         : item.auditStatus === 1
-          ? { label: "已通过", tone: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400" }
+          ? { label: "已通过", dot: "bg-(--color-accent)" }
           : item.auditStatus === -1
-            ? { label: "已拒绝", tone: "bg-red-500/12 text-red-600 dark:text-red-400" }
-            : { label: "待审核", tone: "bg-amber-500/12 text-amber-600 dark:text-amber-400" };
+            ? { label: "已拒绝", dot: "bg-red-500" }
+            : { label: "待审核", dot: "bg-amber-500" };
 
   return (
     <article onClick={onClick} className="group cursor-pointer">
-      <div className="relative aspect-[4/5] w-full overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-surface-muted)">
+      <div className="relative aspect-[4/5] w-full overflow-hidden rounded-xl border border-(--color-border)/70 bg-(--color-surface-muted)">
         {item.image ? (
           <img
             src={item.image}
             alt=""
-            className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.04]"
+            className="h-full w-full object-cover"
           />
         ) : (
-          <div
-            className="flex h-full w-full items-center justify-center"
-            style={{
-              background: `linear-gradient(160deg, color-mix(in srgb, hsl(${hue} 45% 60%) 20%, var(--color-surface-muted)), color-mix(in srgb, hsl(${(hue + 40) % 360} 50% 60%) 12%, var(--color-surface-muted)))`,
-            }}
-          >
+          <div className="flex h-full w-full items-center justify-center bg-(--color-surface-muted)">
             {item.category === 3 ? (
-              <Swords className="size-7 text-(--color-text-secondary)" strokeWidth={1.6} />
+              <Swords className="size-6 text-(--color-text-muted)" strokeWidth={1.5} />
             ) : (
-              <ImageIcon className="size-7 text-(--color-text-secondary)" strokeWidth={1.6} />
+              <ImageIcon className="size-6 text-(--color-text-muted)" strokeWidth={1.5} />
             )}
           </div>
         )}
 
-        <div className="absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3">
-          <span className="rounded-full bg-black/35 px-2 py-0.5 text-[10.5px] font-medium text-white backdrop-blur-sm">
-            {item.categoryName || LABEL[item.category]}
-          </span>
-          <span
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium backdrop-blur-sm ${audit.tone}`}
-          >
-            <span className="size-1.5 rounded-full bg-current" aria-hidden />
-            {audit.label}
-          </span>
-        </div>
-
-        <div className="absolute inset-0 flex items-end justify-end gap-1.5 bg-gradient-to-t from-black/55 via-black/0 to-black/0 p-3 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
+        <div className="absolute top-2.5 right-2.5 flex gap-1.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
           {item.canSubmit && (
             <IconBtn title="上传审核" onClick={onUpload}>
               <Upload className="size-3.5" />
@@ -779,16 +753,24 @@ function Card({
 
       <div className="mt-3">
         <div className="flex items-baseline justify-between gap-2">
-          <h3 className="m-0 truncate text-[14px] font-semibold text-(--color-text-primary)">
+          <h3 className="m-0 truncate text-[13.5px] font-medium text-(--color-text-primary)">
             {item.name}
           </h3>
-          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-(--color-text-secondary)">
-            <MessageCircle className="size-3" />
-            {item.useCount}
-          </span>
+          {item.useCount > 0 && (
+            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-(--color-text-secondary)">
+              <MessageCircle className="size-3" />
+              {item.useCount}
+            </span>
+          )}
         </div>
-        <p className="mt-1 line-clamp-2 min-h-9 text-[12px] leading-[1.6] text-(--color-text-secondary)">
+        <p className="mt-1 line-clamp-2 min-h-10 text-[12px] leading-5 text-(--color-text-secondary)">
           {item.description || "暂无描述"}
+        </p>
+        <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-(--color-text-secondary)">
+          <span className="truncate">{item.categoryName || LABEL[item.category]}</span>
+          <span aria-hidden="true">·</span>
+          <span className={`size-1.5 shrink-0 rounded-full ${audit.dot}`} aria-hidden="true" />
+          <span className="shrink-0">{audit.label}</span>
         </p>
       </div>
     </article>
@@ -816,8 +798,10 @@ function IconBtn({
         onClick?.();
       }}
       className={
-        "flex size-8 cursor-pointer items-center justify-center rounded-full text-white backdrop-blur-sm transition-colors " +
-        (danger ? "bg-black/45 hover:bg-red-500/85" : "bg-black/45 hover:bg-black/75")
+        "flex size-8 cursor-pointer items-center justify-center rounded-lg border border-(--color-border)/60 bg-(--color-bg-secondary)/90 shadow-[0_1px_2px_rgba(16,24,40,0.08)] backdrop-blur-sm transition-colors focus-visible:ring-2 focus-visible:ring-(--color-accent)/60 focus-visible:outline-none " +
+        (danger
+          ? "text-(--color-text-secondary) hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
+          : "text-(--color-text-secondary) hover:text-(--color-text-primary)")
       }
     >
       {children}
@@ -846,10 +830,9 @@ function Empty({
       title={keyword ? "没有找到匹配的创作" : "还没有创作"}
       description={
         keyword
-          ? "换个关键词，或者把分类切回「全部」再看看。"
-          : "先做一个角色或一段剧情，它们会出现在这里，随时可以回来继续写。"
+          ? "换个关键词，或把分类切回「全部」。"
+          : "创建的角色、剧情和技能会出现在这里。"
       }
-      className="rounded-2xl border border-dashed border-(--color-border) bg-(--color-bg-secondary)"
       actions={
         keyword
           ? undefined
@@ -881,16 +864,14 @@ function CreateMenuItem({
       type="button"
       role="menuitem"
       onClick={onSelect}
-      className="flex w-full cursor-pointer items-start gap-2.5 rounded-xl p-2.5 text-left transition-colors hover:bg-(--color-surface-muted)"
+      className="flex w-full cursor-pointer items-start gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-(--color-surface-muted)"
     >
-      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-(--color-accent)/10 text-(--color-accent-text)">
-        <Icon className="size-3.5" />
-      </span>
+      <Icon className="mt-0.5 size-4 shrink-0 text-(--color-text-secondary)" strokeWidth={1.7} />
       <span className="min-w-0">
-        <span className="block text-[12.5px] font-medium text-(--color-text-primary)">
+        <span className="block text-[13px] font-medium text-(--color-text-primary)">
           {title}
         </span>
-        <span className="mt-0.5 block text-[11px] leading-relaxed text-(--color-text-secondary)">
+        <span className="mt-0.5 block text-[11.5px] leading-relaxed text-(--color-text-secondary)">
           {description}
         </span>
       </span>

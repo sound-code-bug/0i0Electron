@@ -126,16 +126,15 @@ function InstalledSkillsContent() {
 
   return (
     <div className="min-h-full bg-(--color-bg-primary) text-(--color-text-primary)">
-      <div className="mx-auto w-full max-w-[1440px] p-4 pb-16 sm:p-6 lg:p-8">
-        <header className="relative mb-5 overflow-hidden rounded-3xl bg-(--color-bg-secondary) px-5 py-5 ring-1 ring-(--color-border)/70 sm:px-6">
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,color-mix(in_srgb,var(--color-accent)_13%,transparent),transparent_62%)]" />
-          <div className="relative flex flex-wrap items-end justify-between gap-5">
+      <div className="mx-auto w-full max-w-[1200px] px-6 pt-10 pb-20 lg:px-10">
+        <header className="mb-8">
+          <div className="flex flex-wrap items-end justify-between gap-5">
           <div className="min-w-0">
-            <p className="inline-flex items-center gap-1.5 rounded-full bg-(--color-accent)/10 px-2.5 py-1 text-[11px] font-semibold text-(--color-accent-text)">
+            <p className="inline-flex items-center gap-1.5 text-[12px] font-medium text-(--color-text-muted)">
               <PackageCheck className="size-3" />
               已安装 {counts.all} 个
             </p>
-            <h1 className="m-0 mt-2.5 text-[26px] leading-tight font-bold tracking-tight md:text-[30px]">
+            <h1 className="m-0 mt-1.5 text-[24px] leading-tight font-semibold tracking-tight">
               我安装的
             </h1>
             <p className="mt-1 max-w-[62ch] text-[13px] leading-6 text-(--color-text-secondary)">
@@ -147,7 +146,7 @@ function InstalledSkillsContent() {
             <button
               type="button"
               onClick={() => navigate("/extensions")}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-(--color-border) bg-(--color-bg-secondary) px-4 text-[13px] font-medium text-(--color-text-primary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-(--color-border)/70 bg-(--color-bg-secondary) px-4 text-[13px] font-medium text-(--color-text-primary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
             >
               <ArrowLeft className="size-4" />
               返回扩展中心
@@ -155,7 +154,7 @@ function InstalledSkillsContent() {
             <button
               type="button"
               onClick={() => navigate("/extensions/create")}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-accent-strong)_78%,#14532d)] px-4 text-[13px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-[color-mix(in_srgb,var(--color-accent-strong)_88%,#14532d)]"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-(--color-accent-strong) px-4 text-[13px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
             >
               <Plus className="size-4" />
               创建扩展
@@ -164,11 +163,11 @@ function InstalledSkillsContent() {
           </div>
         </header>
 
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-(--color-border)/60 pb-4">
           <div
             role="tablist"
             aria-label="安装状态"
-            className="inline-flex w-fit items-center gap-1 rounded-full border border-(--color-border) bg-(--color-surface-muted)/60 p-1"
+            className="inline-flex w-fit items-center gap-0.5 rounded-lg bg-(--color-surface-muted)/70 p-1"
           >
             {FILTERS.map((item) => {
               const active = filter === item.key;
@@ -180,7 +179,7 @@ function InstalledSkillsContent() {
                   aria-selected={active}
                   onClick={() => setFilter(item.key)}
                   className={
-                    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12.5px] whitespace-nowrap transition-colors " +
+                    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3.5 text-[12.5px] whitespace-nowrap transition-colors " +
                     (active
                       ? "bg-(--color-bg-secondary) font-medium text-(--color-text-primary) shadow-[0_1px_2px_rgba(16,24,40,0.08)]"
                       : "text-(--color-text-secondary) hover:text-(--color-text-primary)")
@@ -220,14 +219,14 @@ function InstalledSkillsContent() {
 
         {loading ? (
           <div
-            className="grid grid-cols-[repeat(auto-fill,minmax(236px,1fr))] gap-3"
+            className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4"
             aria-busy="true"
             aria-label="加载中"
           >
             {Array.from({ length: 8 }).map((_, index) => (
               <div
                 key={index}
-                className="flex flex-col rounded-xl bg-(--color-bg-secondary) p-3.5 ring-1 ring-(--color-border)/70"
+                className="flex flex-col rounded-xl border border-(--color-border)/60 bg-(--color-bg-secondary) p-4"
                 aria-hidden="true"
               >
                 {/* 图标 + 标题 */}
@@ -259,9 +258,9 @@ function InstalledSkillsContent() {
         ) : loadError && installedExtensions.length === 0 ? (
           <div
             role="alert"
-            className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-(--color-border) bg-(--color-bg-secondary) px-6 py-16 text-center"
+            className="flex flex-col items-center justify-center rounded-xl border border-dashed border-(--color-border)/70 bg-(--color-bg-secondary)/60 px-6 py-16 text-center"
           >
-            <span className="grid size-12 place-items-center rounded-2xl bg-red-500/10 text-red-600 dark:text-red-400">
+            <span className="grid size-12 place-items-center rounded-xl bg-red-500/10 text-red-600 dark:text-red-400">
               <CircleAlert className="size-5" />
             </span>
             <p className="mt-4 text-[14px] font-semibold text-(--color-text-primary)">
@@ -273,14 +272,14 @@ function InstalledSkillsContent() {
             <button
               type="button"
               onClick={() => void load()}
-              className="mt-5 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-accent-strong)_78%,#14532d)] px-4 text-[12.5px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-[color-mix(in_srgb,var(--color-accent-strong)_88%,#14532d)]"
+              className="mt-5 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-(--color-accent-strong) px-4 text-[12.5px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
             >
               <RefreshCw className="size-3.5" />
               重新加载
             </button>
           </div>
         ) : visible.length > 0 ? (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(236px,1fr))] gap-3">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
             {visible.map((extension) => {
               const key = extensionKey(extension);
               return (
@@ -297,8 +296,8 @@ function InstalledSkillsContent() {
             })}
           </div>
         ) : (
-          <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-(--color-border) bg-(--color-bg-secondary) px-6 py-16 text-center">
-            <span className="grid size-12 place-items-center rounded-2xl bg-(--color-accent)/10 text-(--color-accent-text)">
+          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-(--color-border)/70 bg-(--color-bg-secondary)/60 px-6 py-16 text-center">
+            <span className="grid size-12 place-items-center rounded-xl bg-(--color-surface-muted) text-(--color-accent-text)">
               <PackageCheck className="size-5" />
             </span>
             <p className="mt-4 text-[14px] font-semibold text-(--color-text-primary)">
@@ -312,7 +311,7 @@ function InstalledSkillsContent() {
             <button
               type="button"
               onClick={() => navigate("/extensions")}
-              className="mt-5 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-accent-strong)_78%,#14532d)] px-4 text-[12.5px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-[color-mix(in_srgb,var(--color-accent-strong)_88%,#14532d)]"
+              className="mt-5 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-(--color-accent-strong) px-4 text-[12.5px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
             >
               前往扩展中心
             </button>
@@ -334,12 +333,11 @@ export default function InstalledSkills() {
     <RequireLogin
       fallback={
     <div className="min-h-full bg-(--color-bg-primary) text-(--color-text-primary)">
-      <div className="mx-auto w-full max-w-[1440px] p-4 pb-16 sm:p-6 lg:p-8">
-        <header className="relative mb-5 overflow-hidden rounded-3xl bg-(--color-bg-secondary) px-5 py-5 ring-1 ring-(--color-border)/70 sm:px-6">
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,color-mix(in_srgb,var(--color-accent)_13%,transparent),transparent_62%)]" />
-          <div className="relative flex flex-wrap items-end justify-between gap-5">
+      <div className="mx-auto w-full max-w-[1200px] px-6 pt-10 pb-20 lg:px-10">
+        <header className="mb-8">
+          <div className="flex flex-wrap items-end justify-between gap-5">
             <div className="min-w-0">
-              <h1 className="m-0 text-[26px] leading-tight font-bold tracking-tight md:text-[30px]">
+              <h1 className="m-0 text-[24px] leading-tight font-semibold tracking-tight">
                 我安装的
               </h1>
               <p className="mt-1 max-w-[62ch] text-[13px] leading-6 text-(--color-text-secondary)">
@@ -349,7 +347,7 @@ export default function InstalledSkills() {
             <button
               type="button"
               onClick={() => navigate("/extensions")}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-(--color-border) bg-(--color-bg-secondary) px-4 text-[13px] font-medium text-(--color-text-primary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-(--color-border)/70 bg-(--color-bg-secondary) px-4 text-[13px] font-medium text-(--color-text-primary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
             >
               <ArrowLeft className="size-4" />
               返回扩展中心

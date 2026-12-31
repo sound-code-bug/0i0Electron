@@ -35,12 +35,12 @@ function toSceneItem(agent: MyAgent): SceneItem {
 const auditLabel = (status?: number) =>
   status === 1 ? "已通过" : status === -1 ? "已拒绝" : "待审核";
 
-const auditTone = (status?: number) =>
+const auditDot = (status?: number) =>
   status === 1
-    ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400"
+    ? "bg-(--color-accent)"
     : status === -1
-      ? "bg-red-500/12 text-red-700 dark:text-red-400"
-      : "bg-amber-500/12 text-amber-700 dark:text-amber-400";
+      ? "bg-red-500"
+      : "bg-amber-500";
 
 /* ───────── 创作详情页 ───────── */
 
@@ -80,12 +80,12 @@ export default function SceneDetail() {
     // 保留详情页框架（返回栏）+ 内容区未登录卡片，不整页只剩未登录
     return (
       <div className="min-h-full bg-(--color-bg-primary) text-(--color-text-primary)">
-        <div className="mx-auto w-full max-w-[1120px] px-[clamp(16px,2.4vw,36px)] pt-[clamp(18px,2.6vw,30px)] pb-16">
-          <header className="mb-7 flex flex-wrap items-center justify-between gap-4 border-b border-(--color-border) pb-4">
+        <div className="mx-auto w-full max-w-[1120px] px-6 pt-8 pb-20">
+          <header className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-(--color-border)/60 pb-4">
             <button
               type="button"
               onClick={() => navigate("/scenes")}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[12.5px] font-medium text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
             >
               <ArrowLeft className="size-4" />
               返回我的创作
@@ -117,7 +117,6 @@ export default function SceneDetail() {
     );
   }
 
-  const hue = item.name ? (item.name.charCodeAt(0) * 7) % 360 : 200;
   const settings = [
     { label: "身份", value: item.identity },
     { label: "性格", value: item.personality },
@@ -127,12 +126,12 @@ export default function SceneDetail() {
 
   return (
     <div className="min-h-full bg-(--color-bg-primary) text-(--color-text-primary)">
-      <div className="mx-auto w-full max-w-[1120px] px-[clamp(16px,2.4vw,36px)] pt-[clamp(18px,2.6vw,30px)] pb-16">
-        <header className="mb-7 flex flex-wrap items-center justify-between gap-4 border-b border-(--color-border) pb-4">
+      <div className="mx-auto w-full max-w-[1120px] px-6 pt-8 pb-20">
+        <header className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-(--color-border)/60 pb-4">
           <button
             type="button"
             onClick={() => navigate("/scenes")}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[12.5px] font-medium text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
           >
             <ArrowLeft className="size-4" />
             返回我的创作
@@ -142,38 +141,32 @@ export default function SceneDetail() {
           </span>
         </header>
 
-        <div className="grid gap-5 lg:grid-cols-[300px_minmax(0,1fr)]">
+        <div className="grid gap-8 lg:grid-cols-[300px_minmax(0,1fr)]">
           {/* 封面卡 */}
-          <div className="relative aspect-[4/5] w-full overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-surface-muted)">
+          <div className="relative aspect-[4/5] w-full overflow-hidden rounded-xl border border-(--color-border)/70 bg-(--color-surface-muted)">
             {item.image ? (
               <img src={item.image} alt="" className="h-full w-full object-cover" />
             ) : (
-              <div
-                className="flex h-full w-full items-center justify-center"
-                style={{
-                  background: `linear-gradient(160deg, color-mix(in srgb, hsl(${hue} 45% 60%) 20%, var(--color-surface-muted)), color-mix(in srgb, hsl(${(hue + 40) % 360} 50% 60%) 12%, var(--color-surface-muted)))`,
-                }}
-              >
-                <ImageIcon className="size-7 text-(--color-text-secondary)" strokeWidth={1.6} />
+              <div className="flex h-full w-full items-center justify-center bg-(--color-surface-muted)">
+                <ImageIcon className="size-6 text-(--color-text-muted)" strokeWidth={1.5} />
               </div>
             )}
 
-            <span className="absolute top-3 left-3 rounded-full bg-black/35 px-2.5 py-0.5 text-[10.5px] font-medium text-white backdrop-blur-sm">
+            <span className="absolute top-3 left-3 rounded-md border border-(--color-border)/60 bg-(--color-bg-secondary)/90 px-2 py-0.5 text-[10.5px] font-medium text-(--color-text-secondary) backdrop-blur-sm">
               {LABEL[item.category]}
             </span>
             {item.auditStatus !== undefined && (
-              <span
-                className={`absolute top-3 right-3 rounded-full px-2.5 py-0.5 text-[10.5px] font-medium backdrop-blur-sm ${auditTone(item.auditStatus)}`}
-              >
+              <span className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-md border border-(--color-border)/60 bg-(--color-bg-secondary)/90 px-2 py-0.5 text-[10.5px] font-medium text-(--color-text-secondary) backdrop-blur-sm">
+                <span className={`size-1.5 rounded-full ${auditDot(item.auditStatus)}`} aria-hidden="true" />
                 {auditLabel(item.auditStatus)}
               </span>
             )}
           </div>
 
           {/* 信息卡组 */}
-          <div className="flex min-w-0 flex-col gap-5">
-            <section className="rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-6">
-              <h1 className="m-0 text-[clamp(26px,2.6vw,34px)] leading-[1.15] font-semibold tracking-[-0.03em]">
+          <div className="flex min-w-0 flex-col gap-6">
+            <section className="rounded-xl border border-(--color-border)/60 bg-(--color-bg-secondary) p-6">
+              <h1 className="m-0 text-[24px] leading-tight font-semibold tracking-tight">
                 {item.name}
               </h1>
               <p className="mt-3 max-w-[70ch] text-[13.5px] leading-7 text-(--color-text-secondary)">
@@ -184,7 +177,7 @@ export default function SceneDetail() {
                 <button
                   type="button"
                   onClick={() => navigate(`/chat/new?agent=${item.id}`)}
-                  className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full bg-(--color-accent-strong) px-5 text-[13px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-(--color-accent-strong) px-5 text-[13px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
                 >
                   <Sparkles className="size-4" />
                   开始对话
@@ -196,14 +189,14 @@ export default function SceneDetail() {
                       ? navigate(`/extensions/create?id=${item.id}&from=scenes`)
                       : navigate(`/scenes/create?id=${item.id}&type=${item.category === 2 ? "plot" : "role"}`)
                   }
-                  className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-(--color-border) px-5 text-[13px] font-medium text-(--color-text-primary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-(--color-border)/70 px-5 text-[13px] font-medium text-(--color-text-primary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
                 >
                   编辑
                 </button>
               </div>
             </section>
 
-            <section className="rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-6">
+            <section className="rounded-xl border border-(--color-border)/60 bg-(--color-bg-secondary) p-6">
               <h2 className="m-0 text-[15px] font-semibold tracking-[-0.01em]">概览</h2>
               <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3">
                 <Meta label="分类" value={item.categoryName || LABEL[item.category]} />
@@ -217,7 +210,7 @@ export default function SceneDetail() {
             </section>
 
             {settings.length > 0 && (
-              <section className="rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-6">
+              <section className="rounded-xl border border-(--color-border)/60 bg-(--color-bg-secondary) p-6">
                 <h2 className="m-0 text-[15px] font-semibold tracking-[-0.01em]">设定摘要</h2>
                 <dl className="mt-4 space-y-4">
                   {settings.map((row) => (

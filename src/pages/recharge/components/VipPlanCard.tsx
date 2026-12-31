@@ -29,12 +29,12 @@ export default function VipPlanCard({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`relative flex cursor-pointer flex-col rounded-2xl border p-4 text-left transition-all duration-150 ${
+      className={`relative flex cursor-pointer flex-col rounded-2xl border p-5 text-left transition-all duration-150 ${
         active
           ? 'border-(--color-accent) bg-[color-mix(in_srgb,var(--color-accent)_8%,var(--color-bg-secondary))] shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_14%,transparent)]'
           : fallbackBadge
-            ? 'border-(--color-accent)/45 bg-(--color-bg-secondary) hover:border-(--color-accent)'
-            : 'border-(--color-border) bg-(--color-bg-secondary) hover:border-(--color-accent)/50'
+            ? 'border-(--color-border) bg-(--color-bg-secondary) hover:border-(--color-accent)/60'
+            : 'border-(--color-border)/70 bg-(--color-bg-secondary) hover:border-(--color-accent)/50'
       }`}
     >
       <div className="flex items-center justify-between gap-2 pr-5">
@@ -42,14 +42,14 @@ export default function VipPlanCard({
           {plan.days > 0 ? `${plan.days} 天有效` : plan.duration}
         </span>
         {badge && !active && (
-          <span className="shrink-0 rounded-full bg-(--color-accent) px-1.5 py-[2px] text-[10px] font-medium text-white">
+          <span className="shrink-0 rounded-md bg-(--color-accent-strong) px-1.5 py-[2px] text-[10px] font-medium text-(--color-accent-fg)">
             {badge}
           </span>
         )}
       </div>
 
       {active && (
-        <span className="absolute right-3 top-3 grid size-4 place-items-center rounded-full bg-(--color-accent) text-white">
+        <span className="absolute right-3 top-3 grid size-4 place-items-center rounded-full bg-(--color-accent-strong) text-(--color-accent-fg)">
           <Check className="size-2.5" strokeWidth={3} />
         </span>
       )}
@@ -80,7 +80,7 @@ export default function VipPlanCard({
         )}
       </div>
 
-      <div className="mt-3 h-px bg-(--color-border)" />
+      <div className="mt-4 h-px bg-(--color-border)/70" />
 
       <div className="mt-2.5 flex items-baseline justify-between gap-2">
         <span className="text-[10px] leading-3 text-(--color-text-secondary)">到账积分</span>

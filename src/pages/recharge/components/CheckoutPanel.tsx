@@ -43,7 +43,7 @@ export default function CheckoutPanel({
   const label = order.label ?? (tab === 'vip' && vipName ? vipName : '')
 
   return (
-    <section className="rounded-2xl border border-(--color-border) bg-[color-mix(in_srgb,var(--color-bg-secondary)_94%,transparent)] px-4 py-3.5 shadow-[0_16px_44px_-20px_rgba(15,23,42,0.45)] backdrop-blur-xl">
+    <section className="rounded-2xl border border-(--color-border)/80 bg-[color-mix(in_srgb,var(--color-bg-secondary)_96%,transparent)] px-5 py-4 shadow-[0_18px_44px_-24px_rgba(15,23,42,0.4)] backdrop-blur-xl">
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
         {/* 已选商品：付款前逐项可核对 */}
         <div className="min-w-[190px] flex-1">
@@ -107,7 +107,7 @@ export default function CheckoutPanel({
           type="button"
           onClick={onRecharge}
           disabled={loading || disabled}
-          className="flex h-11 min-w-[150px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-(--color-accent) px-6 text-[13px] font-medium text-white shadow-[0_8px_22px_-10px_color-mix(in_srgb,var(--color-accent)_70%,transparent)] transition-colors hover:bg-(--color-accent-hover) disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex h-11 min-w-[150px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-(--color-accent-strong) px-6 text-[13px] font-medium text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover) disabled:cursor-not-allowed disabled:opacity-50"
         >
           <ShieldCheck className="size-4" />
           {guest ? '登录后充值' : loading ? '正在下单…' : hasAmount ? `支付 ¥${order.amount}` : '请选择套餐'}
@@ -115,7 +115,7 @@ export default function CheckoutPanel({
       </div>
 
       {/* 保障 + 协议：一行小字，紧贴 CTA，不再占独立区块 */}
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-t border-(--color-border) pt-2.5 text-[10px] leading-4 text-(--color-text-secondary)">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-t border-(--color-border)/70 pt-3 text-[10px] leading-4 text-(--color-text-secondary)">
         <span className="flex items-center gap-1.5">
           <ShieldCheck className="size-3 shrink-0 text-(--color-accent)" />
           支付成功即时到账 · 每笔充值可在「充值记录」中追溯

@@ -75,7 +75,7 @@ export default function ForgotForm({ callbacks }: Props) {
       <button
         type="button"
         onClick={() => callbacks.onSwitch('login')}
-        className="mb-1 flex items-center gap-1 text-xs text-(--color-text-secondary) transition-colors hover:text-(--color-accent)"
+        className="mb-1 flex items-center gap-1 text-xs text-(--color-text-secondary) transition-colors hover:text-(--color-accent-text)"
       >
         <ArrowLeft className="size-3.5" />
         返回登录
@@ -116,7 +116,7 @@ export default function ForgotForm({ callbacks }: Props) {
             type="button"
             onClick={handleSendCode}
             disabled={sending || cooldown > 0 || !accountValid}
-            className="rounded-lg px-2 py-1.5 text-xs font-medium text-(--color-accent) transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded-lg px-2 py-1.5 text-xs font-medium text-(--color-accent-text) transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {sending ? '发送中…' : cooldown > 0 ? `${cooldown}s 后重发` : '获取验证码'}
           </button>
@@ -142,7 +142,7 @@ export default function ForgotForm({ callbacks }: Props) {
       <button
         type="submit"
         disabled={submitting}
-        className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-(--color-accent) text-sm font-semibold text-white transition-all hover:bg-(--color-accent-hover) active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60"
+        className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-(--color-accent-strong) text-sm font-medium text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover) active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60"
       >
         {submitting && <Loader2 className="size-4 animate-spin" />}
         {submitting ? '重置中…' : '重置密码'}

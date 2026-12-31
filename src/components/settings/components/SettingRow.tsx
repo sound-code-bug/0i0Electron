@@ -1,4 +1,7 @@
-/** 单行设置项：名称 + 说明在左，控件在右。悬停整行高亮，和卡片分组配合。 */
+/**
+ * 单行设置项（图二/图三语言）：左标题 + 一行说明，右控件；
+ * 图标只作小号弱化标记，不再套瓷砖底。全页共用行高与字号（标题 14 / 说明 12.5）。
+ */
 export default function SettingRow({
   icon,
   label,
@@ -11,19 +14,19 @@ export default function SettingRow({
   children?: React.ReactNode
 }) {
   return (
-    <div className="settings-row flex items-center justify-between gap-6 px-4 py-3.5">
+    <div className="settings-row flex items-center justify-between gap-6 px-5 py-4">
       <div className="flex min-w-0 items-start gap-3">
         {icon ? (
-          <span className="mt-px flex size-7 shrink-0 items-center justify-center rounded-lg bg-(--color-accent)/10 text-(--color-accent-text)">
+          <span className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center text-(--color-text-secondary)">
             {icon}
           </span>
         ) : null}
         <div className="min-w-0">
-          <div className="text-[13px] font-medium leading-5 tracking-[-0.01em] text-(--color-text-primary)">
+          <div className="text-[14px] font-medium leading-5 tracking-[-0.01em] text-(--color-text-primary)">
             {label}
           </div>
           {desc ? (
-            <div className="mt-0.5 max-w-[52ch] text-[11.5px] leading-4 text-(--color-text-secondary)">
+            <div className="mt-0.5 max-w-[54ch] text-[12.5px] leading-[18px] text-(--color-text-secondary)">
               {desc}
             </div>
           ) : null}

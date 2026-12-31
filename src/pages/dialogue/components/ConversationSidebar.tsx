@@ -121,26 +121,26 @@ export default function ConversationSidebar({
         aria-hidden={!visible}
         className={cn(
           "dialogue-panel flex h-full w-[var(--dlg-left-w)] flex-col",
-          "border-r border-(--dlg-border) bg-(--dlg-panel) backdrop-blur-2xl",
+          "border-r border-(--dlg-border-soft) bg-(--dlg-bg)",
           "transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
           visible
             ? "visible translate-x-0 opacity-100"
             : "invisible -translate-x-full opacity-0",
         )}
       >
-        <div className="shrink-0 px-3 pb-3 pt-4">
+        <div className="shrink-0 px-3 pb-2.5 pt-4">
           <div className="flex items-center justify-between gap-2 px-1">
             <div className="flex min-w-0 items-center gap-2">
-              <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-(--dlg-text)">
+              <h2 className="text-sm font-semibold tracking-[-0.01em] text-(--dlg-text)">
                 会话
               </h2>
               {isLoggedIn && !loading && (
-                <span className="rounded-full border border-(--dlg-border-soft) bg-(--dlg-surface) px-1.5 py-px text-[9px] tabular-nums text-(--dlg-text-muted)">
+                <span className="text-[11px] tabular-nums text-(--dlg-text-faint)">
                   {conversations.length}
                 </span>
               )}
               {isLoggedIn && totalUnread > 0 && (
-                <span className="rounded-full bg-(--color-accent)/12 px-1.5 py-px text-[9px] font-semibold tabular-nums text-(--color-accent)">
+                <span className="rounded-md bg-(--color-accent)/12 px-1.5 py-px text-[10px] font-semibold tabular-nums text-(--color-accent-text)">
                   {totalUnread > 99 ? "99+" : totalUnread} 未读
                 </span>
               )}
@@ -180,12 +180,12 @@ export default function ConversationSidebar({
               placeholder="搜索会话、角色或剧情…"
               aria-label="搜索会话"
               className={cn(
-                "h-9 w-full rounded-xl border border-transparent bg-(--dlg-surface)",
+                "h-9 w-full rounded-[10px] border border-transparent bg-(--dlg-surface)",
                 "pl-[34px] pr-12 text-[12px] text-(--dlg-text-mid) outline-none",
                 "transition-[border-color,background-color,box-shadow] duration-150",
                 "placeholder:text-(--dlg-text-faint)",
                 "hover:bg-(--dlg-surface-strong)",
-                "focus:border-(--color-accent)/40 focus:bg-(--dlg-panel) focus:ring-2 focus:ring-(--color-accent)/12",
+                "focus:border-(--dlg-border-strong) focus:bg-(--dlg-panel-solid)",
               )}
             />
             {query ? (
@@ -209,11 +209,11 @@ export default function ConversationSidebar({
 
         {isLoggedIn && (
           <div className="flex shrink-0 items-center justify-between px-4 pb-1.5">
-            <span className="text-[9.5px] font-semibold uppercase tracking-[0.16em] text-(--dlg-text-faint)">
+            <span className="text-[11px] font-medium text-(--dlg-text-faint)">
               {query ? "搜索结果" : "最近会话"}
             </span>
             {!loading && (
-              <span className="text-[9.5px] tabular-nums text-(--dlg-text-faint)">
+              <span className="text-[11px] tabular-nums text-(--dlg-text-faint)">
                 {filteredConversations.length}
               </span>
             )}

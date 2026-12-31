@@ -42,6 +42,15 @@ export function readNotificationSettings(): NotificationSettings {
   }
 }
 
+/** 是否剧情类消息（受「剧情更新推送」开关控制，两条通知路共用同一判定） */
+function isStoryNotification(message: IncomingMessage): boolean {
+  return Boolean(
+    message.route?.startsWith('/scenes') ||
+      message.source.includes('剧情') ||
+      message.source.includes('角色'),
+  )
+}
+
 /** 解析原始消息，提取标题 / 内容 / 来源（解析失败返回 null） */
 export function parseIncomingMessage(raw: unknown): IncomingMessage | null {
   if (typeof raw !== 'object' || raw === null) return null
@@ -100,10 +109,7 @@ export async function sendMessageNotification(
   }
 
   const settings = readNotificationSettings()
-  const isStoryMessage =
-    message.route?.startsWith('/scenes') ||
-    message.source.includes('剧情') ||
-    message.source.includes('角色')
+  const isStoryMessage = isStoryNotification(message)
   const notificationDesc = message.body || message.source
 
   // 消息中心是站内消息列表，始终记录完整内容；
@@ -186,6 +192,10 @@ export async function showLocalMessageNotification(
   const settings = readNotificationSettings()
   if (!options.force && !settings.notifications) {
     return { ok: false, code: 'skipped', message: '消息通知已关闭' }
+  }
+  // 本地通知路同样受「剧情更新推送」控制（此前漏查，关掉开关仍会弹窗）。
+  if (!options.force && isStoryNotification(message) && !settings.storyPush) {
+    return { ok: false, code: 'skipped', message: '剧情更新推送已关闭' }
   }
   const payload: NotifyPayload = {
     title: message.title,

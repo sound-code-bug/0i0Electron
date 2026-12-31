@@ -8,6 +8,7 @@ import {
   Flame,
   Heart,
   Play,
+  Search,
   Sparkles,
   TrendingUp,
 } from "lucide-react";
@@ -86,7 +87,7 @@ export function Cover({ src, seed, name, objectPosition = "center", initialClass
   );
 }
 
-const BRAND = "#22c67d";
+const BRAND = "var(--color-accent)";
 
 const STORY_TEXT_TITLES = {
   online: "连载中",
@@ -117,10 +118,7 @@ const CHARACTER_TEXTS = {
 
 
 const STORY_TAG_COLORS = [
-  { bg: "rgba(34, 198, 125, 0.12)", color: "#22c67d" },
-  { bg: "rgba(59, 130, 246, 0.12)", color: "#3b82f6" },
-  { bg: "rgba(245, 158, 11, 0.12)", color: "#f59e0b" },
-  { bg: "rgba(168, 85, 247, 0.12)", color: "#a855f7" },
+  { bg: "var(--color-surface-muted)", color: "var(--color-text-secondary)" },
 ];
 
 const LIST_PAGE_SIZE = 16;
@@ -260,7 +258,7 @@ export function StoriesView({
         icon={BookOpen}
         title="还没有故事"
         description="敬请期待"
-        className="rounded-2xl border border-dashed border-(--color-border)"
+        className="rounded-xl border border-dashed border-(--color-border)/70"
       />
     );
   }
@@ -274,17 +272,10 @@ export function StoriesView({
       )}
 
       <div className="min-w-0">
-        <div
-            className="
-              mb-4
-              rounded-2xl border border-(--color-border)
-              bg-(--color-bg-secondary)/90 px-3 pt-3
-              shadow-[var(--shadow-panel)] backdrop-blur-xl
-            "
-          >
-            <div className="flex items-center justify-between gap-4 px-1">
+        <div className="mb-5">
+            <div className="flex items-center justify-between gap-4">
               <div>
-                <h3 className="text-[14px] font-bold tracking-tight text-(--color-text-primary)">
+                <h3 className="text-[15px] font-semibold tracking-tight text-(--color-text-primary)">
                   全部剧情
                 </h3>
                 <p className="mt-0.5 text-[10.5px] text-(--color-text-secondary)">
@@ -296,7 +287,7 @@ export function StoriesView({
               </span>
             </div>
 
-            <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-3 scrollbar-none">
+            <div className="mt-4 flex gap-1.5 overflow-x-auto pb-1 scrollbar-none">
               {categories.map((item) => {
                 const selected = category === item;
                 return (
@@ -304,15 +295,11 @@ export function StoriesView({
                     key={item}
                     type="button"
                     onClick={() => setCategory(item)}
-                    className={`
-                      shrink-0 rounded-full border px-3.5 py-1.5
-                      text-[11.5px] font-semibold transition-colors duration-200
-                      ${
+                    className={`shrink-0 rounded-lg px-3.5 py-1.5 text-[12px] font-medium transition-colors ${
                         selected
-                          ? "border-(--color-accent) bg-(--color-accent) text-[#04140c]"
-                          : "border-(--color-border) text-(--color-text-secondary) hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
-                      }
-                    `}
+                          ? "bg-(--color-surface-muted) text-(--color-text-primary)"
+                          : "text-(--color-text-secondary) hover:bg-(--color-surface-muted)/60 hover:text-(--color-text-primary)"
+                      }`}
                   >
                     {item}
                   </button>
@@ -321,7 +308,7 @@ export function StoriesView({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {visibleStories.map((story, index) => (
               <div key={story.id} data-anim>
                 <StoryPosterCard
@@ -371,16 +358,12 @@ export function StoriesView({
  * ============================================================ */
 function FeaturedStory({ story, onOpen }) {
   const gradient =
-    "linear-gradient(120deg, #07150f 0%, #174a33 58%, #22c67d 135%)";
+    "linear-gradient(120deg, color-mix(in srgb, var(--color-accent) 16%, #0b0f0e) 0%, color-mix(in srgb, var(--color-accent) 52%, #0b0f0e) 135%)";
   const chapter = story.chapters?.[0];
 
   return (
     <article
-      className="
-        group/feature relative min-h-[330px] overflow-hidden
-        rounded-2xl border border-(--color-border)
-        bg-[#101713]
-      "
+      className="group/feature relative min-h-[260px] overflow-hidden rounded-xl border border-(--color-border)/70 bg-(--color-surface-muted)"
     >
       <div className="absolute inset-0" style={{ background: gradient }}>
         <span
@@ -402,24 +385,24 @@ function FeaturedStory({ story, onOpen }) {
       <div className="absolute inset-0 bg-gradient-to-r from-black/90 via-black/60 to-black/10" />
       <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/75 to-transparent" />
 
-      <div className="relative flex min-h-[330px] max-w-[720px] flex-col justify-end p-5 sm:p-7 lg:p-8">
+      <div className="relative flex min-h-[260px] max-w-[720px] flex-col justify-end p-6 lg:p-8">
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <span
-            className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[9.5px] font-bold uppercase tracking-[0.16em] text-[#04140c]"
+            className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[10.5px] font-medium text-(--color-accent-fg)"
             style={{ background: BRAND }}
           >
             <Sparkles className="size-3" />
             本周精选
           </span>
-          <span className="rounded-full border border-white/15 bg-black/30 px-2.5 py-1 text-[9.5px] font-semibold text-white/80 backdrop-blur-md">
+          <span className="rounded-md bg-black/30 px-2.5 py-1 text-[10.5px] font-medium text-white/80 backdrop-blur-md">
             {storyTagText(story)}
           </span>
-          <span className="rounded-full border border-white/15 bg-black/30 px-2.5 py-1 text-[9.5px] font-semibold text-white/80 backdrop-blur-md">
+          <span className="rounded-md bg-black/30 px-2.5 py-1 text-[10.5px] font-medium text-white/80 backdrop-blur-md">
             {story.length}
           </span>
         </div>
 
-        <h2 className="max-w-xl text-[28px] font-black leading-[1.08] tracking-tight text-white sm:text-[36px]">
+        <h2 className="max-w-xl text-[24px] font-semibold leading-tight tracking-tight text-white sm:text-[28px]">
           {story.title}
         </h2>
         <p className="mt-3 line-clamp-3 max-w-xl text-[12.5px] leading-relaxed text-white/75 sm:text-[13.5px]">
@@ -451,11 +434,7 @@ function FeaturedStory({ story, onOpen }) {
           <button
             type="button"
             onClick={() => onOpen(story)}
-            className="
-              inline-flex h-10 items-center gap-2 rounded-xl px-4
-              text-[12px] font-bold text-[#04140c]
-              transition-transform duration-200 group-hover/feature:-translate-y-0.5
-            "
+            className="inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[12.5px] font-semibold text-(--color-accent-fg) transition-opacity hover:opacity-90"
             style={{ background: BRAND }}
           >
             <Play className="size-3.5 fill-current" />
@@ -515,13 +494,7 @@ function StoryPosterCard({
           onOpen(story);
         }
       }}
-      className="
-        group/card flex h-full w-full flex-col overflow-hidden
-        rounded-2xl border border-(--color-border)
-        bg-(--color-surface-raised) text-left
-        transition-colors duration-300
-        hover:border-(--color-accent)/50
-      "
+      className="group/card flex h-full w-full flex-col overflow-hidden rounded-xl border border-(--color-border)/70 bg-(--color-bg-secondary) text-left transition-colors hover:border-(--color-accent)/40"
     >
       <div className="relative aspect-[4/5] overflow-hidden">
         <div
@@ -547,11 +520,11 @@ function StoryPosterCard({
         </div>
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent" />
 
-        <span className="absolute left-3 top-3 rounded-full border border-white/15 bg-black/35 px-2.5 py-1 text-[9px] font-bold text-white/85 backdrop-blur-md">
+        <span className="absolute left-3 top-3 rounded-md bg-black/35 px-2 py-1 text-[10px] font-medium text-white/85 backdrop-blur-md">
           {story.category || story.length}
         </span>
         <span
-          className="absolute right-12 top-3 inline-flex items-center gap-1 rounded-full px-2 py-1 text-[9px] font-bold text-[#04140c]"
+          className="absolute right-12 top-3 inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-medium text-(--color-accent-fg)"
           style={{ background: BRAND }}
         >
           <Flame className="size-2.5 fill-current" />
@@ -573,14 +546,14 @@ function StoryPosterCard({
           <Heart className={`size-3.5 ${isFavorited ? "fill-current" : ""}`} />
         </button>
 
-        <span className="absolute bottom-3 left-3 rounded-full border border-white/15 bg-black/35 px-2.5 py-1 text-[9.5px] font-semibold text-white/85 backdrop-blur-md">
+        <span className="absolute bottom-3 left-3 rounded-md bg-black/35 px-2 py-1 text-[10px] font-medium text-white/85 backdrop-blur-md">
           {storyTagText(story, 2)}
         </span>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col p-3.5">
+      <div className="flex min-h-0 flex-1 flex-col p-4">
         <div className="flex items-start justify-between gap-3">
-          <h4 className="line-clamp-1 text-[14.5px] font-bold tracking-tight text-(--color-text-primary)">
+          <h4 className="line-clamp-1 text-[14.5px] font-semibold tracking-tight text-(--color-text-primary)">
             {story.title}
           </h4>
           <span className="shrink-0 pt-0.5 font-mono text-[9px] tracking-[0.18em] text-(--color-text-secondary)/60">
@@ -619,8 +592,8 @@ function ContinueReading({ story, onOpen }) {
     story.chapters?.[0];
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-surface-raised) shadow-[var(--shadow-panel)]">
-      <div className="border-b border-(--color-border) px-4 py-3.5">
+    <section className="overflow-hidden rounded-xl border border-(--color-border)/70 bg-(--color-bg-secondary)">
+      <div className="border-b border-(--color-border)/60 px-4 py-3.5">
         <div className="flex items-center gap-2">
           <Clock3 className="size-3.5 text-(--color-accent)" />
           <h3 className="text-[12.5px] font-bold text-(--color-text-primary)">
@@ -661,7 +634,7 @@ function ContinueReading({ story, onOpen }) {
         <button
           type="button"
           onClick={() => onOpen(story)}
-          className="mt-4 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-(--color-accent) text-[11.5px] font-bold text-white transition-opacity hover:opacity-90"
+          className="mt-4 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-(--color-accent-strong) text-[12px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
         >
           继续阅读
           <ArrowRight className="size-3.5" />
@@ -673,8 +646,8 @@ function ContinueReading({ story, onOpen }) {
 
 function TrendingStories({ stories, onOpen }) {
   return (
-    <section className="overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-surface-raised) shadow-[var(--shadow-panel)]">
-      <div className="flex items-center justify-between border-b border-(--color-border) px-4 py-3.5">
+    <section className="overflow-hidden rounded-xl border border-(--color-border)/70 bg-(--color-bg-secondary)">
+      <div className="flex items-center justify-between border-b border-(--color-border)/60 px-4 py-3.5">
         <div className="flex items-center gap-2">
           <TrendingUp className="size-3.5 text-(--color-accent)" />
           <h3 className="text-[12.5px] font-bold text-(--color-text-primary)">
@@ -1077,13 +1050,9 @@ export default function Agents() {
   }, [agentSearch, activeTab]);
 
   const headerNode = (
-    <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-      <header className="flex flex-col gap-1.5">
-        <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.28em] text-(--color-text-secondary)">
-          <span className="h-px w-6 bg-(--color-border)" />
-          <span>{pageMeta.eyebrow}</span>
-        </div>
-        <h1 className="text-[26px] font-bold tracking-tight text-(--color-text-primary) md:text-[32px]">
+    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <header className="flex flex-col">
+        <h1 className="text-[26px] leading-[1.25] font-semibold text-(--color-text-primary)">
           {pageMeta.title}
         </h1>
         {/* <p className="text-[13px] text-(--color-text-secondary)">
@@ -1091,18 +1060,19 @@ export default function Agents() {
         </p> */}
       </header>
 
-      <div className="flex shrink-0 items-center gap-3 self-start">
+      <div className="flex shrink-0 items-center gap-2 self-start sm:self-auto">
         {activeTab === "agents" && (
-          <div className="flex h-10 w-64 shrink-0 items-center gap-2 rounded-full border border-white/10 bg-(--color-surface-raised) px-4 shadow-[var(--shadow-panel)] transition-colors focus-within:border-(--color-accent)/60">
+          <div className="flex h-9 w-60 shrink-0 items-center gap-2 rounded-lg border border-(--color-border)/70 bg-(--color-bg-secondary) px-3 transition-colors focus-within:border-(--color-accent)/60">
+            <Search className="size-4 shrink-0 text-(--color-text-muted)" />
             <input
               value={agentSearch}
               onChange={(event) => setAgentSearch(event.target.value)}
               placeholder="搜索角色、标签"
-              className="w-full bg-transparent text-[13px] text-(--color-text-primary) outline-none placeholder:text-(--color-text-secondary)"
+              className="w-full bg-transparent text-[13px] text-(--color-text-primary) outline-none placeholder:text-(--color-text-muted)"
             />
           </div>
         )}
-        <div className="inline-flex shrink-0 items-center rounded-full border border-(--color-border) bg-(--color-surface-raised)/85 p-1.5 shadow-[var(--shadow-panel)] backdrop-blur-2xl">
+        <div className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-(--color-surface-muted)/70 p-1">
           {tabs.map((t) => {
             const active = activeTab === t.key;
             return (
@@ -1112,18 +1082,16 @@ export default function Agents() {
                   setActiveTab(t.key);
                   void loadTab(t.key);
                 }}
-                className={`inline-flex h-10 items-center gap-2 rounded-full px-5 text-[12.5px] font-medium transition-all duration-300
-                  ${
+                className={`inline-flex h-8 cursor-pointer items-center gap-2 rounded-md px-4 text-[13px] font-medium transition-colors ${
                     active
-                      ? "bg-(--color-accent-strong) text-(--color-accent-fg)"
-                      : "text-(--color-text-secondary) hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
-                  }
-                `}
+                      ? "bg-(--color-bg-secondary) text-(--color-text-primary) shadow-[0_1px_2px_rgba(16,24,40,0.08)]"
+                      : "text-(--color-text-secondary) hover:text-(--color-text-primary)"
+                  }`}
               >
                 <span>{t.label}</span>
                 {t.count !== null && (
                   <span
-                    className={`tabular-nums text-[10.5px] ${
+                    className={`tabular-nums text-[11px] ${
                       active ? "opacity-70" : "opacity-60"
                     }`}
                   >
@@ -1156,9 +1124,9 @@ export default function Agents() {
   }, [activeTab]);
 
   return (
-    <div className="min-h-full bg-[radial-gradient(900px_420px_at_75%_-10%,rgba(34,197,94,.10),transparent_60%)] p-4 text-(--color-text-primary) sm:p-6 lg:p-8">
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-6">
-        <div ref={contentRef} className="flex flex-col gap-6">
+    <div className="min-h-full bg-(--color-bg-primary) px-6 pt-8 pb-20 text-(--color-text-primary)">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col">
+        <div ref={contentRef} className="flex flex-col">
           {(activeTab === "agents" || activeTab === "stories") && (
             <AgentsView
               header={headerNode}

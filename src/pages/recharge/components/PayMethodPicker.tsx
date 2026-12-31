@@ -46,10 +46,10 @@ export default function PayMethodPicker({
             type="button"
             onClick={() => onSelect(id)}
             aria-pressed={active}
-            className={`flex h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-[12px] transition-colors duration-150 ${
+            className={`flex h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-xl border px-3 text-[12px] transition-colors duration-150 ${
               active
-                ? 'border-(--color-accent) bg-(--color-accent)/5 font-medium text-(--color-text-primary)'
-                : 'border-(--color-border) text-(--color-text-secondary) hover:border-(--color-accent)/45'
+                ? 'border-(--color-accent) bg-[color-mix(in_srgb,var(--color-accent)_6%,transparent)] font-medium text-(--color-text-primary)'
+                : 'border-(--color-border)/80 text-(--color-text-secondary) hover:border-(--color-accent)/45 hover:text-(--color-text-primary)'
             }`}
           >
             <Icon

@@ -1,10 +1,5 @@
-.scrollbar-hide::-webkit-scrollbar {
-  display: none;
-}
-
-.scrollbar-hide {
-  scrollbar-width: none;
-}
+/* 滚动条统一走 index.css 全局实现 + lib/scrollbar.ts（滚动时才显示），
+   本文件不再单独定义外观。 */
 
 .dialogue-root .drop {
   background: linear-gradient(
@@ -87,7 +82,7 @@
     transparent 0
   );
   background-size: 22px 22px;
-  opacity: 0.45;
+  opacity: 0.16;
   -webkit-mask-image: radial-gradient(
     ellipse 65% 55% at 50% 42%,
     #000 0%,
@@ -106,14 +101,12 @@
     rgba(255, 255, 255, 0.11) 1px,
     transparent 0
   );
-  opacity: 0.34;
+  opacity: 0.12;
 }
 
-/* 柔光：两团大半径模糊色块，颜色取主题强调色，透明度压得很低 */
+/* 干净底色：不再铺柔光色块（节点保留，纯视觉关闭） */
 .ambient-blob {
-  position: absolute;
-  border-radius: 9999px;
-  filter: blur(90px);
+  display: none;
 }
 
 .ambient-blob--a {
@@ -136,15 +129,15 @@
 /* 时间线留白：顶栏与输入区现在都是文档流里的行，不再压在消息上，
    所以上下只需要呼吸感，不用再用 30vh 去猜悬浮输入区的高度 */
 .dialogue-timeline {
-  padding-top: clamp(0.75rem, 2vh, 1.5rem);
+  padding-top: clamp(1.25rem, 3vh, 2rem);
   padding-bottom: 0;
 }
 
 /* ============ 三栏骨架 ============ */
 /* 两侧面板宽度集中在这里，主区留白与面板本身共用同一组变量 */
 .dialogue-root {
-  --dlg-left-w: 264px;
-  --dlg-right-w: 292px;
+  --dlg-left-w: 244px;
+  --dlg-right-w: 280px;
   --dlg-column: 780px;
 }
 
@@ -152,7 +145,7 @@
 .dialogue-column {
   width: min(100%, var(--dlg-column));
   margin-inline: auto;
-  padding-inline: 1.5rem;
+  padding-inline: clamp(1rem, 3vw, 1.75rem);
 }
 
 /* 右侧刻度贴在视口边上，列内再让出一截，避免最后几个字压在刻度下。 */
@@ -168,27 +161,16 @@
 
 /* 侧栏 / 弹层的厚度：浅色靠多层柔和投影，深色主要靠描边 */
 .dialogue-panel {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.5),
-    0 24px 64px -40px rgba(15, 23, 42, 0.38);
+  box-shadow: none;
 }
 
-.dark .dialogue-panel {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.035),
-    0 30px 72px -44px rgba(0, 0, 0, 0.92);
-}
-
-/* 对话消息滚动条：默认完全隐藏，鼠标移入消息区才出现。 */
+/* 对话消息区：滚动条外观统一走全局实现；这里只保留占位稳定，
+   避免消息增减时阅读列宽度跳动。 */
 .dialogue-timeline {
   overflow-anchor: auto;
   scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
 }
 
-/* 长英文、URL、连续代码不能被气泡裁掉，必须在当前宽度内断行。
-   不挂在 [data-message-row] 上：聊天气泡面板等路径没有这个标记也要生效。 */
 .dlg-user-bubble,
 .markdown-body,
 .markdown-body p,
@@ -207,78 +189,6 @@
   overflow-x: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.dialogue-timeline:hover {
-  scrollbar-color: color-mix(in srgb, var(--dlg-text-faint) 42%, transparent)
-    transparent;
-}
-
-.dialogue-timeline::-webkit-scrollbar {
-  width: 10px;
-}
-
-.dialogue-timeline::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.dialogue-timeline::-webkit-scrollbar-thumb {
-  min-height: 48px;
-  border: 3px solid transparent;
-  border-radius: 999px;
-  background-color: transparent;
-  background-clip: padding-box;
-}
-
-.dialogue-timeline:hover::-webkit-scrollbar-thumb {
-  background-color: color-mix(
-    in srgb,
-    var(--dlg-text-faint) 42%,
-    transparent
-  );
-}
-
-.dialogue-timeline:hover::-webkit-scrollbar-thumb:hover {
-  background-color: color-mix(
-    in srgb,
-    var(--dlg-text-faint) 62%,
-    transparent
-  );
-}
-
-/* 面板内滚动条：静止时完全不可见，鼠标移入（含滚轮滚动）才显形。
-   轨道与滑块默认都是透明色，只保留占位宽度，避免列表边缘常驻一条灰线。 */
-.dialogue-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-
-.dialogue-scroll::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-.dialogue-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.dialogue-scroll::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: transparent;
-  transition: background-color 150ms ease;
-}
-
-.dialogue-scroll:hover {
-  scrollbar-color: color-mix(in srgb, var(--dlg-text-faint) 34%, transparent)
-    transparent;
-}
-
-.dialogue-scroll:hover::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--dlg-text-faint) 40%, transparent);
-}
-
-.dialogue-scroll:hover::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--dlg-text-faint) 58%, transparent);
 }
 
 /* ============ 头像坞悬停卡 ============ */
@@ -340,7 +250,7 @@
 /* 外壳只负责定位，本身不接收鼠标：中间那片空白不能挡住消息区。
    贴着滚动条左侧，比原先的刻度位置整体右移。 */
 .dialogue-rail {
-  /* 消息区右侧有 10px 滚动条（scrollbar-gutter: stable），留 12px 让刻度整列
+  /* 消息区右侧有 8px 滚动条槽（scrollbar-gutter: stable），留 12px 让刻度整列
      都在滚动条左侧 —— 既不会和滚动条抢鼠标，也已经是贴近右边缘的位置。 */
   right: 0.75rem;
   /* 比刻度本身宽：悬停命中区有横向余量，不用贴边、不用精准压在 2px 细线上 */
@@ -451,8 +361,7 @@
   border-radius: 12px;
   overflow-y: auto;
   overflow-x: hidden;
-  /* 面板自己滚动，不要第二条粗滚动条；滚到头也别带动外层 */
-  scrollbar-width: thin;
+  /* 面板自己滚动（滚动条走全局统一实现）；滚到头也别带动外层 */
   overscroll-behavior: contain;
   /* 背景直接设在面板上（不能用伪元素 —— 滚动容器里绝对定位的伪元素会跟着
      内容滚走，滚到中段就露底）。用属性切换而非 opacity，刻度才能常驻可见。 */

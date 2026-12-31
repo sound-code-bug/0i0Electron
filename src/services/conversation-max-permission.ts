@@ -13,6 +13,7 @@ import { useSyncExternalStore } from 'react'
 const STORAGE_KEY = '0i0.conversation-max-permission.v1'
 
 const listeners = new Set<() => void>()
+let storageBound = false
 
 function readGranted(): Set<string> {
   if (typeof window === 'undefined') return new Set()
@@ -44,14 +45,39 @@ function emit(): void {
   listeners.forEach((listener) => listener())
 }
 
-function subscribe(listener: () => void): () => void {
+/** 跨窗口同步：设置独立窗口撤销最大权限后，主窗口靠 storage 事件刷新。 */
+function bindStorageSync(): void {
+  if (storageBound || typeof window === 'undefined') return
+  storageBound = true
+  window.addEventListener('storage', (event) => {
+    if (event.key !== null && event.key !== STORAGE_KEY) return
+    granted = readGranted()
+    emit()
+  })
+}
+
+export function subscribeConversationMaxPermission(
+  listener: () => void,
+): () => void {
+  bindStorageSync()
   listeners.add(listener)
   return () => listeners.delete(listener)
+}
+
+function subscribe(listener: () => void): () => void {
+  return subscribeConversationMaxPermission(listener)
+}
+
+/** 本机全部已开启「最大权限」的会话 uuid（设置页汇总用）。 */
+export function listConversationMaxPermissionIds(): string[] {
+  bindStorageSync()
+  return [...granted]
 }
 
 export function isConversationMaxPermission(
   conversationId?: string | null,
 ): boolean {
+  bindStorageSync()
   if (!conversationId) return false
   return granted.has(conversationId)
 }
@@ -71,10 +97,16 @@ export function setConversationMaxPermission(
 
 /** 退出登录 / 切换账号时清空，避免下个账号继承授权 */
 export function clearConversationMaxPermissions(): void {
-  if (granted.size === 0) return
+  const hadAny = granted.size > 0
   granted = new Set()
-  persist()
-  emit()
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(STORAGE_KEY)
+    } catch {
+      // 内存态已清空，本次运行内授权已经失效。
+    }
+  }
+  if (hadAny) emit()
 }
 
 export function useConversationMaxPermission(

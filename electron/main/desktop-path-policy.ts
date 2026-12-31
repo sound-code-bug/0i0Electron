@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -255,6 +256,39 @@ export function desktopDriveLetter(target: string): string {
   return driveMatch?.[1]?.toUpperCase() ?? ''
 }
 
+/** 被阻止文件夹清单所在的设置文件（userData/app-settings.json），主进程启动时注入。 */
+let blockedFoldersSettingsFile = ''
+
+export function setBlockedFoldersSettingsFile(file: string): void {
+  blockedFoldersSettingsFile = file
+}
+
+/** 每次判定现读设置文件，设置页改完立刻生效，不用重启。 */
+export function blockedFolders(): string[] {
+  if (!blockedFoldersSettingsFile) return []
+  try {
+    const parsed = JSON.parse(
+      readFileSync(blockedFoldersSettingsFile, 'utf8'),
+    ) as { blockedFolders?: unknown }
+    if (!Array.isArray(parsed.blockedFolders)) return []
+    return parsed.blockedFolders.filter(
+      (item): item is string =>
+        typeof item === 'string' && item.trim().length > 0,
+    )
+  } catch {
+    return []
+  }
+}
+
+export function matchedBlockedFolder(target: string): string {
+  const value = String(target ?? '').trim()
+  if (!value) return ''
+  for (const root of blockedFolders()) {
+    if (isSameOrInsidePath(value, root)) return root
+  }
+  return ''
+}
+
 export function assertDesktopPathAllowed(
   target: string,
   // 保留参数以兼容现有调用；当前不再按目录做读写白名单。
@@ -264,6 +298,10 @@ export function assertDesktopPathAllowed(
   const value = String(target ?? '').trim()
   if (!value) {
     throw new Error('路径不能为空')
+  }
+  const blockedFolder = matchedBlockedFolder(value)
+  if (blockedFolder) {
+    throw new Error(`该文件夹已被阻止访问：${blockedFolder}`)
   }
   if (!forWrite) {
     const blockedRead = matchedSensitiveReadRoot(value)
@@ -294,7 +332,7 @@ export async function assertResolvedDesktopPathAllowed(
     try {
       const real = await fs.realpath(probe)
       // 目录联接可能指向受保护目录，写操作再校验一次真实路径。
-      if (forWrite) assertDesktopPathAllowed(real, allowedCDriveRoots, true)
+      assertDesktopPathAllowed(real, allowedCDriveRoots, forWrite)
       return
     } catch (error: any) {
       if (error?.code !== 'ENOENT') throw error

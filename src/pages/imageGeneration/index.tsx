@@ -57,7 +57,7 @@ function GenerationPageContent() {
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-(--dlg-bg) font-sans text-(--dlg-text)">
       {/* 左上角：当前模型标识 + 可折叠的功能/模型选择菜单 */}
-      <div className="flex h-14 shrink-0 items-center gap-3 px-4 sm:px-6">
+      <div className="mx-auto flex h-16 w-full max-w-[820px] shrink-0 items-center gap-3 px-6">
         <GenerationModeMenu
           mode={mode}
           onModeChange={changeMode}
@@ -65,7 +65,7 @@ function GenerationPageContent() {
           video={video}
         />
         {mode === 'video' && (
-          <div className="ml-auto min-w-0 truncate text-[11.5px] text-(--dlg-text-muted)">
+          <div className="ml-auto min-w-0 truncate text-[12px] text-(--dlg-text-muted)">
             {videoStatus}
           </div>
         )}
@@ -143,11 +143,11 @@ export default function GenerationPage() {
     <RequireLogin
       fallback={
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-(--dlg-bg) font-sans text-(--dlg-text)">
-      <div className="flex h-14 shrink-0 items-center gap-3 px-4 sm:px-6">
+      <div className="mx-auto flex h-16 w-full max-w-[820px] shrink-0 items-center gap-3 px-6">
         <div
           role="tablist"
           aria-label="生成模式"
-          className="inline-flex items-center gap-1 rounded-full border border-(--color-border) bg-(--color-surface-muted)/60 p-1"
+          className="inline-flex items-center gap-1 rounded-xl border border-(--color-border)/70 bg-(--color-surface-muted)/60 p-1"
         >
           {(
             [
@@ -166,7 +166,7 @@ export default function GenerationPage() {
                   : setSearchParams({}, { replace: true })
               }
               className={
-                'inline-flex h-8 cursor-pointer items-center rounded-full px-3.5 text-[12.5px] whitespace-nowrap transition-colors ' +
+                'inline-flex h-8 cursor-pointer items-center rounded-lg px-3.5 text-[12.5px] whitespace-nowrap transition-colors ' +
                 (mode === item.key
                   ? 'bg-(--color-bg-secondary) font-medium text-(--color-text-primary) shadow-[0_1px_2px_rgba(16,24,40,0.08)]'
                   : 'text-(--color-text-secondary) hover:text-(--color-text-primary)')
@@ -178,7 +178,7 @@ export default function GenerationPage() {
         </div>
       </div>
       <main className="min-h-0 flex-1 overflow-y-auto">
-        <div className="flex min-h-full items-center justify-center">
+        <div className="mx-auto flex min-h-full w-full max-w-[820px] items-center justify-center px-6 py-10">
           <LoginRequiredState />
         </div>
       </main>

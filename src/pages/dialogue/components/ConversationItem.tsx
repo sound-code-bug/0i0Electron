@@ -76,7 +76,7 @@ export default function ConversationItem({
           )}
           <span
             className={cn(
-              "min-w-0 flex-1 truncate text-[12.5px] leading-4",
+              "min-w-0 flex-1 truncate text-[13px] leading-4",
               active
                 ? "font-semibold text-white"
                 : "font-medium text-(--dlg-text-mid)",
@@ -140,7 +140,7 @@ export default function ConversationItem({
           {!generating && !waitingForInteraction && (
             <p
               className={cn(
-                "min-w-0 flex-1 truncate text-[11px] leading-4",
+                "min-w-0 flex-1 truncate text-[11.5px] leading-4",
                 active ? "text-white/85" : "text-(--dlg-text-muted)",
               )}
             >

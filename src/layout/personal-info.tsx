@@ -29,7 +29,7 @@ interface PersonalInfoProps {
 }
 
 const menuItemClass = cn(
-  "flex min-h-9 w-full cursor-pointer items-center gap-[9px] rounded-lg border-0 bg-transparent px-[9px] text-left text-xs text-(--color-sidebar-muted) transition-colors duration-150 hover:bg-white/[0.065] hover:text-(--color-sidebar-text)",
+  "flex min-h-9 w-full cursor-pointer items-center gap-[9px] rounded-lg border-0 bg-transparent px-[9px] text-left text-xs text-(--color-sidebar-muted) transition-colors duration-150 hover:bg-(--color-sidebar-hover) hover:text-(--color-sidebar-text)",
   "[&>svg]:size-[15px] [&>svg]:shrink-0 [&>span]:min-w-0 [&>span]:flex-1",
 );
 
@@ -147,8 +147,8 @@ export function PersonalInfo({
       <div
         ref={userAreaRef}
         className={cn(
-          "rounded-[9px] border border-(--color-sidebar-border) bg-white/[0.035] py-1.5 px-4",
-          collapsed && "border-transparent bg-transparent",
+          "rounded-2xl border border-(--color-sidebar-border) bg-(--color-surface-raised) px-3 py-3",
+          collapsed && "border-transparent bg-transparent p-0",
         )}
       >
         {collapsed ? (
@@ -156,14 +156,14 @@ export function PersonalInfo({
             type="button"
             title="登录 / 注册"
             onClick={() => navigate("/login")}
-            className="mx-auto grid size-10 cursor-pointer place-items-center rounded-lg text-(--color-sidebar-muted) transition-colors hover:bg-white/[0.07] hover:text-(--color-sidebar-text)"
+            className="mx-auto grid size-10 cursor-pointer place-items-center rounded-full border border-(--color-sidebar-border) bg-(--color-surface-raised) text-(--color-sidebar-muted) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-sidebar-text) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-accent)"
           >
-            <LogIn className="size-4" />
+            <LogIn className="size-5" />
           </button>
         ) : (
           <div className="space-y-2">
             <div className="flex items-center gap-2.5 px-1 pt-0.5">
-              <span className="grid size-7.5 flex-none place-items-center rounded-lg bg-white/6 text-(--color-sidebar-muted)">
+              <span className="grid size-8 flex-none place-items-center rounded-lg bg-(--color-sidebar-hover) text-(--color-sidebar-muted)">
                 <UserRound className="size-4" />
               </span>
               <span className="min-w-0 flex-1">
@@ -178,7 +178,7 @@ export function PersonalInfo({
             <button
               type="button"
               onClick={() => navigate("/login")}
-              className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-(--color-accent-strong) text-[11.5px] font-semibold text-(--color-accent-fg) transition-opacity hover:opacity-90"
+              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-[10px] bg-(--color-accent-strong) text-xs font-semibold text-(--color-accent-fg) transition-opacity hover:opacity-90"
             >
               <LogIn className="size-3.5" />
               登录 / 注册
@@ -188,7 +188,7 @@ export function PersonalInfo({
                 type="button"
                 title="外观"
                 onClick={toggleTheme}
-                className="grid size-7 cursor-pointer place-items-center rounded-[7px] border-0 bg-transparent text-(--color-sidebar-muted) transition-colors hover:bg-white/[0.07] hover:text-(--color-sidebar-text)"
+                className="grid size-7 cursor-pointer place-items-center rounded-[7px] border-0 bg-transparent text-(--color-sidebar-muted) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-sidebar-text)"
               >
                 {theme === "dark" ? (
                   <Moon className="size-3.5" />
@@ -208,20 +208,16 @@ export function PersonalInfo({
     <div ref={userAreaRef} className="relative">
       {menuOpen && (
         <div
-          className="
-            absolute bottom-[calc(100%+8px)] left-0 z-70
-            w-[min(286px,calc(100vw-24px))] overflow-hidden rounded-xl
-            border border-(--color-sidebar-border) bg-(--color-bg-sidebar) p-2
-            text-(--color-sidebar-text) shadow-[0_18px_46px_rgba(0,0,0,0.22)]
-            before:pointer-events-none before:absolute before:inset-x-0 before:top-0
-            before:h-16 before:bg-linear-to-b before:from-white/4 before:to-transparent
-            animate-[sidebar-user-menu-enter_160ms_cubic-bezier(0.22,1,0.36,1)] ml-3
-          "
+          className={cn(
+            "fixed z-[90] w-[min(286px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-surface-raised) p-1.5 text-(--color-sidebar-text) shadow-(--shadow-panel) animate-[sidebar-user-menu-enter_160ms_cubic-bezier(0.22,1,0.36,1)]",
+            // 图标栏：菜单贴着栏右侧弹出，不压住栏本身；展开态保持原位置
+            collapsed ? "bottom-3 left-[80px]" : "bottom-[68px] left-3",
+          )}
           role="menu"
           aria-label="Account menu"
         >
           <div className="flex min-w-0 items-center gap-2.5 px-2 pb-2.25 pt-1.75">
-            <span className="grid size-7.5 flex-none place-items-center rounded-lg bg-[rgba(34,198,125,0.16)] text-[11px] font-bold text-[#a8f3cd] [&>img]:object-cover overflow-hidden">
+            <span className="grid size-7.5 flex-none place-items-center overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--color-accent)_14%,transparent)] text-[11px] font-bold text-[color-mix(in_srgb,var(--color-accent)_68%,var(--color-sidebar-text))] [&>img]:object-cover">
               {userInfo?.avatar ? (
                 <img
                   src={attachUrl(userInfo.avatar)}
@@ -266,7 +262,7 @@ export function PersonalInfo({
               title="刷新积分"
               disabled={refreshingPoints}
               onClick={() => void refreshPoints()}
-              className="ml-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-(--color-sidebar-muted) transition-colors hover:bg-white/10 hover:text-(--color-sidebar-text) disabled:cursor-default disabled:opacity-60"
+              className="ml-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-(--color-sidebar-muted) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-sidebar-text) disabled:cursor-default disabled:opacity-60"
             >
               <RefreshCw
                 className={cn("size-3.5", refreshingPoints && "animate-spin")}
@@ -326,11 +322,13 @@ export function PersonalInfo({
 
       <div
         className={cn(
-          "flex w-full items-center gap-2 p-1.5 transition-colors py-2.5",
+          "flex w-full items-center gap-1 transition-colors hover:bg-(--color-sidebar-hover)",
+          collapsed ? "rounded-full px-1.5 py-1.5" : "rounded-lg px-2.5 py-1",
           menuOpen &&
-          "border-[color-mix(in_srgb,var(--color-accent)_32%,var(--color-sidebar-border))] bg-[color-mix(in_srgb,var(--color-accent)_7%,transparent)]",
+            !collapsed &&
+            "bg-[color-mix(in_srgb,var(--color-accent)_9%,transparent)]",
           collapsed &&
-          "justify-center border-transparent bg-transparent p-0 max-[900px]:justify-between max-[900px]:border-(--color-sidebar-border) max-[900px]:bg-white/[0.035] max-[900px]:p-2.25",
+            "flex-col items-center gap-2 bg-transparent p-0 hover:bg-transparent max-[900px]:flex-row max-[900px]:justify-between max-[900px]:rounded-2xl max-[900px]:bg-(--color-surface-raised) max-[900px]:p-2.25",
         )}
       >
         <button
@@ -342,10 +340,16 @@ export function PersonalInfo({
           className={cn(
             "flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[7px] border-0 bg-transparent p-0.5 text-left text-inherit",
             "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-accent)",
-            collapsed && "flex-none justify-center max-[900px]:flex-1 max-[900px]:justify-start",
+            collapsed && "flex-none justify-center p-0 max-[900px]:flex-1 max-[900px]:justify-start",
           )}
         >
-          <span className="grid size-8 flex-none place-items-center overflow-hidden rounded-full border border-white/10 bg-[rgba(34,198,125,0.16)] text-[11px] font-bold text-[#a8f3cd] [&>img]:object-cover ml-2">
+          <span
+            className={cn(
+              "grid size-10 flex-none place-items-center overflow-hidden rounded-full border border-(--color-sidebar-border) bg-[color-mix(in_srgb,var(--color-accent)_14%,transparent)] text-[11px] font-bold text-[color-mix(in_srgb,var(--color-accent)_68%,var(--color-sidebar-text))] transition-shadow [&>img]:object-cover",
+              menuOpen &&
+                "shadow-[0_0_0_2px_var(--color-bg-sidebar),0_0_0_4px_color-mix(in_srgb,var(--color-accent)_55%,transparent)]",
+            )}
+          >
             {userInfo?.avatar ? (
               <img
                 src={attachUrl(userInfo.avatar)}
@@ -357,7 +361,7 @@ export function PersonalInfo({
             )}
           </span>
           {!collapsed && (
-            <span className="min-w-0 flex-1 truncate text-[13px] text-(--color-sidebar-text)">
+            <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-(--color-sidebar-text)">
               {displayName}
             </span>
           )}
@@ -366,7 +370,9 @@ export function PersonalInfo({
         <div
           className={cn(
             "flex flex-none items-center gap-1",
-            collapsed && "hidden max-[900px]:flex",
+            // 图标栏：通知 / 微信竖排在头像上方，功能不因收起而消失
+            collapsed &&
+              "order-first flex-col gap-2 max-[900px]:order-none max-[900px]:flex-row",
           )}
         >
           {notificationsSlot}

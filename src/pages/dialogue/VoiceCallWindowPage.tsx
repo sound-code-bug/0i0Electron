@@ -23,7 +23,7 @@ import {
   startBackendListening,
   type BackendListening,
 } from "@/services/voice-asr"
-import { useVoiceCallDefaults } from "@/components/settings/useSettings"
+import { useVoiceCallDefaultsState } from "@/components/settings/useSettings"
 import VoiceWave from "@/pages/dialogue/components/VoiceWave"
 import { splitForSpeech, synthesizeSpeech } from "@/services/voice-speech"
 import { useRealtimeVoiceCall } from "@/pages/dialogue/hooks/useRealtimeVoiceCall"
@@ -121,7 +121,8 @@ export default function VoiceCallWindowPage() {
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [endedAtSeconds, setEndedAtSeconds] = useState<number | null>(null)
 
-  const defaults = useVoiceCallDefaults()
+  // defaults 异步从本机文件加载：loaded 前只是内置默认值，不能据此开麦。
+  const { defaults, loaded: defaultsLoaded } = useVoiceCallDefaultsState()
   const realtimeToolCallRef = useRef<
     (call: { callId: string; name: string; arguments: string }) => void
   >(() => {})
@@ -143,6 +144,11 @@ export default function VoiceCallWindowPage() {
   const busyRef = useRef(false)
   const micOnRef = useRef(true)
   const speakerOnRef = useRef(true)
+  /** 用户在默认值加载完之前手动改过麦克风 / 扬声器：初值应用时不再覆盖 */
+  const micTouchedRef = useRef(false)
+  const speakerTouchedRef = useRef(false)
+  /** 设置默认值初值是否已应用（只应用一次，之后由按钮控制） */
+  const defaultsAppliedRef = useRef(false)
   const endedRef = useRef(false)
   /**
    * 当前是否正在播放角色语音。
@@ -808,19 +814,9 @@ export default function VoiceCallWindowPage() {
       )
     }, 1000)
 
-    /*
-     * 语音识别现在走后端 ASR，不再依赖浏览器的 Web Speech，
-     * 所以「识别是否可用」只取决于麦克风权限，接通时按设置开麦即可。
-     */
-    const startMic = defaults.autoMicrophone
-    const startSpeaker = defaults.autoSpeaker
-    micOnRef.current = startMic
-    speakerOnRef.current = startSpeaker
-    setMicrophoneOn(startMic)
-    setSpeakerOn(startSpeaker)
-    if (startMic) {
-      void connectVoice()
-    }
+    // 麦克风 / 扬声器初值不在这里定：defaults 还没从本机文件加载完，
+    // 读到的是内置默认值（自动开麦=true），会无视用户关掉自动开麦的设置。
+    // 初值应用见下面等 defaultsLoaded 的 effect。
     // 顶栏置顶按钮和窗口实际状态对齐；窗口刚建好时主进程已按置顶打开。
     void window.voiceCallWindow
       ?.getAlwaysOnTop()
@@ -832,6 +828,33 @@ export default function VoiceCallWindowPage() {
     // 只在挂载时执行一次：之后由按钮控制。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  /*
+   * 设置默认值加载完后应用一次初值（自动开麦 / 自动扬声器）。
+   *
+   * 语音识别走后端 ASR，「识别是否可用」只取决于麦克风权限，
+   * 接通时按设置开麦即可。加载完成前用户已手动开关过的，不覆盖手动选择：
+   * 手动开麦时 toggleMicrophone 已负责 connectVoice，这里只补未手动的。
+   */
+  useEffect(() => {
+    if (!defaultsLoaded || defaultsAppliedRef.current) return
+    defaultsAppliedRef.current = true
+    if (!speakerTouchedRef.current) {
+      speakerOnRef.current = defaults.autoSpeaker
+      setSpeakerOn(defaults.autoSpeaker)
+    }
+    if (!micTouchedRef.current) {
+      micOnRef.current = defaults.autoMicrophone
+      setMicrophoneOn(defaults.autoMicrophone)
+      if (defaults.autoMicrophone) {
+        void connectVoice()
+      }
+    }
+    void window.voiceCallWindow?.syncState({
+      microphoneOn: micOnRef.current,
+      speakerOn: speakerOnRef.current,
+    })
+  }, [defaultsLoaded, defaults.autoMicrophone, defaults.autoSpeaker, connectVoice])
 
   useEffect(() => {
     if (realtime.error) setSpeechError(realtime.error)
@@ -895,6 +918,7 @@ export default function VoiceCallWindowPage() {
   }, [connecting, ended, micStream, microphoneOn, recognizing, realtime.active, realtime.assistantSpeaking, realtime.connecting, realtime.error, speaking, toolStatus, waitingReply])
 
   const toggleMicrophone = () => {
+    micTouchedRef.current = true
     const next = !micOnRef.current
     micOnRef.current = next
     setMicrophoneOn(next)
@@ -928,6 +952,7 @@ export default function VoiceCallWindowPage() {
   }
 
   const toggleSpeaker = () => {
+    speakerTouchedRef.current = true
     const next = !speakerOnRef.current
     speakerOnRef.current = next
     setSpeakerOn(next)

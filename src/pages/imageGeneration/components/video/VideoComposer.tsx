@@ -186,8 +186,8 @@ export default function VideoComposer({ generation }: Props) {
   }
 
   return (
-    <div className="shrink-0 pb-3">
-      <div className="mx-auto w-full max-w-[780px] px-6">
+    <div className="shrink-0 pb-6 pt-2">
+      <div className="mx-auto w-full max-w-[820px] px-6">
         {/* 顶部标签行：素材库（与图片共用同一份素材）/ 我的素材（可上传） */}
         <div className="mb-2 flex flex-wrap items-center gap-1.5">
           {LIBRARY_TABS.map((label) => (
@@ -229,7 +229,7 @@ export default function VideoComposer({ generation }: Props) {
         />
 
         <div
-          className={`relative rounded-2xl border bg-(--dlg-panel-solid) shadow-[0_14px_36px_-28px_rgba(0,0,0,0.5)] transition-colors ${
+          className={`relative rounded-[20px] border bg-(--dlg-panel-solid) shadow-[0_18px_44px_-32px_rgba(0,0,0,0.45)] transition-colors ${
             generating
               ? 'border-(--color-accent)/40'
               : 'border-(--dlg-border) focus-within:border-(--color-accent)/40'
@@ -290,7 +290,7 @@ export default function VideoComposer({ generation }: Props) {
                 rows={2}
                 placeholder="使用@可快速引用上传的文件，如：参考@视频1中的动作，生成@图片2和@图片3中的角色打斗的视频。"
                 aria-label="视频生成提示词"
-                className="block w-full resize-none bg-transparent py-1.5 pr-8 text-[13.5px] leading-relaxed text-(--dlg-text) outline-none [scrollbar-width:none] placeholder:text-(--dlg-text-faint) [&::-webkit-scrollbar]:hidden disabled:cursor-not-allowed disabled:opacity-60"
+                className="block w-full resize-none bg-transparent py-1.5 pr-8 text-[14px] leading-relaxed text-(--dlg-text) outline-none [scrollbar-width:none] placeholder:text-(--dlg-text-faint) [&::-webkit-scrollbar]:hidden disabled:cursor-not-allowed disabled:opacity-60"
               />
               <button
                 type="button"

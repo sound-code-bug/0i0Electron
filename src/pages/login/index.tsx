@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, MessageSquareText, PenTool, ShieldCheck } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import LoginForm from './components/LoginForm'
 import RegisterForm from './components/RegisterForm'
 import ForgotForm from './components/ForgotForm'
@@ -104,67 +104,37 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="auth-page">
-      <aside className="auth-brand-panel">
-        <div className="auth-brand-lockup">
-          <span className="auth-brand-logo">
-            <img src={logoIcon} alt="" />
+    <div className="flex min-h-full flex-col overflow-y-auto bg-(--color-bg-primary) text-(--color-text-primary)">
+      <main className="mx-auto flex w-full max-w-[440px] flex-1 flex-col justify-center px-6 py-12">
+        <button
+          type="button"
+          onClick={handleBack}
+          className="mb-8 inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px] text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
+        >
+          <ArrowLeft className="size-3.5" />
+          返回工作台
+        </button>
+
+        <div className="flex items-center gap-3">
+          <span className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary)">
+            <img src={logoIcon} alt="" className="size-7 object-contain" />
           </span>
-          <div>
-            <strong>{BRAND.name}</strong>
-            <span>AI dialogue workspace</span>
+          <div className="min-w-0">
+            <strong className="block truncate text-[15px] font-semibold">{BRAND.name}</strong>
+            <span className="block truncate text-[12px] text-(--color-text-secondary)">{BRAND.tagline}</span>
           </div>
         </div>
 
-        <div className="auth-brand-copy">
-          <p>Create · Converse · Continue</p>
-          <h1>让角色、剧情和创作留在同一个工作区。</h1>
-          <span>{BRAND.slogan}。从一句对白开始，也可以从一张参考图或一段未完成的故事继续。</span>
-        </div>
+        <h1 className="mt-8 text-[22px] font-semibold tracking-[-0.02em]">
+          {mode === 'login' ? '欢迎回来' : mode === 'register' ? '创建账户' : '重置密码'}
+        </h1>
 
-        <div className="auth-feature-list">
-          {[
-            { icon: MessageSquareText, title: '连续对话', desc: '角色上下文与历史记录' },
-            { icon: PenTool, title: '创作空间', desc: '剧情、技能与图片生成' },
-            { icon: ShieldCheck, title: '本地会话', desc: '登录状态安全保存在客户端' },
-          ].map(({ icon: Icon, title, desc }) => (
-            <div key={title} className="auth-feature">
-              <Icon className="mb-2 size-4 text-(--color-accent)" />
-              <strong>{title}</strong>
-              <span>{desc}</span>
-            </div>
-          ))}
-        </div>
-      </aside>
-
-      <section className="auth-form-panel">
-        <div className="auth-form-wrap">
-          <div className="auth-mobile-logo auth-brand-lockup">
-            <span className="auth-brand-logo">
-              <img src={logoIcon} alt="" />
-            </span>
-            <div>
-              <strong>{BRAND.name}</strong>
-              <span>AI dialogue workspace</span>
-            </div>
-          </div>
-
-          <button type="button" onClick={handleBack} className="auth-back">
-            <ArrowLeft className="size-3.5" />
-            返回工作台
-          </button>
-
-          <div>
-            <p className="workspace-page-kicker">Account access</p>
-            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-(--color-text-primary)">
-              {mode === 'login' ? '欢迎回来' : mode === 'register' ? '创建工作区账户' : '重置访问密码'}
-            </h1>
-            <p className="mt-2 text-[11px] leading-relaxed text-(--color-text-secondary)">
-              {BRAND.tagline}
-            </p>
-          </div>
-
-          <div className="auth-mode-tabs mt-7">
+        <div className="mt-6 rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary) p-6 sm:p-7">
+          <div
+            role="tablist"
+            aria-label="登录或注册"
+            className="mb-6 flex gap-0.5 rounded-xl bg-(--color-surface-muted)/80 p-1"
+          >
             {(
               [
                 { key: 'login', label: '登录' },
@@ -174,8 +144,15 @@ export default function LoginPage() {
               <button
                 key={tab.key}
                 type="button"
+                role="tab"
+                aria-selected={mode === tab.key}
                 onClick={() => setMode(tab.key)}
-                data-active={mode === tab.key ? 'true' : 'false'}
+                className={
+                  'h-9 flex-1 cursor-pointer rounded-lg text-[13px] transition-colors ' +
+                  (mode === tab.key
+                    ? 'bg-(--color-bg-secondary) font-medium text-(--color-text-primary) shadow-[0_1px_2px_rgba(16,24,40,0.08)]'
+                    : 'text-(--color-text-secondary) hover:text-(--color-text-primary)')
+                }
               >
                 {tab.label}
               </button>
@@ -185,7 +162,7 @@ export default function LoginPage() {
           {authExpired && (
             <div
               role="alert"
-              className="mb-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-400"
+              className="mb-5 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-400"
             >
               登录已失效，请重新登录
             </div>
@@ -198,14 +175,14 @@ export default function LoginPage() {
           </div>
 
           {mode !== 'forgot' && <ThirdPartyLogin callbacks={callbacks} />}
-
-          <p className="mt-6 text-center text-[10px] leading-relaxed text-(--color-text-secondary)">
-            登录 / 注册即代表你已阅读并同意
-            <span className="text-(--color-accent)">《用户协议》</span>与
-            <span className="text-(--color-accent)">《隐私政策》</span>
-          </p>
         </div>
-      </section>
+
+        <p className="mt-6 text-center text-[11px] leading-relaxed text-(--color-text-secondary)">
+          登录 / 注册即代表你已阅读并同意
+          <span className="text-(--color-accent-text)">《用户协议》</span>与
+          <span className="text-(--color-accent-text)">《隐私政策》</span>
+        </p>
+      </main>
 
       <OAuthDialog
         provider={oauthProvider}

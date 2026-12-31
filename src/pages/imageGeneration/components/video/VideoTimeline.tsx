@@ -258,7 +258,7 @@ export default function VideoTimeline({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto flex w-full max-w-[780px] flex-col gap-7 px-6 py-6">
+      <div className="mx-auto flex w-full max-w-[820px] flex-col gap-8 px-6 py-8">
         {!loadingHistory && rounds.length > 0 && (
           <div className="flex justify-end">
             <button

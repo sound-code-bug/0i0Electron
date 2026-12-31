@@ -44,7 +44,7 @@ export default function PointsPlans({
 
   return (
     <section>
-      <div className="mb-3 flex items-baseline justify-between gap-3">
+      <div className="mb-4 flex items-baseline justify-between gap-3 px-1">
         <h2 className="m-0 text-[14px] font-semibold text-(--color-text-primary)">
           选择积分套餐
         </h2>
@@ -53,12 +53,12 @@ export default function PointsPlans({
         </span>
       </div>
 
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(238px,1fr))] gap-3">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(238px,1fr))] gap-4">
         {loading ? (
           Array.from({ length: 6 }).map((_, index) => (
             <div
               key={index}
-              className="h-[176px] animate-pulse rounded-2xl border border-(--color-border) bg-(--color-bg-secondary)"
+              className="h-[176px] animate-pulse rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary)"
             />
           ))
         ) : plans.length === 0 ? (
@@ -83,12 +83,12 @@ export default function PointsPlans({
                 type="button"
                 onClick={() => onSelect(plan.id)}
                 aria-pressed={active}
-                className={`relative flex min-h-[176px] cursor-pointer flex-col rounded-2xl border p-4 text-left transition-all duration-150 ${
+                className={`relative flex min-h-[176px] cursor-pointer flex-col rounded-2xl border p-5 text-left transition-all duration-150 ${
                   active
-                    ? 'border-(--color-accent) bg-[color-mix(in_srgb,var(--color-accent)_8%,var(--color-bg-secondary))] shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_14%,transparent)]'
+                    ? 'border-(--color-accent) bg-[color-mix(in_srgb,var(--color-accent)_6%,var(--color-bg-secondary))] shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_12%,transparent)]'
                     : recommended
-                      ? 'border-(--color-accent)/45 bg-(--color-bg-secondary) shadow-[0_8px_24px_-16px_color-mix(in_srgb,var(--color-accent)_55%,transparent)] hover:border-(--color-accent)'
-                      : 'border-(--color-border) bg-(--color-bg-secondary) hover:border-(--color-accent)/50'
+                      ? 'border-(--color-border) bg-(--color-bg-secondary) hover:border-(--color-accent)/60'
+                      : 'border-(--color-border)/70 bg-(--color-bg-secondary) hover:border-(--color-accent)/50'
                 }`}
               >
                 {/* 顶部：发放方式 + 角标（选中时角标让位给对勾） */}
@@ -97,14 +97,14 @@ export default function PointsPlans({
                     {plan.bonus > 0 ? `${plan.points} + ${plan.bonus} 赠送` : '一次性到账'}
                   </span>
                   {badge && !active && (
-                    <span className="shrink-0 rounded-full bg-(--color-accent) px-1.5 py-[2px] text-[10px] font-medium text-white">
+                    <span className="shrink-0 rounded-md bg-(--color-accent-strong) px-1.5 py-[2px] text-[10px] font-medium text-(--color-accent-fg)">
                       {badge}
                     </span>
                   )}
                 </div>
 
                 {active && (
-                  <span className="absolute right-3 top-3 grid size-[18px] place-items-center rounded-full bg-(--color-accent) text-white">
+                  <span className="absolute right-3 top-3 grid size-[18px] place-items-center rounded-full bg-(--color-accent-strong) text-(--color-accent-fg)">
                     <Check className="size-3" strokeWidth={3} />
                   </span>
                 )}
@@ -128,7 +128,7 @@ export default function PointsPlans({
                   </span>
                 )}
 
-                <div className="mt-3 h-px bg-(--color-border)" />
+                <div className="mt-4 h-px bg-(--color-border)/70" />
 
                 {/* 价格行：实付次级、划线原价与省多少 */}
                 <div className="mt-2.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-1">

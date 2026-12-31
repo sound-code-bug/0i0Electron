@@ -64,6 +64,8 @@ export default function ModelProviderForm({
   )
   /** 正在跑哪种探测：只测连通性，还是顺便把模型名拉回来 */
   const [probing, setProbing] = useState<'test' | 'fetch' | null>(null)
+  /** 保存/删除进行中：等服务端确认了才提示成功并返回，失败停留在表单 */
+  const [busy, setBusy] = useState<'save' | 'remove' | null>(null)
   /*
    * 「从上游获取」拉回来的模型选择弹窗。
    *
@@ -99,6 +101,15 @@ export default function ModelProviderForm({
         next[0] = { ...next[0], isDefault: true }
       }
       return next
+    })
+  }
+
+  /** 点星标：把该模型调到第一位并设为默认（默认就是第一条），保存时落服务端 */
+  const starModelAt = (index: number) => {
+    setModels((prev) => {
+      if (index <= 0 || index >= prev.length) return prev
+      const next = [prev[index], ...prev.filter((_, i) => i !== index)]
+      return next.map((item, i) => ({ ...item, isDefault: i === 0 }))
     })
   }
 
@@ -144,8 +155,12 @@ export default function ModelProviderForm({
       const next = picked.map(
         (name) => existing.get(name) ?? { name, displayName: name, isDefault: false },
       )
-      if (next.length > 0) next[0] = { ...next[0], isDefault: true }
-      return next
+      // 之前星标的默认模型还在清单里就继续排第一，别被上游顺序顶掉
+      const starred = prev.find((item) => item.isDefault && picked.includes(item.name))
+      const ordered = starred
+        ? [next.find((item) => item.name === starred.name)!, ...next.filter((item) => item.name !== starred.name)]
+        : next
+      return ordered.map((item, i) => ({ ...item, isDefault: i === 0 }))
     })
     setPickerOpen(false)
     notify(`已更新模型列表，共 ${picked.length} 个`)
@@ -235,10 +250,20 @@ export default function ModelProviderForm({
         displayName: item.displayName?.trim() || undefined,
       }))
       .filter((item) => item.name !== '')
+      // 默认就是第一条：星标调序后第一条即默认，其余清掉标记
+      .map((item, i) => ({ ...item, isDefault: i === 0 }))
 
     if (cleanedModels.length === 0) {
       notify('至少添加一个模型名', 'error')
       return
+    }
+    const seenNames = new Set<string>()
+    for (const item of cleanedModels) {
+      if (seenNames.has(item.name)) {
+        notify(`模型标识重复：${item.name}`, 'error')
+        return
+      }
+      seenNames.add(item.name)
     }
 
     const payload = {
@@ -252,22 +277,38 @@ export default function ModelProviderForm({
       compat,
     }
 
-    if (provider) {
-      updateProvider(provider.id, payload)
-      notify(`已更新「${trimmedName}」`)
-    } else {
-      addProvider(payload)
-      notify(`已添加「${trimmedName}」`)
+    if (busy) return
+    setBusy('save')
+    try {
+      if (provider) {
+        await updateProvider(provider.id, payload)
+        notify(`已更新「${trimmedName}」`)
+      } else {
+        await addProvider(payload)
+        notify(`已添加「${trimmedName}」`)
+      }
+      onSaved(trimmedName)
+    } catch (error) {
+      // 服务端没确认就不报成功、不返回，表单内容原样留着改完再存
+      notify(`保存失败：${error instanceof Error ? error.message : String(error)}`, 'error')
+    } finally {
+      setBusy(null)
     }
-    onSaved(trimmedName)
   }
 
-  const remove = () => {
-    if (!provider) return
+  const remove = async () => {
+    if (!provider || busy) return
     if (!window.confirm(`删除「${provider.name}」？已选它的对话会回到角色默认模型。`)) return
-    removeProvider(provider.id)
-    notify(`已删除「${provider.name}」`)
-    onBack()
+    setBusy('remove')
+    try {
+      await removeProvider(provider.id)
+      notify(`已删除「${provider.name}」`)
+      onBack()
+    } catch (error) {
+      notify(`删除失败：${error instanceof Error ? error.message : String(error)}`, 'error')
+    } finally {
+      setBusy(null)
+    }
   }
 
   return (
@@ -439,6 +480,18 @@ export default function ModelProviderForm({
                   />
                   <button
                     type="button"
+                    onClick={() => starModelAt(index)}
+                    aria-label={index === 0 ? '当前默认模型' : `把第 ${index + 1} 个模型设为默认`}
+                    aria-pressed={index === 0}
+                    title={index === 0 ? '默认模型（第一条）' : '设为默认（移到第一位）'}
+                    className={`flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-(--color-sidebar-hover) ${
+                      index === 0 ? 'text-(--color-accent)' : 'text-(--color-text-muted) hover:text-(--color-text-primary)'
+                    }`}
+                  >
+                    <Star className="size-3.5" fill={index === 0 ? 'currentColor' : 'none'} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => removeModelAt(index)}
                     aria-label={`删除第 ${index + 1} 个模型`}
                     className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-(--color-text-muted) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)"
@@ -459,7 +512,7 @@ export default function ModelProviderForm({
           </button>
         </div>
         <p className="text-[11px] leading-relaxed text-(--color-text-secondary)">
-          第一个是默认模型；显示名只影响界面，发给上游的始终是左边的模型标识。
+          点星标把模型移到第一位并设为默认模型，保存后同步到服务器；显示名只影响界面，发给上游的始终是左边的模型标识。
         </p>
       </div>
 
@@ -581,10 +634,11 @@ export default function ModelProviderForm({
           <button
             type="button"
             onClick={() => void remove()}
-            className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-red-500 transition-colors hover:bg-red-500/10"
+            disabled={busy !== null}
+            className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-red-500 transition-colors hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Trash2 className="size-3.5" aria-hidden="true" />
-            删除供应商
+            {busy === 'remove' ? '删除中…' : '删除供应商'}
           </button>
         ) : (
           <span className="text-[11px] text-(--color-text-secondary)">
@@ -595,16 +649,18 @@ export default function ModelProviderForm({
           <button
             type="button"
             onClick={onBack}
-            className="h-9 cursor-pointer rounded-lg px-4 text-[13px] text-(--color-text-primary) ring-1 ring-(--color-border) transition-colors hover:bg-(--color-sidebar-hover)"
+            disabled={busy !== null}
+            className="h-9 cursor-pointer rounded-lg px-4 text-[13px] text-(--color-text-primary) ring-1 ring-(--color-border) transition-colors hover:bg-(--color-sidebar-hover) disabled:cursor-not-allowed disabled:opacity-50"
           >
             取消
           </button>
           <button
             type="button"
             onClick={() => void save()}
-            className="h-9 cursor-pointer rounded-lg bg-(--color-accent) px-4 text-[13px] font-medium text-(--color-accent-fg) transition-opacity hover:opacity-90"
+            disabled={busy !== null}
+            className="h-9 cursor-pointer rounded-lg bg-(--color-accent) px-4 text-[13px] font-medium text-(--color-accent-fg) transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {isEditing ? '保存' : '添加供应商'}
+            {busy === 'save' ? '保存中…' : isEditing ? '保存' : '添加供应商'}
           </button>
         </div>
 

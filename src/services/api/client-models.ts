@@ -16,7 +16,9 @@
  * - GET    /client/conversations/:uuid/members            群聊成员 + 各自模型
  * - PUT    /client/conversations/:uuid/members/:agentId/model  给成员设模型
  *
- * Key 不在这些接口里：用户的 Key 只存在本机（window.modelKeys）。
+ * 桌面端 Key 只存在本机（window.modelKeys），不随这些接口发送。
+ * 注意：供应商下的模型后端按 id 返回、没有排序字段，也不回读用户级默认；
+ * 星标调序靠 modelStore 本机记录在同步后排回第一，并调 PUT /client/models/default。
  */
 import { get, put, post, del } from '@/utils/request'
 import type { ClientApiResult } from './client-settings'

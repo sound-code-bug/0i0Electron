@@ -90,7 +90,7 @@ export default function RechargeRecordsPage() {
         description="查看套餐购买、自定义充值到账与支付记录"
         icon={ReceiptText}
       >
-        <div className="workspace-canvas">
+        <div className="mx-auto w-full max-w-[980px] px-6 py-10 sm:px-8">
           <LoginRequiredState />
         </div>
       </AppPageShell>
@@ -113,9 +113,9 @@ export default function RechargeRecordsPage() {
         </button>
       }
     >
-      <div className="workspace-canvas flex min-h-full flex-col gap-4">
-        <section className="grid gap-3 sm:grid-cols-3">
-          <div className="rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-4">
+      <div className="mx-auto flex min-h-full w-full max-w-[980px] flex-col gap-6 px-6 py-8 sm:px-8 lg:py-10">
+        <section className="grid gap-4 sm:grid-cols-3">
+          <div className="rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary) p-5">
             <div className="flex items-center justify-between">
               <span className="text-[11.5px] text-(--color-text-secondary)">
                 当前积分余额
@@ -126,7 +126,7 @@ export default function RechargeRecordsPage() {
               {points ?? '—'}
             </p>
           </div>
-          <div className="rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-4">
+          <div className="rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary) p-5">
             <span className="text-[11.5px] text-(--color-text-secondary)">
               累计到账积分
             </span>
@@ -134,7 +134,7 @@ export default function RechargeRecordsPage() {
               {stats.totalPoints}
             </p>
           </div>
-          <div className="rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-4">
+          <div className="rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary) p-5">
             <span className="text-[11.5px] text-(--color-text-secondary)">
               累计充值金额
             </span>

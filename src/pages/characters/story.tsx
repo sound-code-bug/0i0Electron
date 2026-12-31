@@ -73,8 +73,8 @@ export default function StoriesPage() {
       description="选择一个世界观继续故事"
       icon={Sparkles}
     >
-      <div className="p-4">
-        <label className="mb-4 flex h-9 max-w-sm items-center gap-2 rounded-xl border border-(--color-border) bg-(--color-bg-secondary) px-3">
+      <div className="mx-auto w-full max-w-[1200px] px-6 pt-8 pb-20 lg:px-10">
+        <label className="mb-6 flex h-9 max-w-sm items-center gap-2 rounded-lg border border-(--color-border)/70 bg-(--color-bg-secondary) px-3.5">
           <Search className="size-3.5 text-(--color-text-secondary)" />
           <input
             value={keyword}
@@ -88,7 +88,7 @@ export default function StoriesPage() {
           <CardGridSkeleton
             count={6}
             coverClassName="aspect-[16/7]"
-            className="grid-cols-1 sm:grid-cols-2 xl:grid-cols-3"
+            className="grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3"
           />
         ) : loadFailed ? (
           <EmptyState
@@ -104,13 +104,13 @@ export default function StoriesPage() {
             ]}
           />
         ) : filtered.length ? (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
             {filtered.map((story) => (
               <button
                 key={story.id}
                 type="button"
                 onClick={() => openStory(story)}
-                className="overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) text-left transition-colors hover:border-(--color-accent)/40"
+                className="overflow-hidden rounded-xl border border-(--color-border)/70 bg-(--color-bg-secondary) text-left transition-colors hover:border-(--color-accent)/40"
               >
                 <div className="flex h-28 items-center justify-center bg-(--color-surface-muted)">
                   {story.image ? (
@@ -123,7 +123,7 @@ export default function StoriesPage() {
                     <BookOpen className="size-6 text-(--color-text-secondary)" />
                   )}
                 </div>
-                <div className="p-4">
+                <div className="mx-auto w-full max-w-[1200px] px-6 pt-8 pb-20 lg:px-10">
                   <h2 className="text-sm font-medium text-(--color-text-primary)">
                     {story.name}
                   </h2>

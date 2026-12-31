@@ -11,6 +11,9 @@ import {
 import { clearCachedMessages } from '@/services/message-cache'
 import { resetInteractionStore } from '@/services/interaction-tools'
 import { clearConversationMaxPermissions } from '@/services/conversation-max-permission'
+import { clearAllAgentSystemPermissions } from '@/services/system-permissions'
+import { clearAllVirtualLifeComputerAwareness } from '@/services/virtual-life-computer-awareness'
+import { clearPrivateImagePolicy } from '@/services/private-image-policy'
 import { clearExecutionFirstModes } from '@/services/execution-first-mode'
 import { useNotificationStore } from '@/stores/notificationStore'
 import { clearAllBodyProfiles } from '@/utils/body-profile'
@@ -52,14 +55,19 @@ const USER_SCOPED_STORAGE_KEYS = [
   'dialogue:pinned-conversations',
   // 会话级「最大权限」授权：换账号必须失效
   '0i0.conversation-max-permission.v1',
+  // 本机画面策略：换账号恢复「不出本机」默认
+  '0i0.private-image-policy.v1',
   // 会话级「执行优先」模式：换账号必须失效
   '0i0.execution-first-mode.v1',
 ]
 
 /** 与当前用户绑定、必须随登出清理的 localStorage 键前缀 */
 const USER_SCOPED_STORAGE_PREFIXES = [
-  // 每个 Agent 的系统权限
+  // 每个 Agent 的系统权限（含迁移标记）
   '0i0.agent-system-permissions.v1:',
+  '0i0.agent-system-permissions-migrations.',
+  // 会话级「允许访问电脑」授权
+  '0i0.virtual-life-computer-awareness.v1:',
   // Hermes 记忆（含旧版固定键 hermes-facts 与按用户隔离的 hermes-facts:<uid>）
   'hermes-facts',
 ]
@@ -127,7 +135,13 @@ export function clearUserScopedState(): void {
     /* 交互 store 尚未初始化时忽略 */
   }
 
-  // 会话级最大权限授权
+  // 权限与电脑使用：单项权限 / 电脑访问 / 本机画面 / 会话最大权限
+  // 一并清空（含各服务内存缓存），下个账号不继承授权。
+  // 终端审批模式是设备级偏好且默认即最大权限，清掉反而会从手动审核
+  // 回退到全开，故保留用户在本机的选择。
+  clearAllAgentSystemPermissions()
+  clearAllVirtualLifeComputerAwareness()
+  clearPrivateImagePolicy()
   clearConversationMaxPermissions()
   // 会话级执行优先模式
   clearExecutionFirstModes()

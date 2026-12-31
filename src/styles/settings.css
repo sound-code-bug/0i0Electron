@@ -1,32 +1,70 @@
 /*
- * 设置窗口直接复用主程序的主题变量。
- * 左侧导航和右侧内容共享同一张画布，只在交互态使用主题强调色，
- * 避免独立窗口里出现两块高对比面板。
+ * 设置界面视觉语言（参照 Muse 设置图二/图三）：
+ * 左导航选中为灰色胶囊，右侧大标题 + 分组小标题 + 灰卡片行，
+ * 行内左标题/说明、右开关/分段/文字按钮；浅色浅灰卡、深色深灰卡。
+ * 全部颜色走 theme.css 变量，主题颜色切换时开关/按钮/选中图标跟随。
  */
 .settings-window,
 .settings-shell {
-  --settings-canvas: var(--color-bg-primary);
+  /* 浅色：白画布 + 浅灰卡；侧栏比画布略灰一档 */
+  --settings-canvas: var(--color-bg-secondary);
+  --settings-sidebar: var(--color-bg-primary);
+  --settings-card: var(--color-bg-primary);
   --settings-surface: var(--color-bg-secondary);
   --settings-muted-surface: color-mix(
     in srgb,
-    var(--color-bg-secondary) 54%,
+    var(--color-text-primary) 6%,
     transparent
   );
-  --settings-selected: color-mix(in srgb, var(--color-accent) 11%, transparent);
-  --settings-selected-strong: color-mix(
+  --settings-selected: color-mix(
     in srgb,
-    var(--color-accent) 16%,
+    var(--color-text-primary) 9%,
     transparent
   );
   --settings-hover: color-mix(
     in srgb,
-    var(--color-text-primary) 4.5%,
+    var(--color-text-primary) 5%,
     transparent
   );
   --settings-hairline: color-mix(
     in srgb,
-    var(--color-text-primary) 7.5%,
+    var(--color-text-primary) 8%,
     transparent
+  );
+  --settings-segmented-active: var(--color-bg-secondary);
+}
+
+.dark .settings-window,
+.dark .settings-shell {
+  /* 深色：近黑画布 + 深灰卡（图二/图三的层级），侧栏与画布同底 */
+  --settings-canvas: var(--color-bg-primary);
+  --settings-sidebar: var(--color-bg-primary);
+  --settings-card: var(--color-surface-raised);
+  --settings-surface: var(--color-surface-raised);
+  --settings-muted-surface: color-mix(
+    in srgb,
+    var(--color-text-primary) 8%,
+    transparent
+  );
+  --settings-selected: color-mix(
+    in srgb,
+    var(--color-text-primary) 14%,
+    transparent
+  );
+  --settings-hover: color-mix(
+    in srgb,
+    var(--color-text-primary) 7%,
+    transparent
+  );
+  --settings-hairline: color-mix(
+    in srgb,
+    var(--color-text-primary) 9%,
+    transparent
+  );
+  --settings-segmented-active: color-mix(
+    in srgb,
+    var(--color-text-primary) 16%,
+    var(--color-surface-raised)
   );
 }
 
@@ -34,23 +72,15 @@
 .app-window.settings-window {
   border-radius: var(--app-window-radius, 10px);
   border-color: var(--app-window-border);
-  background:
-    radial-gradient(
-      860px 420px at 58% -20%,
-      color-mix(in srgb, var(--color-accent) 5%, transparent),
-      transparent 72%
-    ),
-    var(--settings-canvas);
+  background: var(--settings-canvas);
 }
 
 .settings-shell {
-  background:
-    radial-gradient(
-      820px 400px at 58% -18%,
-      color-mix(in srgb, var(--color-accent) 4.5%, transparent),
-      transparent 72%
-    ),
-    var(--settings-canvas);
+  background: var(--settings-canvas);
+}
+
+.settings-sidebar {
+  background: var(--settings-sidebar);
 }
 
 .settings-titlebar {
@@ -69,15 +99,14 @@
 
 .settings-search-input {
   border: 1px solid transparent;
-  background: color-mix(in srgb, var(--settings-surface) 58%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dlg-text) 3%, transparent);
+  background: var(--settings-muted-surface);
   transition:
     background-color 160ms ease,
     box-shadow 160ms ease;
 }
 
 .settings-search-input:hover {
-  background: color-mix(in srgb, var(--settings-surface) 78%, transparent);
+  background: color-mix(in srgb, var(--color-text-primary) 8%, transparent);
 }
 
 .settings-search-input:focus {
@@ -88,12 +117,13 @@
     0 0 0 3px color-mix(in srgb, var(--color-accent) 7%, transparent);
 }
 
+/* 左导航：选中灰胶囊（图二），图标带一点主题色表明当前页 */
 .settings-nav-item {
+  border-radius: 999px;
   color: var(--color-text-secondary);
   transition:
     color 150ms ease,
-    background-color 150ms ease,
-    box-shadow 150ms ease;
+    background-color 150ms ease;
 }
 
 .settings-nav-item:hover {
@@ -102,33 +132,29 @@
 }
 
 .settings-nav-item.is-active {
-  color: var(--color-accent-text);
+  color: var(--color-text-primary);
   background: var(--settings-selected);
-  box-shadow: inset 0 0 0 1px
-    color-mix(in srgb, var(--color-accent) 7%, transparent);
+}
+
+.settings-nav-item.is-active svg {
+  color: var(--color-accent-text);
 }
 
 .settings-nav-item.is-active:hover {
-  background: var(--settings-selected-strong);
+  background: color-mix(in srgb, var(--color-text-primary) 12%, transparent);
 }
 
 .settings-section-label {
-  color: var(--color-text-muted);
-  letter-spacing: 0.04em;
+  color: var(--color-text-secondary);
+  letter-spacing: 0.02em;
 }
 
-.settings-group {
-  border-radius: 18px;
-  background: color-mix(
-    in srgb,
-    var(--color-bg-secondary) 64%,
-    transparent
-  );
-  box-shadow:
-    0 1px 0 color-mix(in srgb, #ffffff 46%, transparent) inset,
-    0 12px 32px -28px
-      color-mix(in srgb, var(--color-text-primary) 24%, transparent);
-  backdrop-filter: blur(16px);
+/* 分组灰卡片与特色卡（账户头/帮助头）：平面无投影，靠明度与画布分层 */
+.settings-group,
+.settings-feature-card {
+  border-radius: 14px;
+  border: 1px solid var(--settings-hairline);
+  background: var(--settings-card);
 }
 
 .settings-row {
@@ -136,34 +162,202 @@
 }
 
 .settings-row:hover {
-  background: color-mix(in srgb, var(--color-text-primary) 2.8%, transparent);
+  background: color-mix(in srgb, var(--color-text-primary) 3%, transparent);
 }
 
-.settings-feature-card {
-  border-radius: 18px;
+/* ---- 统一控件：胶囊按钮 / 文字按钮 / 输入框 / 芯片 / 列表瓷砖 ---- */
+.settings-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--settings-muted-surface);
+  color: var(--color-text-primary);
+  font-size: 12.5px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    opacity 140ms ease;
+}
+
+.settings-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-text-primary) 10%, transparent);
+}
+
+.settings-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.settings-btn-primary {
+  border-color: transparent;
+  background: var(--color-accent-strong);
+  color: var(--color-accent-fg);
+  font-weight: 500;
+}
+
+.settings-btn-primary:hover:not(:disabled) {
+  background: var(--color-accent-hover);
+}
+
+.settings-btn-accent {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  color: var(--color-accent-text);
+  font-weight: 500;
+}
+
+.settings-btn-accent:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+
+/* 参考图的蓝色文字按钮：颜色走主题色，选蓝色圆点时即为蓝色 */
+.settings-btn-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 2px;
+  border: none;
+  background: transparent;
+  color: var(--color-accent-text);
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 140ms ease;
+}
+
+.settings-btn-text:hover:not(:disabled) {
+  opacity: 0.75;
+}
+
+.settings-btn-text:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.settings-btn-danger {
+  border-color: transparent;
+  background: color-mix(in srgb, #ef4444 9%, transparent);
+  color: #dc2626;
+}
+
+.dark .settings-btn-danger {
+  color: #f87171;
+}
+
+.settings-btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, #ef4444 15%, transparent);
+}
+
+.settings-input {
+  border: 1px solid var(--settings-hairline);
+  background: var(--settings-canvas);
+  color: var(--color-text-primary);
+  outline: none;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.settings-input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.settings-input:focus {
+  border-color: color-mix(in srgb, var(--color-accent) 45%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 8%, transparent);
+}
+
+.settings-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--settings-muted-surface);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.settings-chip:hover {
+  color: var(--color-text-primary);
+}
+
+.settings-chip.is-active {
+  border-color: transparent;
+  background: var(--settings-selected);
+  color: var(--color-text-primary);
+  font-weight: 500;
+}
+
+/* 模型供应商等二列瓷砖：与分组灰卡同一表面语言 */
+.settings-tile {
+  border-radius: 14px;
+  border: 1px solid var(--settings-hairline);
+  background: var(--settings-card);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.settings-tile:hover {
   background: color-mix(
     in srgb,
-    var(--color-bg-secondary) 64%,
-    transparent
+    var(--color-text-primary) 4%,
+    var(--settings-card)
   );
-  box-shadow:
-    0 1px 0 color-mix(in srgb, #ffffff 46%, transparent) inset,
-    0 12px 32px -28px
-      color-mix(in srgb, var(--color-text-primary) 24%, transparent);
-  backdrop-filter: blur(16px);
 }
 
-.dark .settings-group,
-.dark .settings-feature-card {
+/* 主题颜色圆点：选中双环（卡片色间隔 + 主题色外环），勾选居中 */
+.settings-accent-dot {
+  position: relative;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 999px;
+  border: none;
+  cursor: pointer;
+  color: #ffffff;
+  transition:
+    transform 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.settings-accent-dot:hover {
+  transform: scale(1.08);
+}
+
+.settings-accent-dot.is-active {
   box-shadow:
-    0 1px 0 color-mix(in srgb, #ffffff 4%, transparent) inset,
-    0 16px 38px -30px rgba(0, 0, 0, 0.75);
+    0 0 0 2px var(--settings-card),
+    0 0 0 4px var(--color-accent);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .settings-search-input,
   .settings-nav-item,
-  .settings-row {
+  .settings-row,
+  .settings-btn,
+  .settings-btn-text,
+  .settings-chip,
+  .settings-tile,
+  .settings-accent-dot {
     transition: none;
   }
 }

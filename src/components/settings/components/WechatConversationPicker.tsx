@@ -57,7 +57,7 @@ export default function WechatConversationPicker({
 
   return (
     <SettingRow
-      icon={<MessagesSquare className="size-4" />}
+      icon={<MessagesSquare className="size-[18px]" />}
       label="微信使用会话"
       desc="选择 ClawBot 继续使用哪个已有会话；自动新建会在首条微信消息时创建"
     >

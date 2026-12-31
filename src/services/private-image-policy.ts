@@ -15,6 +15,22 @@ export type PrivateImagePolicy = 'local-only' | 'model-ephemeral'
 
 const STORAGE_KEY = '0i0.private-image-policy.v1'
 const listeners = new Set<() => void>()
+let storageBound = false
+
+/** 跨窗口同步：设置独立窗口改了策略，主窗口靠 storage 事件刷新内存态。 */
+function bindStorageSync(): void {
+  if (storageBound || typeof window === 'undefined') return
+  storageBound = true
+  window.addEventListener('storage', (event) => {
+    if (event.key !== null && event.key !== STORAGE_KEY) return
+    const next = normalize(
+      event.key === null ? null : event.newValue,
+    )
+    if (next === current) return
+    current = next
+    emit()
+  })
+}
 
 function normalize(value: unknown): PrivateImagePolicy {
   return value === 'model-ephemeral' ? 'model-ephemeral' : 'local-only'
@@ -34,6 +50,7 @@ function emit(): void {
 }
 
 export function getPrivateImagePolicy(): PrivateImagePolicy {
+  bindStorageSync()
   return current
 }
 
@@ -57,8 +74,31 @@ export function setPrivateImagePolicy(next: PrivateImagePolicy): void {
 }
 
 export function subscribePrivateImagePolicy(listener: () => void): () => void {
+  bindStorageSync()
   listeners.add(listener)
   return () => listeners.delete(listener)
+}
+
+/** 退出登录 / 切换账号时恢复默认：本机画面不出本机。 */
+export function clearPrivateImagePolicy(): void {
+  const changed = current !== 'local-only'
+  current = 'local-only'
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(STORAGE_KEY)
+    } catch {
+      // 内存态已恢复默认，本次运行内仍然生效。
+    }
+  }
+  if (changed) emit()
+}
+
+export function usePrivateImagePolicy(): PrivateImagePolicy {
+  return useSyncExternalStore(
+    subscribePrivateImagePolicy,
+    getPrivateImagePolicy,
+    () => 'local-only',
+  )
 }
 
 export function useCanSendPrivateImages(): boolean {

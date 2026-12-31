@@ -158,14 +158,35 @@ export function buildVoiceCacheKey(input: {
   emotion?: string;
   intensity?: number;
   voiceProfileVersion?: string;
+  /**
+   * 实际合成用的音色 / 模型 / 语速（设置页「应用到普通语音回复」开启时传入）。
+   * 纳入缓存键后，换音色或语速会生成新音频，不会命中旧音色的缓存；
+   * 不传时与历史键完全一致，旧语音条重播仍命中原文件。
+   */
+  voice?: string;
+  voiceModelId?: number | null;
+  speed?: number;
 }): string {
   const version = String(input.voiceProfileVersion ?? "").trim() || "current";
+  const voice = String(input.voice ?? "").trim();
+  const voiceModelId =
+    typeof input.voiceModelId === "number" && input.voiceModelId > 0
+      ? input.voiceModelId
+      : null;
+  const speed =
+    typeof input.speed === "number" && Number.isFinite(input.speed)
+      ? Math.round(input.speed * 100) / 100
+      : null;
   const digest = hashSpeechKey(JSON.stringify([
     input.agentId ?? 0,
     input.text,
     input.emotion ?? "",
     typeof input.intensity === "number" ? input.intensity : null,
     version,
+    // 只有显式指定音色/语速时才改变摘要段，历史键保持不变。
+    ...(voice || voiceModelId || (speed !== null && speed !== 1)
+      ? [voice, voiceModelId, speed]
+      : []),
   ]));
   return `tts:v1:${input.agentId ?? 0}:${encodeURIComponent(version)}:${digest}`;
 }
@@ -372,6 +393,9 @@ export async function synthesizeSpeechWithMeta(
       emotion: options.emotion,
       intensity: options.intensity,
       voiceProfileVersion: options.voiceProfileVersion,
+      voice: options.voice,
+      voiceModelId: options.modelId,
+      speed: options.speed,
     });
   const response = await clientFetch(
     `${resolveApiBaseURL()}/client/voice/synthesize`,

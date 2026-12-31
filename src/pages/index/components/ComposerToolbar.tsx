@@ -71,7 +71,7 @@ export default function ComposerToolbar({
   onPrimaryAction,
 }: ComposerToolbarProps) {
   return (
-    <div className="flex items-center justify-between gap-2 px-2 py-1.5">
+    <div className="flex items-center justify-between gap-2 px-2.5 py-2">
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
         {/* 已选中的创作：以标签的形式显示在输入框内 */}
         {picked.map((item) => {
@@ -189,10 +189,10 @@ export default function ComposerToolbar({
         <button
           type="button"
           data-slot="home-send-button"
-          className={`relative flex size-8 cursor-pointer items-center justify-center rounded-[10px] transition-all ${
+          className={`relative flex size-8 cursor-pointer items-center justify-center rounded-full transition-all ${
             listening
-              ? "scale-105 bg-(--color-accent) text-white shadow-[0_0_0_4px_color-mix(in_srgb,var(--color-accent)_22%,transparent)]"
-              : "bg-(--color-accent) text-white shadow-[0_1px_2px_rgba(16,24,40,0.18),0_6px_16px_-8px_color-mix(in_srgb,var(--color-accent)_60%,transparent)] hover:bg-(--color-accent-hover) hover:-translate-y-px disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:translate-y-0 disabled:hover:bg-(--color-accent)"
+              ? "bg-(--color-accent-strong) text-(--color-accent-fg)"
+              : "bg-(--color-accent-strong) text-(--color-accent-fg) hover:opacity-90 disabled:cursor-not-allowed disabled:bg-(--color-surface-muted) disabled:text-(--color-text-muted)"
           }`}
           disabled={!listening && !canSend}
           onClick={onPrimaryAction}

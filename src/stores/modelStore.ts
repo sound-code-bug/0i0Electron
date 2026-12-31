@@ -9,6 +9,7 @@ import {
   fetchAvailableModels,
   fetchProviders,
   setConversationMemberModel,
+  setDefaultUserModel,
   updateModel,
   updateProvider,
   type ApiProvider,
@@ -128,6 +129,14 @@ interface ModelStoreState {
   /** 上次从服务端同步的状态 */
   syncStatus: 'idle' | 'loading' | 'ready' | 'offline'
   syncError?: string
+  /**
+   * 每个供应商星标的默认模型（服务端模型行 id），按供应商服务端 id 索引。
+   *
+   * 后端模型没有排序字段、列表按 id 返回，也不回读用户级默认，
+   * 所以星标调序靠这份本机记录在同步后把默认模型排回第一位；
+   * 同时星标会调 PUT /client/models/default 把默认写到服务端。
+   */
+  defaultModelByProvider: Record<string, number>
   syncFromServer: () => Promise<void>
   addProvider: (input: Omit<UserModelProvider, 'id' | 'createdAt' | 'updatedAt'>) => Promise<UserModelProvider | null>
   updateProvider: (id: string, patch: Partial<Omit<UserModelProvider, 'id' | 'createdAt'>>) => Promise<void>
@@ -164,9 +173,13 @@ function fromProtocol(protocol: ProviderProtocol): ApiFormat {
 }
 
 /** 服务端供应商 → 本地结构（Key 稍后从本机补） */
-function fromApi(provider: ApiProvider, keys: string[]): UserModelProvider {
+function fromApi(
+  provider: ApiProvider,
+  keys: string[],
+  defaultModelId?: number,
+): UserModelProvider {
   const modelIds: Record<string, number> = {}
-  const models: ProviderModelEntry[] = provider.models.map((model: ApiUserModel) => {
+  const mapped: ProviderModelEntry[] = provider.models.map((model: ApiUserModel) => {
     modelIds[model.model_identifier] = model.id
     return {
       name: model.model_identifier,
@@ -175,6 +188,14 @@ function fromApi(provider: ApiProvider, keys: string[]): UserModelProvider {
       remoteModelId: model.id,
     }
   })
+  // 星标的默认模型排第一（默认就是第一条）；没记录就按服务端 id 顺序的第一条
+  const starredIndex = defaultModelId
+    ? mapped.findIndex((model) => model.remoteModelId === defaultModelId)
+    : -1
+  const models =
+    starredIndex > 0
+      ? [mapped[starredIndex], ...mapped.filter((_, i) => i !== starredIndex)]
+      : mapped
   if (models.length > 0) models[0].isDefault = true
 
   return {
@@ -231,6 +252,16 @@ function assertKeysSaved(saved: boolean): void {
   )
 }
 
+/** 接口返回 status 非 200 就是没保存成功，不能只 await 不看结果 */
+function assertApiOk(
+  result: { status: number; info?: string } | null | undefined,
+  fallback: string,
+): void {
+  if (result && result.status !== 200) {
+    throw new Error(result.info || fallback)
+  }
+}
+
 /**
  * 供应商与模型。
  *
@@ -245,6 +276,7 @@ export const useModelStore = create<ModelStoreState>()(
       conversationModels: {},
       platformModels: [],
       syncStatus: 'idle',
+      defaultModelByProvider: {},
 
       syncFromServer: async () => {
         if (!getClientToken()) {
@@ -303,7 +335,9 @@ export const useModelStore = create<ModelStoreState>()(
             const keys = (keysStatus[String(provider.id)]?.count ?? 0) > 0
               ? await readLocalKeys(provider.id)
               : []
-            providers.push(fromApi(provider, keys))
+            providers.push(
+              fromApi(provider, keys, get().defaultModelByProvider[String(provider.id)]),
+            )
           }
 
           set({ providers, syncStatus: 'ready' })
@@ -331,6 +365,9 @@ export const useModelStore = create<ModelStoreState>()(
           preset_id: input.presetId,
           format: fromProtocol(input.protocol),
           base_url: input.baseUrl,
+          // 首次填写的请求头/兼容选项也要发，不然保存完同步回来就没了
+          headers: input.headers,
+          compat: input.compat,
           models: input.models.map((model) => ({
             model_identifier: model.name,
             display_name: model.displayName?.trim() || model.name,
@@ -341,12 +378,42 @@ export const useModelStore = create<ModelStoreState>()(
           throw new Error(result.info || '保存失败')
         }
 
-        const provider = result.data
+        let provider = result.data
+        /*
+         * 同地址+格式已有供应商时后端会复用它，但复用分支不写 headers/compat。
+         * 返回值和填写的不一致就再调一次更新接口补上，不能假装存上了。
+         */
+        const headersDiffer =
+          JSON.stringify(provider.headers ?? []) !== JSON.stringify(input.headers ?? [])
+        const compatDiffer =
+          JSON.stringify(provider.compat ?? {}) !== JSON.stringify(input.compat ?? {})
+        if (headersDiffer || compatDiffer) {
+          const patched = await updateProvider(provider.id, {
+            headers: input.headers,
+            compat: input.compat,
+          })
+          assertApiOk(patched, '请求头/兼容选项保存失败')
+          provider = patched.data
+        }
+
         // Key 只写本机，不进服务端；写不进去要当场报错，不能悄悄丢掉
         assertKeysSaved(await writeLocalKeys(provider.id, input.apiKeys))
 
-        const mapped = fromApi(provider, input.apiKeys)
-        set((state) => ({ providers: [...state.providers, mapped] }))
+        // 新建时模型按填写顺序创建，第一条（星标的）就是默认，记下它的服务端 id
+        const firstModel = provider.models.find(
+          (model) => model.model_identifier === input.models[0]?.name,
+        )
+        const mapped = fromApi(provider, input.apiKeys, firstModel?.id)
+        set((state) => ({
+          // 复用已有供应商时别在列表里塞第二份
+          providers: [
+            ...state.providers.filter((item) => item.remoteId !== provider.id),
+            mapped,
+          ],
+          defaultModelByProvider: firstModel
+            ? { ...state.defaultModelByProvider, [String(provider.id)]: firstModel.id }
+            : state.defaultModelByProvider,
+        }))
         return mapped
       },
 
@@ -380,13 +447,16 @@ export const useModelStore = create<ModelStoreState>()(
         }
 
         try {
-          await updateProvider(current.remoteId, {
-            name: patch.name,
-            format: patch.protocol ? fromProtocol(patch.protocol) : undefined,
-            base_url: patch.baseUrl,
-            headers: patch.headers,
-            compat: patch.compat,
-          })
+          assertApiOk(
+            await updateProvider(current.remoteId, {
+              name: patch.name,
+              format: patch.protocol ? fromProtocol(patch.protocol) : undefined,
+              base_url: patch.baseUrl,
+              headers: patch.headers,
+              compat: patch.compat,
+            }),
+            '保存失败',
+          )
 
           // Key 变化只落本机
           if (patch.apiKeys) {
@@ -397,34 +467,79 @@ export const useModelStore = create<ModelStoreState>()(
           if (patch.models) {
             const previous = new Map(current.models.map((model) => [model.name, model]))
             const nextNames = new Set(patch.models.map((model) => model.name))
+            const remoteIdByName = new Map<string, number>()
 
             for (const model of patch.models) {
               const existing = previous.get(model.name)
               if (!existing) {
-                await createModel(current.remoteId, {
+                const created = await createModel(current.remoteId, {
                   model_identifier: model.name,
                   // 展示名和请求用的模型标识分开，用户可以填中文名
                   display_name: model.displayName?.trim() || model.name,
                 })
+                assertApiOk(created, `模型「${model.name}」保存失败`)
+                if (created.data?.id) remoteIdByName.set(model.name, created.data.id)
                 continue
               }
               const nextDisplay = model.displayName?.trim() || model.name
               const prevDisplay = existing.displayName?.trim() || existing.name
               const remoteModelId = existing.remoteModelId ?? current.modelIds?.[model.name]
-              if (nextDisplay !== prevDisplay && remoteModelId) {
-                await updateModel(remoteModelId, { display_name: nextDisplay })
+              if (remoteModelId) remoteIdByName.set(model.name, remoteModelId)
+              if (nextDisplay !== prevDisplay) {
+                if (!remoteModelId) {
+                  throw new Error(`模型「${model.name}」缺少服务端 id，展示名无法保存`)
+                }
+                assertApiOk(
+                  await updateModel(remoteModelId, { display_name: nextDisplay }),
+                  `模型「${model.name}」保存失败`,
+                )
               }
             }
             for (const [name, existing] of previous) {
               if (!nextNames.has(name)) {
                 const remoteModelId = existing.remoteModelId ?? current.modelIds?.[name]
-                if (remoteModelId) await deleteModel(remoteModelId)
+                if (remoteModelId) {
+                  assertApiOk(await deleteModel(remoteModelId), `模型「${name}」删除失败`)
+                }
+              }
+            }
+
+            /*
+             * 星标默认：第一条变了（点星标调序、删掉原默认、新模型排第一）
+             * 就把新的第一条写成服务端用户级默认，并记在本机，
+             * 同步后仍排第一。后端没有排序字段，光调本地顺序存不下。
+             */
+            const nextFirst = patch.models[0]
+            if (nextFirst && nextFirst.name !== current.models[0]?.name) {
+              const defaultId = remoteIdByName.get(nextFirst.name)
+              if (!defaultId) {
+                throw new Error(`默认模型「${nextFirst.name}」缺少服务端 id，无法设为默认`)
+              }
+              assertApiOk(await setDefaultUserModel(defaultId), '默认模型保存失败')
+              set((state) => ({
+                defaultModelByProvider: {
+                  ...state.defaultModelByProvider,
+                  [String(current.remoteId)]: defaultId,
+                },
+              }))
+            } else if (nextFirst) {
+              // 第一条没变也把记录补齐，老数据同步后别再回退到 id 顺序
+              const defaultId = remoteIdByName.get(nextFirst.name)
+              if (defaultId) {
+                set((state) => ({
+                  defaultModelByProvider: {
+                    ...state.defaultModelByProvider,
+                    [String(current.remoteId)]: defaultId,
+                  },
+                }))
               }
             }
           }
         } catch (error) {
           rollback()
           set({ syncError: error instanceof Error ? error.message : String(error) })
+          // 部分接口可能已经成功，拉一次服务端真值，避免本地回滚和服务端对不上
+          void get().syncFromServer()
           throw error
         }
 
@@ -452,14 +567,19 @@ export const useModelStore = create<ModelStoreState>()(
           await writeLocalKeys(current.remoteId, [])
         }
 
-        set((state) => ({
-          providers: state.providers.filter((item) => item.id !== id),
-          conversationModels: Object.fromEntries(
-            Object.entries(state.conversationModels).filter(
-              ([, selection]) => !selection.id.startsWith(`${id}::`),
+        set((state) => {
+          const defaultModelByProvider = { ...state.defaultModelByProvider }
+          if (current.remoteId) delete defaultModelByProvider[String(current.remoteId)]
+          return {
+            providers: state.providers.filter((item) => item.id !== id),
+            defaultModelByProvider,
+            conversationModels: Object.fromEntries(
+              Object.entries(state.conversationModels).filter(
+                ([, selection]) => !selection.id.startsWith(`${id}::`),
+              ),
             ),
-          ),
-        }))
+          }
+        })
       },
 
       /* 新建自定义模型：同样只认服务端结果，失败直接抛 */
@@ -483,12 +603,30 @@ export const useModelStore = create<ModelStoreState>()(
 
           if (result.status !== 200) throw new Error(result.info || '保存失败')
 
-          const provider = result.data
+          let provider = result.data
+          /*
+           * 同地址+格式已有供应商时后端复用它，复用分支不写 full_url。
+           * 和填写的不一致就补调更新接口，不能假装存上了。
+           */
+          if (Boolean(provider.full_url) !== Boolean(input.fullUrl)) {
+            const patched = await updateProvider(provider.id, { full_url: input.fullUrl })
+            assertApiOk(patched, '完整 URL 设置保存失败')
+            provider = patched.data
+          }
           assertKeysSaved(await writeLocalKeys(provider.id, [input.apiKey]))
 
-          // 高级参数挂在模型行上，创建后再补一次
-          const modelRow = provider.models[0]
-          if (modelRow) {
+          /*
+           * 高级参数挂在模型行上，创建后再补一次。
+           * 按模型标识找行：复用已有供应商时 models[0] 是别人的旧模型，
+           * 拿它补参数会把旧模型改掉、新条目还指向旧行。
+           */
+          const modelRow = provider.models.find(
+            (model) => model.model_identifier === input.modelId,
+          )
+          if (!modelRow) {
+            throw new Error('模型已提交但服务端没有返回这一行，请刷新后确认')
+          }
+          assertApiOk(
             await updateModel(modelRow.id, {
               display_name: input.displayName,
               series: input.series,
@@ -501,8 +639,9 @@ export const useModelStore = create<ModelStoreState>()(
               temperature: input.temperature,
               top_p: input.topP,
               top_k: input.topK,
-            })
-          }
+            }),
+            '模型参数保存失败',
+          )
 
           const entry: CustomModelEntry = {
             ...local,
@@ -540,24 +679,69 @@ export const useModelStore = create<ModelStoreState>()(
         }
 
         try {
-          await updateModel(current.remoteId, {
-            display_name: patch.displayName,
-            series: patch.series,
-            context_input: patch.contextInput,
-            context_output: patch.contextOutput,
-            tool_rounds: patch.toolRounds,
-            vision: patch.vision,
-            thinking_param: patch.thinkingParam,
-            thinking_values: patch.thinkingValues,
-            temperature: patch.temperature,
-            top_p: patch.topP,
-            top_k: patch.topK,
-          })
+          /*
+           * 地址/格式/完整 URL 挂在隐式供应商上，模型 ID 挂在模型行上，
+           * 两边都要发。以前只发高级参数，改了地址界面上像改了、服务端还是旧的。
+           * 后端核对：更新供应商收 format/base_url/full_url，
+           * 更新模型收 model_identifier，都能改。
+           */
+          const providerPatch: {
+            format?: ApiFormat
+            base_url?: string
+            full_url?: boolean
+          } = {}
+          if (patch.format !== undefined && patch.format !== current.format) {
+            providerPatch.format = patch.format
+          }
+          if (patch.baseUrl !== undefined && patch.baseUrl !== current.baseUrl) {
+            providerPatch.base_url = patch.baseUrl
+          }
+          if (patch.fullUrl !== undefined && patch.fullUrl !== current.fullUrl) {
+            providerPatch.full_url = patch.fullUrl
+          }
+          if (Object.keys(providerPatch).length > 0 && !current.providerRemoteId) {
+            throw new Error('这条模型缺少供应商信息，地址/格式无法保存到服务器')
+          }
+
+          assertApiOk(
+            await updateModel(current.remoteId, {
+              model_identifier: patch.modelId,
+              display_name: patch.displayName,
+              series: patch.series,
+              context_input: patch.contextInput,
+              context_output: patch.contextOutput,
+              tool_rounds: patch.toolRounds,
+              vision: patch.vision,
+              thinking_param: patch.thinkingParam,
+              thinking_values: patch.thinkingValues,
+              temperature: patch.temperature,
+              top_p: patch.topP,
+              top_k: patch.topK,
+            }),
+            '保存失败',
+          )
+
+          if (Object.keys(providerPatch).length > 0 && current.providerRemoteId) {
+            const patched = await updateProvider(current.providerRemoteId, providerPatch)
+            if (patched.status !== 200) {
+              // 供应商没改成，把刚改的模型 ID 尽量改回去，别留一半新一半旧
+              if (patch.modelId && patch.modelId !== current.modelId) {
+                await updateModel(current.remoteId, {
+                  model_identifier: current.modelId,
+                }).catch(() => undefined)
+              }
+              throw new Error(patched.info || '地址/格式保存失败')
+            }
+          }
 
           if (patch.apiKey && current.providerRemoteId) {
             assertKeysSaved(
               await writeLocalKeys(current.providerRemoteId, [patch.apiKey]),
             )
+          }
+          // 供应商列表里的地址/格式同步成新值，别等下次打开面板才对上
+          if (Object.keys(providerPatch).length > 0) {
+            void get().syncFromServer()
           }
         } catch (error) {
           rollback()
@@ -571,22 +755,65 @@ export const useModelStore = create<ModelStoreState>()(
         const current = get().customModels.find((item) => item.id === id)
         if (!current) return
 
+        let deletedProviderId: number | undefined
         if (current.remoteId) {
           if (!getClientToken()) throw new Error('未登录，无法删除服务器上的配置')
-          const result = await deleteModel(current.remoteId)
-          if (result && result.status !== 200) {
-            throw new Error(result.info || '删除失败')
+
+          /*
+           * 自定义模型底下是隐式供应商。只删模型行会留一个空供应商，
+           * 同步后在「已接入」里冒出来。先查服务端这个供应商下还有几个模型：
+           * 只剩这一条就连供应商一起删（后端级联删模型和覆盖项）；
+           * 还有别的模型（同地址复用过）就只删这一条，别误删别人的。
+           */
+          let providerModelCount: number | null = null
+          if (current.providerRemoteId) {
+            const listed = await fetchProviders()
+            if (listed.status !== 200 || !Array.isArray(listed.data)) {
+              throw new Error(listed.info || '无法确认这个模型所在的供应商，未删除')
+            }
+            const owner = listed.data.find((item) => item.id === current.providerRemoteId)
+            providerModelCount = owner ? owner.models.length : 0
+          }
+
+          if (current.providerRemoteId && providerModelCount !== null && providerModelCount <= 1) {
+            const result = await deleteProvider(current.providerRemoteId)
+            if (result && result.status !== 200) {
+              throw new Error(result.info || '删除失败')
+            }
+            deletedProviderId = current.providerRemoteId
+            await writeLocalKeys(current.providerRemoteId, [])
+          } else {
+            const result = await deleteModel(current.remoteId)
+            if (result && result.status !== 200) {
+              // 服务端已经没有这一行了，本地幽灵条目直接清掉，别让用户删不掉
+              if (!(result.info || '').includes('不存在')) {
+                throw new Error(result.info || '删除失败')
+              }
+            }
           }
         }
 
-        set((state) => ({
-          customModels: state.customModels.filter((item) => item.id !== id),
-          conversationModels: Object.fromEntries(
-            Object.entries(state.conversationModels).filter(
-              ([, selection]) => !(selection.kind === 'custom' && selection.id === id),
+        set((state) => {
+          const defaultModelByProvider = { ...state.defaultModelByProvider }
+          if (deletedProviderId) delete defaultModelByProvider[String(deletedProviderId)]
+          return {
+            customModels: state.customModels.filter((item) => item.id !== id),
+            providers: deletedProviderId
+              ? state.providers.filter((item) => item.remoteId !== deletedProviderId)
+              : state.providers,
+            defaultModelByProvider,
+            conversationModels: Object.fromEntries(
+              Object.entries(state.conversationModels).filter(
+                ([, selection]) =>
+                  !(selection.kind === 'custom' && selection.id === id) &&
+                  !(
+                    deletedProviderId &&
+                    selection.id.startsWith(`${deletedProviderId}::`)
+                  ),
+              ),
             ),
-          ),
-        }))
+          }
+        })
       },
 
       setConversationModel: async (key, selection) => {
@@ -694,6 +921,7 @@ export const useModelStore = create<ModelStoreState>()(
         providers: state.providers.map((provider) => ({ ...provider, apiKeys: [] })),
         customModels: state.customModels.map((model) => ({ ...model, apiKey: '' })),
         conversationModels: state.conversationModels,
+        defaultModelByProvider: state.defaultModelByProvider,
         // 平台清单不落本地：它由后台控制可见性，缓存会导致关掉的模型还在显示
       }),
     },

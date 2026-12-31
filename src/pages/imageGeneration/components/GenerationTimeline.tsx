@@ -240,7 +240,7 @@ export default function GenerationTimeline({ generation }: Props) {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto flex w-full max-w-[780px] flex-col gap-7 px-6 py-6">
+      <div className="mx-auto flex w-full max-w-[820px] flex-col gap-8 px-6 py-8">
         {!loadingHistory && rounds.length > 0 && (
           <div className="flex justify-end">
             <button
@@ -275,8 +275,8 @@ export default function GenerationTimeline({ generation }: Props) {
         )}
 
         {!loadingHistory && rounds.length === 0 && (
-          <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
-            <div className="flex size-14 items-center justify-center rounded-2xl bg-(--dlg-surface)">
+          <div className="flex flex-col items-center justify-center gap-3 py-20 text-center">
+            <div className="flex size-12 items-center justify-center rounded-2xl bg-(--dlg-surface)">
               <ImageIcon className="size-6 text-(--dlg-text-muted)" />
             </div>
             <p className="text-[14px] font-medium text-(--dlg-text)">开始你的第一次生成</p>

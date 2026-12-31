@@ -99,7 +99,7 @@
   overflow-y: auto;
   border-right: 1px solid var(--rule);
   background: var(--paper);
-  scrollbar-width: thin;
+  /* 滚动条走 index.css 全局统一实现 */
 }
 
 .agent-item {

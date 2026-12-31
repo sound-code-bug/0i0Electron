@@ -3,11 +3,13 @@ import {
   BrowserWindow,
   clipboard,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
   nativeTheme,
   net,
+  powerSaveBlocker,
   session,
   shell,
   Tray,
@@ -31,6 +33,7 @@ import { readCurrentMedia } from './current-media'
 import { loadWindowIcon } from './window-icon'
 import {
   assertResolvedDesktopPathAllowed,
+  setBlockedFoldersSettingsFile,
   availableDesktopDrives,
   desktopWorkspaceRoot,
   isPathInside,
@@ -170,6 +173,9 @@ function resolveUserDataDir(): string {
 }
 
 app.setPath('userData', resolveUserDataDir())
+setBlockedFoldersSettingsFile(
+  path.join(app.getPath('userData'), 'app-settings.json'),
+)
 
 const APP_DISPLAY_NAME = '0i0 Studio'
 const APP_USER_MODEL_ID = 'com.0i0.studio'
@@ -215,6 +221,25 @@ if (!isDevelopmentInstance && !app.requestSingleInstanceLock()) {
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let isQuitting = false
+/**
+ * 设置补全（主进程侧状态）：
+ * - trayVisible：启动默认开；渲染层启动后经 tray:set-visible 推送云同步设置，
+ *   主进程不读云设置。关托盘时若主窗正隐藏，先把主窗显示出来防失联。
+ * - minimizeToTray：渲染层经 app:set-minimize-to-tray 同步推送，默认关。
+ *   开启且托盘可见时，主窗 minimize 事件后 hide 到托盘（任务栏不留按钮）；
+ *   托盘不可见时不 hide，保持普通最小化，防无路可回。
+ * - closeBehavior：渲染层经 app:set-close-behavior 同步推送，默认 ask。
+ *   ask/minimize 时系统关闭（Alt+F4 等）隐藏到托盘；ask 的确认弹窗仍由
+ *   渲染层 X 按钮触发，系统关闭无法弹窗，隐藏后发 window:close-hidden 通知。
+ *   防呆：托盘不可见时 ask/minimize 的关闭一律真正退出，绝不只 hide 无路可回。
+ * - startHidden：开机自启 startHidden 时登录项带 --hidden，首帧不显示主窗，
+ *   托盘点击 / second-instance（无 --hidden）仍可唤醒。
+ */
+let trayVisible = true
+type CloseBehavior = 'ask' | 'minimize' | 'quit'
+let closeBehavior: CloseBehavior = 'ask'
+let minimizeToTray = false // 渲染层推送，见 app:set-minimize-to-tray
+const startHidden = process.argv.includes('--hidden')
 let quitUpdateHandled = false
 let unreadNotificationCount = 0
 const preload = path.join(__dirname, '../preload/index.mjs')
@@ -312,6 +337,7 @@ function updateUnreadNotificationCount(count: number) {
 }
 
 function createTray() {
+  trayVisible = true
   if (tray) return
   const image = nativeImage
     .createFromPath(applicationIconPath())
@@ -322,9 +348,22 @@ function createTray() {
   rebuildTrayMenu()
 }
 
+function destroyTray() {
+  trayVisible = false
+  if (tray) {
+    tray.destroy()
+    tray = null
+  }
+  // 防呆：托盘关掉时主窗若正隐藏到托盘，立刻显示，避免无入口找回。
+  if (win && !win.isDestroyed() && !win.isVisible()) {
+    win.show()
+    win.focus()
+  }
+}
+
 async function showMainWindow() {
   if (!win || win.isDestroyed()) {
-    await createWindow()
+    await createWindow({ showOnReady: true })
   }
   if (!win) return
   if (win.isMinimized()) win.restore()
@@ -332,7 +371,7 @@ async function showMainWindow() {
   win.focus()
 }
 
-async function createWindow() {
+async function createWindow(options: { showOnReady?: boolean } = {}) {
   win = new BrowserWindow({
     title: APP_DISPLAY_NAME,
     icon: applicationWindowIcon(),
@@ -409,8 +448,28 @@ async function createWindow() {
 
   win.on('close', (event) => {
     if (isQuitting) return
+    // quit：真退出。托盘不可见时 ask/minimize 也真退出（防呆，见状态注释），
+    // 否则隐藏后没有任何入口能把窗口找回来。
+    if (closeBehavior === 'quit' || !trayVisible || !tray) {
+      event.preventDefault()
+      isQuitting = true
+      app.quit()
+      return
+    }
     event.preventDefault()
     win?.hide()
+    // 通知渲染层：本次是系统关闭被隐藏（ask 无法弹窗），渲染层可选提示。
+    win?.webContents.send('window:close-hidden', { closeBehavior })
+  })
+
+  // 最小化到托盘：只挂主窗（设置窗等子窗最小化不连带隐藏主窗）。
+  // minimize 事件在窗口已最小化后派发，此时 hide() 把任务栏按钮一并收走；
+  // 托盘点击走 showMainWindow：restore + show + focus，可正常找回。
+  // 防呆：托盘不可见时绝不 hide，保持普通最小化到任务栏。
+  win.on('minimize', () => {
+    if (!minimizeToTray || !trayVisible || !tray) return
+    if (!win || win.isDestroyed()) return
+    win.hide()
   })
 
   // 窗口外框由渲染层自绘（透明窗口 + CSS 圆角描边）：
@@ -626,6 +685,9 @@ async function createWindow() {
   const revealWindow = () => {
     if (revealed || !win || win.isDestroyed()) return
     revealed = true
+    // --hidden（开机自启静默启动）：首帧与 4 秒兜底都不显示；
+    // 托盘点击 / second-instance 走 showMainWindow 显式 show，不受影响。
+    if (options.showOnReady === false) return
     win.show()
   }
   win.once('ready-to-show', revealWindow)
@@ -762,7 +824,7 @@ app.whenReady().then(async () => {
   if (installing) return
   createTray()
   registerDesktopControlHandlers()
-  await createWindow()
+  await createWindow({ showOnReady: !startHidden })
 })
 
 // GPU / 子进程崩溃：白屏最常见的来源，必须留痕
@@ -813,7 +875,9 @@ app.on('window-all-closed', () => {  win = null
   // 关闭窗口只隐藏到托盘，由托盘菜单显式退出。
 })
 
-app.on('second-instance', () => {
+app.on('second-instance', (_event, argv) => {
+  // 登录项在已运行时再次拉起（带 --hidden）不要把窗口弹出来。
+  if (argv.includes('--hidden')) return
   void showMainWindow()
 })
 
@@ -822,6 +886,9 @@ app.on('activate', () => {
 })
 
 app.on('before-quit', (event) => {
+  // 保持唤醒 / 全局快捷键随应用退出释放，不留系统级占用。
+  stopKeepAwake()
+  globalShortcut.unregisterAll()
   for (const registry of skillRegistries.values()) registry.stop()
   skillRegistries.clear()
   skillRegistryStarting.clear()
@@ -880,6 +947,260 @@ ipcMain.handle('app:quit', () => {
 
 /** 「关于」页展示的应用版本：开发态读项目 package.json，安装包读打包时写入的 version */
 ipcMain.handle('app:get-version', () => app.getVersion())
+
+/**
+ * 设置补全 IPC（具名 API window.appSettings，通道登记在 preload NAMED_*）。
+ * 设置面板在独立设置窗里，因此这些通道放行 main + settings 两个可信角色；
+ * webview / 外部页面仍被 ipc-trust 拒绝。
+ */
+const APP_SETTINGS_ROLES = { roles: ['main', 'settings'] as const }
+
+interface LoginItemState {
+  supported: boolean
+  openAtLogin: boolean
+  startHidden: boolean
+  reason?: string
+}
+
+function loginItemState(): LoginItemState {
+  // 开发态 process.execPath 指向 electron 本体，写登录项只会开机拉起
+  // electron 空壳，如实报不支持，不假装已开启。Linux 无此 API 同样不支持。
+  if (!app.isPackaged) {
+    return {
+      supported: false,
+      openAtLogin: false,
+      startHidden: false,
+      reason: '开发态不支持开机自启，请在打包版中设置',
+    }
+  }
+  if (process.platform !== 'win32' && process.platform !== 'darwin') {
+    return {
+      supported: false,
+      openAtLogin: false,
+      startHidden: false,
+      reason: '当前平台不支持开机自启',
+    }
+  }
+  // Windows 登录项按 path+args 匹配，--hidden 与无参是两条不同记录，
+  // 两个变体都查，才能如实报 openAtLogin / startHidden。
+  const plain = app.getLoginItemSettings({ path: process.execPath, args: [] })
+  const hidden = app.getLoginItemSettings({
+    path: process.execPath,
+    args: ['--hidden'],
+  })
+  return {
+    supported: true,
+    openAtLogin: plain.openAtLogin || hidden.openAtLogin,
+    startHidden: hidden.openAtLogin,
+  }
+}
+
+ipcMain.handle('app:get-login-item', (event) => {
+  assertTrustedIpcSender(event, 'app:get-login-item', APP_SETTINGS_ROLES)
+  return loginItemState()
+})
+
+ipcMain.handle(
+  'app:set-login-item',
+  (event, input: { openAtLogin?: unknown; startHidden?: unknown } = {}) => {
+    assertTrustedIpcSender(event, 'app:set-login-item', APP_SETTINGS_ROLES)
+    const before = loginItemState()
+    if (!before.supported) {
+      return { ...before, ok: false, error: before.reason }
+    }
+    if (typeof input?.openAtLogin !== 'boolean') {
+      return { ...before, ok: false, error: 'openAtLogin 必须是布尔值' }
+    }
+    const openAtLogin = input.openAtLogin
+    const wantHidden = openAtLogin && input.startHidden === true
+    try {
+      app.setLoginItemSettings({
+        openAtLogin,
+        path: process.execPath,
+        args: wantHidden ? ['--hidden'] : [],
+      })
+      if (!openAtLogin) {
+        // 两个参数变体都清，避免旧的 --hidden 登录项残留。
+        app.setLoginItemSettings({
+          openAtLogin: false,
+          path: process.execPath,
+          args: ['--hidden'],
+        })
+      }
+    } catch (error) {
+      return {
+        ...loginItemState(),
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+    // 回读系统真实状态再返回，不拿请求值冒充结果。
+    return { ...loginItemState(), ok: true }
+  },
+)
+
+/** 打开应用数据目录：路径固定 userData，不接受渲染层传入的任意路径。 */
+ipcMain.handle('app:open-user-data-directory', async (event) => {
+  assertTrustedIpcSender(
+    event,
+    'app:open-user-data-directory',
+    APP_SETTINGS_ROLES,
+  )
+  const target = app.getPath('userData')
+  const error = await shell.openPath(target)
+  return error
+    ? { ok: false, path: target, error }
+    : { ok: true, path: target }
+})
+
+/** 最小化到托盘：托盘不可见时拒绝隐藏（返回 false），防无路可回。 */
+ipcMain.handle('window:hide-to-tray', (event) => {
+  assertTrustedIpcSender(event, 'window:hide-to-tray', APP_SETTINGS_ROLES)
+  if (!trayVisible || !tray || !win || win.isDestroyed()) return false
+  win.hide()
+  return true
+})
+
+ipcMain.handle('tray:get-visible', (event) => {
+  assertTrustedIpcSender(event, 'tray:get-visible', APP_SETTINGS_ROLES)
+  return { visible: trayVisible && Boolean(tray) }
+})
+
+ipcMain.handle('tray:set-visible', (event, visible: unknown) => {
+  assertTrustedIpcSender(event, 'tray:set-visible', APP_SETTINGS_ROLES)
+  if (visible === true) createTray()
+  else if (visible === false) destroyTray()
+  return { visible: trayVisible && Boolean(tray) }
+})
+
+ipcMain.handle('app:get-close-behavior', (event) => {
+  assertTrustedIpcSender(event, 'app:get-close-behavior', APP_SETTINGS_ROLES)
+  return { closeBehavior }
+})
+
+/**
+ * 同步推送通道（ipcRenderer.send）：渲染层启动后与每次改设置时推送，
+ * 保证 Alt+F4 到达主进程 close 事件前 closeBehavior 已是最新值。
+ */
+ipcMain.on('app:set-close-behavior', (event, behavior: unknown) => {
+  try {
+    assertTrustedIpcSender(event, 'app:set-close-behavior', APP_SETTINGS_ROLES)
+  } catch {
+    return
+  }
+  if (
+    behavior === 'ask' ||
+    behavior === 'minimize' ||
+    behavior === 'quit'
+  ) {
+    closeBehavior = behavior
+  }
+})
+
+/**
+ * 同步推送通道（ipcRenderer.send）：渲染层启动后与每次改设置时推送
+ * 「最小化到托盘」偏好，主进程 minimize 事件按此决定是否 hide。
+ */
+ipcMain.on('app:set-minimize-to-tray', (event, enabled: unknown) => {
+  try {
+    assertTrustedIpcSender(event, 'app:set-minimize-to-tray', APP_SETTINGS_ROLES)
+  } catch {
+    return
+  }
+  if (typeof enabled === 'boolean') {
+    minimizeToTray = enabled
+  }
+})
+
+/**
+ * 应用行为：保持唤醒（powerSaveBlocker prevent-display-sleep）与
+ * 全局快捷键（Ctrl+Shift+O 显示/隐藏主窗口）。
+ * 状态只活在主进程内存里，偏好由渲染层保存并在启动后推送；
+ * 每次设置都回读真实状态返回，快捷键被其它程序占用时如实报 ok=false。
+ */
+const GLOBAL_SHORTCUT_ACCELERATOR = 'CommandOrControl+Shift+O'
+let keepAwakeBlockerId: number | null = null
+
+function appBehaviorState() {
+  return {
+    keepAwake:
+      keepAwakeBlockerId !== null &&
+      powerSaveBlocker.isStarted(keepAwakeBlockerId),
+    globalShortcut: globalShortcut.isRegistered(GLOBAL_SHORTCUT_ACCELERATOR),
+    accelerator: GLOBAL_SHORTCUT_ACCELERATOR,
+  }
+}
+
+function stopKeepAwake() {
+  if (keepAwakeBlockerId !== null) {
+    if (powerSaveBlocker.isStarted(keepAwakeBlockerId)) {
+      powerSaveBlocker.stop(keepAwakeBlockerId)
+    }
+    keepAwakeBlockerId = null
+  }
+}
+
+function toggleMainWindowFromShortcut() {
+  if (win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) {
+    win.hide()
+    return
+  }
+  void showMainWindow()
+}
+
+ipcMain.handle('app:get-app-behavior', (event) => {
+  assertTrustedIpcSender(event, 'app:get-app-behavior', APP_SETTINGS_ROLES)
+  return appBehaviorState()
+})
+
+ipcMain.handle('app:set-keep-awake', (event, enabled: unknown) => {
+  assertTrustedIpcSender(event, 'app:set-keep-awake', APP_SETTINGS_ROLES)
+  if (typeof enabled !== 'boolean') {
+    return { ...appBehaviorState(), ok: false, error: 'enabled 必须是布尔值' }
+  }
+  try {
+    if (enabled) {
+      if (!appBehaviorState().keepAwake) {
+        keepAwakeBlockerId = powerSaveBlocker.start('prevent-display-sleep')
+      }
+    } else {
+      stopKeepAwake()
+    }
+  } catch (error) {
+    return {
+      ...appBehaviorState(),
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+  return { ...appBehaviorState(), ok: true }
+})
+
+ipcMain.handle('app:set-global-shortcut', (event, enabled: unknown) => {
+  assertTrustedIpcSender(event, 'app:set-global-shortcut', APP_SETTINGS_ROLES)
+  if (typeof enabled !== 'boolean') {
+    return { ...appBehaviorState(), ok: false, error: 'enabled 必须是布尔值' }
+  }
+  if (!enabled) {
+    globalShortcut.unregister(GLOBAL_SHORTCUT_ACCELERATOR)
+    return { ...appBehaviorState(), ok: true }
+  }
+  if (globalShortcut.isRegistered(GLOBAL_SHORTCUT_ACCELERATOR)) {
+    return { ...appBehaviorState(), ok: true }
+  }
+  const registered = globalShortcut.register(
+    GLOBAL_SHORTCUT_ACCELERATOR,
+    toggleMainWindowFromShortcut,
+  )
+  if (!registered) {
+    return {
+      ...appBehaviorState(),
+      ok: false,
+      error: 'Ctrl+Shift+O 注册失败，可能已被其它程序占用',
+    }
+  }
+  return { ...appBehaviorState(), ok: true }
+})
 
 /**
  * 复制图片到系统剪贴板（对话内右键「复制图片」调用）。
@@ -1038,7 +1359,7 @@ async function isProcessElevated(): Promise<boolean> {
   }
 }
 
-/** 查询管理员模式状态（设置页「系统权限」用） */
+/** 查询管理员模式状态（「电脑与权限」页用） */
 ipcMain.handle('admin:status', async () => ({
   ok: true,
   supported: process.platform === 'win32',
@@ -1102,6 +1423,20 @@ ipcMain.handle('admin:elevate', async (event) => {
   return { ok: true, started: true }
 })
 
+
+/** HTTP 缓存大小（字节），与 cache:clear 清理的是同一 defaultSession。 */
+ipcMain.handle('cache:size', async (event) => {
+  assertTrustedIpcSender(event, 'cache:size', APP_SETTINGS_ROLES)
+  try {
+    const bytes = await session.defaultSession.getCacheSize()
+    return { bytes }
+  } catch (error) {
+    return {
+      bytes: 0,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+})
 
 ipcMain.handle('cache:clear', async () => {
   try {

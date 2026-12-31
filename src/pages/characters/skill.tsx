@@ -127,24 +127,6 @@ const CATEGORY_LABELS: Record<string, string> = {
   language: "语言",
 };
 
-/** 图标底色：用 color-mix 与主题底色混合，明暗主题都成立 */
-const SHELF_TONES = [
-  { bg: "linear-gradient(135deg, color-mix(in srgb, #5da87c 20%, var(--color-bg-secondary)), color-mix(in srgb, #5da87c 8%, var(--color-bg-secondary)))", fg: "#5da87c" },
-  { bg: "linear-gradient(135deg, color-mix(in srgb, #6b93c4 20%, var(--color-bg-secondary)), color-mix(in srgb, #6b93c4 8%, var(--color-bg-secondary)))", fg: "#6b93c4" },
-  { bg: "linear-gradient(135deg, color-mix(in srgb, #9a82c2 20%, var(--color-bg-secondary)), color-mix(in srgb, #9a82c2 8%, var(--color-bg-secondary)))", fg: "#9a82c2" },
-  { bg: "linear-gradient(135deg, color-mix(in srgb, #c49a58 20%, var(--color-bg-secondary)), color-mix(in srgb, #c49a58 8%, var(--color-bg-secondary)))", fg: "#c49a58" },
-  { bg: "linear-gradient(135deg, color-mix(in srgb, #c47f9a 20%, var(--color-bg-secondary)), color-mix(in srgb, #c47f9a 8%, var(--color-bg-secondary)))", fg: "#c47f9a" },
-  { bg: "linear-gradient(135deg, color-mix(in srgb, #5da3b3 20%, var(--color-bg-secondary)), color-mix(in srgb, #5da3b3 8%, var(--color-bg-secondary)))", fg: "#5da3b3" },
-];
-
-function toneFor(seed: string) {
-  let hash = 0;
-  for (let i = 0; i < seed.length; i += 1) {
-    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
-  }
-  return SHELF_TONES[hash % SHELF_TONES.length];
-}
-
 function categoryLabel(type: Skill["extension_type"], category?: string) {
   const key = (category ?? "").toLowerCase();
   return CATEGORY_LABELS[key] || extensionCategoryLabel(type, category) || key || "其他";
@@ -210,12 +192,11 @@ function extensionIcon(skill: Skill): LucideIcon {
   return skill.extension_type === "tool" ? Wrench : Sparkles;
 }
 
-/** 扩展图标：统一 Lucide 线性图标 + 柔和淡色渐变底 */
+/** 扩展图标：中性弱底 + 线性图标，层级靠明度不靠彩色瓷砖 */
 function ExtensionGlyph({
   skill,
   className,
   iconClassName,
-  tinted = false,
 }: {
   skill: Skill;
   className: string;
@@ -223,11 +204,9 @@ function ExtensionGlyph({
   tinted?: boolean;
 }) {
   const Icon = extensionIcon(skill);
-  const tone = toneFor(skill.category?.trim() || String(skill.id));
   return (
     <span
-      className={className}
-      style={tinted ? { background: tone.bg, color: tone.fg } : { color: tone.fg }}
+      className={`${className} bg-(--color-surface-muted) text-(--color-text-secondary)`}
     >
       <Icon className={iconClassName} strokeWidth={1.8} />
     </span>
@@ -251,19 +230,17 @@ function CategoryNavItem({
       type="button"
       onClick={onClick}
       aria-current={active ? "true" : undefined}
-      className={`relative flex h-9 shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-3 text-[13px] transition-all ${
+      className={`flex h-9 shrink-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-3 text-[13px] transition-colors ${
         active
-          ? "bg-(--color-accent)/10 font-semibold text-(--color-accent-text) ring-1 ring-(--color-accent)/25"
-          : "text-(--color-text-secondary) hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
+          ? "bg-(--color-accent)/10 font-medium text-(--color-text-primary)"
+          : "text-(--color-text-secondary) hover:bg-(--color-surface-muted)/60 hover:text-(--color-text-primary)"
       }`}
     >
       <span className="truncate">{label}</span>
       {count !== null && count > 0 && (
         <span
-          className={`shrink-0 rounded-full px-1.5 py-px text-[10.5px] tabular-nums ${
-            active
-              ? "bg-(--color-accent)/15 font-semibold text-(--color-accent-text)"
-              : "bg-(--color-surface-muted) text-(--color-text-secondary)"
+          className={`shrink-0 text-[11px] tabular-nums ${
+            active ? "text-(--color-text-secondary)" : "text-(--color-text-muted)"
           }`}
         >
           {count}
@@ -543,14 +520,14 @@ export function SkillsView({
   ];
 
   return (
-    <div className="grid grid-cols-1 gap-5 lg:grid-cols-[204px_minmax(0,1fr)] lg:gap-6">
+    <div className="grid grid-cols-1 gap-8 lg:grid-cols-[176px_minmax(0,1fr)]">
       {/* 左：分类目录 */}
       <aside className="hidden lg:sticky lg:top-4 lg:block lg:self-start">
-        <div className="max-h-[calc(100dvh-6rem)] overflow-y-auto overscroll-contain rounded-2xl bg-(--color-bg-secondary) p-2.5 ring-1 ring-(--color-border)/70">
-          <p className="mb-2 px-2 pt-1 text-[11px] font-semibold tracking-wide text-(--color-text-muted) uppercase">
+        <div className="max-h-[calc(100dvh-6rem)] overflow-y-auto overscroll-contain pr-1">
+          <p className="mb-2 px-3 text-[12px] font-medium text-(--color-text-muted)">
             分类
           </p>
-          <nav className="flex flex-col gap-1" aria-label="扩展分类">
+          <nav className="flex flex-col gap-0.5" aria-label="扩展分类">
             <CategoryNavItem
               active={category === "all"}
               label="全部"
@@ -571,23 +548,15 @@ export function SkillsView({
       </aside>
 
       {/* 右：页头 + 精选 + 列表 */}
-      <div className="min-w-0 space-y-4">
-        <div className="relative overflow-hidden rounded-3xl bg-(--color-bg-secondary) px-5 py-5 ring-1 ring-(--color-border)/70 sm:px-6">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,color-mix(in_srgb,var(--color-accent)_13%,transparent),transparent_62%)]"
-          />
-          <div className="relative flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+      <div className="min-w-0 space-y-5">
+        <div>
+          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
           <header className="min-w-0">
-            <p className="inline-flex items-center gap-1.5 rounded-full bg-(--color-accent)/10 px-2.5 py-1 text-[11px] font-semibold text-(--color-accent-text)">
-              <Sparkles className="size-3" />
-              技能 · 工具
-            </p>
-            <h1 className="mt-2.5 text-[26px] font-bold tracking-tight text-(--color-text-primary) md:text-[30px]">
+            <h1 className="text-[26px] leading-[1.25] font-semibold text-(--color-text-primary)">
               扩展中心
             </h1>
-            <p className="mt-1 max-w-[54ch] text-[13px] leading-6 text-(--color-text-secondary)">
-              安装技能与工具，让 0i0 获得你需要的能力。按分类浏览，或直接搜索。
+            <p className="mt-1 text-[13px] leading-[1.55] text-(--color-text-secondary)">
+              安装技能与工具，让 0i0 获得你需要的能力。
             </p>
           </header>
 
@@ -599,7 +568,7 @@ export function SkillsView({
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
                 placeholder="搜索扩展"
-                className="h-10 w-[220px] max-w-full rounded-full border border-(--color-border) bg-(--color-bg-primary) pr-3 pl-9 text-[13px] text-(--color-text-primary) shadow-inner outline-none transition-all placeholder:text-(--color-text-muted) focus:border-(--color-accent)/60 focus:ring-4 focus:ring-(--color-accent)/10"
+                className="h-9 w-[220px] max-w-full rounded-lg border border-(--color-border)/70 bg-(--color-bg-secondary) pr-3 pl-9 text-[13px] text-(--color-text-primary) outline-none transition-colors placeholder:text-(--color-text-secondary) focus:border-(--color-accent)/60"
               />
             </label>
             <button
@@ -607,7 +576,7 @@ export function SkillsView({
               onClick={() => {
                 if (requireLogin()) navigate("/extensions/installed");
               }}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-(--color-border) bg-(--color-bg-primary) px-4 text-[13px] font-medium text-(--color-text-primary) transition-all hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-(--color-border)/70 bg-(--color-bg-secondary) px-4 text-[13px] font-medium text-(--color-text-primary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
             >
               我安装的
               {isLoggedIn && installedLoaded && (
@@ -621,7 +590,7 @@ export function SkillsView({
               onClick={() => {
                 if (requireLogin()) navigate("/extensions/create");
               }}
-              className="inline-flex h-10 cursor-pointer items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-accent-strong)_78%,#14532d)] px-4 text-[13px] font-semibold text-(--color-accent-fg) transition-all hover:bg-[color-mix(in_srgb,var(--color-accent-strong)_88%,#14532d)] active:scale-[0.98]"
+              className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-lg bg-(--color-accent-strong) px-4 text-[13px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
             >
               <Plus className="size-3.5" />
               创建扩展
@@ -635,10 +604,10 @@ export function SkillsView({
           <button
             type="button"
             onClick={() => setCategory("all")}
-            className={`shrink-0 cursor-pointer rounded-full border px-3 py-1.5 text-[12px] font-medium transition-colors ${
+            className={`shrink-0 cursor-pointer rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors ${
               category === "all"
-                ? "border-[color-mix(in_srgb,var(--color-accent-strong)_78%,#14532d)] bg-[color-mix(in_srgb,var(--color-accent-strong)_78%,#14532d)] text-(--color-accent-fg)"
-                : "border-(--color-border) text-(--color-text-secondary) hover:bg-(--color-surface-muted)"
+                ? "bg-(--color-surface-muted) text-(--color-text-primary)"
+                : "text-(--color-text-secondary) hover:bg-(--color-surface-muted)/60 hover:text-(--color-text-primary)"
             }`}
           >
             全部{!loading && scoped.length > 0 ? ` ${scoped.length}` : ""}
@@ -648,10 +617,10 @@ export function SkillsView({
               key={entry.key}
               type="button"
               onClick={() => setCategory(entry.key)}
-              className={`shrink-0 cursor-pointer rounded-full border px-3 py-1.5 text-[12px] font-medium whitespace-nowrap transition-colors ${
+              className={`shrink-0 cursor-pointer rounded-lg px-3 py-1.5 text-[12px] font-medium whitespace-nowrap transition-colors ${
                 category === entry.key
-                  ? "border-[color-mix(in_srgb,var(--color-accent-strong)_78%,#14532d)] bg-[color-mix(in_srgb,var(--color-accent-strong)_78%,#14532d)] text-(--color-accent-fg)"
-                  : "border-(--color-border) text-(--color-text-secondary) hover:bg-(--color-surface-muted)"
+                  ? "bg-(--color-surface-muted) text-(--color-text-primary)"
+                  : "text-(--color-text-secondary) hover:bg-(--color-surface-muted)/60 hover:text-(--color-text-primary)"
               }`}
             >
               {entry.label}
@@ -661,8 +630,8 @@ export function SkillsView({
         </div>
 
         {/* 类型切换 + 结果计数 + 排序 */}
-        <div className="sticky top-3 z-10 flex flex-wrap items-center gap-3 rounded-2xl bg-(--color-bg-secondary)/90 px-3 py-2.5 ring-1 ring-(--color-border)/70 backdrop-blur-xl">
-          <div className="inline-flex items-center rounded-full bg-(--color-surface-muted) p-1">
+        <div className="sticky top-0 z-10 -mx-1 flex flex-wrap items-center gap-3 bg-(--color-bg-primary)/90 px-1 py-2 backdrop-blur-xl">
+          <div className="inline-flex items-center gap-0.5 rounded-lg bg-(--color-surface-muted)/70 p-1">
             {typeTabs.map((tab) => {
               const active = filter === tab.key;
               return (
@@ -674,16 +643,16 @@ export function SkillsView({
                     setFilter(tab.key);
                     setCategory("all");
                   }}
-                  className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-4 text-[13px] transition-all ${
+                  className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-4 text-[13px] transition-colors ${
                     active
-                      ? "bg-(--color-bg-secondary) font-semibold text-(--color-text-primary) shadow-[0_1px_3px_rgba(16,24,40,0.12)] ring-1 ring-(--color-border)/60"
+                      ? "bg-(--color-bg-secondary) font-medium text-(--color-text-primary) shadow-[0_1px_2px_rgba(16,24,40,0.08)]"
                       : "text-(--color-text-secondary) hover:text-(--color-text-primary)"
                   }`}
                 >
                   {tab.label}
                   {tab.count !== null && (
                     <span
-                      className={`text-[10.5px] tabular-nums ${active ? "opacity-70" : "opacity-60"}`}
+                      className={`text-[11px] tabular-nums ${active ? "opacity-70" : "opacity-60"}`}
                     >
                       {tab.count}
                     </span>
@@ -693,13 +662,8 @@ export function SkillsView({
             })}
           </div>
 
-          {!loading && (
-            <span className="text-[12px] text-(--color-text-secondary) tabular-nums">
-              {filter === "tool" ? "工具" : filter === "skill" ? "技能" : "全部"} · {visible.length} 个
-            </span>
-          )}
-
           <div className="ml-auto flex items-center gap-0.5">
+            <span className="mr-1 text-[12px] text-(--color-text-muted)">排序</span>
             {sortOptions.map((option) => {
               const active = sort === option.key;
               return (
@@ -708,9 +672,9 @@ export function SkillsView({
                   type="button"
                   aria-pressed={active}
                   onClick={() => setSort(option.key)}
-                  className={`inline-flex h-8 cursor-pointer items-center rounded-full px-3 text-[12.5px] transition-all ${
+                  className={`inline-flex h-8 cursor-pointer items-center rounded-lg px-3 text-[12px] transition-colors ${
                     active
-                      ? "bg-(--color-accent)/10 font-semibold text-(--color-accent-text)"
+                      ? "bg-(--color-surface-muted) font-medium text-(--color-text-primary)"
                       : "text-(--color-text-secondary) hover:text-(--color-text-primary)"
                   }`}
                 >
@@ -734,7 +698,7 @@ export function SkillsView({
                 ? "换个关键词或分类试试。"
                 : "创建一个属于自己的技能扩展。"
             }
-            className="rounded-3xl border border-dashed border-(--color-border) bg-(--color-bg-secondary)/60"
+            className="rounded-xl border border-dashed border-(--color-border)/70 bg-(--color-bg-secondary)/60"
             actions={[
               keyword.trim() || category !== "all"
                 ? {
@@ -755,7 +719,7 @@ export function SkillsView({
             ]}
           />
         ) : visible.length === 0 ? null : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(236px,1fr))] gap-3">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(248px,1fr))] gap-4">
             {visible.slice((page - 1) * 24, page * 24).map((skill) => (
               <ExtensionCard
                 key={`${skill.extension_type}:${skill.id}`}
@@ -768,10 +732,10 @@ export function SkillsView({
           </div>
         )}
         {visible.length > 24 && (
-          <nav className="flex items-center justify-center gap-2 pt-2 text-[12.5px] text-(--color-text-secondary)" aria-label="分页">
-            <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)} className="h-9 cursor-pointer rounded-full border border-(--color-border) bg-(--color-bg-secondary) px-4 font-medium transition-all hover:border-(--color-accent)/40 hover:text-(--color-accent-text) disabled:cursor-not-allowed disabled:opacity-40">上一页</button>
-            <span className="rounded-full bg-(--color-surface-muted) px-3 py-1.5 font-medium tabular-nums">{page} / {Math.ceil(visible.length / 24)}</span>
-            <button type="button" disabled={page >= Math.ceil(visible.length / 24)} onClick={() => setPage(page + 1)} className="h-9 cursor-pointer rounded-full border border-(--color-border) bg-(--color-bg-secondary) px-4 font-medium transition-all hover:border-(--color-accent)/40 hover:text-(--color-accent-text) disabled:cursor-not-allowed disabled:opacity-40">下一页</button>
+          <nav className="flex items-center justify-center gap-2 pt-2 text-[12px] text-(--color-text-secondary)" aria-label="分页">
+            <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)} className="h-9 cursor-pointer rounded-lg border border-(--color-border)/70 bg-(--color-bg-secondary) px-4 font-medium transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text) disabled:cursor-not-allowed disabled:opacity-40">上一页</button>
+            <span className="px-2 py-1.5 font-medium tabular-nums">{page} / {Math.ceil(visible.length / 24)}</span>
+            <button type="button" disabled={page >= Math.ceil(visible.length / 24)} onClick={() => setPage(page + 1)} className="h-9 cursor-pointer rounded-lg border border-(--color-border)/70 bg-(--color-bg-secondary) px-4 font-medium transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text) disabled:cursor-not-allowed disabled:opacity-40">下一页</button>
           </nav>
         )}
       </div>
@@ -798,66 +762,57 @@ function ExtensionCard({
   const tags = (skill.tags ?? []).filter((tag) => Boolean(tag?.trim()));
 
   return (
-    <article className="group relative flex h-full flex-col overflow-hidden rounded-xl bg-(--color-bg-secondary) p-3.5 ring-1 ring-(--color-border)/70 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_24px_-14px_rgba(16,24,40,0.35)] hover:ring-(--color-accent)/35">
-      <div className="flex items-start gap-2.5">
+    <article className="group relative flex h-full flex-col overflow-hidden rounded-xl border border-(--color-border)/60 bg-(--color-bg-secondary) p-5 transition-colors hover:border-(--color-border)">
+      <div className="flex items-start gap-3">
         <ExtensionGlyph
           skill={skill}
           tinted
-          className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-xl ring-1 ring-(--color-border)/50"
+          className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-[10px]"
           iconClassName="size-5"
         />
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-[14px] leading-5 font-semibold tracking-[-0.01em] text-(--color-text-primary)">
+          <h3 className="truncate text-[15px] leading-[1.4] font-semibold text-(--color-text-primary)">
             {skillLabel(skill)}
           </h3>
-          <p className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-(--color-text-muted)">
+          <p className="mt-0.5 flex items-center gap-1.5 truncate text-[12px] text-(--color-text-secondary)">
             {isTool ? "工具" : "技能"} · {categoryLabel(skill.extension_type, skill.category)}
           </p>
         </div>
       </div>
 
-      <p className="mt-2 mb-0 line-clamp-2 min-h-[36px] text-[12px] leading-[1.5] text-(--color-text-secondary)">
+      <p className="mt-3 mb-0 line-clamp-2 min-h-[40px] text-[13px] leading-[1.55] text-(--color-text-secondary)">
         {description || "还没有填写描述"}
       </p>
 
-      {tags.length > 0 && (
-        <div className="mt-2 mb-2.5 flex flex-wrap gap-1">
-          {tags.slice(0, 3).map((tag) => (
-            <span
-              key={tag}
-              className="max-w-[110px] truncate rounded-full bg-(--color-surface-muted) px-2 py-0.5 text-[10.5px] font-medium text-(--color-text-secondary) ring-1 ring-(--color-border)/50"
-            >
-              {tag}
-            </span>
-          ))}
-        </div>
-      )}
+      <p className="mt-2 mb-3 min-h-5 truncate text-[12px] leading-5 text-(--color-text-muted)">
+        {tags.slice(0, 3).join(" · ")}
+      </p>
 
-      <div className="mt-auto flex items-center gap-2 border-t border-(--color-border)/60 pt-2.5 text-[11.5px] text-(--color-text-muted)">
+      <div className="mt-auto flex items-center gap-2 border-t border-(--color-border)/50 pt-3 text-[12px] text-(--color-text-secondary)">
         {(skill.installed_count ?? 0) > 0 ? (
           <span className="inline-flex items-center gap-1">
             <Users className="size-3.5" />
             <span className="tabular-nums">{formatCount(skill.installed_count ?? 0)} 人使用</span>
           </span>
         ) : skill.source === "featured" || skill.source === "builtin" || skill.source === "official" || skill.owned ? (
-          <span className="rounded-full bg-(--color-surface-muted) px-2 py-0.5 text-[10.5px] font-medium">
+          <span className="font-medium text-(--color-text-secondary)">
             {skill.owned ? "我的" : skill.source === "featured" ? "本地精选" : "官方"}
           </span>
         ) : null}
         {installed && !enabled && (
-          <span className="rounded-full bg-(--color-surface-muted) px-2 py-0.5 text-[10.5px] font-medium">已停用</span>
+          <span className="font-medium text-(--color-text-secondary)">已停用</span>
         )}
-        <button type="button" onClick={() => setExpanded(!expanded)} className="cursor-pointer font-medium text-(--color-text-secondary) transition-colors hover:text-(--color-accent-text)">
+        <button type="button" onClick={() => setExpanded(!expanded)} className="ml-auto cursor-pointer px-1 font-medium text-(--color-text-secondary) transition-colors hover:text-(--color-accent-text)">
           {expanded ? "收起" : "详情"}
         </button>
         <button
           type="button"
           onClick={onToggleInstall}
           aria-pressed={installed}
-          className={`ml-auto inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-3 text-[12px] font-semibold transition-all active:scale-[0.97] ${
+          className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg px-4 text-[12px] font-medium transition-colors ${
             installed
-              ? "border border-(--color-border) text-(--color-text-secondary) hover:border-red-500/40 hover:text-red-600"
-              : "bg-[color-mix(in_srgb,var(--color-accent-strong)_78%,#14532d)] text-(--color-accent-fg) hover:bg-[color-mix(in_srgb,var(--color-accent-strong)_88%,#14532d)]"
+              ? "border border-(--color-border)/70 text-(--color-text-secondary) hover:border-red-500/40 hover:text-red-600"
+              : "bg-(--color-accent)/12 font-semibold text-(--color-accent-text) hover:bg-(--color-accent-strong) hover:text-(--color-accent-fg)"
           }`}
         >
           {installed ? <Check className="size-3.5" /> : <Download className="size-3.5" />}
@@ -865,7 +820,7 @@ function ExtensionCard({
         </button>
       </div>
       {expanded && (
-        <dl className="mt-3 space-y-1 rounded-xl bg-(--color-surface-muted)/60 px-3 py-2.5 text-[11.5px] leading-5 text-(--color-text-secondary)">
+        <dl className="mt-3 space-y-1 border-t border-(--color-border)/50 pt-3 text-[12px] leading-5 text-(--color-text-secondary)">
           <div>来源：{skill.source === "featured" ? "本地精选" : skill.source === "builtin" || skill.source === "official" ? "官方" : skill.owner ? `由 ${skill.owner} 提供` : skill.source || "社区"}</div>
           {skill.version && <div>版本：v{String(skill.version).replace(/^v/i, "")}</div>}
           <div>分类：{categoryLabel(skill.extension_type, skill.category)}</div>
@@ -922,64 +877,51 @@ export function SkillCard({
           : "";
 
   return (
-    <article className="group relative flex h-full flex-col overflow-hidden rounded-xl bg-(--color-bg-secondary) p-3.5 ring-1 ring-(--color-border)/70 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_24px_-14px_rgba(16,24,40,0.35)] hover:ring-(--color-accent)/35">
-      <div className="flex items-start gap-2.5">
+    <article className="group relative flex h-full flex-col overflow-hidden rounded-xl border border-(--color-border)/60 bg-(--color-bg-secondary) p-5 transition-colors hover:border-(--color-border)">
+      <div className="flex items-start gap-3">
         <ExtensionGlyph
           skill={skill}
           tinted
-          className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-xl ring-1 ring-(--color-border)/50"
+          className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-[10px]"
           iconClassName="size-5"
         />
 
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
-            <h3 className="m-0 truncate text-[14px] leading-5 font-semibold tracking-[-0.01em] text-(--color-text-primary)">
+            <h3 className="m-0 truncate text-[15px] leading-[1.4] font-semibold text-(--color-text-primary)">
               {skillLabel(skill)}
             </h3>
             {official && (
               <BadgeCheck className="size-3.5 shrink-0 text-(--color-accent)" aria-label="官方扩展" />
             )}
           </div>
-          <p className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-(--color-text-muted)">
+          <p className="mt-0.5 flex items-center gap-1.5 truncate text-[12px] text-(--color-text-secondary)">
             {isTool ? "工具" : "技能"} · {categoryLabel(skill.extension_type, skill.category)}
           </p>
         </div>
 
         {status && (
-          <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${enabled || status === "已安装" ? "bg-(--color-accent)/10 text-(--color-accent-text)" : "bg-(--color-surface-muted) text-(--color-text-secondary)"}`}>{status}</span>
+          <span className={`shrink-0 pt-0.5 text-[12px] font-medium ${enabled || status === "已安装" ? "text-(--color-accent-text)" : "text-(--color-text-secondary)"}`}>{status}</span>
         )}
       </div>
 
-      <p className="mt-2 line-clamp-2 min-h-[36px] text-[12px] leading-[1.5] text-(--color-text-secondary)">
+      <p className="mt-3 line-clamp-2 min-h-[40px] text-[13px] leading-[1.55] text-(--color-text-secondary)">
         {description || "这个扩展还没有填写描述"}
       </p>
 
-      {tags.length > 0 && (
-        <div className="mt-2 mb-2.5 flex min-h-5 flex-wrap items-center gap-1">
-          {tags.slice(0, 3).map((tag) => (
-            <span
-              key={tag}
-              className="max-w-[110px] truncate rounded-full bg-(--color-surface-muted) px-2 py-0.5 text-[10.5px] font-medium text-(--color-text-secondary) ring-1 ring-(--color-border)/50"
-            >
-              {tag}
-            </span>
-          ))}
-          {tags.length > 3 && (
-            <span className="text-[10.5px] tabular-nums text-(--color-text-secondary)">
-              +{tags.length - 3}
-            </span>
-          )}
-        </div>
-      )}
+      <p className="mt-2 mb-3 min-h-5 truncate text-[12px] leading-5 text-(--color-text-muted)">
+        {tags.slice(0, 3).join(" · ")}
+        {tags.length > 3 ? ` · +${tags.length - 3}` : ""}
+      </p>
 
-      <div className="mt-auto flex items-center gap-2 border-t border-(--color-border)/60 pt-2.5 text-[11.5px] text-(--color-text-muted)">
+      <div className="mt-auto flex items-center gap-2 border-t border-(--color-border)/50 pt-3 text-[12px] text-(--color-text-secondary)">
         {installCount > 0 ? (
           <span className="inline-flex items-center gap-1">
             <Users className="size-3" />
             <span className="tabular-nums">{formatCount(installCount)} 人使用</span>
           </span>
         ) : skill.owned || skill.source === "featured" || official || skill.source === "official" ? (
-          <span className="rounded-full bg-(--color-surface-muted) px-2 py-0.5 text-[10.5px] font-medium">
+          <span className="font-medium text-(--color-text-secondary)">
             {skill.owned ? "我的" : skill.source === "featured" ? "本地精选" : "官方"}
           </span>
         ) : null}
@@ -995,7 +937,7 @@ export function SkillCard({
             <button
               type="button"
               onClick={onEdit}
-              className="inline-flex h-8 cursor-pointer items-center rounded-full px-2 text-[11.5px] font-medium text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
+              className="inline-flex h-8 cursor-pointer items-center rounded-lg px-2 text-[11.5px] font-medium text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
             >
               <Pencil className="size-3" />
               编辑
@@ -1011,7 +953,7 @@ export function SkillCard({
               disabled={busy}
               onClick={onToggleEnabled}
               className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors disabled:opacity-60 ${
-                enabled ? "bg-[color-mix(in_srgb,var(--color-accent-strong)_78%,#14532d)]" : "bg-(--color-surface-muted)"
+                enabled ? "bg-(--color-accent-strong)" : "bg-(--color-surface-muted)"
               }`}
             >
               <span
@@ -1026,10 +968,10 @@ export function SkillCard({
               disabled={busy}
               onClick={onToggleInstall}
               aria-pressed={installed}
-              className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-3 text-[12px] font-semibold transition-all active:scale-[0.97] disabled:opacity-60 ${
+              className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg px-4 text-[12px] font-medium transition-colors disabled:opacity-60 ${
                 installed
-                  ? "border border-(--color-border) text-(--color-text-secondary) hover:border-red-500/40 hover:text-red-600"
-                  : "bg-[color-mix(in_srgb,var(--color-accent-strong)_78%,#14532d)] text-(--color-accent-fg) hover:bg-[color-mix(in_srgb,var(--color-accent-strong)_88%,#14532d)]"
+                  ? "border border-(--color-border)/70 text-(--color-text-secondary) hover:border-red-500/40 hover:text-red-600"
+                  : "bg-(--color-accent)/12 font-semibold text-(--color-accent-text) hover:bg-(--color-accent-strong) hover:text-(--color-accent-fg)"
               }`}
             >
               {busy ? (

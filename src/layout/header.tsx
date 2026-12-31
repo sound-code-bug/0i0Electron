@@ -216,7 +216,7 @@ function MenuList({
         className={
           inline
             ? "overflow-y-auto py-0"
-            : "max-h-[min(70vh,540px)] overflow-y-auto rounded-xl border border-(--color-border) bg-(--color-bg-secondary) py-1.5 shadow-xl"
+            : "max-h-[min(70vh,540px)] overflow-y-auto rounded-2xl border border-(--color-border) bg-(--color-surface-raised) p-1 shadow-(--shadow-panel)"
         }
       >
         {items.map((item) => {
@@ -255,7 +255,7 @@ function MenuList({
                   item.onSelect?.();
                   onClose();
                 }}
-                className={`flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left text-[13px] transition-colors ${
+                className={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors ${
                   item.disabled
                     ? "cursor-not-allowed text-(--color-text-secondary) opacity-40"
                     : isActive
@@ -589,10 +589,10 @@ export function Header({
           onMouseEnter={() => {
             if (openId) setOpenId(menu.id);
           }}
-          className={`flex h-full cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-xs transition-colors ${
+          className={`flex h-full cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs transition-colors ${
             isOpen
-              ? "text-(--color-text-primary)"
-              : "text-(--color-text-secondary) hover:text-(--color-text-primary)"
+              ? "bg-(--color-sidebar-hover) text-(--color-text-primary)"
+              : "text-(--color-text-secondary) hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)"
           }`}
         >
           {isOverflow && <MoreHorizontal className="size-3.5" />}
@@ -645,7 +645,7 @@ export function Header({
       ref={barRef}
       role="menubar"
       className={cn(
-        "relative z-500 flex h-8 shrink-0 items-stretch gap-0.5 bg-(--color-bg-sidebar) [-webkit-app-region:drag] max-[520px]:px-1.5",
+        "relative z-500 flex h-9 shrink-0 items-stretch gap-0.5 bg-(--color-bg-sidebar) px-1.5 [-webkit-app-region:drag] max-[520px]:px-1",
       )}
     >
       {onToggleSidebar && (

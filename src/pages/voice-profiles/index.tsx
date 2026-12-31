@@ -228,22 +228,18 @@ export default function VoiceProfilesPage() {
 
   return (
     <div className="h-full overflow-auto bg-[var(--color-bg-primary)]">
-      <div className="mx-auto w-full max-w-6xl px-6 py-8 lg:px-10">
-        <header className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--color-border)] pb-6">
+      <div className="mx-auto w-full max-w-[980px] px-6 py-10 sm:px-8 lg:py-12">
+        <header className="flex flex-wrap items-end justify-between gap-4 pb-8">
           <div>
-            <div className="mb-2 flex items-center gap-2 text-xs text-[var(--color-text-secondary)]">
-              <AudioWaveform className="size-4" />
-              语音身份
-            </div>
-            <h1 className="text-2xl font-semibold tracking-[-0.02em] text-[var(--color-text-primary)]">
+            <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[var(--color-text-primary)]">
               我的音色
             </h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--color-text-secondary)]">
+            <p className="mt-2 max-w-2xl text-[13px] leading-6 text-[var(--color-text-secondary)]">
               上传声音样本并绑定复刻模型。每次成功克隆扣 300 积分，失败不扣。设为默认后，语音通话会优先使用这个音色。
             </p>
           </div>
           {isLoggedIn && (
-            <div className="rounded-full border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 py-1.5 text-xs text-[var(--color-text-secondary)]">
+            <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs text-[var(--color-text-secondary)]">
               当前通话音色：{defaultProfile?.name || '模型默认'}
             </div>
           )}
@@ -260,9 +256,9 @@ export default function VoiceProfilesPage() {
             <LoginRequiredState />
           </div>
         ) : (
-        <div className="mt-6 grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-8">
           <section aria-labelledby="voice-list-title">
-            <div className="mb-3 flex items-center justify-between">
+            <div className="mb-3 flex items-center justify-between px-1">
               <h2 id="voice-list-title" className="text-sm font-semibold text-[var(--color-text-primary)]">
                 已保存音色
               </h2>
@@ -279,7 +275,7 @@ export default function VoiceProfilesPage() {
             {loading ? (
               <RowListSkeleton
                 count={4}
-                className="divide-y divide-[var(--color-border)] rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)]"
+                className="divide-y divide-[var(--color-border)]/70 overflow-hidden rounded-2xl border border-[var(--color-border)]/70 bg-[var(--color-bg-secondary)]"
               />
             ) : profiles.length === 0 ? (
               <EmptyState
@@ -289,13 +285,13 @@ export default function VoiceProfilesPage() {
                 className="rounded-2xl border border-dashed border-[var(--color-border)] bg-[var(--color-bg-secondary)]"
               />
             ) : (
-              <div className="divide-y divide-[var(--color-border)] rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)]">
+              <div className="divide-y divide-[var(--color-border)]/70 overflow-hidden rounded-2xl border border-[var(--color-border)]/70 bg-[var(--color-bg-secondary)]">
                 {profiles.map((profile) => (
                   <article
                     key={profile.id}
-                    className="flex flex-wrap items-center gap-4 px-5 py-4"
+                    className="flex flex-wrap items-center gap-4 px-5 py-5 transition-colors hover:bg-[var(--color-surface-muted)]/60"
                   >
-                    <div className="grid size-11 shrink-0 place-items-center rounded-xl bg-[color-mix(in_srgb,var(--color-accent)_12%,transparent)] text-[var(--color-accent)]">
+                    <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)] text-[var(--color-accent-text)]">
                       <AudioWaveform className="size-5" />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -305,7 +301,7 @@ export default function VoiceProfilesPage() {
                         </h3>
                         <StatusPill profile={profile} />
                         {profile.is_default && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/10 px-2 py-1 text-[11px] text-blue-500">
+                          <span className="inline-flex items-center gap-1 rounded-md bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)] px-2 py-1 text-[11px] font-medium text-[var(--color-accent-text)]">
                             <Check className="size-3" />
                             通话默认
                           </span>
@@ -354,7 +350,7 @@ export default function VoiceProfilesPage() {
                             type="button"
                             onClick={() => void handleDefault(profile)}
                             disabled={profile.is_default}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 py-2 text-xs font-medium text-[var(--color-accent-fg)] disabled:cursor-default disabled:opacity-50"
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--color-accent-strong)] px-3 py-2 text-xs font-medium text-[var(--color-accent-fg)] transition-colors hover:bg-[var(--color-accent-hover)] disabled:cursor-default disabled:opacity-50"
                           >
                             <Crown className="size-3.5" />
                             {profile.is_default ? '使用中' : '设为默认'}
@@ -377,7 +373,7 @@ export default function VoiceProfilesPage() {
           </section>
 
           <aside className="lg:sticky lg:top-6 lg:self-start">
-            <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-5">
+            <div className="rounded-2xl border border-[var(--color-border)]/70 bg-[var(--color-bg-secondary)] p-6">
               <div className="flex items-center gap-2">
                 <Upload className="size-4 text-[var(--color-accent)]" />
                 <h2 className="text-sm font-semibold text-[var(--color-text-primary)]">
@@ -392,7 +388,7 @@ export default function VoiceProfilesPage() {
                   onChange={(event) => setName(event.target.value)}
                   maxLength={80}
                   placeholder="例如：我的声音"
-                  className="mt-2 h-10 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-3 text-sm outline-none focus:border-[var(--color-accent)]"
+                  className="mt-2 h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-3.5 text-sm outline-none transition-colors placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)] focus:ring-3 focus:ring-[var(--color-accent)]/15"
                 />
               </label>
 
@@ -401,7 +397,7 @@ export default function VoiceProfilesPage() {
                 <select
                   value={modelId ?? ''}
                   onChange={(event) => setModelId(Number(event.target.value))}
-                  className="mt-2 h-10 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-3 text-sm outline-none focus:border-[var(--color-accent)]"
+                  className="mt-2 h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-3.5 text-sm outline-none transition-colors placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)] focus:ring-3 focus:ring-[var(--color-accent)]/15"
                 >
                   {models.length === 0 && <option value="">暂无可用模型</option>}
                   {models.map((model) => (
@@ -417,7 +413,7 @@ export default function VoiceProfilesPage() {
                 </p>
               )}
 
-              <label className="mt-4 block cursor-pointer rounded-xl border border-dashed border-[var(--color-border)] px-4 py-5 text-center hover:border-[var(--color-accent)]">
+              <label className="mt-4 block cursor-pointer rounded-xl border border-dashed border-[var(--color-border)] bg-[var(--color-bg-primary)]/60 px-4 py-6 text-center transition-colors hover:border-[var(--color-accent)]">
                 <input
                   type="file"
                   accept=".wav,.mp3,.ogg,.m4a,.aac,.pcm"
@@ -449,7 +445,7 @@ export default function VoiceProfilesPage() {
                 type="button"
                 disabled={submitting || models.length === 0}
                 onClick={() => void handleUpload()}
-                className="mt-5 inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-accent)] text-sm font-medium text-[var(--color-accent-fg)] disabled:cursor-not-allowed disabled:opacity-50"
+                className="mt-5 inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[var(--color-accent-strong)] text-sm font-medium text-[var(--color-accent-fg)] transition-colors hover:bg-[var(--color-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {submitting ? (
                   <LoaderCircle className="size-4 animate-spin" />

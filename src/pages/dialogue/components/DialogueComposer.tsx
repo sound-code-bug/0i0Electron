@@ -62,12 +62,13 @@ import {
   setExecutionFirstMode,
   useExecutionFirstMode,
 } from "@/services/execution-first-mode";
+import { useSendKey } from "@/components/settings/useSettings";
 
 const MAX_ATTACHMENTS = 12;
 /** 当前桌面输入区完整工具条能舒适排布所需的最小宽度。 */
-const COMPACT_COMPOSER_WIDTH = 560;
+const COMPACT_COMPOSER_WIDTH = 460;
 /** 退出紧凑布局需要更大的宽度，避免在阈值附近来回切换。 */
-const EXPANDED_COMPOSER_WIDTH = 600;
+const EXPANDED_COMPOSER_WIDTH = 500;
 /** 操作宫格在更宽时从 4 列增加到 5 列。 */
 const FIVE_COLUMN_ACTIONS_WIDTH = 480;
 
@@ -239,6 +240,8 @@ export default function DialogueComposer({
   /** 已发送的附件仍被气泡引用，保留到页面卸载时统一回收 */
   const sentAttachmentsRef = useRef<ComposerAttachment[]>([]);
   const identity = useDialogueIdentity();
+  /** 发送键偏好（设置页「通用 - 输入与窗口」），跟随设置广播实时更新 */
+  const sendKey = useSendKey();
   const submitBlocked = disabled || submitDisabled;
   const allowFileAttachments = !isStory;
   const busy = sending || waitingForInteraction;
@@ -635,9 +638,24 @@ export default function DialogueComposer({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!submitBlocked && event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      submit();
+    /*
+     * 输入法组合态（拼音选词等）不处理回车 / Esc：组合中的 Enter 是上屏，
+     * 不是发送。isComposing 之外再挡 keyCode 229，兼容部分输入法。
+     */
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter" && !submitBlocked) {
+      const withCtrl = event.ctrlKey || event.metaKey;
+      const shouldSend =
+        sendKey === "ctrl-enter"
+          ? withCtrl && !event.shiftKey
+          : !event.shiftKey;
+      if (shouldSend) {
+        event.preventDefault();
+        submit();
+        return;
+      }
+      // 不发送时走 textarea 默认换行（Ctrl+Enter 模式下的 Enter、
+      // Enter 模式下的 Shift+Enter）。
     }
     if (event.key === "Escape") clearInput();
   };
@@ -915,7 +933,7 @@ export default function DialogueComposer({
         compactLayout
           ? // 微信式底部输入条：左右几乎不留白，贴边铺满
             "flex w-full justify-center border-t border-(--dlg-border-soft) bg-(--dlg-panel-solid) px-3 py-2.5"
-          : "dialogue-column flex justify-center pb-4"
+          : "dialogue-column flex justify-center pb-6 pt-2"
       }
     >
       {/* 整窗拖放提示：文件可以丢在程序任意位置，不止输入框 */}
@@ -939,10 +957,10 @@ export default function DialogueComposer({
           className={`relative bg-(--dlg-panel-solid) ${
             compactLayout
               ? ""
-              : `rounded-2xl border ${
+              : `rounded-[20px] border shadow-(--shadow-composer) ${
                   dragging
                     ? "border-(--color-accent)/60"
-                    : "border-(--dlg-border) focus-within:border-(--color-accent)/40"
+                    : "border-(--dlg-border) focus-within:border-(--dlg-border-strong)"
                 }`
           }`}
         >
@@ -1075,6 +1093,12 @@ export default function DialogueComposer({
                     aria-label="更多输入操作"
                   className="mt-2.5 -mx-3 w-[calc(100%+1.5rem)] border-t border-(--dlg-border) bg-(--dlg-panel-solid) px-4 pb-4 pt-4"
                   >
+                  {modelPickerKey && (
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-(--dlg-text-muted)">模型</span>
+                      <ModelPickerButton conversationKey={modelPickerKey} disabled={disabled} />
+                    </div>
+                  )}
                   <div
                     className="grid w-full gap-x-1.5 gap-y-3.5"
                     style={{ gridTemplateColumns: `repeat(${actionColumnCount}, minmax(0, 1fr))` }}
@@ -1176,9 +1200,9 @@ export default function DialogueComposer({
             onChange={handleAttachment}
           />
 
-          <div className="toolbar flex flex-nowrap items-center justify-between gap-2 px-3 py-2">
+          <div className="toolbar flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-2">
             {/* 微信式工具条：左侧全图标单行，hover 出 tooltip，开启态用 accent 色 */}
-            <div className="flex min-w-0 items-center gap-0.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-0.5">
               {modelPickerKey && (
                 <ModelPickerButton conversationKey={modelPickerKey} disabled={disabled} />
               )}
@@ -1336,7 +1360,7 @@ export default function DialogueComposer({
                       ? "停止生成"
                       : "发送消息"
                 }
-                className={`relative flex h-7 min-w-14 cursor-pointer items-center justify-center gap-1 rounded-lg px-3 text-xs transition-all duration-300 outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${listening
+                className={`relative flex h-8 min-w-14 cursor-pointer items-center justify-center gap-1 rounded-full px-3.5 text-xs font-medium transition-all duration-200 outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)/35 ${listening
                   ? "bg-(--color-accent) text-(--dlg-send-fg)"
                   : sending
                     ? "bg-(--color-accent) text-(--dlg-send-fg)"

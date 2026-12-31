@@ -1,9 +1,18 @@
 import { useSyncExternalStore } from 'react'
 
-import { isConversationMaxPermission } from '@/services/conversation-max-permission'
-import { getTerminalApprovalMode } from '@/services/terminal-approval-mode'
+import {
+  isConversationMaxPermission,
+  subscribeConversationMaxPermission,
+} from '@/services/conversation-max-permission'
+import {
+  getTerminalApprovalMode,
+  subscribeTerminalApprovalMode,
+} from '@/services/terminal-approval-mode'
 import { permissionFromCatalog } from '@/services/tool-catalog'
-import { isVirtualLifeComputerAwarenessEnabled } from '@/services/virtual-life-computer-awareness'
+import {
+  isVirtualLifeComputerAwarenessEnabled,
+  subscribeVirtualLifeComputerAwareness,
+} from '@/services/virtual-life-computer-awareness'
 
 export const SYSTEM_PERMISSION_KEYS = [
   'filesystem_read',
@@ -126,10 +135,43 @@ export const SYSTEM_PERMISSION_USER_OPTIONS = SYSTEM_PERMISSION_OPTIONS.filter(
 )
 
 const STORAGE_PREFIX = '0i0.agent-system-permissions.v1:'
+/** 全局统一权限（2026-12-31 起不再按角色）：所有角色共用这一份。 */
+const GLOBAL_STORAGE_KEY = '0i0.global-system-permissions.v1'
 const EMBODIMENT_DEFAULTS_MIGRATION_PREFIX =
   '0i0.agent-system-permissions-migrations.embodiment.v1:'
 const listeners = new Set<() => void>()
-const cache = new Map<number, AgentSystemPermissions>()
+let globalCache: AgentSystemPermissions | null = null
+let revision = 0
+let syncBound = false
+
+function emit(): void {
+  revision += 1
+  listeners.forEach((listener) => listener())
+}
+
+/**
+ * 跨窗口同步 + 覆盖层联动：
+ * - 其它窗口改了单项权限（storage 事件）时失效本窗口缓存；
+ * - 终端审批模式 / 电脑访问 / 会话最大权限变化会改变「生效值」，
+ *   同样通知订阅者重读，避免设置页与对话页各看一份旧状态。
+ */
+function bindSync(): void {
+  if (syncBound || typeof window === 'undefined') return
+  syncBound = true
+  window.addEventListener('storage', (event) => {
+    if (event.key === null) {
+      globalCache = null
+      emit()
+      return
+    }
+    if (event.key !== GLOBAL_STORAGE_KEY && !event.key.startsWith(STORAGE_PREFIX)) return
+    globalCache = null
+    emit()
+  })
+  subscribeTerminalApprovalMode(emit)
+  subscribeVirtualLifeComputerAwareness(emit)
+  subscribeConversationMaxPermission(emit)
+}
 const FULL_ACCESS_PERMISSIONS = Object.freeze(
   Object.fromEntries(
     SYSTEM_PERMISSION_KEYS.map((key) => [key, true]),
@@ -201,7 +243,7 @@ function migrateLegacySafeDefaults(): void {
       }
       window.localStorage.setItem(migrationKey, '1')
     }
-    if (changed) cache.clear()
+    if (changed) globalCache = null
   } catch {
     // 本地存储不可用时继续使用内存默认值。
   }
@@ -219,48 +261,152 @@ function normalize(
   return base
 }
 
-function storageKey(agentId: number): string {
-  return `${STORAGE_PREFIX}${agentId}`
+/**
+ * 覆盖层来源：任一命中，生效权限全部开启，单项开关（raw）不被改写。
+ * - computer-awareness：该会话「允许访问电脑」
+ * - terminal-full：终端审批模式为「最大权限」（设备级全局）
+ * - conversation-max：该会话「最大权限」
+ */
+export type PermissionOverrideSource =
+  | 'computer-awareness'
+  | 'terminal-full'
+  | 'conversation-max'
+
+export const PERMISSION_OVERRIDE_LABELS: Record<
+  PermissionOverrideSource,
+  string
+> = {
+  'computer-awareness': '该会话已允许访问电脑',
+  'terminal-full': '终端审批为最大权限（全局）',
+  'conversation-max': '该会话已开启最大权限',
 }
 
+export function getPermissionOverrideSources(
+  conversationId?: string | null,
+): PermissionOverrideSource[] {
+  bindSync()
+  const sources: PermissionOverrideSource[] = []
+  if (isVirtualLifeComputerAwarenessEnabled(conversationId)) {
+    sources.push('computer-awareness')
+  }
+  if (getTerminalApprovalMode() === 'full') sources.push('terminal-full')
+  if (isConversationMaxPermission(conversationId)) {
+    sources.push('conversation-max')
+  }
+  return sources
+}
+
+/**
+ * 存量按角色记录收敛成全局初始值（只在全局键不存在时跑一次）：
+ * 取更保守的一边——默认开的项任一角色关过就关，敏感项全部角色都开才开。
+ * 旧的按角色记录保留不动，不再被判定读取。
+ */
+function migrateLegacyToGlobal(): AgentSystemPermissions {
+  const base = defaults()
+  if (typeof window === 'undefined') return base
+  const records: AgentSystemPermissions[] = []
+  try {
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index)
+      if (!key?.startsWith(STORAGE_PREFIX)) continue
+      const raw = window.localStorage.getItem(key)
+      if (!raw) continue
+      try {
+        records.push(normalize(JSON.parse(raw) as unknown))
+      } catch {
+        // 单条损坏记录不影响收敛。
+      }
+    }
+  } catch {
+    return base
+  }
+  if (records.length === 0) return base
+  for (const option of SYSTEM_PERMISSION_OPTIONS) {
+    base[option.key] = option.defaultEnabled
+      ? records.every((record) => record[option.key])
+      : records.every((record) => record[option.key])
+  }
+  return base
+}
+
+/**
+ * raw 存储值：全局统一单项开关（不再按角色），不含任何覆盖层。
+ * agentId 参数保留兼容旧调用方，判定不再区分角色。
+ */
+export function getRawAgentSystemPermissions(
+  agentId?: number,
+): AgentSystemPermissions {
+  void agentId
+  bindSync()
+  migrateLegacySafeDefaults()
+  if (globalCache) return globalCache
+
+  let next: AgentSystemPermissions | null = null
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(GLOBAL_STORAGE_KEY)
+      if (raw) {
+        next = normalize(JSON.parse(raw) as unknown)
+      } else {
+        next = migrateLegacyToGlobal()
+        window.localStorage.setItem(GLOBAL_STORAGE_KEY, JSON.stringify(next))
+      }
+    } catch {
+      // 本地存储异常时使用内存值。
+    }
+  }
+  globalCache = next ?? defaults()
+  return globalCache
+}
+
+export function getGlobalSystemPermissions(): AgentSystemPermissions {
+  return getRawAgentSystemPermissions()
+}
+
+export interface AgentPermissionState {
+  /** 用户保存的单项开关 */
+  raw: AgentSystemPermissions
+  /** 实际生效值（覆盖层命中时全部开启） */
+  effective: AgentSystemPermissions
+  /** 命中的覆盖层来源，空数组表示按 raw 生效 */
+  overrideSources: PermissionOverrideSource[]
+  overridden: boolean
+}
+
+export function getAgentPermissionState(
+  agentId: number | undefined,
+  conversationId?: string | null,
+): AgentPermissionState {
+  const raw = getRawAgentSystemPermissions(agentId)
+  const overrideSources = getPermissionOverrideSources(conversationId)
+  const overridden = overrideSources.length > 0
+  return {
+    raw,
+    effective: overridden ? FULL_ACCESS_PERMISSIONS : raw,
+    overrideSources,
+    overridden,
+  }
+}
+
+/**
+ * effective 生效值：工具执行链统一读这一份。
+ * 「允许访问电脑」/ 终端最大权限 / 会话最大权限任一命中即全部放开；
+ * 这不等于免审批，敏感动作仍由 ensureToolApproval 逐次拦截。
+ * 注意：生效全开绝不回写 raw，覆盖层关闭后恢复用户原来的单项设置。
+ */
 export function getAgentSystemPermissions(
   agentId: number | undefined,
   conversationId?: string | null,
 ): AgentSystemPermissions {
-  /*
-   * 「允许访问电脑」是当前会话的完整访问授权：
-   * 文件、终端、浏览器、系统信息和桌面能力一次性放开。
-   * 这不等于免审批：写入、删除、脚本执行等敏感动作仍由
-   * ensureToolApproval 逐次拦截。
-   */
-  if (isVirtualLifeComputerAwarenessEnabled(conversationId)) {
-    return FULL_ACCESS_PERMISSIONS
-  }
-  // 最大权限是设备级授权模式，覆盖角色级单项开关。这样切换账号或新建角色后
-  // 不会继续继承其他角色残留的 false，项目文件、终端和本地工具也能立即使用。
-  if (getTerminalApprovalMode() === 'full') return FULL_ACCESS_PERMISSIONS
-  // 「最大权限」只对当前会话生效：同一角色在别的对话里仍按单项开关执行。
-  if (isConversationMaxPermission(conversationId)) return FULL_ACCESS_PERMISSIONS
+  return getAgentPermissionState(agentId, conversationId).effective
+}
 
-  migrateLegacySafeDefaults()
-
-  const id = Number.isFinite(agentId) && Number(agentId) > 0
-    ? Math.trunc(Number(agentId))
-    : 0
-  const cached = cache.get(id)
-  if (cached) return cached
-
-  let next = defaults()
-  if (typeof window !== 'undefined') {
-    try {
-      const raw = window.localStorage.getItem(storageKey(id))
-      if (raw) next = normalize(JSON.parse(raw) as unknown)
-    } catch {
-      // 本地存储异常时使用默认权限。
-    }
-  }
-  cache.set(id, next)
-  return next
+/** 只改全局 raw 单项开关（agentId 兼容保留）；覆盖层开启期间改动也会保存。 */
+export function setGlobalSystemPermission(
+  key: SystemPermissionKey,
+  enabled: boolean,
+): AgentSystemPermissions {
+  return setAgentSystemPermission(undefined, key, enabled)
 }
 
 export function setAgentSystemPermission(
@@ -268,42 +414,83 @@ export function setAgentSystemPermission(
   key: SystemPermissionKey,
   enabled: boolean,
 ): AgentSystemPermissions {
-  const current = getAgentSystemPermissions(agentId)
+  const current = getRawAgentSystemPermissions(agentId)
   if (current[key] === enabled) return current
+  void agentId
   const next = { ...current, [key]: enabled }
-  const id = Number.isFinite(agentId) && Number(agentId) > 0
-    ? Math.trunc(Number(agentId))
-    : 0
-  cache.set(id, next)
+  globalCache = next
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(storageKey(id), JSON.stringify(next))
+      window.localStorage.setItem(GLOBAL_STORAGE_KEY, JSON.stringify(next))
     } catch {
       // 当前运行期间仍保持设置。
     }
   }
-  listeners.forEach((listener) => listener())
+  emit()
   return next
 }
 
-/** 开启该 Agent 的全部常规系统能力；Windows UAC 等系统边界仍由操作系统控制。 */
+/**
+ * 显式把全局 raw 单项开关全部打开（用户主动操作时才可调用）。
+ * 覆盖层（最大权限等）不走这里，避免把临时全开刷成永久基线。
+ * Windows UAC 等系统边界仍由操作系统控制。
+ */
 export function grantAllAgentSystemPermissions(
   agentId: number | undefined,
 ): AgentSystemPermissions {
-  const id = Number.isFinite(agentId) && Number(agentId) > 0
-    ? Math.trunc(Number(agentId))
-    : 0
+  void agentId
   const next = { ...FULL_ACCESS_PERMISSIONS }
-  cache.set(id, next)
+  globalCache = next
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(storageKey(id), JSON.stringify(next))
+      window.localStorage.setItem(GLOBAL_STORAGE_KEY, JSON.stringify(next))
     } catch {
       // 当前运行期间仍保持设置。
     }
   }
-  listeners.forEach((listener) => listener())
+  emit()
   return next
+}
+
+/** 本机有单项权限记录的角色 id（设置页汇总用，含未关联的 0）。 */
+export function listLocalPermissionAgentIds(): number[] {
+  if (typeof window === 'undefined') return []
+  const ids: number[] = []
+  try {
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index)
+      if (!key?.startsWith(STORAGE_PREFIX)) continue
+      const id = Number(key.slice(STORAGE_PREFIX.length))
+      if (Number.isFinite(id) && id >= 0) ids.push(Math.trunc(id))
+    }
+  } catch {
+    return []
+  }
+  return [...new Set(ids)].sort((a, b) => a - b)
+}
+
+/** 退出登录 / 切换账号时清空全部角色单项权限（含内存缓存与迁移标记）。 */
+export function clearAllAgentSystemPermissions(): void {
+  globalCache = null
+  if (typeof window !== 'undefined') {
+    try {
+      const keys: string[] = []
+      for (let index = 0; index < window.localStorage.length; index += 1) {
+        const key = window.localStorage.key(index)
+        if (
+          key === GLOBAL_STORAGE_KEY ||
+          key?.startsWith(STORAGE_PREFIX) ||
+          key?.startsWith(EMBODIMENT_DEFAULTS_MIGRATION_PREFIX)
+        ) {
+          keys.push(key)
+        }
+      }
+      for (const key of keys) window.localStorage.removeItem(key)
+    } catch {
+      // 内存缓存已清空，本次运行内恢复默认权限。
+    }
+  }
+  emit()
 }
 
 export function isAgentSystemPermissionEnabled(
@@ -411,14 +598,53 @@ export function permissionForTool(
 }
 
 function subscribe(listener: () => void): () => void {
+  bindSync()
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
 
-export function useAgentSystemPermissions(agentId: number | undefined) {
+/** 生效值订阅（工具/面板展示实际权限时用）。 */
+export function useAgentSystemPermissions(
+  agentId: number | undefined,
+  conversationId?: string | null,
+) {
   return useSyncExternalStore(
     subscribe,
-    () => getAgentSystemPermissions(agentId),
-    () => getAgentSystemPermissions(agentId),
+    () => getAgentSystemPermissions(agentId, conversationId),
+    () => getAgentSystemPermissions(agentId, conversationId),
+  )
+}
+
+/** raw 单项开关订阅（开关控件显示保存值时用）。 */
+export function useRawAgentSystemPermissions(agentId: number | undefined) {
+  return useSyncExternalStore(
+    subscribe,
+    () => getRawAgentSystemPermissions(agentId),
+    () => getRawAgentSystemPermissions(agentId),
+  )
+}
+
+/**
+ * raw + effective + 覆盖原因。先订阅版本号再计算，
+ * 避免每次渲染生成新对象导致 useSyncExternalStore 循环。
+ */
+export function useAgentPermissionState(
+  agentId: number | undefined,
+  conversationId?: string | null,
+): AgentPermissionState {
+  useSyncExternalStore(
+    subscribe,
+    () => revision,
+    () => 0,
+  )
+  return getAgentPermissionState(agentId, conversationId)
+}
+
+/** 权限集合版本号：列表型展示（本机记录角色）订阅它再重读。 */
+export function useSystemPermissionsRevision(): number {
+  return useSyncExternalStore(
+    subscribe,
+    () => revision,
+    () => 0,
   )
 }

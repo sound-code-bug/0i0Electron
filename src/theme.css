@@ -1,5 +1,11 @@
 @layer base {
   :root {
+    /*
+     * 主题色变量组（accent / accent-text / accent-strong / sidebar-active /
+     * theme-text / dlg 气泡与发送键等）：这里是默认品牌绿的静态值，
+     * 用户在「通用-主题颜色」选其它颜色时，ThemeContext 按明暗派生后
+     * 以内联变量覆盖这一组，全应用走变量的表面一起跟随，不要在组件里写死绿。
+     */
     --color-accent: #24c67e; /* 主题色：强调填充、选中背景（非文本） */
     --color-accent-hover: #15803d;
     --color-accent-text: #166534; /* 强调文字：白底 7.0:1、绿底 6.3:1（WCAG AA） */
@@ -12,30 +18,30 @@
     --medal-3: #92400e;
 
     /* 主背景：冷调瓷白，比纯灰更通透 */
-    --color-bg-primary: #f5f7fa;
+    --color-bg-primary: #f4f4f2;
     --color-bg-secondary: #ffffff;
 
     /* 侧栏：比主背景略深一档，形成左右分区 */
-    --color-bg-sidebar: #f7f7f7;
+    --color-bg-sidebar: #ececea;
 
     /* 主区域文字 */
     --color-text-primary: #14181f;
-    --color-text-secondary: #667085;
-    --color-text-muted: #98a2b3;
+    --color-text-secondary: #6b6b66;
+    --color-text-muted: #9a9a94;
 
     /* 边框 */
-    --color-border: #e6e9ef;
+    --color-border: #e3e3df;
 
     /* 侧栏交互 —— 全部改成深色/中性 */
-    --color-sidebar-hover: #e8e8e8; /* hover：比侧栏底略深 */
+    --color-sidebar-hover: #e1e1dd; /* hover：比侧栏底略深 */
     --color-sidebar-active: #dcefe3; /* 选中：淡绿底，比之前明显 */
     --color-sidebar-active-text: #15803d; /* 选中文字：深绿 */
     --color-sidebar-text: #27272a; /* 侧栏普通文字：深灰（关键！） */
-    --color-sidebar-muted: #667085; /* 次级文字：中灰 */
+    --color-sidebar-muted: #6b6b66; /* 次级文字：中灰 */
     --theme-text: #16a34a; /* 主题文字颜色 #16a34a*/
 
     --color-sidebar-border: rgba(0, 0, 0, 0.06);
-    --color-sidebar-active-bg: rgba(34, 197, 94, 0.18); /* 选中背景：再加一点 */
+    --color-sidebar-active-bg: rgba(36, 198, 126, 0.16); /* 选中背景：再加一点 */
 
     /* 客户端窗口外框：窗口已改为 titleBarStyle: 'hidden'，投影与圆角由
        Windows 自己绘制，这里只保留设置窗口自绘顶栏用的 1px 细线。 */
@@ -43,11 +49,17 @@
 
     /* 浮起面板 */
     --color-surface-raised: #ffffff;
-    --color-surface-muted: #f4f4f5;
+    --color-surface-muted: #f0f0ee;
+    --color-surface-hover: #e9e9e6;
 
     --shadow-panel:
-      0 1px 2px rgba(16, 24, 40, 0.05), 0 1px 3px rgba(16, 24, 40, 0.04),
-      0 18px 44px -12px rgba(16, 24, 40, 0.16);
+      0 1px 2px rgba(28, 28, 26, 0.05), 0 12px 32px -12px rgba(28, 28, 26, 0.18);
+    /* 全站视觉语言（第1批定，后续批次复用）：主区悬浮面板 / 内容限宽 / 输入框投影 */
+    --app-panel-radius: 16px;
+    --app-content-max: 1120px;
+    --app-chat-max: 800px;
+    --shadow-composer:
+      0 1px 2px rgba(28, 28, 26, 0.05), 0 12px 32px -16px rgba(28, 28, 26, 0.22);
 
     /* ============ 角色 / 剧情详情弹窗 ============ */
     --character-modal-panel-bg: #ffffff;
@@ -65,7 +77,7 @@
     --character-modal-image-overlay-soft: rgba(0, 0, 0, 0.35);
 
     /* —— 对话页（Quiet Paper）：纸白底 + 纯白气泡，层次靠明度差而非描边 —— */
-    --dlg-bg: #fafaf8;
+    --dlg-bg: #fbfbfa;
     --dlg-bg-layer: none;
     /* 顶栏 / 输入区：半透明白，滚动内容从底下透出来一点点 */
     --dlg-panel: rgba(255, 255, 255, 0.86);
@@ -139,16 +151,16 @@
     --medal-2: #d1d5db;
     --medal-3: #e0a063;
 
-    --color-bg-primary: #141414;
-    --color-bg-secondary: #141414;
-    --color-bg-sidebar: #1f1f1f;
+    --color-bg-primary: #171717;
+    --color-bg-secondary: #1f1f1f;
+    --color-bg-sidebar: #171717;
     --color-text-primary: #e8ecf2;
     --color-text-secondary: #98a2b3;
     --color-text-muted: #6b7789;
-    --color-border: #2b3140;
+    --color-border: #2e2e2e;
 
-    --color-sidebar-hover: #1b2029;
-    --color-sidebar-active: #1b2029;
+    --color-sidebar-hover: #262626;
+    --color-sidebar-active: #203329;
     --color-sidebar-active-text: #4ade80;
     --color-sidebar-text: #ececef;
     --color-sidebar-muted: #8b94a3;
@@ -160,12 +172,14 @@
     /* 客户端窗口外框：暗色下用一点白，压在深色桌面边缘才看得见 */
     --app-window-border: rgba(255, 255, 255, 0.12);
 
-    --color-surface-raised: #20242d; /* 弹窗、下拉 */
-    --color-surface-muted: #171a21; /* 次级背景 */
+    --color-surface-raised: #262626; /* 弹窗、下拉 */
+    --color-surface-muted: #1c1c1c;
+    --color-surface-hover: #2a2a2a; /* 次级背景 */
 
     --shadow-panel:
-      0 1px 2px rgba(0, 0, 0, 0.32), 0 1px 3px rgba(0, 0, 0, 0.24),
-      0 22px 52px -14px rgba(0, 0, 0, 0.6);
+      0 1px 2px rgba(0, 0, 0, 0.35), 0 16px 40px -14px rgba(0, 0, 0, 0.65);
+    --shadow-composer:
+      0 1px 2px rgba(0, 0, 0, 0.35), 0 14px 36px -16px rgba(0, 0, 0, 0.7);
 
     /* ============ 角色 / 剧情详情弹窗 ============ */
     --character-modal-panel-bg: #1c1c1f;
@@ -183,11 +197,11 @@
 
     /* ============ 对话页专用（Quiet Graphite · 暗色） ============ */
     /* 中性石墨底：不用纯黑，也不压成蓝灰，长时间阅读不刺眼 */
-    --dlg-bg: #16171a;
+    --dlg-bg: #1f1f1f;
     --dlg-bg-layer: none;
 
-    --dlg-panel: rgba(24, 25, 29, 0.82);
-    --dlg-panel-solid: #1c1d21;
+    --dlg-panel: rgba(31, 31, 31, 0.88);
+    --dlg-panel-solid: #262626;
 
     --dlg-surface: rgba(255, 255, 255, 0.045);
     --dlg-surface-strong: rgba(255, 255, 255, 0.08);
@@ -241,7 +255,7 @@
 
     /* ============ 对话气泡 / 代码块 ============ */
     /* 助手气泡比页面底亮一档，靠明度浮起来，配一圈极淡描边压住边缘 */
-    --dlg-bubble-assistant-bg: #1f2024;
+    --dlg-bubble-assistant-bg: #2a2a2a;
     --dlg-bubble-assistant-border: rgba(255, 255, 255, 0.055);
     --dlg-bubble-assistant-shadow:
       0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 20px -16px rgba(0, 0, 0, 0.5);

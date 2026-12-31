@@ -18,6 +18,7 @@ import type { ModelProviderApi } from './types/model-provider'
 import type { ModelKeysApi } from './types/model-keys'
 import type { AuthTokensApi } from './types/auth-tokens'
 import type { ClipboardImageApi } from './types/clipboard-image'
+import type { AppSettingsApi } from './types/app-settings'
 
 declare global {
   /** 构建时注入的应用版本（取自 package.json，见 vite.config.ts 的 define） */
@@ -131,6 +132,11 @@ interface ImportMetaEnv {
     wechatGateway?: WechatGatewayApi
     /** 复制图片到系统剪贴板 API（由 preload 暴露；浏览器环境不存在，需先判空） */
     clipboardImage?: ClipboardImageApi
+    /**
+     * 设置补全 API（由 preload 暴露；浏览器环境不存在，需先判空）。
+     * 开机自启 / 缓存大小 / 打开数据目录 / 托盘开关与隐藏 / 关闭行为推送。
+     */
+    appSettings?: AppSettingsApi
   }
 }
 

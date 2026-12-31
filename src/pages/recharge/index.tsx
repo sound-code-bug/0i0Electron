@@ -544,30 +544,30 @@ export default function RechargePage() {
       description="充值积分或开通会员，按实际用量扣减"
       icon={Coins}
     >
-      <div className="workspace-canvas flex w-full max-w-300 flex-col gap-5 pb-40">
+      <div className="mx-auto flex w-full max-w-[980px] flex-col gap-6 px-6 py-8 pb-32 sm:px-8 lg:py-10">
         {/* 状态提示：统一放顶部，flex gap 保证彼此与主内容都有间距 */}
         {isLoggedIn && pointsUnavailable && (
-          <div className="flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-500">
+          <div className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-500">
             积分服务暂时不可用，请稍后重试
           </div>
         )}
 
         {successMsg && (
-          <div className="flex items-center gap-2 rounded-lg border border-(--color-accent)/40 bg-(--color-accent)/10 px-3.5 py-2.5 text-xs text-(--color-accent) animate-page-enter">
+          <div className="flex items-center gap-2 rounded-xl border border-(--color-accent)/30 bg-(--color-accent)/10 px-3.5 py-2.5 text-xs text-(--color-accent) animate-page-enter">
             <BadgeCheck className="size-3.5 shrink-0" />
             {successMsg}
           </div>
         )}
 
         {error && (
-          <div className="flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-500">
+          <div className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-500">
             {error}
           </div>
         )}
 
         {/* 等待支付宝支付（跳转收银台） */}
         {pendingOrder && !pendingOrder.qrCode && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-(--color-accent)/40 bg-(--color-accent)/10 px-3.5 py-2.5 text-xs text-(--color-accent)">
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-(--color-accent)/30 bg-(--color-accent)/10 px-3.5 py-2.5 text-xs text-(--color-accent)">
             <span className="size-1.5 animate-pulse rounded-full bg-(--color-accent)" />
             正在等待支付 ¥{pendingOrder.amount}
             {pendingOrder.points > 0 ? `（到账 ${pendingOrder.points.toLocaleString()} 积分）` : ''}
@@ -614,36 +614,19 @@ export default function RechargePage() {
         )}
 
         {/* ① 账户概览：页面标题 + 余额锚点（原顶栏无 H1、余额只是 11px 小徽标） */}
-        <section className="relative overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) px-5 py-5 sm:px-6 sm:py-6">
-          <div
-            className="pointer-events-none absolute -right-20 -top-28 size-72 rounded-full bg-[radial-gradient(circle,color-mix(in_srgb,var(--color-accent)_16%,transparent),transparent_70%)]"
-            aria-hidden
-          />
-          <div className="relative flex flex-wrap items-center justify-between gap-6">
+        <section className="rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary) px-6 py-6 sm:px-7">
+          <div className="flex flex-wrap items-center justify-between gap-6">
             <div className="min-w-0">
-              <p className="m-0 text-[10px] font-semibold uppercase tracking-[0.16em] text-(--color-accent)">
-                Credits
-              </p>
-              <h1 className="m-0 mt-1.5 text-[22px] font-semibold tracking-[-0.02em] text-(--color-text-primary)">
+              <h1 className="m-0 text-[22px] font-semibold tracking-[-0.02em] text-(--color-text-primary)">
                 积分充值
               </h1>
-              <p className="m-0 mt-1 text-[12px] leading-5 text-(--color-text-secondary)">
+              <p className="m-0 mt-2 text-[13px] leading-6 text-(--color-text-secondary)">
                 充值积分或开通会员，按实际用量扣减
               </p>
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {['按量计费，不订阅也能用', '积分余额永久有效', '支付成功即时到账'].map((text) => (
-                  <span
-                    key={text}
-                    className="rounded-full border border-(--color-border) bg-(--color-bg-primary)/70 px-2 py-0.5 text-[10px] text-(--color-text-secondary)"
-                  >
-                    {text}
-                  </span>
-                ))}
-              </div>
             </div>
 
             {/* 当前余额：全页最大的数字，选中套餐后实时给出「充值后」预览 */}
-            <div className="flex w-[248px] shrink-0 flex-col gap-2.5 rounded-xl border border-[color-mix(in_srgb,var(--color-accent)_28%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_7%,var(--color-bg-primary))] px-4 py-3.5 backdrop-blur-sm">
+            <div className="flex w-[248px] shrink-0 flex-col gap-2.5 rounded-xl border border-(--color-border)/70 bg-(--color-surface-muted)/70 px-4 py-4">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[11px] text-(--color-text-secondary)">
                   当前积分余额
@@ -652,14 +635,14 @@ export default function RechargePage() {
               </div>
               <div className="flex items-baseline gap-1.5">
                 {!isLoggedIn ? (
-                  <span className="text-[18px] font-semibold leading-none tracking-tight text-(--color-accent)">
+                  <span className="text-[18px] font-semibold leading-none tracking-tight text-(--color-text-primary)">
                     登录后查看
                   </span>
                 ) : pointsLoading ? (
                   <span className="h-8 w-28 animate-pulse rounded-md bg-(--color-border)/60" />
                 ) : (
                   <>
-                    <span className="text-[30px] font-semibold leading-none tabular-nums tracking-tight text-(--color-accent)">
+                    <span className="text-[30px] font-semibold leading-none tabular-nums tracking-tight text-(--color-text-primary)">
                       {pointsUnavailable ? '--' : points.toLocaleString()}
                     </span>
                     <span className="text-[11px] text-(--color-text-secondary)">积分</span>
@@ -689,7 +672,7 @@ export default function RechargePage() {
 
         {/* ② 充值方式切换 */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex w-fit gap-0.5 rounded-xl border border-(--color-border) bg-(--color-bg-secondary) p-1">
+          <div className="flex w-fit gap-0.5 rounded-xl border border-(--color-border)/70 bg-(--color-surface-muted)/70 p-1">
             {RECHARGE_TABS.map(({ key, label, icon: Icon }) => (
               <button
                 key={key}
@@ -697,7 +680,7 @@ export default function RechargePage() {
                 onClick={() => setTab(key)}
                 className={`flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-[12px] transition-colors duration-150 ${
                   tab === key
-                    ? 'bg-(--color-sidebar-active) font-medium text-(--color-sidebar-active-text)'
+                    ? 'bg-(--color-bg-secondary) font-medium text-(--color-text-primary) shadow-[0_1px_2px_rgba(16,24,40,0.08)]'
                     : 'text-(--color-text-secondary) hover:text-(--color-text-primary)'
                 }`}
               >

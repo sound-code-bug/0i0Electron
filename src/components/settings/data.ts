@@ -1,20 +1,34 @@
 import {
+  AudioLines,
   CircleHelp,
   Cpu,
   Database,
+  FolderLock,
+  Laptop,
   Settings,
+  ShieldCheck,
   UserRound,
 } from 'lucide-react'
 
 /**
  * 设置项标识。
  *
- * 菜单从 9 项收到 5 项：安全、隐私并进「账户」，记忆并进「数据」，
- * 关于并进「帮助与反馈」。这些页原来各只有 4~6 行，单开一屏太空。
+ * 2026-12-31 按用户确认拆页：账户、通用、电脑使用、文件系统访问权限、
+ * 权限、语音、模型、数据与记忆、帮助与反馈。
+ * 不要设备 / 浏览器 / 连接器 / 钱包 / 安全存储 / 消息渠道页。
  */
-export type SettingsKey = 'account' | 'system' | 'models' | 'data' | 'help'
+export type SettingsKey =
+  | 'account'
+  | 'system'
+  | 'computer'
+  | 'filesystem'
+  | 'permissions'
+  | 'voice'
+  | 'models'
+  | 'data'
+  | 'help'
 
-/** 侧边菜单配置：5 项一屏放得下，不再分组 */
+/** 侧边菜单配置：9 项平铺，不分组 */
 export type SettingsMenuItem = {
   key: SettingsKey
   label: string
@@ -24,6 +38,10 @@ export type SettingsMenuItem = {
 export const SETTINGS_MENU: SettingsMenuItem[] = [
   { key: 'account', label: '账户', icon: UserRound },
   { key: 'system', label: '通用', icon: Settings },
+  { key: 'computer', label: '电脑使用', icon: Laptop },
+  { key: 'filesystem', label: '文件系统访问权限', icon: FolderLock },
+  { key: 'permissions', label: '权限', icon: ShieldCheck },
+  { key: 'voice', label: '语音', icon: AudioLines },
   { key: 'models', label: '模型', icon: Cpu },
   { key: 'data', label: '数据与记忆', icon: Database },
   { key: 'help', label: '帮助与反馈', icon: CircleHelp },

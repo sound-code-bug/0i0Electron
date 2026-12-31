@@ -29,7 +29,7 @@ export default function IdentityEditor({
   return (
     <div className="space-y-4">
       {hint && (
-        <div className="text-[10px] tracking-wide text-(--dlg-text-faint)">
+        <div className="text-[10.5px] leading-[1.6] text-(--dlg-text-faint)">
           {hint}
         </div>
       )}
@@ -38,7 +38,7 @@ export default function IdentityEditor({
         <button
           type="button"
           onClick={onEditProfile}
-          className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-(--dlg-border) bg-(--dlg-surface) text-[12px] text-(--dlg-text-mid) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
+          className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-(--dlg-border-soft) text-[11.5px] font-medium text-(--dlg-text-muted) transition-colors hover:border-(--color-accent)/35 hover:bg-(--dlg-hover) hover:text-(--dlg-text)"
         >
           <Camera className="size-3.5" />
           编辑头像与资料
@@ -46,19 +46,19 @@ export default function IdentityEditor({
       )}
 
       <div>
-        <label className="mb-1.5 block text-[10px] uppercase tracking-wider text-(--dlg-text-muted)">
+        <label className="mb-1.5 block text-[11px] font-medium text-(--dlg-text-muted)">
           名字
         </label>
         <input
           value={identity.name}
           onChange={(event) => updateField("name", event.target.value)}
           placeholder="你在故事里的名字"
-          className="h-9 w-full rounded-lg border border-(--dlg-border) bg-(--dlg-surface) px-3 text-[13px] text-(--dlg-text) outline-none transition placeholder:text-(--dlg-text-faint) focus:border-(--dlg-border-strong)"
+          className="h-10 w-full rounded-xl border border-(--dlg-border-soft) bg-(--dlg-surface) px-3.5 text-[13px] text-(--dlg-text) outline-none transition-colors placeholder:text-(--dlg-text-faint) focus:border-(--color-accent)/45 focus:bg-(--dlg-panel)"
         />
       </div>
 
       {/* <div>
-        <label className="mb-1.5 block text-[10px] uppercase tracking-wider text-(--dlg-text-muted)">
+        <label className="mb-1.5 block text-[11px] font-medium text-(--dlg-text-muted)">
           头像字
         </label>
         <div className="flex items-center gap-2">
@@ -82,7 +82,7 @@ export default function IdentityEditor({
       </div> */}
 
       <div>
-        <label className="mb-1.5 block text-[10px] uppercase tracking-wider text-(--dlg-text-muted)">
+        <label className="mb-1.5 block text-[11px] font-medium text-(--dlg-text-muted)">
           身份描述
         </label>
         <textarea
@@ -90,7 +90,7 @@ export default function IdentityEditor({
           onChange={(event) => updateField("desc", event.target.value)}
           placeholder="你在这个世界里的身份、性格、背景…"
           rows={4}
-          className="w-full resize-none rounded-lg border border-(--dlg-border) bg-(--dlg-surface) px-3 py-2 text-[12px] leading-relaxed text-(--dlg-text-mid) outline-none transition placeholder:text-(--dlg-text-faint) focus:border-(--dlg-border-strong)"
+          className="w-full resize-none rounded-xl border border-(--dlg-border-soft) bg-(--dlg-surface) px-3.5 py-2.5 text-[12.5px] leading-[1.7] text-(--dlg-text-mid) outline-none transition-colors placeholder:text-(--dlg-text-faint) focus:border-(--color-accent)/45 focus:bg-(--dlg-panel)"
         />
       </div>
 
@@ -99,7 +99,7 @@ export default function IdentityEditor({
           type="button"
           onClick={onSave}
           disabled={saving || saveDisabled}
-          className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-(--color-accent) text-[12px] font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+          className="flex h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-(--color-accent) text-[12.5px] font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
         >
           {saving && <Loader2 className="size-3.5 animate-spin" />}
           {saving ? "保存中" : "保存身份"}

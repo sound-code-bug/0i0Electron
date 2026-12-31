@@ -10,6 +10,7 @@ import './demos/ipc'
 // import './demos/node'
 
 import { ThemeProvider } from './contexts/ThemeContext'
+import { installAutoHideScrollbars } from './lib/scrollbar'
 
 
 /**
@@ -40,6 +41,9 @@ if (
 ) {
   document.documentElement.classList.add('settings-window-shell')
 }
+
+/* 全局统一滚动条：滚动时才显示（外观在 index.css） */
+installAutoHideScrollbars()
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <HashRouter>

@@ -1,22 +1,14 @@
 import { useEffect, useState } from "react";
 import {
   Check,
-  ChevronDown,
   Crown,
-  Eye,
-  EyeOff,
   KeyRound,
-  Laptop,
   Loader2,
-  Lock,
   Mail,
-  MessageCircle,
   PencilLine,
   QrCode,
-  ShieldEllipsis,
   Smartphone,
   Unplug,
-  UserRound,
   Coins,
   Calendar,
   Link2,
@@ -30,7 +22,6 @@ import ChangePasswordModal from "./ChangePasswordModal";
 import EditProfileModal, { GENDER_OPTIONS } from "./EditProfileModal";
 import WechatAgentPicker from "./WechatAgentPicker";
 import WechatConversationPicker from "./WechatConversationPicker";
-import { Switch } from "@/components/ui/switch";
 import {
   MEMBER_LEVEL_LABELS,
   updateProfile,
@@ -95,8 +86,6 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
   const [mpProfileLoading, setMpProfileLoading] = useState(false);
   /** 修改密码弹窗（原「安全」页并进来的） */
   const [passwordOpen, setPasswordOpen] = useState(false);
-  /** 隐私那些还没生效的开关默认收起，免得当成正常设置 */
-  const [privacyOpen, setPrivacyOpen] = useState(false);
 
   // 绑定成功后刷新用户信息
   const fetchUser = () => {
@@ -213,10 +202,10 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
   return (
     <SettingsPanel
       title="账户"
-      desc="管理账号信息、登录凭据与隐私偏好"
+      desc="管理账号信息与登录凭据"
     >
       {/* 个人信息卡 */}
-      <div className="settings-feature-card mb-6 flex items-center gap-4 p-5">
+      <div className="settings-feature-card flex items-center gap-4 p-5">
         {user?.avatar ? (
           <img
             src={attachUrl(user.avatar)}
@@ -231,7 +220,7 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="truncate text-base font-semibold text-(--color-text-primary)">
+            <span className="truncate text-[16px] font-semibold text-(--color-text-primary)">
               {loading ? "加载中..." : nickname}
             </span>
             <span
@@ -241,11 +230,11 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
               {memberLabel}
             </span>
           </div>
-          <div className="mt-1 truncate text-[11px] text-(--color-text-secondary)">
+          <div className="mt-1 truncate text-[12px] text-(--color-text-secondary)">
             ID：{loading ? "—" : uid}
           </div>
           {createdAt && (
-            <div className="mt-0.5 flex items-center gap-1 text-[11px] text-(--color-text-secondary)">
+            <div className="mt-0.5 flex items-center gap-1 text-[12px] text-(--color-text-secondary)">
               <Calendar className="size-2.5" />
               注册于 {formatDate(createdAt)}
             </div>
@@ -254,7 +243,7 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
         <button
           type="button"
           onClick={() => setEditModalOpen(true)}
-          className="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-(--color-border) px-3 py-1.5 text-xs text-(--color-text-secondary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-text-primary)"
+          className="settings-btn shrink-0"
         >
           <PencilLine className="size-3" />
           编辑资料
@@ -265,7 +254,7 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
         {/* 手机号：已绑定 → 脱敏展示；未绑定 → 绑定按钮 */}
         {hasPhone ? (
           <ClickableRow
-            icon={<Smartphone className="size-4" />}
+            icon={<Smartphone className="size-[18px]" />}
             label="手机号"
             desc="用于登录与安全验证"
             value={maskPhone(phone)}
@@ -273,14 +262,14 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
           />
         ) : (
           <SettingRow
-            icon={<Smartphone className="size-4" />}
+            icon={<Smartphone className="size-[18px]" />}
             label="手机号"
             desc="绑定手机号用于登录与安全验证"
           >
             <button
               type="button"
               onClick={() => setBindModal("mobile")}
-              className="flex cursor-pointer items-center gap-1 rounded-lg border border-(--color-accent)/40 bg-(--color-accent)/10 px-3 py-1.5 text-xs font-medium text-(--color-accent) transition-colors hover:bg-(--color-accent)/20"
+              className="settings-btn settings-btn-accent"
             >
               <Link2 className="size-3" />
               绑定
@@ -291,7 +280,7 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
         {/* 邮箱：已绑定 → 脱敏展示；未绑定 → 绑定按钮 */}
         {hasEmail ? (
           <ClickableRow
-            icon={<Mail className="size-4" />}
+            icon={<Mail className="size-[18px]" />}
             label="绑定邮箱"
             desc="用于找回密码与接收通知"
             value={maskEmail(email)}
@@ -299,14 +288,14 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
           />
         ) : (
           <SettingRow
-            icon={<Mail className="size-4" />}
+            icon={<Mail className="size-[18px]" />}
             label="绑定邮箱"
             desc="绑定邮箱用于找回密码与接收通知"
           >
             <button
               type="button"
               onClick={() => setBindModal("email")}
-              className="flex cursor-pointer items-center gap-1 rounded-lg border border-(--color-accent)/40 bg-(--color-accent)/10 px-3 py-1.5 text-xs font-medium text-(--color-accent) transition-colors hover:bg-(--color-accent)/20"
+              className="settings-btn settings-btn-accent"
             >
               <Link2 className="size-3" />
               绑定
@@ -315,7 +304,7 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
         )}
 
         {/* <ClickableRow
-          icon={<Crown className="size-4" />}
+          icon={<Crown className="size-[18px]" />}
           label="会员中心"
           desc="查看权益、续费与管理自动续费"
           value={loading ? "—" : memberLabel}
@@ -323,7 +312,7 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
         /> */}
         {/* {user && (
           <ClickableRow
-            icon={<Coins className="size-4" />}
+            icon={<Coins className="size-[18px]" />}
             label="我的积分"
             desc="可用于兑换高级模型调用额度"
             value={formatPoints(user.points)}
@@ -337,10 +326,9 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
       </SettingGroup>
 
       {/* 微信 ClawBot 绑定信息 */}
-      <div className="mt-6">
-        <SettingGroup title="微信绑定">
+      <SettingGroup title="微信绑定">
           <SettingRow
-            icon={<QrCode className="size-4" />}
+            icon={<QrCode className="size-[18px]" />}
             label="微信 ClawBot"
             desc={
               wechatBound
@@ -372,7 +360,7 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
                   type="button"
                   onClick={handleUnbindWechat}
                   disabled={wechatUnbinding}
-                  className="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-red-500/30 px-2.5 py-1.5 text-xs text-red-500 transition-colors hover:bg-red-500/10 disabled:opacity-50"
+                  className="settings-btn settings-btn-danger shrink-0"
                 >
                   {wechatUnbinding ? (
                     <Loader2 className="size-3 animate-spin" />
@@ -406,114 +394,16 @@ export default function AccountPanel({ settings, update, notify }: SettingsPanel
           />
           <WechatConversationPicker notify={notify} />
         </SettingGroup>
-      </div>
 
-      {/* 登录与安全：原来单独一屏，实际只有改密码和设备两件事 */}
-      <div className="mt-6">
-        <SettingGroup title="登录与安全">
+      {/* 登录与安全：只留真实可用的改密码；设备行/注销等假入口已删除 */}
+      <SettingGroup title="登录与安全">
           <ClickableRow
-            icon={<KeyRound className="size-4" />}
+            icon={<KeyRound className="size-[18px]" />}
             label="修改密码"
             desc="定期更换密码可提升账号安全性"
             onClick={() => setPasswordOpen(true)}
           />
-          <ClickableRow
-            icon={<Laptop className="size-4" />}
-            label="Windows 设备（当前）"
-            desc="本机 · 最近活跃于刚刚"
-            value="当前设备"
-            onClick={() => notify("当前设备信息：Windows · 安全状态正常")}
-          />
-          <ClickableRow
-            icon={<ShieldEllipsis className="size-4" />}
-            label="注销账号"
-            desc="如需注销账号，请联系客服处理"
-            onClick={() => notify("注销账号暂未开放，请联系客服处理", "error")}
-          />
         </SettingGroup>
-      </div>
-
-      {/* 隐私：这几个开关还没有落地的能力，默认收起 */}
-      <div className="mt-6">
-        <SettingGroup
-          title="隐私"
-          desc="当前版本只保存偏好，尚未影响实际展示"
-        >
-          <button
-            type="button"
-            onClick={() => setPrivacyOpen((value) => !value)}
-            aria-expanded={privacyOpen}
-            className="flex w-full cursor-pointer items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-(--color-sidebar-hover)"
-          >
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-(--color-accent)/10 text-(--color-accent)">
-              <Lock className="size-4" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm text-(--color-text-primary)">
-                更多隐私项
-              </span>
-              <span className="mt-0.5 block text-[11px] text-(--color-text-secondary)">
-                展示范围、在线状态、已读回执、个性化推荐
-              </span>
-            </span>
-            <ChevronDown
-              className={`size-4 shrink-0 text-(--color-text-secondary) transition-transform ${
-                privacyOpen ? "rotate-180" : ""
-              }`}
-            />
-          </button>
-          {privacyOpen && (
-            <>
-              <SettingRow
-                icon={
-                  settings.profileVisible ? (
-                    <Eye className="size-4" />
-                  ) : (
-                    <EyeOff className="size-4" />
-                  )
-                }
-                label="个人资料可见"
-                desc="当前版本暂未开放公开主页"
-              >
-                <Switch
-                  checked={settings.profileVisible}
-                  onCheckedChange={(profileVisible) => update({ profileVisible })}
-                />
-              </SettingRow>
-              <SettingRow
-                icon={<UserRound className="size-4" />}
-                label="在线状态"
-                desc="当前版本暂未对外展示在线状态"
-              >
-                <Switch
-                  checked={settings.onlineStatus}
-                  onCheckedChange={(onlineStatus) => update({ onlineStatus })}
-                />
-              </SettingRow>
-              <SettingRow
-                icon={<MessageCircle className="size-4" />}
-                label="已读回执"
-                desc="当前版本暂未接入已读回执"
-              >
-                <Switch
-                  checked={settings.readReceipts}
-                  onCheckedChange={(readReceipts) => update({ readReceipts })}
-                />
-              </SettingRow>
-              <SettingRow
-                icon={<Lock className="size-4" />}
-                label="个性化推荐授权"
-                desc="当前版本暂未接入个性化推荐"
-              >
-                <Switch
-                  checked={settings.personalizedRec}
-                  onCheckedChange={(personalizedRec) => update({ personalizedRec })}
-                />
-              </SettingRow>
-            </>
-          )}
-        </SettingGroup>
-      </div>
 
       {/* 绑定弹窗 */}
       {bindModal && (

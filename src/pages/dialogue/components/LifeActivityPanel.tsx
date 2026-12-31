@@ -70,10 +70,10 @@ export default function LifeActivityPanel({
 
   if (!enabled) {
     return (
-      <div className="p-4">
-        <div className="rounded-xl border border-(--dlg-border) bg-(--dlg-surface) p-4 text-center">
-          <div className="text-[12px] text-(--dlg-text)">虚拟生命未开启</div>
-          <div className="mt-1.5 text-[11px] leading-relaxed text-(--dlg-text-muted)">
+      <div className="p-5">
+        <div className="rounded-2xl border border-dashed border-(--dlg-border) px-4 py-6 text-center">
+          <div className="text-[12.5px] font-medium text-(--dlg-text)">虚拟生命未开启</div>
+          <div className="mt-1.5 text-[11px] leading-[1.7] text-(--dlg-text-muted)">
             开启后她会自己过日子：逛街、吃饭、赖床、洗澡、看剧、做饭、
             出门旅行、打理房间……
             <br />
@@ -85,14 +85,11 @@ export default function LifeActivityPanel({
   }
 
   return (
-    <div className="p-4">
+    <div className="p-5">
       <div className="mb-3 flex items-center justify-between">
         <span className="flex items-baseline gap-1.5">
-          <span className="text-[11.5px] font-medium text-(--dlg-text)">
-            她在做什么
-          </span>
           {items.length > 0 ? (
-            <span className="text-[10px] tabular-nums text-(--dlg-text-muted)">
+            <span className="text-[10.5px] tabular-nums text-(--dlg-text-faint)">
               {items.length >= 60 ? "最近 60 条" : `${items.length} 条`}
             </span>
           ) : null}
@@ -102,18 +99,18 @@ export default function LifeActivityPanel({
           onClick={() => void load()}
           disabled={loading}
           aria-label="刷新"
-          className="grid size-7 place-items-center rounded-lg text-(--dlg-text-muted) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text) disabled:opacity-50"
+          className="grid size-7 cursor-pointer place-items-center rounded-full text-(--dlg-text-muted) transition-colors hover:bg-(--dlg-hover) hover:text-(--dlg-text) disabled:opacity-50"
         >
           <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
         </button>
       </div>
 
       {error ? (
-        <div className="rounded-lg border border-(--dlg-border) p-3 text-[11px] text-(--dlg-text-muted)">
+        <div className="rounded-2xl border border-dashed border-(--dlg-border) px-4 py-6 text-center text-[11px] leading-[1.7] text-(--dlg-text-muted)">
           {error}
         </div>
       ) : items.length === 0 && !loading ? (
-        <div className="rounded-lg border border-(--dlg-border) p-3 text-[11px] text-(--dlg-text-muted)">
+        <div className="rounded-2xl border border-dashed border-(--dlg-border) px-4 py-6 text-center text-[11px] leading-[1.7] text-(--dlg-text-muted)">
           还没有记录。她每隔几分钟就会醒一次，做点自己的事。
         </div>
       ) : (
@@ -125,12 +122,12 @@ export default function LifeActivityPanel({
             return (
               <li
                 key={`${item.at}-${index}`}
-                className="flex items-start gap-2 rounded-md px-1.5 py-[5px] text-[11.5px] leading-4 transition-colors hover:bg-(--dlg-hover)"
+                className="flex items-start gap-2.5 rounded-lg px-1.5 py-2 text-[12px] leading-[1.6] transition-colors hover:bg-(--dlg-hover)"
               >
-                <span className="w-[32px] shrink-0 text-[10px] leading-4 tabular-nums text-(--dlg-text-muted)">
+                <span className="w-[32px] shrink-0 pt-px text-[10.5px] tabular-nums text-(--dlg-text-faint)">
                   {showDate ? dayLabel(date) : ""}
                 </span>
-                <span className="w-[30px] shrink-0 tabular-nums leading-4 text-(--dlg-text-muted)">
+                <span className="w-[32px] shrink-0 pt-px text-[11px] tabular-nums text-(--dlg-text-muted)">
                   {time}
                 </span>
                 <div className="min-w-0 flex-1 break-words">
@@ -138,7 +135,7 @@ export default function LifeActivityPanel({
                     {item.label}
                   </span>
                   {item.note && item.note !== item.label ? (
-                    <span className="text-[11px] leading-4 text-(--dlg-text-muted)">
+                    <span className="text-[11.5px] text-(--dlg-text-muted)">
                       {item.note}
                     </span>
                   ) : null}

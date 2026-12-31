@@ -82,10 +82,10 @@ import {
   isConversationMaxPermission,
   setConversationMaxPermission,
 } from "@/services/conversation-max-permission";
-import { grantAllAgentSystemPermissions } from "@/services/system-permissions";
 import {
-  isVirtualLifeComputerAwarenessEnabled,
+  clearVirtualLifeComputerAwarenessForConversations,
   setVirtualLifeComputerAwareness,
+  useVirtualLifeComputerAwareness,
 } from "@/services/virtual-life-computer-awareness";
 import { clearAmbientDesktopFrame } from "@/services/desktop-vision";
 import { useDialogueHistory } from "./hooks/useDialogueHistory";
@@ -188,7 +188,6 @@ function DialogueContent() {
   const [configTabNonce] = useState(0);
   // 虚拟生命开关：同一角色共享，默认关闭
   const [lifeEnabled, setLifeEnabled] = useState(false);
-  const [, refreshComputerAwareness] = useState(0);
   const [lifeSaving, setLifeSaving] = useState(false);
   // AI 使用浏览器工具时只后台挂载 webview，不自动把侧边栏弹出来。
   const [browserBackground, setBrowserBackground] = useState(false);
@@ -1086,10 +1085,8 @@ function DialogueContent() {
   );
   useAgentMemory(active?.agentName, active?.agentId);
 
-  useEffect(() => {
-    if (terminalApprovalMode !== "full") return;
-    grantAllAgentSystemPermissions(active?.agentId);
-  }, [active?.agentId, terminalApprovalMode]);
+  // 终端「最大权限」只是覆盖层：生效全开但不回写角色单项开关（raw），
+  // 切回手动/自动审核后恢复用户原来的单项设置。
 
   /** 右键菜单：置顶 / 取消置顶 */
   const handleTogglePin = useCallback(
@@ -1389,10 +1386,9 @@ function DialogueContent() {
   const conversationLifeEnabled = lifeSaving
     ? lifeEnabled
     : Boolean(active?.virtualLifeEnabled);
+  const computerAwarenessStored = useVirtualLifeComputerAwareness(active?.id);
   const computerAwarenessEnabled =
-    Boolean(active?.id) &&
-    conversationLifeEnabled &&
-    isVirtualLifeComputerAwarenessEnabled(active?.id);
+    Boolean(active?.id) && conversationLifeEnabled && computerAwarenessStored;
 
   const toggleLife = async () => {
     if (lifeSaving) return;
@@ -1404,11 +1400,6 @@ function DialogueContent() {
     }
     setLifeSaving(true);
     setLifeEnabled(next);
-    if (!next && active?.id) {
-      setVirtualLifeComputerAwareness(active.id, false);
-      clearAmbientDesktopFrame(active.id);
-      refreshComputerAwareness((value) => value + 1);
-    }
     if (!active?.id) {
       setLifeSaving(false);
       return;
@@ -1417,6 +1408,20 @@ function DialogueContent() {
       const response = await updateConversationVirtualLife(active.id, next);
       if (response.status !== 200) {
         throw new Error(response.info || "保存虚拟生命设置失败");
+      }
+      if (!next) {
+        // 虚拟生命按角色共享：关闭时撤销该角色全部会话的电脑访问，
+        // 不能只清当前会话，否则其它会话仍保留全开授权。
+        const sameAgentIds = conversations
+          .filter(
+            (conversation) =>
+              conversation.id === active.id ||
+              (Boolean(active.agentId) &&
+                conversation.agentId === active.agentId),
+          )
+          .map((conversation) => conversation.id);
+        clearVirtualLifeComputerAwarenessForConversations(sameAgentIds);
+        clearAmbientDesktopFrame(active.id);
       }
       setConversations((current) =>
         current.map((conversation) =>
@@ -1462,7 +1467,6 @@ function DialogueContent() {
     if (!next) {
       clearAmbientDesktopFrame(active.id);
     }
-    refreshComputerAwareness((value) => value + 1);
   };
 
   // 通知点击后通过 ?uuid= 打开对应角色会话；记录当前视图，
@@ -2166,19 +2170,6 @@ function DialogueContent() {
                             onRemove={removeQueuedMessage}
                             onSendNow={sendQueuedMessageNow}
                           />
-                          {effectivePoints !== null &&
-                            effectivePoints > 0 &&
-                            effectivePoints <= 30 && (
-                              <button
-                                type="button"
-                                onClick={() => navigate("/recharge")}
-                                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
-                              >
-                                <Coins className="size-3.5" />
-                                积分即将耗尽（积分余额剩余{" "}
-                                {effectivePoints.toFixed(2)}）· 去充值
-                              </button>
-                            )}
                           {!outOfPoints &&
                             active?.type === "story" &&
                             !isWechatConversation &&
@@ -2210,7 +2201,7 @@ function DialogueContent() {
                             </div>
                           )} */}
                           {outOfPoints && (
-                            <div className="overflow-hidden rounded-2xl border border-(--dlg-border) bg-(--dlg-surface) shadow-[0_18px_48px_-32px_rgba(0,0,0,0.45)]">
+                            <div className="overflow-hidden rounded-2xl border border-(--dlg-border) bg-(--dlg-panel-solid) shadow-(--shadow-composer)">
                               <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
                                 <div className="flex min-w-0 items-start gap-3">
                                   {/* <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-(--color-accent)/12 text-(--color-accent)">
@@ -2221,7 +2212,7 @@ function DialogueContent() {
                                       <p className="text-[13px] font-semibold text-(--dlg-text)">
                                         积分已用完
                                       </p>
-                                      <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400">
+                                      <span className="rounded-md bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400">
                                         对话已暂停
                                       </span>
                                     </div>
@@ -2433,11 +2424,11 @@ export default function Dialogue() {
     <div className="dialogue-root relative flex h-full w-full overflow-hidden bg-(--dlg-bg) font-sans text-(--dlg-text)">
       <aside
         aria-label="会话列表"
-        className="dialogue-panel flex h-full w-[var(--dlg-left-w)] shrink-0 flex-col border-r border-(--dlg-border) bg-(--dlg-panel) backdrop-blur-2xl max-[1023px]:hidden"
+        className="dialogue-panel flex h-full w-[var(--dlg-left-w)] shrink-0 flex-col border-r border-(--dlg-border-soft) bg-(--dlg-bg) max-[1023px]:hidden"
       >
         <div className="shrink-0 px-3 pb-3 pt-4">
           <div className="flex items-center gap-2 px-1">
-            <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-(--dlg-text)">
+            <h2 className="text-sm font-semibold tracking-[-0.01em] text-(--dlg-text)">
               会话
             </h2>
           </div>

@@ -54,7 +54,7 @@ export default function WechatAgentPicker({
 
   return (
     <SettingRow
-      icon={<Bot className="size-4" />}
+      icon={<Bot className="size-[18px]" />}
       label="微信对话角色"
       desc="仅影响微信 ClawBot 创建的对话"
     >

@@ -7,6 +7,10 @@ import AccountPanel from './components/AccountPanel'
 import ModelsPanel from './components/ModelsPanel'
 import DataPanel from './components/DataPanel'
 import HelpPanel from './components/HelpPanel'
+import PermissionsPanel from './components/PermissionsPanel'
+import ComputerPanel from './components/ComputerPanel'
+import FilesystemPanel from './components/FilesystemPanel'
+import VoicePanel from './components/VoicePanel'
 import { useSettings, type SettingsPanelProps } from './useSettings'
 import type { SettingsKey } from './data'
 import { message } from '@/components/ui/message'
@@ -19,6 +23,10 @@ function buildPanels(props: SettingsPanelProps): Record<SettingsKey, React.React
     models: <ModelsPanel {...props} />,
     data: <DataPanel {...props} />,
     help: <HelpPanel {...props} />,
+    computer: <ComputerPanel {...props} />,
+    filesystem: <FilesystemPanel {...props} />,
+    permissions: <PermissionsPanel {...props} />,
+    voice: <VoicePanel {...props} />,
   }
 }
 
@@ -78,7 +86,7 @@ export default function SettingsSurface({
         onChange={(event) => setSearch(event.target.value)}
         placeholder="搜索设置"
         aria-label="搜索设置"
-        className="settings-search-input h-8 w-full rounded-lg pl-8 pr-3 text-[12px] text-(--color-text-primary) outline-none placeholder:text-(--color-text-muted)"
+        className="settings-search-input h-9 w-full rounded-full pl-8 pr-3 text-[13px] text-(--color-text-primary) outline-none placeholder:text-(--color-text-muted)"
       />
     </div>
   )
@@ -86,7 +94,7 @@ export default function SettingsSurface({
   /** 侧栏内容：桌面固定栏和小屏抽屉共用同一份 */
   const renderSidebar = () => (
     <>
-      <div className="shrink-0 px-3 pb-2 pt-3">{renderSearchBox()}</div>
+      <div className="shrink-0 px-3 pb-3 pt-4">{renderSearchBox()}</div>
       <div className="scrollbar-none min-h-0 flex-1 overflow-y-auto pb-4">
         <SettingsMenu activeKey={activeKey} onSelect={handleSelect} search={search} />
       </div>
@@ -96,7 +104,7 @@ export default function SettingsSurface({
   return (
     <div className="settings-shell flex min-h-0 w-full overflow-hidden">
       {/* 左侧导航 */}
-      <aside className="hidden w-[228px] shrink-0 flex-col border-r border-(--color-border) md:flex">
+      <aside className="settings-sidebar hidden w-[232px] shrink-0 flex-col border-r border-(--settings-hairline) md:flex">
         {renderSidebar()}
       </aside>
 
@@ -116,7 +124,7 @@ export default function SettingsSurface({
       {isMobile && menuOpen && (
         <div className="fixed inset-0 z-50">
           <div className="absolute inset-0 bg-black/40" onClick={() => setMenuOpen(false)} />
-          <aside className="settings-shell absolute left-0 top-0 flex h-full w-[260px] flex-col overflow-hidden shadow-2xl">
+          <aside className="settings-sidebar absolute left-0 top-0 flex h-full w-[260px] flex-col overflow-hidden shadow-2xl">
             <div className="flex shrink-0 items-center justify-between px-4 pb-2 pt-4">
               <span className="flex items-center gap-2 text-sm font-medium text-(--color-text-primary)">
                 <span className="settings-title-mark">
@@ -154,7 +162,7 @@ export default function SettingsSurface({
         )}
 
         <div className="scrollbar-none min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[720px] px-8 pb-16 pt-10 max-md:px-6 max-md:pt-16">
+          <div className="mx-auto w-full max-w-[760px] px-10 pb-20 pt-10 max-md:px-6 max-md:pt-16">
             {syncError && (
               <div className="mb-6 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-[11px] leading-relaxed text-amber-700">
                 {syncError}，当前设置已保存在本机。

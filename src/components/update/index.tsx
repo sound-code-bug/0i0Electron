@@ -19,7 +19,8 @@ import { message } from '@/components/ui/message'
 /**
  * 客户端更新弹窗（全局挂载，App.tsx 引入）。
  *
- * - 启动后自动检查一次，之后每小时轮询一次（有弹窗/下载/安装中时跳过）。
+ * - 启动后自动检查一次，之后每小时轮询一次（有弹窗/下载/安装中时跳过）；
+ *   设置页「自动检查更新」关闭时不自动检查，手动检查不受影响。
  * - 后端标记 is_force=1 时进入强制更新：弹窗不可关闭、无“稍后”，
  *   自动下载并在完成后由主进程打开可见安装器、退出应用。
  * - 设置页“检查更新”通过 checkUpdateNow() 手动触发。
@@ -129,6 +130,23 @@ export function checkUpdateNow(): Promise<UpdateCheckOutcome | null> {
   return triggerCheck(true)
 }
 
+/**
+ * 自动检查更新开关（本机设置，不上云）。
+ * 设置镜像在 localStorage 的 app-settings 里，这里同步读取；
+ * 设置窗口改动经 settings-window:changed 广播实时更新。
+ * 缺失 / 读不到时按默认开启处理，与 useSettings 默认值一致。
+ */
+function readAutoCheckUpdate(): boolean {
+  try {
+    const raw = localStorage.getItem('app-settings')
+    if (!raw) return true
+    const parsed = JSON.parse(raw) as { autoCheckUpdate?: unknown }
+    return parsed.autoCheckUpdate !== false
+  } catch {
+    return true
+  }
+}
+
 export default function Update() {
   const [phase, setPhaseState] = useState<Phase>('idle')
   const [info, setInfo] = useState<VersionInfo>()
@@ -146,6 +164,8 @@ export default function Update() {
   const endpointsRef = useRef<UpdateEndpoints>(resolveUpdateEndpoints())
   /** 已提示过的自动检查错误，避免每小时重复打扰 */
   const autoErrorRef = useRef('')
+  /** 自动检查更新开关（手动检查不看它） */
+  const [autoCheckEnabled, setAutoCheckEnabled] = useState(readAutoCheckUpdate)
 
   const setPhase = useCallback((next: Phase) => {
     phaseRef.current = next
@@ -320,9 +340,40 @@ export default function Update() {
     }
   }, [setPhase])
 
-  // 注册手动触发 + 启动自动检查；失败后 5 分钟重试，成功则每小时检查一次
+  // 手动触发始终注册：自动检查关掉时，设置页「检查更新」仍能用。
   useEffect(() => {
     triggerCheck = checkUpdate
+    return () => {
+      triggerCheck = null
+    }
+  }, [checkUpdate])
+
+  // 跟随设置窗口的广播 / localStorage 镜像更新自动检查开关。
+  useEffect(() => {
+    const applyPayload = (payload: unknown) => {
+      if (!payload || typeof payload !== 'object') return
+      if ('__themeMode' in payload || '__conversationsCleared' in payload) return
+      const value = (payload as { autoCheckUpdate?: unknown }).autoCheckUpdate
+      if (typeof value === 'boolean') setAutoCheckEnabled(value)
+    }
+    const listener = (_event: unknown, payload: unknown) => applyPayload(payload)
+    window.ipcRenderer?.on('settings-window:changed', listener)
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === 'app-settings') {
+        setAutoCheckEnabled(readAutoCheckUpdate())
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.ipcRenderer?.off('settings-window:changed', listener)
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [])
+
+  // 启动自动检查；失败后 5 分钟重试，成功则每小时检查一次。
+  // 开关关闭时不启动（含轮询），重新打开时立即检查一次再恢复轮询。
+  useEffect(() => {
+    if (!autoCheckEnabled) return
     let cancelled = false
     let timer: number | undefined
 
@@ -342,10 +393,9 @@ export default function Update() {
 
     return () => {
       cancelled = true
-      triggerCheck = null
       if (timer) window.clearTimeout(timer)
     }
-  }, [checkUpdate])
+  }, [checkUpdate, autoCheckEnabled])
 
   const open = phase !== 'idle'
 

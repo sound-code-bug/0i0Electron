@@ -25,6 +25,7 @@ import type { SoulToolsApi } from '../../src/types/soul-tools'
 import type { DesktopControlApi } from '../../src/types/desktop-control'
 import type { AuthTokensApi } from '../../src/types/auth-tokens'
 import type { ClipboardImageApi } from '../../src/types/clipboard-image'
+import type { AppSettingsApi } from '../../src/types/app-settings'
 
 // --------- IPC 通道白名单 ---------
 //
@@ -95,8 +96,18 @@ const NAMED_INVOKE = new Set<string>([
   'auth-tokens:set',
   'auth-tokens:clear',
   'wechat:bind-platform-account',
+  'app:get-app-behavior',
+  'app:get-close-behavior',
+  'app:get-login-item',
+  'app:open-user-data-directory',
   'app:quit',
+  'app:set-global-shortcut',
+  'app:set-keep-awake',
+  'app:set-login-item',
   'cache:clear',
+  'cache:size',
+  'tray:get-visible',
+  'tray:set-visible',
   'data-export:downloads-directory',
   'data-export:save',
   'desktop-control:act',
@@ -185,11 +196,14 @@ const NAMED_INVOKE = new Set<string>([
   'wechat:unbind',
   'window:control',
   'window:edit',
+  'window:hide-to-tray',
   'window:view',
 ])
 
 /** 具名 API 内部使用的 send 通道。 */
 const NAMED_SEND = new Set<string>([
+  'app:set-close-behavior',
+  'app:set-minimize-to-tray',
   'notify:incoming',
   'notify:set-unread-count',
 ])
@@ -207,6 +221,7 @@ const NAMED_EVENT_CHANNELS = new Set<string>([
   'voice-call-window:switch',
   'voice-realtime:event',
   'wechat:message',
+  'window:close-hidden',
   'wechat:status',
 ])
 
@@ -566,7 +581,43 @@ contextBridge.exposeInMainWorld('fileTools', {
 
 contextBridge.exposeInMainWorld('cacheTools', {
   clear: () => invokeChannel('cache:clear'),
+  size: () => invokeChannel('cache:size'),
 })
+
+/**
+ * 设置补全具名 API：开机自启 / 缓存大小 / 数据目录 / 托盘 / 关闭行为。
+ * setCloseBehavior / setMinimizeToTray 是同步 send 推送（无返回值），
+ * 渲染层启动后与改设置时
+ * 各推一次；其余为 invoke。形状见 src/types/app-settings.ts。
+ */
+const appSettingsApi: AppSettingsApi = {
+  getLoginItem: () => invokeChannel('app:get-login-item'),
+  setLoginItem: (input) => invokeChannel('app:set-login-item', input),
+  getCacheSize: () => invokeChannel('cache:size'),
+  openUserDataDirectory: () =>
+    invokeChannel('app:open-user-data-directory'),
+  hideToTray: () => invokeChannel('window:hide-to-tray'),
+  getTrayVisible: () => invokeChannel('tray:get-visible'),
+  setTrayVisible: (visible: boolean) =>
+    invokeChannel('tray:set-visible', visible),
+  getCloseBehavior: () => invokeChannel('app:get-close-behavior'),
+  setCloseBehavior: (behavior) =>
+    sendChannel('app:set-close-behavior', behavior),
+  setMinimizeToTray: (enabled: boolean) =>
+    sendChannel('app:set-minimize-to-tray', enabled),
+  getAppBehavior: () => invokeChannel('app:get-app-behavior'),
+  setKeepAwake: (enabled: boolean) =>
+    invokeChannel('app:set-keep-awake', enabled),
+  setGlobalShortcut: (enabled: boolean) =>
+    invokeChannel('app:set-global-shortcut', enabled),
+  onCloseHidden: (callback) => {
+    const listener = (_event: unknown, payload: unknown) =>
+      callback(payload as Parameters<typeof callback>[0])
+    onChannel('window:close-hidden', listener)
+    return () => offChannel('window:close-hidden', listener)
+  },
+}
+contextBridge.exposeInMainWorld('appSettings', appSettingsApi)
 
 contextBridge.exposeInMainWorld('notify', {
   isSupported: () => invokeChannel('notify:is-supported'),

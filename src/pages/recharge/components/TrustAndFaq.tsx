@@ -41,12 +41,12 @@ export default function TrustAndFaq() {
   const [openIndex, setOpenIndex] = useState<number | null>(null)
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-6">
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
         {GUARANTEES.map(({ icon: Icon, title, desc }) => (
           <div
             key={title}
-            className="flex items-start gap-2.5 rounded-xl bg-(--color-bg-primary) px-3.5 py-3"
+            className="flex items-start gap-3 rounded-2xl border border-(--color-border)/60 bg-(--color-bg-secondary) px-4 py-4"
           >
             <Icon className="mt-[1px] size-4 shrink-0 text-(--color-accent)" />
             <div className="min-w-0">
@@ -60,8 +60,8 @@ export default function TrustAndFaq() {
       </div>
 
       <section>
-        <h2 className="m-0 mb-2 text-[14px] font-semibold text-(--color-text-primary)">常见问题</h2>
-        <div className="divide-y divide-(--color-border) overflow-hidden rounded-xl border border-(--color-border) bg-(--color-bg-secondary)">
+        <h2 className="m-0 mb-3 px-1 text-[14px] font-semibold text-(--color-text-primary)">常见问题</h2>
+        <div className="divide-y divide-(--color-border)/70 overflow-hidden rounded-2xl border border-(--color-border)/70 bg-(--color-bg-secondary)">
           {FAQS.map((item, index) => {
             const open = openIndex === index
             return (
@@ -70,7 +70,7 @@ export default function TrustAndFaq() {
                   type="button"
                   onClick={() => setOpenIndex(open ? null : index)}
                   aria-expanded={open}
-                  className="flex w-full cursor-pointer items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-(--color-sidebar-hover)"
+                  className="flex w-full cursor-pointer items-center gap-3 px-5 py-3.5 text-left transition-colors hover:bg-(--color-surface-muted)/70"
                 >
                   <span className="min-w-0 flex-1 text-[11.5px] text-(--color-text-primary)">
                     {item.q}
@@ -82,7 +82,7 @@ export default function TrustAndFaq() {
                   />
                 </button>
                 {open && (
-                  <p className="animate-page-enter m-0 px-3.5 pb-3 pr-9 text-[10.5px] leading-[1.7] text-(--color-text-secondary)">
+                  <p className="animate-page-enter m-0 px-5 pb-4 pr-10 text-[10.5px] leading-[1.7] text-(--color-text-secondary)">
                     {item.a}
                   </p>
                 )}

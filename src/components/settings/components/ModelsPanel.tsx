@@ -110,22 +110,22 @@ export default function ModelsPanel({ notify }: SettingsPanelProps) {
         <button
           type="button"
           onClick={() => setView({ kind: 'customModel' })}
-          className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-(--color-accent) px-3 py-1.5 text-[12px] font-medium text-(--color-accent-fg) transition-opacity hover:opacity-90"
+          className="settings-btn settings-btn-primary"
         >
           <Plus className="size-3.5" aria-hidden="true" />
           自定义模型
         </button>
       }
     >
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-6">
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-(--color-text-muted)" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-(--color-text-muted)" />
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="查找供应商..."
             aria-label="查找供应商"
-            className="h-9 w-full rounded-[10px] border border-(--color-border) bg-(--color-bg-secondary) pl-9 pr-3 text-[12.5px] text-(--color-text-primary) outline-none transition-colors placeholder:text-(--color-text-muted) focus:border-(--color-accent)/60"
+            className="settings-input h-10 w-full rounded-full pl-9 pr-3 text-[13px]"
           />
         </div>
 
@@ -137,11 +137,7 @@ export default function ModelsPanel({ notify }: SettingsPanelProps) {
                 key={tab.key}
                 type="button"
                 onClick={() => setCategory(tab.key)}
-                className={`h-7 cursor-pointer rounded-full px-3 text-[12px] transition-colors ${
-                  active
-                    ? 'bg-(--color-sidebar-hover) text-(--color-text-primary) ring-1 ring-(--color-border)'
-                    : 'text-(--color-text-secondary) ring-1 ring-(--color-border) hover:text-(--color-text-primary)'
-                }`}
+                className={`settings-chip ${active ? 'is-active' : ''}`}
               >
                 {tab.label}
               </button>
@@ -151,14 +147,14 @@ export default function ModelsPanel({ notify }: SettingsPanelProps) {
 
         {/* 已经接入的供应商排在前面，自定义加的也在这里，不用去预设里找 */}
         {providers.length > 0 && (
-          <section className="flex flex-col gap-2">
-            <div className="flex items-baseline gap-2">
-              <h3 className="text-[13px] font-semibold text-(--color-text-primary)">已接入</h3>
-              <span className="text-[11px] text-(--color-text-secondary)">
+          <section className="flex flex-col gap-3">
+            <div className="flex items-baseline gap-2 px-1">
+              <h3 className="settings-section-label text-[13px] font-medium">已接入</h3>
+              <span className="text-[12px] text-(--color-text-muted)">
                 用自己的 Key 调用，不计积分
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-2 max-md:grid-cols-1">
+            <div className="grid grid-cols-2 gap-2.5 max-md:grid-cols-1">
               {providers.map((provider) => {
                 const preset = PROVIDER_PRESETS.find((item) => item.id === provider.presetId)
                 return (
@@ -170,7 +166,7 @@ export default function ModelsPanel({ notify }: SettingsPanelProps) {
                         ? setView({ kind: 'preset', preset, providerId: provider.id })
                         : setView({ kind: 'custom', providerId: provider.id })
                     }
-                    className="flex cursor-pointer items-center gap-3 rounded-xl border border-(--color-border) bg-(--color-bg-secondary) px-3 py-2.5 text-left transition-colors hover:bg-(--color-sidebar-hover)"
+                    className="settings-tile flex cursor-pointer items-center gap-3.5 px-4 py-3.5 text-left"
                   >
                     <span
                       className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border text-[12px] font-bold"
@@ -186,10 +182,10 @@ export default function ModelsPanel({ notify }: SettingsPanelProps) {
                       />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13px] font-medium text-(--color-text-primary)">
+                      <span className="block truncate text-[14px] font-medium text-(--color-text-primary)">
                         {provider.name}
                       </span>
-                      <span className="mt-0.5 block truncate text-[11px] text-(--color-text-secondary)">
+                      <span className="mt-0.5 block truncate text-[12px] text-(--color-text-secondary)">
                         {provider.models.length} 个模型 · {provider.baseUrl.replace(/^https?:\/\//, '')}
                       </span>
                     </span>
@@ -202,20 +198,20 @@ export default function ModelsPanel({ notify }: SettingsPanelProps) {
 
         {/* 自定义模型：一条记录一个模型，带自己的地址、Key 和采样参数 */}
         {customModels.length > 0 && (
-          <section className="flex flex-col gap-2">
-            <div className="flex items-baseline gap-2">
-              <h3 className="text-[13px] font-semibold text-(--color-text-primary)">自定义模型</h3>
-              <span className="text-[11px] text-(--color-text-secondary)">
+          <section className="flex flex-col gap-3">
+            <div className="flex items-baseline gap-2 px-1">
+              <h3 className="settings-section-label text-[13px] font-medium">自定义模型</h3>
+              <span className="text-[12px] text-(--color-text-muted)">
                 一条记录一个模型，参数跟着走
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-2 max-md:grid-cols-1">
+            <div className="grid grid-cols-2 gap-2.5 max-md:grid-cols-1">
               {customModels.map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => setView({ kind: 'customModel', modelId: item.id })}
-                  className="flex cursor-pointer items-center gap-3 rounded-xl border border-(--color-border) bg-(--color-bg-secondary) px-3 py-2.5 text-left transition-colors hover:bg-(--color-sidebar-hover)"
+                  className="settings-tile flex cursor-pointer items-center gap-3.5 px-4 py-3.5 text-left"
                 >
                   <span
                     className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border text-[11px] font-bold"
@@ -224,10 +220,10 @@ export default function ModelsPanel({ notify }: SettingsPanelProps) {
                     {customModelInitials(item)}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13px] font-medium text-(--color-text-primary)">
+                    <span className="block truncate text-[14px] font-medium text-(--color-text-primary)">
                       {item.displayName || item.modelId}
                     </span>
-                    <span className="mt-0.5 block truncate text-[11px] text-(--color-text-secondary)">
+                    <span className="mt-0.5 block truncate text-[12px] text-(--color-text-secondary)">
                       {item.modelId} · {item.baseUrl.replace(/^https?:\/\//, '')}
                     </span>
                   </span>
@@ -244,13 +240,13 @@ export default function ModelsPanel({ notify }: SettingsPanelProps) {
           if (presets.length === 0) return null
           return (
             <section key={tab.key} className="flex flex-col gap-2">
-              <div className="flex items-baseline gap-2">
-                <h3 className="text-[13px] font-semibold text-(--color-text-primary)">{tab.label}</h3>
-                <span className="text-[11px] text-(--color-text-secondary)">
+              <div className="flex items-baseline gap-2 px-1">
+                <h3 className="settings-section-label text-[13px] font-medium">{tab.label}</h3>
+                <span className="text-[12px] text-(--color-text-muted)">
                   {PROVIDER_CATEGORY_HINTS[tab.key as ProviderCategory]}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-2 max-md:grid-cols-1">
+              <div className="grid grid-cols-2 gap-2.5 max-md:grid-cols-1">
                 {presets.map((preset) => {
                   const added = providerByPreset.has(preset.id)
                   return (
@@ -258,7 +254,7 @@ export default function ModelsPanel({ notify }: SettingsPanelProps) {
                       key={preset.id}
                       type="button"
                       onClick={() => openPreset(preset)}
-                      className="flex cursor-pointer items-center gap-3 rounded-xl border border-(--color-border) px-3 py-2.5 text-left transition-colors hover:border-(--color-border) hover:bg-(--color-sidebar-hover)"
+                      className="settings-tile flex cursor-pointer items-center gap-3.5 px-4 py-3.5 text-left"
                     >
                       <span
                         className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border text-[12px] font-bold"
@@ -271,10 +267,10 @@ export default function ModelsPanel({ notify }: SettingsPanelProps) {
                         />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] font-medium text-(--color-text-primary)">
+                        <span className="block truncate text-[14px] font-medium text-(--color-text-primary)">
                           {preset.name}
                         </span>
-                        <span className="mt-0.5 block truncate text-[11px] text-(--color-text-secondary)">
+                        <span className="mt-0.5 block truncate text-[12px] text-(--color-text-secondary)">
                           {preset.host}
                         </span>
                       </span>
@@ -296,13 +292,13 @@ export default function ModelsPanel({ notify }: SettingsPanelProps) {
             PROVIDER_PRESETS.filter((preset) => preset.category === tab.key && matches(preset))
               .length === 0,
         ) && (
-          <p className="rounded-xl border border-dashed border-(--color-border) px-4 py-6 text-center text-[12px] text-(--color-text-secondary)">
-            没有匹配的供应商，换个关键词，或者点右上角「自定义配置」自己填。
+          <p className="settings-tile border-dashed px-4 py-8 text-center text-[12.5px] text-(--color-text-secondary)">
+            没有匹配的供应商，换个关键词，或者点右上角「自定义模型」自己填。
           </p>
         )}
 
-        <p className="text-[11px] leading-relaxed text-(--color-text-muted)">
-          星标是默认模型，Agent 请求这些模型名时会路由到这个供应商。Key 只保存在本机，随账号同步的接口接通后会改成服务端加密存储。
+        <p className="px-1 text-[12px] leading-relaxed text-(--color-text-muted)">
+          在供应商里点星标可把模型移到第一位并设为默认模型，保存后同步到服务器。API Key 只保存在本机，换设备需要重新填写。
         </p>
       </div>
     </SettingsPanel>

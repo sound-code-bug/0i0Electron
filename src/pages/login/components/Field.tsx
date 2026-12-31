@@ -37,7 +37,7 @@ export default function Field({
   disabled,
 }: FieldProps) {
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-2">
       {label && <label className="block text-[13px] font-medium text-(--color-text-primary)">{label}</label>}
       <div className="relative">
         {leftIcon && (
@@ -62,12 +62,12 @@ export default function Field({
           disabled={disabled}
           aria-invalid={!!error}
           className={cn(
-            'w-full rounded-xl border bg-(--color-bg-primary) py-2.5 pr-3.5 text-sm text-(--color-text-primary) placeholder:text-(--color-text-secondary)/60 transition-all outline-none disabled:cursor-not-allowed disabled:opacity-60',
+            'h-11 w-full rounded-xl border bg-(--color-bg-primary) pr-3.5 text-sm text-(--color-text-primary) placeholder:text-(--color-text-muted) transition-colors outline-none disabled:cursor-not-allowed disabled:opacity-60',
             leftIcon ? 'pl-10' : 'pl-3.5',
             Boolean(rightSlot) && 'pr-12',
             error
               ? 'border-red-400 focus-visible:border-red-500 focus-visible:ring-3 focus-visible:ring-red-500/15'
-              : 'border-(--color-border) focus-visible:border-(--color-accent) focus-visible:ring-3 focus-visible:ring-(--color-accent)/15',
+              : 'border-(--color-border) hover:border-(--color-text-muted)/60 focus-visible:border-(--color-accent) focus-visible:ring-3 focus-visible:ring-(--color-accent)/15',
           )}
         />
         {rightSlot && <div className="absolute right-2 top-1/2 -translate-y-1/2">{rightSlot}</div>}

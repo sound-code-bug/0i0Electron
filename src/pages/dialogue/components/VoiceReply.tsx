@@ -11,6 +11,7 @@ import {
   synthesizeSpeechWithMeta,
   type VoiceBarRecord,
 } from '@/services/voice-speech'
+import { useVoiceCallDefaults } from '@/components/settings/useSettings'
 import './VoiceReply.css'
 
 let pauseCurrent: (() => void) | undefined
@@ -83,6 +84,18 @@ type Props = {
 }
 
 export function VoiceReply({ text, speechKey, agentId, expanded, onExpand, initialSeconds, emotion, intensity, expression, audioUrl, audioPath, voiceProfileVersion, cacheKey, onCacheRecord }: Props) {
+  /*
+   * 设置页「声音」里的音色 / 语速：只有打开「应用到普通语音回复」、
+   * 且这条还没有合成过（无 audio_url / cache_key）时才应用。
+   * 已合成的旧条永远播原音频，换音色不影响旧条。
+   */
+  const defaults = useVoiceCallDefaults()
+  const applyDefaults = defaults.applyToVoiceReply && !audioUrl && !cacheKey
+  const appliedVoice = applyDefaults ? defaults.voice || undefined : undefined
+  const appliedModelId = applyDefaults
+    ? defaults.voiceModelId ?? undefined
+    : undefined
+  const appliedSpeed = applyDefaults ? defaults.speed : 1
   const [state, setState] = useState<'idle' | 'loading' | 'playing' | 'paused' | 'error'>('idle')
   const [seconds, setSeconds] = useState(() => {
     const key = speechKey ?? text
@@ -101,7 +114,28 @@ export function VoiceReply({ text, speechKey, agentId, expanded, onExpand, initi
     // > 带 cache_key/旧版本请求后端（命中返回同一文件）> 新合成。
     // 有缓存 URL 时整条就是一个音频文件，不切分、不带当前音色重新合成，
     // 音色变更因此不影响旧条（旧条播旧音频）。
-    const persisted = audioUrl ? undefined : readPersistedVoiceBarRecord(key, cacheKey)
+    /*
+     * 应用设置音色时只认「该音色+语速的缓存键」对应的记录：
+     * 按别名命中的是旧音色音频，播它就等于开关没生效。
+     * 未应用时保持原逻辑（别名 / cache_key 命中旧条直接播）。
+     */
+    const desiredCacheKey = applyDefaults
+      ? buildVoiceCacheKey({
+          agentId,
+          text,
+          emotion,
+          intensity,
+          voiceProfileVersion,
+          voice: appliedVoice,
+          voiceModelId: appliedModelId,
+          speed: appliedSpeed,
+        })
+      : undefined
+    const persisted = audioUrl
+      ? undefined
+      : applyDefaults
+        ? readPersistedVoiceBarRecord(desiredCacheKey)
+        : readPersistedVoiceBarRecord(key, cacheKey)
     const cachedRecord: VoiceBarRecord | undefined = audioUrl
       ? {
           audio_url: audioUrl,
@@ -130,6 +164,10 @@ export function VoiceReply({ text, speechKey, agentId, expanded, onExpand, initi
             emotion,
             intensity,
             voiceProfileVersion: effectiveVersion,
+            // 音色 / 语速纳入缓存键：换设置后生成新音频，不命中旧缓存。
+            voice: appliedVoice,
+            voiceModelId: appliedModelId,
+            speed: appliedSpeed,
           })
     const controller = new AbortController()
     const { signal } = controller
@@ -167,7 +205,9 @@ export function VoiceReply({ text, speechKey, agentId, expanded, onExpand, initi
             ? Promise.resolve(remembered.url)
             : synthesizeSpeechWithMeta(chunks[part], {
                 agentId,
-                speed: 1,
+                voice: appliedVoice,
+                modelId: appliedModelId,
+                speed: appliedSpeed,
                 emotion,
                 intensity,
                 cacheKey: partCacheKey,
@@ -186,7 +226,9 @@ export function VoiceReply({ text, speechKey, agentId, expanded, onExpand, initi
                     intensity: result.record.intensity ?? intensity,
                   }
                   if (chunks.length === 1) {
-                    persistVoiceBarRecord(key, record)
+                    // 应用设置音色时只按缓存键落记录，不覆盖别名指向的
+                    // 旧音色记录（关掉开关后旧条仍播旧音频）。
+                    persistVoiceBarRecord(applyDefaults ? '' : key, record)
                     cacheRecord.current?.(record)
                   }
                   if (chunks.length === 1 && record.duration_seconds) {
@@ -271,7 +313,7 @@ export function VoiceReply({ text, speechKey, agentId, expanded, onExpand, initi
         audio.onerror = audio.onended = audio.onloadedmetadata = audio.ontimeupdate = null
       })
     }
-  }, [text, speechKey, agentId, initialSeconds, emotion, intensity, audioUrl, audioPath, voiceProfileVersion, cacheKey])
+  }, [text, speechKey, agentId, initialSeconds, emotion, intensity, audioUrl, audioPath, voiceProfileVersion, cacheKey, applyDefaults, appliedVoice, appliedModelId, appliedSpeed])
 
   const active = state === 'playing' || state === 'loading'
   const action = active ? '暂停语音' : state === 'error' ? '重试播放' : '播放语音'

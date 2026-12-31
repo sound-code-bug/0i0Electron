@@ -6,7 +6,14 @@ import type { SettingsKey } from '@/components/settings/data'
 import { ToastProvider } from '@/components/ui/toast'
 import { cn } from '@/lib/utils'
 
-const VALID_KEYS: SettingsKey[] = ['account', 'system', 'models', 'data', 'help']
+const VALID_KEYS: SettingsKey[] = [
+  'account',
+  'system',
+  'permissions',
+  'models',
+  'data',
+  'help',
+]
 
 /**
  * 独立系统设置窗口的页面（由主进程加载 #/settings-window?key=xxx）。

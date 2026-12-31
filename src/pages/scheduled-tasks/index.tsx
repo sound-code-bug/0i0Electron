@@ -277,15 +277,15 @@ function ScheduledTasksPageContent() {
       description="管理 Agent 的定时研究与主动提醒"
       icon={CalendarClock}
     >
-      <div className="workspace-canvas">
-        <section className="mb-4 rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-5">
+      <div className="workspace-canvas mx-auto w-full max-w-[1080px] px-6 pt-8 pb-20 lg:px-10">
+        <section className="mb-10">
           <div className="flex flex-wrap items-center justify-between gap-5">
             <div className="flex min-w-0 items-center gap-3.5">
-              <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-(--color-accent)/10 text-(--color-accent-text)">
+              <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-(--color-surface-muted) text-(--color-accent-text)">
                 <Brain className="size-[18px]" />
               </span>
               <div className="min-w-0">
-                <h2 className="text-[14px] font-semibold text-(--color-text-primary)">
+                <h2 className="text-[15px] font-semibold text-(--color-text-primary)">
                   后台学习
                 </h2>
                 <p className="mt-1 text-[11.5px] leading-5 text-(--color-text-secondary)">
@@ -295,7 +295,7 @@ function ScheduledTasksPageContent() {
                 </p>
               </div>
             </div>
-            <label className="flex shrink-0 cursor-pointer items-center gap-2.5 rounded-xl bg-(--color-surface-muted) px-3 py-2">
+            <label className="flex shrink-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5">
               <span className="text-[11.5px] text-(--color-text-secondary)">
                 {settings.backgroundLearningEnabled ? '已开启' : '已关闭'}
               </span>
@@ -309,11 +309,11 @@ function ScheduledTasksPageContent() {
             </label>
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-(--color-border) pt-4">
+          <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-(--color-border)/60 pt-5">
             {filters.slice(1).map((item) => (
               <span
                 key={item.key}
-                className="inline-flex items-center gap-2 rounded-full bg-(--color-surface-muted) px-3 py-1.5 text-[11px] text-(--color-text-secondary)"
+                className="inline-flex items-center gap-2 text-[12px] text-(--color-text-secondary)"
               >
                 {item.label}
                 <strong className="text-[12px] font-semibold tabular-nums text-(--color-text-primary)">
@@ -333,8 +333,8 @@ function ScheduledTasksPageContent() {
           </p>
         ) : null}
 
-        <section className="overflow-hidden rounded-2xl border border-(--color-border) bg-(--color-bg-secondary)">
-          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-(--color-border) px-5 py-3.5">
+        <section className="overflow-hidden rounded-xl border border-(--color-border)/70 bg-(--color-bg-secondary)">
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-(--color-border)/60 px-6 py-4">
             <div className="flex flex-wrap items-center gap-1.5">
               {filters.map((item) => {
                 const active = filter === item.key
@@ -346,7 +346,7 @@ function ScheduledTasksPageContent() {
                     className={cn(
                       'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] transition-colors',
                       active
-                        ? 'bg-(--color-sidebar-active-bg) font-medium text-(--color-accent-text)'
+                        ? 'bg-(--color-surface-muted) font-medium text-(--color-text-primary)'
                         : 'text-(--color-text-secondary) hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary)',
                     )}
                   >
@@ -388,7 +388,7 @@ function ScheduledTasksPageContent() {
             </div>
           ) : retainedTasks.length === 0 ? (
             <div className="flex flex-col items-center px-4 py-16 text-center">
-              <span className="grid size-12 place-items-center rounded-2xl bg-(--color-surface-muted) text-(--color-text-secondary)">
+              <span className="grid size-12 place-items-center rounded-xl bg-(--color-surface-muted) text-(--color-text-secondary)">
                 <CalendarClock className="size-5" />
               </span>
               <p className="mt-3 text-[13px] font-medium text-(--color-text-primary)">
@@ -403,14 +403,14 @@ function ScheduledTasksPageContent() {
               当前筛选下没有任务
             </div>
           ) : (
-            <div className="divide-y divide-(--color-border)">
+            <div className="divide-y divide-(--color-border)/60">
               {visibleTasks.map((task) => {
                 const status = STATUS_META[task.status]
                 const busy = busyId === task.id
                 return (
                   <article
                     key={task.id}
-                    className="grid gap-4 px-5 py-4 transition-colors hover:bg-(--color-sidebar-hover)/25 xl:grid-cols-[minmax(0,1fr)_250px] xl:items-start"
+                    className="grid gap-5 px-6 py-5 transition-colors hover:bg-(--color-sidebar-hover)/20 xl:grid-cols-[minmax(0,1fr)_250px] xl:items-start"
                   >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
@@ -433,12 +433,12 @@ function ScheduledTasksPageContent() {
                         </span>
                       </div>
 
-                      <div className="mt-2 flex flex-wrap items-center gap-2 text-[10.5px] text-(--color-text-secondary)">
-                        <span className="inline-flex items-center gap-1 rounded-md bg-(--color-surface-muted) px-2 py-1">
+                      <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-(--color-text-secondary)">
+                        <span className="inline-flex items-center gap-1.5">
                           <Clock3 className="size-3" />
                           {scheduleText(task)}
                         </span>
-                        <span className="rounded-md bg-(--color-surface-muted) px-2 py-1">
+                        <span>
                           已执行 {task.run_count} 次
                         </span>
                       </div>
@@ -467,7 +467,7 @@ function ScheduledTasksPageContent() {
 
                     <div className="flex min-w-0 flex-col gap-3 xl:items-end">
                       <div className="grid w-full grid-cols-2 gap-2 xl:max-w-[250px]">
-                        <div className="rounded-xl bg-(--color-surface-muted) px-3 py-2">
+                        <div className="rounded-lg bg-(--color-surface-muted)/60 px-3 py-2.5">
                           <div className="text-[9.5px] text-(--color-text-muted)">
                             下次执行
                           </div>
@@ -475,7 +475,7 @@ function ScheduledTasksPageContent() {
                             {formatDateTime(task.next_run_at, task.timezone)}
                           </div>
                         </div>
-                        <div className="rounded-xl bg-(--color-surface-muted) px-3 py-2">
+                        <div className="rounded-lg bg-(--color-surface-muted)/60 px-3 py-2.5">
                           <div className="text-[9.5px] text-(--color-text-muted)">
                             上次执行
                           </div>
@@ -491,7 +491,7 @@ function ScheduledTasksPageContent() {
                             type="button"
                             disabled={busy}
                             onClick={() => void changeStatus(task, 'confirm')}
-                            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-(--color-accent) px-3 text-[11px] font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-wait disabled:opacity-50"
+                            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-(--color-accent-strong) px-3.5 text-[12px] font-medium text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover) disabled:cursor-wait disabled:opacity-50"
                           >
                             {busy ? (
                               <LoaderCircle className="size-3.5 animate-spin" />
@@ -516,7 +516,7 @@ function ScheduledTasksPageContent() {
                               type="button"
                               disabled={busy}
                               onClick={() => void runNow(task)}
-                              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-(--color-accent) px-3 text-[11px] font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-wait disabled:opacity-50"
+                              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-(--color-accent-strong) px-3.5 text-[12px] font-medium text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover) disabled:cursor-wait disabled:opacity-50"
                             >
                               {busy ? (
                                 <LoaderCircle className="size-3.5 animate-spin" />
@@ -574,7 +574,7 @@ export default function ScheduledTasksPage() {
       description="管理 Agent 的定时研究与主动提醒"
       icon={CalendarClock}
     >
-      <div className="workspace-canvas">
+      <div className="workspace-canvas mx-auto w-full max-w-[1080px] px-6 pt-8 pb-20 lg:px-10">
         <LoginRequiredState />
       </div>
     </AppPageShell>

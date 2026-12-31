@@ -281,7 +281,7 @@ export default function GenerationModeMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         title="切换生成功能与模型"
-        className="inline-flex h-9 max-w-[320px] cursor-pointer touch-manipulation items-center gap-2 rounded-xl border border-(--dlg-border) bg-(--dlg-panel-solid) px-2.5 text-left transition-colors outline-none hover:border-(--color-accent)/40 hover:bg-(--dlg-hover) focus-visible:ring-2 focus-visible:ring-(--color-accent)/35"
+        className="inline-flex h-10 max-w-[320px] cursor-pointer touch-manipulation items-center gap-2.5 rounded-xl border border-(--dlg-border) bg-(--dlg-panel-solid) px-3 text-left transition-colors outline-none hover:border-(--color-accent)/40 hover:bg-(--dlg-hover) focus-visible:ring-2 focus-visible:ring-(--color-accent)/35"
       >
         <span className="grid size-6 shrink-0 place-items-center rounded-lg bg-(--color-accent)/12 text-(--color-accent-text)">
           {mode === 'image' ? (
@@ -312,7 +312,7 @@ export default function GenerationModeMenu({
           aria-label="生成功能与模型选择"
           tabIndex={-1}
           onKeyDown={handleMenuKeyDown}
-          className={`absolute left-0 top-[calc(100%+8px)] z-50 max-h-[min(70vh,460px)] w-[min(330px,calc(100vw-48px))] origin-top-left overflow-y-auto rounded-2xl border border-(--dlg-border) bg-(--dlg-panel-solid) p-1.5 text-(--dlg-text) shadow-[0_18px_50px_-14px_rgba(0,0,0,0.45)] outline-none ${
+          className={`absolute left-0 top-[calc(100%+8px)] z-50 max-h-[min(70vh,460px)] w-[min(330px,calc(100vw-48px))] origin-top-left overflow-y-auto rounded-2xl border border-(--dlg-border) bg-(--dlg-panel-solid) p-2 text-(--dlg-text) shadow-[0_18px_50px_-18px_rgba(0,0,0,0.4)] outline-none ${
             open
               ? 'animate-[params-pop-in_160ms_cubic-bezier(0.16,1,0.3,1)_both]'
               : 'pointer-events-none animate-[params-pop-out_150ms_ease-in_both]'

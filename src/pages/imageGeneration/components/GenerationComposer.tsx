@@ -195,8 +195,8 @@ export default function GenerationComposer({ generation, onOpenSettings }: Props
   }
 
   return (
-    <div className="shrink-0 pb-4">
-      <div className="mx-auto w-full max-w-[780px] px-6">
+    <div className="shrink-0 pb-6 pt-2">
+      <div className="mx-auto w-full max-w-[820px] px-6">
         {/* 快捷入口行：样式对齐参考稿的库标签行 */}
         <div className="mb-2 flex flex-wrap items-center gap-1.5">
           <QuickTab
@@ -221,7 +221,7 @@ export default function GenerationComposer({ generation, onOpenSettings }: Props
         </div>
 
         <div
-          className={`relative rounded-2xl border bg-(--dlg-panel-solid) shadow-[0_14px_36px_-28px_rgba(0,0,0,0.5)] transition-colors ${
+          className={`relative rounded-[20px] border bg-(--dlg-panel-solid) shadow-[0_18px_44px_-32px_rgba(0,0,0,0.45)] transition-colors ${
             generating
               ? 'border-(--color-accent)/40'
               : 'border-(--dlg-border) focus-within:border-(--color-accent)/40'
@@ -324,7 +324,7 @@ export default function GenerationComposer({ generation, onOpenSettings }: Props
               rows={2}
               placeholder="描述你想生成的画面，例如：黄昏海边奔跑的白猫，电影感光影，浅景深…"
               aria-label="图片生成提示词"
-              className="min-h-[76px] min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[13.5px] leading-relaxed text-(--dlg-text) outline-none [scrollbar-width:none] placeholder:text-(--dlg-text-faint) [&::-webkit-scrollbar]:hidden disabled:cursor-not-allowed disabled:opacity-60"
+              className="min-h-[76px] min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[14px] leading-relaxed text-(--dlg-text) outline-none [scrollbar-width:none] placeholder:text-(--dlg-text-faint) [&::-webkit-scrollbar]:hidden disabled:cursor-not-allowed disabled:opacity-60"
             />
           </div>
 

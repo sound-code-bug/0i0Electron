@@ -1,0 +1,283 @@
+{
+	"contentrating" : "Everyone",
+	"description" : "把图鲸鲸接回桌面，摸摸头、喂口饭，再陪她听一首歌。\n\n暖光书房与数字生命模拟器风格的交互网页壁纸。角色会眨眼、呼吸，发梢轻轻晃动。\n\n• 移动鼠标，她会跟着看；按住头顶拖动可以摸头，左右脸都可以拖拽。\n• 捏脸会有逐级小情绪；弄哭后摸摸头，再抱抱她。\n• 喂白米饭、陪她看书，还有偶尔冒出来的小声碎碎念。学习时长可设置为 1–120 分钟。\n• 音乐播放时显示名称和频谱，并切换开心听歌的表情。音频和曲名由 Wallpaper Engine 提供，壁纸不附带歌曲。\n• 显示系统时间与当天进度，支持常见屏幕比例，默认避让底部任务栏。\n• 550W 节点控制台：i1000-550W、RTX 50900 Ti、128 TB 内存池与 MOSS OS；北京根服务器显示核心温度、冷却液温度和同步状态。\n• 可调整人物大小、动作幅度、帧率、闲聊间隔与节点读数刷新间隔，信息栏可左右切换或隐藏。\n• 可分别隐藏情绪面板、追踪面板与行为面板，并细调自动眨眼、捏脸容忍次数和抱抱持续时间。\n• 设置页提供实时运行诊断，可查看渲染后端、帧率、画布尺寸、素材缓存与角色状态。\n\n当前为独立壁纸版：订阅后即可使用，无需外部助手。此版本不读取电脑硬件或定位，不包含 DSH / Codex 联动。\n曲名需在 Wallpaper Engine 中启用媒体集成，并由播放器提供信息。\n\n非官方同人作品；角色与场景包含 AI 辅助制作素材。看书功能是陪伴计时，不连接聊天服务或训练模型。",
+	"file" : "index.html",
+	"general" : 
+	{
+		"properties" : 
+		{
+			"avoidtaskbar" : 
+			{
+				"index" : 22,
+				"text" : "避让系统任务栏（底部预留）",
+				"type" : "bool",
+				"value" : true
+			},
+			"brightness" : 
+			{
+				"index" : 10,
+				"max" : 115,
+				"min" : 45,
+				"precision" : 0,
+				"step" : 1,
+				"text" : "环境亮度",
+				"type" : "slider",
+				"value" : 88
+			},
+			"characterscale" : 
+			{
+				"index" : 9,
+				"max" : 120,
+				"min" : 75,
+				"precision" : 0,
+				"step" : 1,
+				"text" : "角色大小",
+				"type" : "slider",
+				"value" : 100
+			},
+			"chatterinterval" : 
+			{
+				"index" : 21,
+				"max" : 180,
+				"min" : 15,
+				"precision" : 0,
+				"step" : 1,
+				"text" : "两轮闲聊间隔（秒，略有浮动）",
+				"type" : "slider",
+				"value" : 45
+			},
+			"enablepet" : 
+			{
+				"index" : 6,
+				"text" : "开启摸摸头",
+				"type" : "bool",
+				"value" : true
+			},
+			"enablepinch" : 
+			{
+				"index" : 7,
+				"text" : "开启拖拽捏脸",
+				"type" : "bool",
+				"value" : true
+			},
+			"fps" : 
+			{
+				"index" : 13,
+				"max" : 60,
+				"min" : 15,
+				"precision" : 0,
+				"step" : 1,
+				"text" : "帧率上限",
+				"type" : "slider",
+				"value" : 30
+			},
+			"infoside" : 
+			{
+				"index" : 4,
+				"options" : 
+				[
+					{
+						"label" : "左侧",
+						"value" : "left"
+					},
+					{
+						"label" : "右侧",
+						"value" : "right"
+					}
+				],
+				"text" : "节点信息与环境位置",
+				"type" : "combo",
+				"value" : "left"
+			},
+			"mealeffects" : 
+			{
+				"index" : 14,
+				"text" : "进食漫画特效",
+				"type" : "bool",
+				"value" : true
+			},
+			"motion" : 
+			{
+				"index" : 11,
+				"max" : 100,
+				"min" : 0,
+				"precision" : 0,
+				"step" : 1,
+				"text" : "动作幅度",
+				"type" : "slider",
+				"value" : 80
+			},
+			"mousetracking" : 
+			{
+				"index" : 5,
+				"text" : "身体与眼神跟随鼠标",
+				"type" : "bool",
+				"value" : true
+			},
+			"musiceffects" : 
+			{
+				"index" : 17,
+				"text" : "听歌漫画符号",
+				"type" : "bool",
+				"value" : true
+			},
+			"musicmotion" : 
+			{
+				"index" : 16,
+				"text" : "随音乐节奏律动",
+				"type" : "bool",
+				"value" : true
+			},
+			"musicsensitivity" : 
+			{
+				"index" : 18,
+				"max" : 150,
+				"min" : 50,
+				"precision" : 0,
+				"step" : 1,
+				"text" : "节奏灵敏度",
+				"type" : "slider",
+				"value" : 100
+			},
+			"noderefresh" : 
+			{
+				"index" : 19,
+				"max" : 60,
+				"min" : 2,
+				"precision" : 0,
+				"step" : 1,
+				"text" : "节点读数刷新间隔（秒）",
+				"type" : "slider",
+				"value" : 5
+			},
+			"schemecolor" : 
+			{
+				"order" : 0,
+				"text" : "ui_browse_properties_scheme_color",
+				"type" : "color",
+				"value" : "0 0 0"
+			},
+			"showchatter" : 
+			{
+				"index" : 20,
+				"text" : "偶尔说几句话",
+				"type" : "bool",
+				"value" : true
+			},
+			"showclock" : 
+			{
+				"index" : 3,
+				"text" : "显示系统时间和当天进度",
+				"type" : "bool",
+				"value" : true
+			},
+			"showconsole" : 
+			{
+				"index" : 2,
+				"text" : "显示流式控制台",
+				"type" : "bool",
+				"value" : true
+			},
+			"showmusic" : 
+			{
+				"index" : 15,
+				"text" : "显示系统播放与频谱",
+				"type" : "bool",
+				"value" : true
+			},
+			"shownodeinfo" : 
+			{
+				"index" : 0,
+				"text" : "显示 550W 节点信息",
+				"type" : "bool",
+				"value" : true
+			},
+			"showparticles" : 
+			{
+				"index" : 12,
+				"text" : "漂浮微尘",
+				"type" : "bool",
+				"value" : true
+			},
+			"showrootenvironment" : 
+			{
+				"index" : 1,
+				"text" : "显示根服务器环境",
+				"type" : "bool",
+				"value" : true
+			},
+			"autoblink" : 
+			{
+				"index" : 24,
+				"text" : "自动眨眼",
+				"type" : "bool",
+				"value" : true
+			},
+			"hugduration" : 
+			{
+				"index" : 25,
+				"max" : 10,
+				"min" : 2,
+				"precision" : 1,
+				"step" : 0.5,
+				"text" : "抱抱持续时间（秒）",
+				"type" : "slider",
+				"value" : 4.2
+			},
+			"pinchtolerance" : 
+			{
+				"index" : 26,
+				"max" : 6,
+				"min" : 2,
+				"precision" : 0,
+				"step" : 1,
+				"text" : "捏脸容忍次数（达到后哭泣）",
+				"type" : "slider",
+				"value" : 4
+			},
+			"showbehaviorpanel" : 
+			{
+				"index" : 27,
+				"text" : "显示行为控制面板",
+				"type" : "bool",
+				"value" : true
+			},
+			"showemotionpanel" : 
+			{
+				"index" : 28,
+				"text" : "显示情绪识别面板",
+				"type" : "bool",
+				"value" : true
+			},
+			"showrecognitionpanel" : 
+			{
+				"index" : 29,
+				"text" : "显示识别与追踪面板",
+				"type" : "bool",
+				"value" : true
+			},
+			"studyminutes" : 
+			{
+				"index" : 23,
+				"max" : 120,
+				"min" : 1,
+				"precision" : 0,
+				"step" : 1,
+				"text" : "每轮学习时长（分钟，下轮生效）",
+				"type" : "slider",
+				"value" : 10
+			}
+		},
+		"supportsaudioprocessing" : true
+	},
+	"preview" : "preview.gif",
+	"ratingsex" : "none",
+	"ratingviolence" : "none",
+	"tags" : [ "Anime" ],
+	"title" : "Deepseek 图鲸鲸 · 大肥鱼数字生命控制台",
+	"type" : "web",
+	"version" : 0,
+	"visibility" : "public",
+	"workshopid" : "3820189840",
+	"workshopurl" : "steam://url/CommunityFilePage/3820189840"
+}
