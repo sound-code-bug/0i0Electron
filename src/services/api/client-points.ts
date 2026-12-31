@@ -1,9 +1,9 @@
 /**
  * 客户端积分 & 充值 API。
  *
- * 对应后端路由（需要 customerAuth token）：
+ * 对应后端路由（除套餐列表公开外，其余需要 customerAuth token）：
  * - GET    /client/user/points        当前积分概览
- * - GET    /client/recharge/options   充值套餐列表（积分套餐 + 会员套餐）
+ * - GET    /client/recharge/options   充值套餐列表（公开，未登录可看）
  * - POST   /client/recharge/create    创建模拟充值订单
  * - GET    /client/recharge/records   充值记录列表
  * - POST   /client/points/deduct      手动扣减积分
@@ -119,9 +119,9 @@ export interface RechargeOptionsPayload {
   custom?: RechargeCustomConfig
 }
 
-/** 获取充值套餐列表 */
+/** 获取充值套餐列表（公开接口：未登录可看，skipAuth 避免被登录失效锁存短路） */
 export function getRechargeOptions(): Promise<ClientResponse<RechargeOptionsPayload>> {
-  return get('/client/recharge/options')
+  return get('/client/recharge/options', undefined, { repeatable: true, skipAuth: true })
 }
 
 /** ── 创建充值订单 ── */

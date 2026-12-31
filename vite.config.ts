@@ -135,6 +135,17 @@ export default defineConfig(({ command, mode }) => {
           // 组件与 caeate 目录只被页面引用，不是路由页面
           '**/components/**',
           '**/caeate/**',
+          // memodemo 是假数据演示页，不进路由
+          '**/memodemo/**',
+          // memory 下只有 index.tsx 是页面，其余是组件/模型/工具文件，
+          // 不排除会被误生成 /memory/MemoryCore 等路由（新增非页面文件也要加进来）
+          '**/memory/MemoryCore.tsx',
+          '**/memory/MemoryGraph3D.tsx',
+          '**/memory/MemoryNebula.tsx',
+          '**/memory/MemoryNebula3D.tsx',
+          '**/memory/loom-links.ts',
+          '**/memory/loom-model.ts',
+          '**/memory/memory-links.ts',
         ],
       }),
       electronSimple({
@@ -142,6 +153,8 @@ export default defineConfig(({ command, mode }) => {
           input: 'electron/main/index.ts',
           plugins: [notBundle()],
           options: {
+            // public/ 只随渲染层 dist 出一份，主进程构建不再复制 digital-life 等静态资源。
+            publicDir: false,
             build: {
               sourcemap,
               minify: isBuild,
@@ -154,6 +167,7 @@ export default defineConfig(({ command, mode }) => {
           input: 'electron/preload/index.ts',
           plugins: [notBundle()],
           options: {
+            publicDir: false,
             build: {
               sourcemap: sourcemap ? 'inline' : undefined,
               minify: isBuild,

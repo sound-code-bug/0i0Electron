@@ -1,5 +1,4 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
-import { SKILL_AUTHORING_GUIDELINES } from '@/services/skill-distill'
 import {
   createSkill,
   deleteMyCreatedSkill,
@@ -395,7 +394,7 @@ export const CLIENT_ACTION_TOOLS = [
       name: 'create_client_skill',
       description:
         '当任务缺少可复用的工作流、现有已安装 Skill 明显不匹配，但能够借助现有工具完成时，自主创建一份私人 Skill 并立即按它执行。不要为一次性小任务或已有同功能的 Skill 重复创建。完成多步任务后若流程可复用，也应主动创建技能沉淀经验。创建前会要求用户确认；成功后会在当前用户技能库中启用，并把 SKILL.md 和 skill.json 保存到客户端安装目录下的 skill 文件夹。只有需要公开分享时才进入审核流程。'
-        + '\n\n' + SKILL_AUTHORING_GUIDELINES,
+        + '写 body 前按 load_capability(key="skills") 返回结果里注入的 SKILL 写作规范组织正文。',
       parameters: {
         type: 'object',
         properties: {
@@ -446,7 +445,7 @@ export const CLIENT_ACTION_TOOLS = [
         + '本地安装目录里的副本会一起删除。'
         + '两种操作都会要求用户确认。只能改自己创建的 Skill，别人的技能会被服务端拒绝。'
         + '修改前先想清楚要改哪几条，不要整篇重写；改完照新正文执行。'
-        + '\n\n' + SKILL_AUTHORING_GUIDELINES,
+        + '改 body 时按 load_capability(key="skills") 返回结果里注入的 SKILL 写作规范组织正文。',
       parameters: {
         type: 'object',
         properties: {
@@ -1190,6 +1189,22 @@ export async function executeClientActionTool(
   return result(call, { ok: false, error: `未知客户端操作：${call.name}` })
 }
 
-export function getClientActionToolDefs(): unknown[] {
-  return CLIENT_ACTION_TOOLS as unknown as unknown[]
+/**
+ * 客户端动作工具定义。不传 names 返回全部 12 个（可用工具池/执行分发用）；
+ * 传 names 只返回点名的子集，供 capability-groups 按组拆分，
+ * 避免任一能力组展开时把整组 client-action 超集带进请求。
+ * 写作规范 SKILL_AUTHORING_GUIDELINES 不再内嵌进 description：
+ * 它由 load_capability(key="skills") 的结果注入一次（见 progressive-catalog），
+ * 模型在调用 create/manage_client_skill 前一轮就能看到，不必每轮带两份。
+ */
+export function getClientActionToolDefs(
+  names?: readonly string[],
+): unknown[] {
+  if (!names) return CLIENT_ACTION_TOOLS as unknown as unknown[]
+  const byName = new Map(
+    CLIENT_ACTION_TOOLS.map((tool) => [tool.function.name, tool]),
+  )
+  return names
+    .map((name) => byName.get(name))
+    .filter(Boolean) as unknown as unknown[]
 }

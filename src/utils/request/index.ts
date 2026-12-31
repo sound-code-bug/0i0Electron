@@ -32,10 +32,10 @@ const unauthorizedHandlers = new Set<UnauthorizedHandler>()
  *
  * 主进程里可能同时有多个请求在跑（未读数、菜单、用户资料）。任何一个先失败都会
  * 触发登出，但其余请求可能更晚才返回 401；没有窗口期就会反复清会话、反复跳转。
- * 去重按 hadToken 分开记：游客 401 不能吞掉紧随其后的真实登录失效通知。
+ * 游客（无 token）401 不进入这里的去重窗口，也不会吞掉紧随其后的
+ * 真实登录失效通知。
  */
 let lastUnauthorizedAt = 0
-let lastUnauthorizedHadToken: boolean | null = null
 const UNAUTHORIZED_DEDUPE_MS = 3000
 
 /**
@@ -49,19 +49,19 @@ export function onUnauthorized(handler: UnauthorizedHandler): () => void {
 
 function handleUnauthorized(): void {
   const hadToken = Boolean(getToken())
-  // 先锁存再清 token：后续带凭证请求在请求层短路，停止轮询死循环；
+  // 游客（无 token）的 401 彻底静默：不锁存登录失效（否则会短路
+  // 后续全部请求，连公开的角色广场都加载不了），不通知订阅者，
+  // 订阅者也就不会清会话 / 弹错 / 跳登录页。
+  if (!hadToken) return
+  // 确有凭证且失效：锁存+清 token，停止轮询死循环；
   // 登录成功写入新 token 时锁存自动解除。
   markAuthExpired()
   clearToken()
   const now = Date.now()
-  if (
-    hadToken === lastUnauthorizedHadToken &&
-    now - lastUnauthorizedAt < UNAUTHORIZED_DEDUPE_MS
-  ) {
+  if (now - lastUnauthorizedAt < UNAUTHORIZED_DEDUPE_MS) {
     return
   }
   lastUnauthorizedAt = now
-  lastUnauthorizedHadToken = hadToken
   unauthorizedHandlers.forEach((fn) => fn({ hadToken }))
 }
 

@@ -6,6 +6,7 @@ import type { Character, CharacterCategory } from './types'
 import { getAgentDetail, leaveVisit } from '@/services/api/client-characters'
 import { message } from '@/components/ui/message'
 import { attachUrl } from '@/utils/attach'
+import { selectIsLoggedIn, useAuthStore } from '@/stores/authStore'
 import defaultCharacterImage from '@/assets/images/default-character.svg'
 
 /** 类型徽章元信息 */
@@ -78,6 +79,9 @@ interface CharacterDetailModalProps {
   onImageSelect: (index: number) => void
   onChat: () => void
   onPrimary?: () => void
+  /** 真收藏状态与切换；未传则不渲染心形按钮（不留假按钮） */
+  isFavorited?: boolean
+  onToggleFavorite?: () => void
   getTagStyle: (tag: string) => { bg: string; color: string }
   texts?: Record<string, string>
 }
@@ -114,9 +118,19 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
   onNextImage,
   onImageSelect,
   onChat,
+  isFavorited = false,
+  onToggleFavorite,
   getTagStyle,
 }) => {
   const navigate = useNavigate()
+  const isLoggedIn = useAuthStore(selectIsLoggedIn)
+  /** 需登录动作统一入口：未登录关弹窗去登录，不发请求、不弹错 */
+  const requireLogin = () => {
+    if (isLoggedIn) return true
+    onClose()
+    navigate('/login')
+    return false
+  }
   const outerRef = useRef<HTMLDivElement>(null)
   const leftRef = useRef<HTMLDivElement>(null)
   const infoRef = useRef<HTMLDivElement>(null)
@@ -227,6 +241,7 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
   const [visitSending, setVisitSending] = useState(false)
 
   const handleSendVisit = async () => {
+    if (!requireLogin()) return
     const content = visitText.trim()
     if (!content || !characterId || visitSending) return
     setVisitSending(true)
@@ -308,6 +323,7 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
     if (!characterId) {
       return
     }
+    if (!requireLogin()) return
     onChat()
     const targetKey = currentCharacter.category === 'dialogue' ? 'agents' : 'agent'
     navigate(`/dialogue?${targetKey}=${encodeURIComponent(String(characterId))}`)
@@ -422,17 +438,22 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
                     {CATEGORY_META[currentCharacter.category].icon}
                     {CATEGORY_META[currentCharacter.category].label}
                   </div>
-                  <CircleButton
-                    style={{
-                      backgroundColor: 'var(--character-modal-chip-bg)',
-                      borderColor: 'var(--character-modal-chip-border)',
-                      color: 'var(--character-modal-favorite)',
-                      borderWidth: 1,
-                      borderStyle: 'solid',
-                    }}
-                  >
-                    <Heart className="size-4" />
-                  </CircleButton>
+                  {onToggleFavorite && (
+                    <CircleButton
+                      onClick={onToggleFavorite}
+                      aria-pressed={isFavorited}
+                      title={isFavorited ? '取消收藏' : '收藏'}
+                      style={{
+                        backgroundColor: 'var(--character-modal-chip-bg)',
+                        borderColor: 'var(--character-modal-chip-border)',
+                        color: 'var(--character-modal-favorite)',
+                        borderWidth: 1,
+                        borderStyle: 'solid',
+                      }}
+                    >
+                      <Heart className={cn('size-4', isFavorited && 'fill-current')} />
+                    </CircleButton>
+                  )}
                 </div>
 
                 {/* BOTTOM INFO — 随缩小淡出 */}
@@ -454,18 +475,21 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
                     {currentCharacter.desc}
                   </p>
 
-                  <div className="mt-7 flex gap-8">
-                    {[
-                      { val: currentCharacter.stats.chats, label: 'Chats' },
-                      { val: currentCharacter.stats.likes, label: 'Likes' },
-                      { val: currentCharacter.stats.rating, label: 'Rating' },
-                    ].map(({ val, label }) => (
-                      <div key={label}>
-                        <div className="text-2xl font-bold text-white">{val}</div>
-                        <div className="text-xs text-white">{label}</div>
-                      </div>
-                    ))}
-                  </div>
+                  {/* 详情未返回时是占位数据，不显示 0 stats；回来后再渲染真实数字 */}
+                  {detail && (
+                    <div className="mt-7 flex gap-8">
+                      {[
+                        { val: currentCharacter.stats.chats, label: 'Chats' },
+                        { val: currentCharacter.stats.likes, label: 'Likes' },
+                        { val: currentCharacter.stats.rating, label: 'Rating' },
+                      ].map(({ val, label }) => (
+                        <div key={label}>
+                          <div className="text-2xl font-bold text-white">{val}</div>
+                          <div className="text-xs text-white">{label}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* PREV / NEXT */}
@@ -679,7 +703,9 @@ const CharacterDetailModal: React.FC<CharacterDetailModalProps> = ({
                   <div className="flex items-center gap-4">
                     <button
                       type="button"
-                      onClick={() => setVisitOpen((open) => !open)}
+                      onClick={() => {
+                        if (requireLogin()) setVisitOpen((open) => !open)
+                      }}
                       className="cursor-pointer p-0 text-sm transition-opacity hover:opacity-80"
                       style={{ color: 'var(--character-modal-text-muted)' }}
                     >

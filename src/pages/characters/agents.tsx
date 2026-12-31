@@ -26,6 +26,9 @@ import {
   type AgentStats,
 } from "@/services/api/client-characters";
 import { AgentsView } from "./agent";
+import { useNavigate } from "react-router-dom";
+import { EmptyState } from "@/components/ui/empty-state";
+import { selectIsLoggedIn, useAuthStore } from "@/stores/authStore";
 
 /* ============================================================
  *  全局图片
@@ -253,14 +256,12 @@ export function StoriesView({
 
   if (!stories.length) {
     return (
-      <div className="rounded-2xl border border-dashed border-(--color-border) py-20 text-center">
-        <div className="text-[13px] text-(--color-text-secondary)">
-          还没有故事
-        </div>
-        <div className="mt-2 text-[11px] text-(--color-text-secondary)/60">
-          敬请期待
-        </div>
-      </div>
+      <EmptyState
+        icon={BookOpen}
+        title="还没有故事"
+        description="敬请期待"
+        className="rounded-2xl border border-dashed border-(--color-border)"
+      />
     );
   }
 
@@ -352,6 +353,12 @@ export function StoriesView({
         onImageSelect={setImageIndex}
         onChat={closeStory}
         onPrimary={closeStory}
+        isFavorited={activeStory ? favoriteIds.has(activeStory.id) : false}
+        onToggleFavorite={
+          onToggleFavorite && activeStory
+            ? () => onToggleFavorite(activeStory.id)
+            : undefined
+        }
         getTagStyle={storyTagStyle}
         texts={STORY_TEXT_TITLES}
       />
@@ -792,6 +799,8 @@ function formatCompact(value = 0) {
  *  主组件
  * ============================================================ */
 export default function Agents() {
+  const navigate = useNavigate();
+  const isLoggedIn = useAuthStore(selectIsLoggedIn);
   const [activeTab, setActiveTab] = useState("agents");
   const [apiAgents, setApiAgents] = useState<Agent[]>([]);
   const [apiStories, setApiStories] = useState<Agent[]>([]);
@@ -806,6 +815,9 @@ export default function Agents() {
     stories: { page: 1, total: 0, hasMore: false },
   });
   const [loadingMoreTab, setLoadingMoreTab] = useState<string | null>(null);
+  /** 首屏/切 tab 首拉加载中（骨架屏）；已加载过的 tab 不再进 */
+  const [loadingTab, setLoadingTab] = useState<string | null>("agents");
+  const [searching, setSearching] = useState(false);
   const loadedTabsRef = useRef<Set<string>>(new Set());
   /** 当前搜索词，供 loadMore 追加页沿用（搜索结果分页也要带 keyword） */
   const searchKeywordRef = useRef("");
@@ -820,6 +832,7 @@ export default function Agents() {
       if (!force && page === 1 && loadedTabsRef.current.has(tab)) return;
       const append = page > 1;
       if (append) setLoadingMoreTab(tab);
+      else setLoadingTab(tab);
 
       try {
         if (tab === "agents") {
@@ -863,6 +876,7 @@ export default function Agents() {
         loadedTabsRef.current.delete(tab);
       } finally {
         if (append) setLoadingMoreTab(null);
+        else setLoadingTab((current) => (current === tab ? null : current));
       }
     },
     [],
@@ -882,18 +896,35 @@ export default function Agents() {
     void Promise.all([
       getAgentStats().catch(() => null),
       getAgentCategories().catch(() => null),
-      getFavoriteAgents().catch(() => null),
-    ]).then(([statsResponse, categoriesResponse, favoritesResponse]) => {
+    ]).then(([statsResponse, categoriesResponse]) => {
       if (!active) return;
       setAgentStats(statsResponse?.data ?? null);
       setAgentCategories(categoriesResponse?.data?.data ?? []);
-      setFavoriteIds(new Set(favoritesResponse?.data?.ids ?? []));
     });
     void loadTab("agents");
     return () => {
       active = false;
     };
   }, [loadTab]);
+
+  // 收藏是账号数据：未登录不请求，登出立即清空，避免残留上一账号的红心。
+  useEffect(() => {
+    if (!isLoggedIn) {
+      setFavoriteIds(new Set());
+      return;
+    }
+    let active = true;
+    getFavoriteAgents()
+      .then((response) => {
+        if (active) setFavoriteIds(new Set(response?.data?.ids ?? []));
+      })
+      .catch(() => {
+        if (active) setFavoriteIds(new Set());
+      });
+    return () => {
+      active = false;
+    };
+  }, [isLoggedIn]);
 
   const agentCards = apiAgents.map((agent) => ({
     id: agent.id,
@@ -934,16 +965,17 @@ export default function Agents() {
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   }, [storyCards]);
 
+  // 统计未回来前计数为 null（不渲染），不拿已加载条数/0 冒充总数。
   const tabs = [
     {
       key: "agents",
       label: "角色",
-      count: agentStats?.roleplay ?? agentCards.length,
+      count: agentStats ? agentStats.roleplay : null,
     },
     {
       key: "stories",
       label: "剧情",
-      count: agentStats?.story ?? storyCards.length,
+      count: agentStats ? agentStats.story : null,
     },
   ];
 
@@ -956,6 +988,11 @@ export default function Agents() {
   const closeAgent = () => setActiveAgentId(null);
 
   const toggleFavorite = async (id: number) => {
+    // 未登录先去登录：不乐观更新、不发请求、不弹错。
+    if (!isLoggedIn) {
+      navigate("/login");
+      return;
+    }
     const isFavorited = favoriteIds.has(id);
     setFavoriteIds((current) => {
       const next = new Set(current);
@@ -1004,6 +1041,7 @@ export default function Agents() {
       return;
     }
     if (searchTimerRef.current) window.clearTimeout(searchTimerRef.current);
+    setSearching(true);
     searchTimerRef.current = window.setTimeout(() => {
       void (async () => {
         try {
@@ -1028,6 +1066,8 @@ export default function Agents() {
           }));
         } catch {
           // 搜索失败保持现有列表
+        } finally {
+          setSearching(false);
         }
       })();
     }, 300);
@@ -1081,13 +1121,15 @@ export default function Agents() {
                 `}
               >
                 <span>{t.label}</span>
-                <span
-                  className={`tabular-nums text-[10.5px] ${
-                    active ? "opacity-70" : "opacity-60"
-                  }`}
-                >
-                  {t.count}
-                </span>
+                {t.count !== null && (
+                  <span
+                    className={`tabular-nums text-[10.5px] ${
+                      active ? "opacity-70" : "opacity-60"
+                    }`}
+                  >
+                    {t.count}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -1128,12 +1170,14 @@ export default function Agents() {
               total={pagination[activeTab].total}
               hasMore={pagination[activeTab].hasMore}
               loadingMore={loadingMoreTab === activeTab}
+              loading={loadingTab === activeTab || (activeTab === "agents" && searching)}
               onLoadMore={() => loadMore(activeTab as "agents" | "stories")}
               stats={{
-                roleplay:
-                  activeTab === "agents"
-                    ? agentStats?.roleplay ?? agentCards.length
-                    : agentStats?.story ?? storyCards.length,
+                roleplay: agentStats
+                  ? activeTab === "agents"
+                    ? agentStats.roleplay
+                    : agentStats.story
+                  : undefined,
                 categories:
                   activeTab === "agents" ? agentCategories : storyCategories,
               }}
@@ -1154,6 +1198,14 @@ export default function Agents() {
         onImageSelect={setAgentImageIndex}
         onChat={closeAgent}
         onPrimary={closeAgent}
+        isFavorited={
+          activeAgentId !== null ? favoriteIds.has(activeAgentId) : false
+        }
+        onToggleFavorite={
+          activeAgentId !== null
+            ? () => void toggleFavorite(activeAgentId)
+            : undefined
+        }
         getTagStyle={storyTagStyle}
         texts={CHARACTER_TEXTS}
       />

@@ -6,9 +6,15 @@
  *
  * 现在只有三件事：
  *   Level 0  <available_skills>  —— 技能 id + 一句话，进整段会话的 system prompt（不占工具位）
- *   Level 1  list_capabilities   —— 能力组目录，只给 key + 名称 + 一句话
- *   Level 2  load_capability     —— 选中某组后返回该组工具的完整 schema，模型下一轮才看得到
- *   Level 3  load_skill          —— 读取某个技能的完整 SKILL.md 正文
+ *   Level 1  load_capability     —— 首轮唯一完整下发的本地工具（外加后端下发的
+ *                                  finish_turn）；它的描述里带全部工具的索引
+ *                                  （名称 + 一句话 + 所属 key），常驻工具也不例外
+ *   Level 2  load_capability(key)—— 选中某组后只返回 {ok,key,tools:[工具名]}，
+ *                                  完整 schema 由本地按 key 接回下一轮请求（不内嵌进结果）；
+ *                                  list_capabilities 在 directory 组、load_skill
+ *                                  在 skills 组，interaction_* / proactive /
+ *                                  web / weather 是各自的细粒度小组
+ *   Level 3  load_skill          —— 读取某个技能的完整 SKILL.md 正文（先展开 skills 组）
  *
  * 关键约束：本模块只做「目录与展开」，不执行任何工具、不读写磁盘。
  * 真正的执行仍在 agent-tools / capability-groups 里，按名字查表。
@@ -20,12 +26,39 @@ import {
   capabilityToolNames,
   hasCapabilityGroup,
   localCapabilityKeys,
+  normalizeCapabilityKey,
 } from '@/services/capability-groups'
+import { SKILL_AUTHORING_GUIDELINES } from '@/services/skill-distill'
 import { getActiveSkillUserUid } from '@/services/local-skill-identity'
 
 export const LIST_CAPABILITIES_TOOL_NAME = 'list_capabilities'
 export const LOAD_CAPABILITY_TOOL_NAME = 'load_capability'
 export const LOAD_SKILL_TOOL_NAME = 'load_skill'
+
+/**
+ * 统一 canonical key（与后端 ProgressiveToolExposure::RESIDENT_CAPABILITY_GROUPS、
+ * 小程序 chat-tools.uts 三处一致，细粒度、模型按索引一句话选组）：
+ *   directory = list_capabilities（只查目录）
+ *   skills    = load_skill + run_skill_script / create_client_skill /
+ *               manage_client_skill（读技能正文与技能脚本/管理同组）
+ *   interaction_ask / interaction_approval / interaction_progress /
+ *   proactive = 选择 / 审批 / 进度 / 主动消息，各自单工具组
+ *   web / weather / api / desktop_peek / self_tools / task_plan 同后端。
+ * directory 与 load_skill 的定义在本模块（进 capability-groups 会循环
+ * 导入），由 expandedCapabilityToolDefs 统一解析；skills 的其余工具在
+ * capability-groups。旧 key meta / interaction 只作别名兼容，展开成
+ * 多个 canonical key（见 normalizeLoadableCapabilityKeys），索引与目录
+ * 里不再教模型用旧 key。
+ */
+export const DIRECTORY_CAPABILITY_KEY = 'directory'
+/** @deprecated 旧别名：meta = directory + skills，仅兼容历史调用/模型旧习惯。 */
+export const META_CAPABILITY_KEY = 'meta'
+/** 后端定义/注册表补齐的组：本机无 schema，load 后由后端下一轮注入。 */
+const BACKEND_ONLY_GROUPS: Record<string, string[]> = {
+  desktop_peek: ['desktop_peek'],
+  self_tools: ['create_client_tool'],
+  task_plan: ['create_task_plan'],
+}
 
 export const PROGRESSIVE_TOOL_NAMES = [
   LIST_CAPABILITIES_TOOL_NAME,
@@ -35,7 +68,7 @@ export const PROGRESSIVE_TOOL_NAMES = [
 
 /** 能力组一句话说明（模型据此决定要不要展开）。 */
 const CAPABILITY_SUMMARIES: Record<string, string> = {
-  desktop: '直接操作本机鼠标键盘、截屏观察屏幕、控制窗口焦点',
+  desktop: '直接操作本机鼠标键盘、截屏观察屏幕、控制窗口焦点；camera_look 调用摄像头看用户/当前环境',
   files: '读写本机文件、搜索目录、列出磁盘',
   system: '系统信息、进程、环境',
   terminal: '在本机或服务器执行命令与脚本',
@@ -43,8 +76,8 @@ const CAPABILITY_SUMMARIES: Record<string, string> = {
   memory:
     '本地记忆：remember_memory（记住用户要求记住的事、遗忘/删除记忆）、读写记忆笔记与 Agent 学习记录；'
     + '用户要求记住/别忘了/忘掉/查以前记过的事，先 load_capability(key="memory") 再调用',
-  schedule: '创建和管理定时任务',
-  skills: '运行技能目录内的脚本、加载本地技能',
+  schedule: '创建和管理定时任务：create_scheduled_task / list_scheduled_tasks / resolve_scheduled_task',
+  skills: '读取技能正文（load_skill）、运行技能目录内的脚本（run_skill_script）、创建/修改/删除自己沉淀的技能（create_client_skill / manage_client_skill）',
   api: '调用 0i0 服务端提供的接口',
   personal: '角色人格（SOUL）、拜访与生活记录',
   media:
@@ -52,8 +85,17 @@ const CAPABILITY_SUMMARIES: Record<string, string> = {
     + 'generate_selfie（角色自拍/发自己的照片）、generate_video（生成视频）、查看素材库（衣柜服装/发型/动作）；'
     + '用户要求换头像/出图/自拍/生成视频，先 load_capability(key="media") 再调用',
   browser:
-    '打开网页、读取页面、点击与填表；browser_snapshot 可同时截取侧边浏览器当前画面；web_search / web_fetch 已常驻，可直接用',
-  interaction: '向用户请求确认或选择（审批门禁）',
+    '打开网页、读取页面、点击与填表；browser_snapshot 可同时截取侧边浏览器当前画面；只查公开网页内容用 web 组（web_search / web_fetch），不要为读一篇文章开浏览器',
+  web: '联网搜索（web_search）与读取公开网页正文（web_fetch），不打开浏览器',
+  weather: '查询城市实时天气与未来三天预报（weather_now）',
+  interaction_ask: '让用户在多个方案中选择（ask_user_choice）',
+  interaction_approval: '执行有副作用的操作前请求用户审批（request_user_approval）',
+  interaction_progress: '发送阶段进度消息（send_progress_message）',
+  proactive: '主动给用户发一条消息（send_proactive_message）',
+  directory: '能力目录（list_capabilities），索引拿不准时查',
+  desktop_peek: '只读看一眼前台窗口与截图（desktop_peek，会话授权后可用）',
+  self_tools: '缺现成工具时自建专用工具（create_client_tool）',
+  task_plan: '为复杂多步任务建计划并分步推进（create_task_plan）',
   voice:
     '语音与音色：speak_text（用角色声音发语音/朗读）、adjust_voice（换声音/换音色：年轻一点、少女感、嗲一点、'
     + '语速快慢、恢复默认音色）；用户要求说话/发语音/朗读/调音色，先 load_capability(key="voice") 再调用。'
@@ -73,19 +115,28 @@ const CAPABILITY_LABELS: Record<string, string> = {
   personal: '人格与生活',
   media: '图片、视频、头像与素材',
   browser: '浏览器',
-  interaction: '用户交互',
+  web: '联网查询',
+  weather: '天气',
+  interaction_ask: '向用户提问选择',
+  interaction_approval: '请求用户审批',
+  interaction_progress: '阶段进度播报',
+  proactive: '主动消息',
+  directory: '能力目录查询',
+  desktop_peek: '只读屏幕感知',
+  self_tools: '自建工具',
+  task_plan: '任务计划',
   voice: '语音与音色',
 }
 
 /**
- * 会话开始就要摆在桌面上的工具：只有 interaction（向用户确认/选择）。
- * speak_text / adjust_voice / set_agent_avatar 等业务工具非常驻，
- * 分别留在 voice / media 能力组内，由大模型按能力索引与目录描述
- * 自己 load_capability 取用；前端不做关键词意图判断、不替模型选组。
- * 首轮模型靠 LIST/LOAD 工具描述与能力索引就知道该取哪个 key，
- * 不需要先猜、也不允许因为「当前没看到工具」就拒绝用户。
+ * 首轮完整下发的只有 load_capability（外加后端下发的 finish_turn，
+ * 见 buildProgressiveTools 的透传）。原常驻的 interaction_*、web_search /
+ * web_fetch、weather_now 与元工具 list_capabilities / load_skill 全部
+ * 改为索引条目：名称 + 一句话写在 load_capability 的描述里，模型选中
+ * 后 load_capability(key) 展开，完整 schema 下一轮才注入；展开状态
+ * 不跨用户回合。前端不做关键词意图判断、不替模型选组；模型靠索引
+ * 就知道该取哪个 key，不允许因为「当前没看到工具」就拒绝用户。
  */
-const ALWAYS_ON_CAPABILITIES = new Set(['interaction'])
 
 interface ToolDefLike {
   type?: string
@@ -116,7 +167,7 @@ export function loadedToolNames(tools: unknown[]): Set<string> {
   return names
 }
 
-/** 目录里应该出现的能力组：去掉已常驻/已展开的。 */
+/** 目录里应该出现的能力组（含 directory/web/weather/interaction_*），已展开的标 loaded。 */
 export function capabilityOptions(
   currentTools: unknown[],
   availableTools: unknown[] = currentTools,
@@ -126,6 +177,8 @@ export function capabilityOptions(
   const options: CapabilityOption[] = []
   for (const key of Object.keys(CAPABILITY_TOOL_GROUPS)) {
     const names = capabilityToolNames([key])
+    // skills 组的 load_skill 定义在本模块，不在 capability-groups 里。
+    if (key === 'skills') names.push(LOAD_SKILL_TOOL_NAME)
     const usable = names.filter((name) => available.has(name))
     if (usable.length === 0) continue
     const isLoaded = usable.every((name) => loaded.has(name))
@@ -137,6 +190,23 @@ export function capabilityOptions(
       loaded: isLoaded,
     })
   }
+  // directory 组与后端补齐组不在 CAPABILITY_TOOL_GROUPS 里，单独补进
+  // 目录：可用池里有对应工具才列，避免凭空宣告。
+  const extraGroups: Array<[string, string[]]> = [
+    [DIRECTORY_CAPABILITY_KEY, [LIST_CAPABILITIES_TOOL_NAME]],
+    ...Object.entries(BACKEND_ONLY_GROUPS),
+  ]
+  for (const [key, names] of extraGroups) {
+    const usable = names.filter((name) => available.has(name))
+    if (usable.length === 0) continue
+    options.push({
+      key,
+      label: CAPABILITY_LABELS[key] ?? key,
+      summary: CAPABILITY_SUMMARIES[key] ?? '',
+      tools: usable,
+      loaded: usable.every((name) => loaded.has(name)),
+    })
+  }
   return options
 }
 
@@ -146,9 +216,9 @@ export const LIST_CAPABILITIES_TOOL = {
     name: LIST_CAPABILITIES_TOOL_NAME,
     description:
       '列出本机还有哪些能力组及每组包含的工具与触发场景（只返回目录，不含参数）。'
-      + '工作流：当前工具里没有能完成用户要求的工具时，先 list_capabilities 看目录，'
+      + '工作流：索引里拿不准该展开哪组时，先 list_capabilities 看目录，'
       + '再 load_capability(key) 展开对应组，下一轮实际调用组内工具；没展开前不得以「没有这个功能/做不到」拒绝。'
-      + '常用 key：voice=speak_text 发语音/朗读 + adjust_voice 换声音/调音色（年轻一点/嗲一点/语速/恢复默认，发语音必带 emotion+intensity 感情、expression 与之一致、不要平读）；'
+      + '常用 key：directory=list_capabilities 目录；skills=load_skill 读技能正文+技能脚本/管理；interaction_ask=ask_user_choice 选择；interaction_approval=request_user_approval 审批；interaction_progress=send_progress_message 进度；proactive=send_proactive_message 主动消息；voice=speak_text 发语音/朗读 + adjust_voice 换声音/调音色（年轻一点/嗲一点/语速/恢复默认，发语音必带 emotion+intensity 感情、expression 与之一致、不要平读）；'
       + 'media=set_agent_avatar 换头像 + generate_image/generate_selfie 出图 + generate_video 生成视频 + 素材库；'
       + 'memory=remember_memory 记住/遗忘 + 记忆笔记；其余还有 files/desktop/browser/terminal/schedule 等。'
       + '已经知道 key 时可跳过本工具，直接 load_capability。',
@@ -170,18 +240,23 @@ export const LOAD_CAPABILITY_TOOL = {
   function: {
     name: LOAD_CAPABILITY_TOOL_NAME,
     description:
-      '展开一个能力组，拿到该组工具的完整参数；展开后下一轮必须实际调用组内工具完成用户要求，'
-      + '不要只展开不调用、也不要展开后改口拒绝。key 取自能力索引或 list_capabilities 的返回，例如：'
-      + '用户要你说话/发语音/朗读/换声音/调音色（年轻一点/嗲一点/语速/恢复默认）→ key="voice"，下一轮调用 speak_text 或 adjust_voice（必带 emotion+intensity，expression 与 emotion 一致，带感情演绎不要平读）；'
-      + '用户要换头像/出图/自拍/生成视频/看素材库 → key="media"，下一轮调用 set_agent_avatar / generate_image / generate_selfie / generate_video；'
-      + '用户要记住/忘掉/查记忆 → key="memory"，下一轮调用 remember_memory 等记忆工具。'
-      + '当前没看到某个业务工具，只说明它还没展开，不代表没有这个能力。',
+      '展开一个能力组，该组工具的完整参数会在下一轮工具列表里出现；展开后下一轮必须实际调用组内工具完成用户要求，'
+      + '不要只展开不调用、也不要展开后改口拒绝。首轮只有本工具与 finish_turn（收尾交付，直接用）是完整定义，'
+      + '其余工具都在下面的索引里（名称：一句话，所属 key），需要哪个先 load 对应 key，下一轮再调用；'
+      + '当前没看到某个工具的完整参数，只说明它还没展开，不代表没有这个能力，不得以「没有这个功能/做不到」拒绝。'
+      + '索引：directory 组 = list_capabilities 列能力目录；skills 组 = load_skill 读技能正文、运行/创建/管理技能；'
+      + 'interaction_ask 组 = ask_user_choice 让用户在方案中选择；interaction_approval 组 = request_user_approval 执行前请求审批；interaction_progress 组 = send_progress_message 发阶段进度；proactive 组 = send_proactive_message 主动发消息；'
+      + 'web 组 = web_search 联网搜索最新信息、web_fetch 读取公开网页正文；weather 组 = weather_now 查城市天气与预报；api 组 = call_api 查/改应用内数据；desktop_peek 组 = 只读看前台窗口与截图；self_tools 组 = create_client_tool 自建工具；task_plan 组 = create_task_plan 建任务计划；'
+      + 'voice 组 = speak_text 发语音/朗读、adjust_voice 换声音/调音色（年轻一点/嗲一点/语速/恢复默认，发语音必带 emotion+intensity，expression 与 emotion 一致，带感情演绎不要平读）；'
+      + 'media 组 = set_agent_avatar 换头像、generate_image/generate_selfie 出图、generate_video 生成视频、素材库；'
+      + 'memory 组 = remember_memory 记住/忘掉、记忆笔记与学习记录；其余组还有 desktop/files/system/terminal/browser/schedule/skills/api/personal/wechat_gateway，'
+      + '拿不准时先展开 directory 组用 list_capabilities 看目录。',
     parameters: {
       type: 'object',
       properties: {
         key: {
           type: 'string',
-          description: '能力组 key，例如 voice（语音/音色）/ media（头像/图片/视频）/ memory（记住/遗忘）/ files / browser / desktop',
+          description: '能力组 key，例如 directory（目录）/ skills（技能正文/脚本）/ interaction_ask（选择）/ interaction_approval（审批）/ interaction_progress（进度）/ proactive（主动消息）/ web（搜索/读网页）/ weather（天气）/ api / voice（语音/音色）/ media（头像/图片/视频）/ memory（记住/遗忘）/ files / browser / desktop',
         },
       },
       required: ['key'],
@@ -229,74 +304,178 @@ export const LOAD_SKILL_TOOL = {
 } as const
 
 /**
- * 这两项是真正的后台联网工具，不属于任何本地能力组。
- * 它们是否出现由上层工具集决定（例如「联网查询」开关关闭时会被剔除），
- * 这里只做透传，避免渐进式收口时把现有工具凭空加回来。
+ * 旧 key 别名 -> canonical key 列表（与后端 KEY_ALIASES、小程序同口径）。
+ * meta / interaction 原来各含多个工具，拆细后一个旧 key 展开成多组，
+ * 历史会话与模型旧习惯传旧 key 仍能拿到全部工具，不丢功能。
  */
-const PASSTHROUGH_TOOL_NAMES = new Set([
-  'web_search',
-  'web_fetch',
-  // 天气同样不属于任何本地能力组：城市参数由模型判断，工具本身只是取值。
-  'weather_now',
-])
+const CAPABILITY_KEY_ALIAS_EXPANSIONS: Record<string, string[]> = {
+  meta: [DIRECTORY_CAPABILITY_KEY, 'skills'],
+  catalog: [DIRECTORY_CAPABILITY_KEY],
+  list_capabilities: [DIRECTORY_CAPABILITY_KEY],
+  load_skill: ['skills'],
+  interaction: [
+    'interaction_ask',
+    'interaction_approval',
+    'interaction_progress',
+    'proactive',
+  ],
+  ask_user_choice: ['interaction_ask'],
+  request_user_approval: ['interaction_approval'],
+  send_progress_message: ['interaction_progress'],
+  send_proactive_message: ['proactive'],
+  proactive_message: ['proactive'],
+  call_api: ['api'],
+  create_client_tool: ['self_tools'],
+  create_task_plan: ['task_plan'],
+}
+
+/** 把模型传的 key 归一化成 canonical key 列表（旧别名展开成多组）。 */
+export function normalizeLoadableCapabilityKeys(raw: unknown): string[] {
+  const key = String(raw ?? '').trim().toLowerCase()
+  if (!key) return []
+  const expanded = CAPABILITY_KEY_ALIAS_EXPANSIONS[key]
+  if (expanded) return [...expanded]
+  if (key === DIRECTORY_CAPABILITY_KEY || BACKEND_ONLY_GROUPS[key]) return [key]
+  return [normalizeCapabilityKey(key)]
+}
+
+/**
+ * 单 key 归一化（兼容旧调用）：多组别名原样返回 meta/interaction，
+ * 由 expandedCapabilityToolDefs / buildProgressiveTools 再展开；
+ * 其余返回唯一 canonical key。
+ */
+export function normalizeLoadableCapabilityKey(raw: unknown): string {
+  const key = String(raw ?? '').trim().toLowerCase()
+  if (key === META_CAPABILITY_KEY || key === 'interaction') return key
+  return normalizeLoadableCapabilityKeys(key)[0] ?? ''
+}
+
+/** 本机可展开的全部 canonical key，用于目录与错误提示。 */
+export function loadableCapabilityKeys(): string[] {
+  return [
+    ...localCapabilityKeys(),
+    DIRECTORY_CAPABILITY_KEY,
+    ...Object.keys(BACKEND_ONLY_GROUPS),
+  ]
+}
+
+/** canonical key 是否本机/后端可展开（directory/skills/后端补齐组含在内）。 */
+export function isLoadableCapabilityKey(key: string): boolean {
+  return (
+    key === DIRECTORY_CAPABILITY_KEY ||
+    Boolean(BACKEND_ONLY_GROUPS[key]) ||
+    hasCapabilityGroup(key)
+  )
+}
+
+/**
+ * 按已展开 key 取完整 schema：directory 的 list_capabilities 与
+ * skills 的 load_skill 取本模块定义，其余组取 capability-groups 真源；
+ * desktop_peek/self_tools/task_plan 本机无定义，由后端注册表下一轮
+ * 补齐（这里只回工具名，见 expandedCapabilityToolNames）。
+ * buildProgressiveTools 与 appendLoadedCapabilityTools 共用这一处解析。
+ */
+export function expandedCapabilityToolDefs(keys: string[]): unknown[] {
+  const canonical = Array.from(
+    new Set(keys.flatMap((key) => normalizeLoadableCapabilityKeys(key))),
+  )
+  const defs: unknown[] = []
+  const seen = new Set<string>()
+  const push = (tool: unknown) => {
+    const name = toolNameOf(tool)
+    if (!name || seen.has(name)) return
+    seen.add(name)
+    defs.push(tool)
+  }
+  if (canonical.includes(DIRECTORY_CAPABILITY_KEY)) push(LIST_CAPABILITIES_TOOL)
+  if (canonical.includes('skills')) push(LOAD_SKILL_TOOL)
+  for (const tool of capabilityToolDefs(
+    canonical.filter(
+      (key) => key !== DIRECTORY_CAPABILITY_KEY && !BACKEND_ONLY_GROUPS[key],
+    ),
+  )) {
+    push(tool)
+  }
+  return defs
+}
+
+/** 已展开 key 对应的工具名（load_capability 结果只回名字，不内嵌 schema）。 */
+export function expandedCapabilityToolNames(keys: string[]): string[] {
+  const names = expandedCapabilityToolDefs(keys).map(toolNameOf).filter(Boolean)
+  const canonical = keys.flatMap((key) => normalizeLoadableCapabilityKeys(key))
+  for (const key of canonical) {
+    for (const name of BACKEND_ONLY_GROUPS[key] ?? []) {
+      if (!names.includes(name)) names.push(name)
+    }
+  }
+  return names
+}
+
+/**
+ * finish_turn 的完整定义由后端下发（参数含后端自检字段，前端不复制
+ * 一份 schema 免得漂移）。它与 load_capability 是首轮仅有的完整定义：
+ * 可用池里有就透传，没有也不凭空造——后端会在请求侧补上。
+ */
+const FINISH_TURN_TOOL_NAME = 'finish_turn'
 
 /**
  * 组装本轮要下发的工具列表。
  *
- * - 常驻组（interaction）始终在场
- * - 已选中/已展开组的工具真实 schema 在场
- * - 三个元工具始终在场，负责「还有什么、展开哪组、读哪个技能」
- * - 上层已经下发的联网工具按实际存在情况透传
- *
- * 返回里不带任何未展开工具的 schema —— 这正是渐进式的意义。
+ * - 首轮（无展开）：只有 load_capability + finish_turn（池里有时）完整定义，
+ *   其余工具只以索引条目出现在 load_capability 描述里
+ * - 已选中/已展开组的工具真实 schema 在场（interaction_* / web / weather /
+ *   directory / skills 与业务组同口径，展开不跨用户回合，由调用方清零）
+ * - 返回里不带任何未展开工具的 schema —— 这正是渐进式的意义
  */
 export function buildProgressiveTools(options: {
   selectedCapabilityKeys: string[]
-  /** 历史轮次里模型已经 load_capability 过的组，调用方负责跨轮保持。 */
+  /**
+   * 本用户回合内模型已经 load_capability 过的组（extractLoadedCapabilityKeys
+   * 为权威来源）。跨用户回合必须清零：新一轮用户发言从空集合开始，
+   * 模型需要哪组再自己 load，不把上一回合展开的 schema 一直带下去。
+   */
   expandedCapabilityKeys: string[]
-  /** 会话策略：只要元工具 + 常驻组，不要任何完整能力组。 */
+  /** 会话策略：只要 load_capability（+finish_turn 透传），不要选中组。 */
   metaOnly?: boolean
-  /** 本轮上层已经下发的工具，用于透传 web_search / web_fetch。 */
+  /** 本轮上层已经下发的工具，用于透传 finish_turn。 */
   availableTools?: unknown[]
-  /** 本机权限允许的完整工具集；展开组时只能从这里恢复 schema。 */
+  /** 本机权限允许的完整工具集；选中组时只能从这里恢复 schema。 */
   allowedTools?: unknown[]
 }): unknown[] {
-  const keywords = (options.metaOnly ? [] : options.selectedCapabilityKeys)
-    .concat(options.expandedCapabilityKeys)
-  const keys = new Set<string>(keywords.concat(Array.from(ALWAYS_ON_CAPABILITIES)))
-  for (const key of keywords) {
-    const names = capabilityToolNames([key])
-    if (names.length === 0) {
+  const selected = options.metaOnly ? [] : options.selectedCapabilityKeys
+  const expanded = options.expandedCapabilityKeys
+  for (const key of [...selected, ...expanded]) {
+    if (expandedCapabilityToolNames([key]).length === 0) {
       throw new Error(`progressive-catalog: 未知能力组 ${key}，本机没有对应工具`)
     }
   }
   const available = options.availableTools ?? []
-  const passthrough = available.filter((tool) =>
-    PASSTHROUGH_TOOL_NAMES.has(toolNameOf(tool)),
+  const finishTurn = available.filter(
+    (tool) => toolNameOf(tool) === FINISH_TURN_TOOL_NAME,
   )
   const allowedNames = options.allowedTools
     ? loadedToolNames(options.allowedTools)
     : null
   // 已展开组的工具不再按 allowedTools 二次过滤：load_capability 执行时
-  // 已经用 availableTools 做过权限过滤，展开成功即代表本机允许执行。
-  // 再过滤一次会在 available 池与展开结果不一致时把整组丢掉
-  // （实测 voice 组展开后下一轮只剩元工具）。未展开的常驻/选中组
-  // 仍按 allowedTools 过滤，权限口径不变。
-  const expandedDefs = capabilityToolDefs(options.expandedCapabilityKeys)
-  const otherKeys = [...keys].filter(
-    (key) => !options.expandedCapabilityKeys.includes(key),
+  // 已经做过可用性判断，展开成功即代表本机允许执行。再过滤一次会在
+  // available 池与展开结果不一致时把整组丢掉（实测 voice 组展开后
+  // 下一轮只剩元工具）。未展开的选中组仍按 allowedTools 过滤。
+  const expandedKeys = new Set(
+    expanded.flatMap((key) => normalizeLoadableCapabilityKeys(key)),
+  )
+  const otherKeys = selected.filter(
+    (key) =>
+      !normalizeLoadableCapabilityKeys(key).every((k) => expandedKeys.has(k)),
   )
   const defs = [
-    ...expandedDefs,
-    ...capabilityToolDefs(otherKeys).filter(
+    ...expandedCapabilityToolDefs(expanded),
+    ...expandedCapabilityToolDefs(otherKeys).filter(
       (tool) => !allowedNames || allowedNames.has(toolNameOf(tool)),
     ),
-    ...passthrough,
   ]
-  const meta = [LIST_CAPABILITIES_TOOL, LOAD_CAPABILITY_TOOL, LOAD_SKILL_TOOL]
   const seen = new Set<string>()
   const merged: unknown[] = []
-  for (const tool of [...defs, ...meta]) {
+  for (const tool of [LOAD_CAPABILITY_TOOL, ...finishTurn, ...defs]) {
     const name = toolNameOf(tool)
     if (!name || seen.has(name)) continue
     seen.add(name)
@@ -320,8 +499,12 @@ function done(payload: Record<string, unknown>): ToolResultPayload {
 export async function executeProgressiveTool(
   call: { tool_call_id: string; name: string; arguments: string },
   currentTools: unknown[],
-  availableTools: unknown[] = currentTools,
+  availableTools?: unknown[],
 ): Promise<ToolResultPayload | null> {
+  // availableTools 显式传入时是权限/开关过滤后的可用池（联网关闭时
+  // 不含 web/weather 工具）；未传时退回本轮工具集，只用于目录标注，
+  // 不据此拒绝展开（首轮工具集里本来就只有 load_capability）。
+  const available = availableTools ?? currentTools
   if (
     call.name !== LIST_CAPABILITIES_TOOL_NAME &&
     call.name !== LOAD_CAPABILITY_TOOL_NAME &&
@@ -348,7 +531,7 @@ export async function executeProgressiveTool(
 
   if (call.name === LIST_CAPABILITIES_TOOL_NAME) {
     const keyword = String(args.keyword ?? '').trim()
-    const options = capabilityOptions(currentTools, availableTools).filter((option) =>
+    const options = capabilityOptions(currentTools, available).filter((option) =>
       keyword
         ? option.label.includes(keyword) ||
           option.summary.includes(keyword) ||
@@ -364,22 +547,53 @@ export async function executeProgressiveTool(
 
   if (call.name === LOAD_CAPABILITY_TOOL_NAME) {
     const key = String(args.key ?? '').trim()
-    if (!key || !hasCapabilityGroup(key)) {
+    const canonicalKeys = normalizeLoadableCapabilityKeys(key)
+    // 结果 key：单组回 canonical，旧别名 meta/interaction 原样回，
+    // 前端展开状态与后端过滤都按别名表再展开成多组，不丢工具。
+    const canonicalKey =
+      canonicalKeys.length === 1 ? canonicalKeys[0] : key.toLowerCase()
+    if (
+      canonicalKeys.length === 0 ||
+      canonicalKeys.some((k) => !isLoadableCapabilityKey(k))
+    ) {
       return finish({
         ok: false,
         error: `未知能力组：${key || '(空)'}`,
-        capabilities: localCapabilityKeys(),
+        capabilities: loadableCapabilityKeys(),
       })
     }
-    // 展开只负责把 schema 交给模型，不等于授权执行：真正的权限门禁在
-    // agent-tools 执行分发处。实测 availableTools 池会因角色权限存储
-    // 与工具目录不一致而缺 voice/media 工具，这里再按 available 过滤
-    // 会把整组滤空、返回 ok:false，展开状态随之被丢弃，模型陷入
-    // list/load 循环却永远拿不到工具。因此展开返回组内全部 schema，
-    // 执行时再按权限拦截并给出明确拒绝结果。
-    const defs = capabilityToolDefs([key])
-    if (defs.length === 0) {
-      const availableKeys = capabilityOptions(currentTools, availableTools)
+    // web / weather 的可用性以可用池为准：联网查询关闭时池里没有
+    // web_search / web_fetch / weather_now，明确拒绝展开，而不是
+    // 把本地 schema 凭空复活。availableTools 未传（旧调用方）时
+    // 不做此判断，展开按本地组定义走，执行时再由既有链路拦截。
+    if (
+      canonicalKeys.some((k) => k === 'web' || k === 'weather') &&
+      availableTools !== undefined
+    ) {
+      const pool = loadedToolNames(availableTools)
+      const wanted = expandedCapabilityToolNames(canonicalKeys)
+      if (!wanted.some((name) => pool.has(name))) {
+        return finish({
+          ok: false,
+          error: `能力组 ${key} 当前不可用（联网查询未开启或本机权限未放行），不要再尝试展开；如实告诉用户这一步现在做不到。`,
+          capabilities: loadableCapabilityKeys(),
+        })
+      }
+    }
+    // 展开不等于授权执行：真正的权限门禁在 agent-tools 执行分发处。
+    // 实测 availableTools 池会因角色权限存储与工具目录不一致而缺
+    // voice/media 工具，这里再按 available 过滤会把整组滤空、返回
+    // ok:false，展开状态随之被丢弃，模型陷入 list/load 循环却永远
+    // 拿不到工具。因此展开按本地组定义取全部工具，执行时再按权限
+    // 拦截并给出明确拒绝结果。
+    //
+    // 结果只回 {ok, key, tools:[工具名]}，不再内嵌整组 schema：
+    // schema 本来就会由本地按 key 接回下一轮请求（appendLoadedCapabilityTools
+    // / buildProgressiveTools 从 expandedCapabilityToolDefs 取），内嵌一份进
+    // 工具结果等于同一组参数在上下文里出现两遍，之后每轮还跟着历史走。
+    const names = expandedCapabilityToolNames(canonicalKeys)
+    if (names.length === 0) {
+      const availableKeys = capabilityOptions(currentTools, available)
         .map((option) => option.key)
       return finish({
         ok: false,
@@ -389,10 +603,14 @@ export async function executeProgressiveTool(
     }
     return finish({
       ok: true,
-      key,
-      label: CAPABILITY_LABELS[key] ?? key,
-      note: '本组工具已展开，下一轮工具列表里会出现它们；下一轮必须实际调用其中能完成用户要求的工具，不要只展开不调用。',
-      tools: defs,
+      key: canonicalKey,
+      tools: names,
+      // SKILL 写作规范只在展开 skills 组时注入一次：它已从
+      // create/manage_client_skill 的 description 里移出（过去两份
+      // 内嵌、每轮重复），模型调用前一轮在这里看到即可。
+      ...(canonicalKeys.includes('skills')
+        ? { skill_authoring_guidelines: SKILL_AUTHORING_GUIDELINES }
+        : {}),
     })
   }
 
@@ -542,7 +760,7 @@ export function buildAvailableSkillsBlock(
   if (rows.length === 0) return ''
   return [
     '<available_skills>',
-    '以下是用户在本机安装的技能。只有当前请求明确匹配某一项时，才用 load_skill 读取它的完整正文，然后严格按正文执行；不要凭名字猜能力。',
+    '以下是用户在本机安装的技能。只有当前请求明确匹配某一项时，才先 load_capability(key="skills") 展开 load_skill，再用它读取完整正文，然后严格按正文执行；不要凭名字猜能力。',
     ...rows,
     '</available_skills>',
   ].join('\n')

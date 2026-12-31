@@ -8,6 +8,8 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { message } from "@/components/ui/message";
+import { RequireLogin } from "@/components/AuthGuard";
+import { LoginRequiredState } from "@/components/ui/empty-state";
 import {
   extensionErrorMessage,
   extensionKey,
@@ -26,7 +28,7 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: "off", label: "已停用" },
 ];
 
-export default function InstalledSkills() {
+function InstalledSkillsContent() {
   const navigate = useNavigate();
   const [installedExtensions, setInstalledExtensions] = useState<
     InstalledExtension[]
@@ -321,3 +323,45 @@ export default function InstalledSkills() {
   );
 }
 
+/**
+ * 页面层登录守卫：未登录保留页头框架（「我安装的」标题/说明 +
+ * 返回扩展中心，无已安装计数/筛选/创建按钮），内容区统一未登录卡片；
+ * 列表组件不挂载，不请求已安装扩展。
+ */
+export default function InstalledSkills() {
+  const navigate = useNavigate();
+  return (
+    <RequireLogin
+      fallback={
+    <div className="min-h-full bg-(--color-bg-primary) text-(--color-text-primary)">
+      <div className="mx-auto w-full max-w-[1440px] p-4 pb-16 sm:p-6 lg:p-8">
+        <header className="relative mb-5 overflow-hidden rounded-3xl bg-(--color-bg-secondary) px-5 py-5 ring-1 ring-(--color-border)/70 sm:px-6">
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,color-mix(in_srgb,var(--color-accent)_13%,transparent),transparent_62%)]" />
+          <div className="relative flex flex-wrap items-end justify-between gap-5">
+            <div className="min-w-0">
+              <h1 className="m-0 text-[26px] leading-tight font-bold tracking-tight md:text-[30px]">
+                我安装的
+              </h1>
+              <p className="mt-1 max-w-[62ch] text-[13px] leading-6 text-(--color-text-secondary)">
+                已经装进工作台的技能与工具，可以随时停用或卸下；停用后仍保留在本地技能目录。
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate("/extensions")}
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-(--color-border) bg-(--color-bg-secondary) px-4 text-[13px] font-medium text-(--color-text-primary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
+            >
+              <ArrowLeft className="size-4" />
+              返回扩展中心
+            </button>
+          </div>
+        </header>
+        <LoginRequiredState />
+      </div>
+    </div>
+      }
+    >
+      <InstalledSkillsContent />
+    </RequireLogin>
+  );
+}

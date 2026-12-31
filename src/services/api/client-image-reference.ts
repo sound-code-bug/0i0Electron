@@ -43,7 +43,8 @@ export function getClientImageReferences(
   return get<ApiResp<ClientImageReferenceAsset[]>>(
     "/client/image-reference-assets",
     type ? { type } : {},
-    { skipErrorToast: true, repeatable: true },
+    // 公开接口（见文件头）：skipAuth 避免游客 401 / 登录失效锁存短路
+    { skipAuth: true, skipErrorToast: true, repeatable: true },
   );
 }
 
@@ -54,6 +55,6 @@ export function getClientImageReferenceCounts(): Promise<
   return get<ApiResp<Partial<Record<ClientImageReferenceType, number>>>>(
     "/client/image-reference-assets/stats",
     {},
-    { skipErrorToast: true, repeatable: true },
+    { skipAuth: true, skipErrorToast: true, repeatable: true },
   );
 }

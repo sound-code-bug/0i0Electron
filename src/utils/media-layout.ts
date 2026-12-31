@@ -1,9 +1,16 @@
 /**
  * 对话里图片的统一宽度：生成占位、失败占位、成品图共用，
- * 出图前后同尺寸不跳动。横屏竖屏只差宽高比，高度 = 宽度 / 比例；
+ * 出图前后同尺寸不跳动。横屏图放宽到 420 显大，竖屏（含方图）
+ * 保持 300 免得高度过高；高度 = 宽度 / 比例。
  * 点击放大预览不受此限。窗口更窄时按可用宽度继续收缩。
  */
-export const CHAT_IMAGE_WIDTH = 280;
+export const CHAT_IMAGE_WIDTH = 420;
+export const CHAT_IMAGE_PORTRAIT_WIDTH = 300;
+
+/** 按宽高比取对话图片宽度，占位与成品图必须共用，保证同尺寸。 */
+export function chatImageWidth(ratio: number): number {
+  return ratio > 1 ? CHAT_IMAGE_WIDTH : CHAT_IMAGE_PORTRAIT_WIDTH;
+}
 export const CHAT_MEDIA_MAX_WIDTH = 760;
 export const CHAT_MEDIA_MAX_HEIGHT = 520;
 export const PREVIEW_MEDIA_MAX_WIDTH = 1200;

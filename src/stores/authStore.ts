@@ -345,15 +345,16 @@ if (typeof window !== 'undefined') {
 /**
  * 401 登录失效（refresh 一次仍失败、token 已被请求层清除）必须视为登出：
  * 清会话（access/refresh 一并清掉）、明确提示，并跳登录页重新登录。
- * 游客本来就没有凭证时请求 401 不强制跳转，避免打断可选登录的浏览；
+ * 游客本来就没有凭证时请求 401 彻底静默（不清会话/不弹错/不跳转）；
  * 独立窗口（设置/通话等）只提示不跳转，由主窗口完成重新登录。
  * 登录成功后 setClientAuthSession 写入新 token，请求层锁存自动解除。
  */
 onUnauthorized(({ hadToken }) => {
-  const hadSession = hadToken || Boolean(useAuthStore.getState().user)
+  // 游客（无 token）401 彻底静默：不清会话、不弹错、不跳转。
+  if (!hadToken) return
   // 401 时令牌已被后端判定失效，不再发登出撤销请求
   useAuthStore.getState().clearSession({ revoke: false })
-  if (!hadSession || typeof window === 'undefined') return
+  if (typeof window === 'undefined') return
   message.error(AUTH_EXPIRED_MESSAGE)
   const hashPath = window.location.hash.replace(/^#/, '').split('?')[0]
   const independentWindow = [

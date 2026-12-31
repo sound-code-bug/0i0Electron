@@ -7,6 +7,7 @@ import {
   markNotificationRead,
 } from '@/services/api/client-notifications'
 import { attachUrl } from '@/utils/attach'
+import { ensureTokenHydrated, getToken } from '@/utils/request'
 
 /** 通知类型（与图标/配色映射） */
 export type NotificationType = 'system' | 'dialogue' | 'recharge' | 'agent'
@@ -142,8 +143,9 @@ export const useNotificationStore = create<NotificationState>()(
           }
         }),
       markRead: (id) => {
-        // 本地乐观更新 + 服务端同步（失败静默，下次拉取时自愈）
-        void markNotificationRead(id).catch(() => {})
+        // 未登录不发服务端请求（避免游客 401）；本地乐观更新照常。
+        // 服务端同步失败静默，下次拉取时自愈。
+        if (getToken()) void markNotificationRead(id).catch(() => {})
         set((state) => {
           const target = state.notifications.find((n) => n.id === id)
           const wasUnread = !!target && !target.read
@@ -155,8 +157,8 @@ export const useNotificationStore = create<NotificationState>()(
         })
       },
       markAllRead: () => {
-        // 本地乐观更新 + 服务端同步（失败静默，下次拉取时自愈）
-        void markAllNotificationsRead().catch(() => {})
+        // 未登录不发服务端请求（避免游客 401）；本地乐观更新照常。
+        if (getToken()) void markAllNotificationsRead().catch(() => {})
         set((state) => ({
           notifications: state.notifications.map((n) => ({ ...n, read: true })),
           unreadCount: state.unreadCount !== null ? 0 : state.unreadCount,
@@ -181,6 +183,13 @@ export const useNotificationStore = create<NotificationState>()(
         })
       },
       fetchNotifications: async () => {
+        // 未登录直接返回，不发请求、不进 loading 态。
+        // 先等 token 水合，避免已登录用户启动瞬间被误判为游客。
+        await ensureTokenHydrated()
+        if (!getToken()) {
+          set({ loading: false })
+          return
+        }
         set({ loading: true })
         try {
           const res = await getNotifications(50)
@@ -229,6 +238,9 @@ export const useNotificationStore = create<NotificationState>()(
         }
       },
       fetchUnreadCount: async () => {
+        // 未登录直接返回，不发请求（角标由 layout 按登录态隐藏）。
+        await ensureTokenHydrated()
+        if (!getToken()) return
         try {
           const res = await getUnreadCount()
           if (res.status === 200) {

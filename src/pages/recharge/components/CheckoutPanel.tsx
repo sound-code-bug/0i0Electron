@@ -21,6 +21,7 @@ export default function CheckoutPanel({
   onSelectMethod,
   loading,
   disabled,
+  guest = false,
   onRecharge,
 }: {
   balance: number
@@ -33,6 +34,8 @@ export default function CheckoutPanel({
   onSelectMethod: (id: PayMethodId) => void
   loading: boolean
   disabled: boolean
+  /** 未登录：套餐可看，主按钮改为登录引导，点击由父组件跳登录页 */
+  guest?: boolean
   onRecharge: () => void
 }) {
   const hasAmount = order.amount > 0
@@ -107,7 +110,7 @@ export default function CheckoutPanel({
           className="flex h-11 min-w-[150px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-(--color-accent) px-6 text-[13px] font-medium text-white shadow-[0_8px_22px_-10px_color-mix(in_srgb,var(--color-accent)_70%,transparent)] transition-colors hover:bg-(--color-accent-hover) disabled:cursor-not-allowed disabled:opacity-50"
         >
           <ShieldCheck className="size-4" />
-          {loading ? '正在下单…' : hasAmount ? `支付 ¥${order.amount}` : '请选择套餐'}
+          {guest ? '登录后充值' : loading ? '正在下单…' : hasAmount ? `支付 ¥${order.amount}` : '请选择套餐'}
         </button>
       </div>
 

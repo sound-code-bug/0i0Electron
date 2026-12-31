@@ -70,6 +70,7 @@ import { ProactivePollPump } from "@/components/ProactivePollPump";
 import WechatMessageRouter from "@/components/WechatMessageRouter";
 import type { SettingsKey } from "@/components/settings/data";
 import { message } from "@/components/ui/message";
+import { LoginRequiredState } from "@/components/ui/empty-state";
 import { checkUpdateNow } from "@/components/update";
 import { useTheme } from "@/contexts/ThemeContext";
 import type { ClientMenuItem } from "@/services/api/client-menu";
@@ -210,13 +211,6 @@ const DEFAULT_NAV_ITEMS: NavItem[] = [
     label: "我的音色",
     path: "/voice-profiles",
     icon: AudioWaveform,
-    section: "account",
-  },
-  {
-    key: "notifications",
-    label: "消息通知",
-    path: "/notifications",
-    icon: Bell,
     section: "account",
   },
   {
@@ -684,8 +678,11 @@ function NotificationsPopover({
 }: SidebarPopoverProps = {}) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const isLoggedIn = useAuthStore(selectIsLoggedIn);
   const items = useNotificationStore((state) => state.notifications);
-  const unread = useNotificationStore(selectUnreadCount);
+  const rawUnread = useNotificationStore(selectUnreadCount);
+  // 未登录不显示未读角标（本地可能残留上个账号的持久化通知）
+  const unread = isLoggedIn ? rawUnread : 0;
   const fetchNotifications = useNotificationStore(
     (state) => state.fetchNotifications,
   );
@@ -697,7 +694,9 @@ function NotificationsPopover({
   const ref = useRef<HTMLDivElement>(null);
 
   // 角标不能只在打开弹窗时刷新：实时通知到达后同步未读数与列表。
+  // 未登录不拉取，避免游客 401。
   useEffect(() => {
+    if (!isLoggedIn) return;
     void fetchUnreadCount();
     const onRealtime = (event: Event) => {
       const detail = (event as CustomEvent<{ event?: string }>).detail;
@@ -708,7 +707,7 @@ function NotificationsPopover({
     };
     window.addEventListener("app-realtime-event", onRealtime);
     return () => window.removeEventListener("app-realtime-event", onRealtime);
-  }, [fetchUnreadCount]);
+  }, [fetchUnreadCount, isLoggedIn]);
 
   // 侧边栏折叠时收起弹窗
   useEffect(() => {
@@ -717,7 +716,7 @@ function NotificationsPopover({
 
   useEffect(() => {
     if (!open) return;
-    void fetchNotifications();
+    if (isLoggedIn) void fetchNotifications();
     const onDown = (e: PointerEvent) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false);
     };
@@ -730,7 +729,7 @@ function NotificationsPopover({
       document.removeEventListener("pointerdown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [fetchNotifications, open]);
+  }, [fetchNotifications, isLoggedIn, open]);
 
   const typeIcon = (type?: string) => {
     switch (type) {
@@ -916,6 +915,7 @@ function WechatBotPopover({
   collapsed = false,
   placement = "down",
 }: SidebarPopoverProps = {}) {
+  const isLoggedIn = useAuthStore(selectIsLoggedIn);
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<WechatGatewayStatus | null>(null);
   const [phase, setPhase] = useState<WechatBindPhase>("idle");
@@ -934,8 +934,9 @@ function WechatBotPopover({
     }
   }, []);
 
-  /** 发起绑定：向网关取 iLink 二维码，进入等待扫码状态 */
+  /** 发起绑定：向网关取 iLink 二维码，进入等待扫码状态。未登录不取二维码。 */
   const startBind = useCallback(async () => {
+    if (!useAuthStore.getState().user) return;
     const gateway = window.wechatGateway;
     if (!gateway) {
       message.warning("当前环境未接入微信网关，请在桌面端使用");
@@ -1030,9 +1031,10 @@ function WechatBotPopover({
     };
   }, [open]);
 
-  // 打开弹窗：同步网关状态；未绑定时自动获取二维码
+  // 打开弹窗：同步网关状态；未绑定时自动获取二维码。
+  // 未登录只显示统一登录引导，不读网关状态、不取二维码。
   useEffect(() => {
-    if (!open) return;
+    if (!open || !isLoggedIn) return;
     const gateway = window.wechatGateway;
     if (!gateway) return;
 
@@ -1053,12 +1055,12 @@ function WechatBotPopover({
       cancelled = true;
       // 关闭弹窗只停止界面展示，扫码轮询继续在后台完成绑定。
     };
-  }, [open, startBind, phase]);
+  }, [open, startBind, phase, isLoggedIn]);
 
   // 等待扫码期间持续轮询；即使弹窗关闭也继续，避免扫码结果丢失。
   useEffect(() => {
     const gateway = window.wechatGateway;
-    if (!gateway) return;
+    if (!gateway || !isLoggedIn) return;
     if (phase !== "pending" && phase !== "scanned") return;
 
     let stopped = false;
@@ -1097,7 +1099,7 @@ function WechatBotPopover({
       stopped = true;
       stopPollTimer();
     };
-  }, [phase, finishBind, stopPollTimer]);
+  }, [phase, finishBind, stopPollTimer, isLoggedIn]);
 
   // 主进程状态变更时同步绑定态（包括后台完成扫码确认）。
   useEffect(() => {
@@ -1170,7 +1172,7 @@ function WechatBotPopover({
         className={popoverTriggerClass(placement)}
       >
         <QrCode className="size-3.5" />
-        {bound && (
+        {bound && isLoggedIn && (
           <span className="absolute bottom-0.5 right-0.5 size-1.5 rounded-full bg-(--color-accent)" />
         )}
       </button>
@@ -1186,12 +1188,14 @@ function WechatBotPopover({
                 微信 Botclaw
               </h3>
               <p className="mt-0.5 text-[10.5px] text-(--color-text-secondary)">
-                {bound
-                  ? "已绑定，在微信里直接对话"
-                  : "扫码绑定，在微信里直接对话"}
+                {!isLoggedIn
+                  ? "登录后扫码绑定，在微信里直接对话"
+                  : bound
+                    ? "已绑定，在微信里直接对话"
+                    : "扫码绑定，在微信里直接对话"}
               </p>
             </div>
-            {bound && (
+            {bound && isLoggedIn && (
               <span className="flex shrink-0 items-center gap-1 text-[10.5px] text-(--color-accent)">
                 <Check className="size-3" />
                 已绑定
@@ -1199,7 +1203,9 @@ function WechatBotPopover({
             )}
           </div>
 
-          {!window.wechatGateway ? (
+          {!isLoggedIn ? (
+            <LoginRequiredState compact />
+          ) : !window.wechatGateway ? (
             <p className="px-4 py-6 text-center text-[11px] leading-relaxed text-(--color-text-secondary)">
               当前环境未接入微信网关（桌面端由 preload 暴露），
               <br />
@@ -1655,6 +1661,7 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
           // 远程菜单遗留的视频生成入口也收敛到单一生成菜单
           item.path !== "/imageGeneration?mode=video" &&
           item.path !== "/system-plugins" &&
+          item.path !== "/notifications" &&
           item.path !== "/computer-use",
       ),
     ].filter((item) => {
@@ -1813,7 +1820,7 @@ export function MainLayout({ children, hideSidebar = false }: MainLayoutProps) {
                 onToggle={() => setCollapsed((value) => !value)}
                 onRequestClose={() => setMobileNavOpen(false)}
                 onOpenSettings={openSettings}
-                notificationUnread={notificationUnread}
+                notificationUnread={isLoggedIn ? notificationUnread : 0}
                 notificationsSlot={
                   <NotificationsPopover
                     collapsed={collapsed && !isNarrow}

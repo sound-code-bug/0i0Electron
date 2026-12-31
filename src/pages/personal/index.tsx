@@ -68,6 +68,7 @@ import {
 import { AppPageShell } from "@/layout";
 import { useAuthStore } from "@/stores/authStore";
 import { useNotificationStore } from "@/stores/notificationStore";
+import { LoginRequiredState } from "@/components/ui/empty-state";
 import { message } from "@/components/ui/message";
 import { attachUrl } from "@/utils/attach";
 
@@ -359,10 +360,19 @@ export default function Personal() {
   }, [user, userInfo?.id, reloadToken]);
 
   if (!user) {
+    // 保留个人中心标题框架，内容区统一未登录卡片（请求已由 user 守卫拦截）
     return (
-      <div className="flex min-h-80 items-center justify-center text-sm text-(--color-text-secondary)">
-        请先登录
-      </div>
+      <AppPageShell
+        header
+        title="个人中心"
+        description="查看账户资料、创作数据与邀请奖励"
+        icon={UserRound}
+        contentClassName="scrollbar-none"
+      >
+        <div className="workspace-canvas">
+          <LoginRequiredState />
+        </div>
+      </AppPageShell>
     );
   }
 

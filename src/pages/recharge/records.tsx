@@ -9,6 +9,8 @@ import {
   type RechargeRecordItem,
 } from '@/services/api/client-points'
 import type { RechargeRecord } from './data'
+import { selectIsLoggedIn, useAuthStore } from '@/stores/authStore'
+import { LoginRequiredState } from '@/components/ui/empty-state'
 
 /** 后端充值记录 → 页面展示结构 */
 function toViewRecords(items: RechargeRecordItem[]): RechargeRecord[] {
@@ -35,11 +37,14 @@ function toViewRecords(items: RechargeRecordItem[]): RechargeRecord[] {
 /** 充值记录独立页：从充值页或「个人中心」进入 */
 export default function RechargeRecordsPage() {
   const navigate = useNavigate()
+  const isLoggedIn = useAuthStore(selectIsLoggedIn)
   const [records, setRecords] = useState<RechargeRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [points, setPoints] = useState<number | null>(null)
 
   useEffect(() => {
+    if (!isLoggedIn) { setLoading(false); return }
+    setLoading(true)
     let cancelled = false
     async function load() {
       const [recordsRes, pointsRes] = await Promise.all([
@@ -66,7 +71,7 @@ export default function RechargeRecordsPage() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [isLoggedIn])
 
   const stats = useMemo(() => {
     const success = records.filter((item) => item.status === 'success')
@@ -76,6 +81,21 @@ export default function RechargeRecordsPage() {
       totalAmount: success.reduce((sum, item) => sum + item.amount, 0),
     }
   }, [records])
+
+  if (!isLoggedIn) {
+    return (
+      <AppPageShell
+        header
+        title="充值记录"
+        description="查看套餐购买、自定义充值到账与支付记录"
+        icon={ReceiptText}
+      >
+        <div className="workspace-canvas">
+          <LoginRequiredState />
+        </div>
+      </AppPageShell>
+    )
+  }
 
   return (
     <AppPageShell

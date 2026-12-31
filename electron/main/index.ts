@@ -881,12 +881,122 @@ ipcMain.handle('app:quit', () => {
 /** 「关于」页展示的应用版本：开发态读项目 package.json，安装包读打包时写入的 version */
 ipcMain.handle('app:get-version', () => app.getVersion())
 
-/** 复制图片到系统剪贴板（对话内右键「复制图片」调用） */
-ipcMain.handle('clipboard:write-image', async (_event, payload: ArrayBuffer) => {
+/**
+ * 复制图片到系统剪贴板（对话内右键「复制图片」调用）。
+ *
+ * http(s) 图片只传地址，由主进程用 net.fetch 下载：打包后页面跑在 file:// 下，
+ * 渲染层直接 fetch 远端附件会被 CORS 拦截（Failed to fetch），图片本身能
+ * 显示（<img> 不受 CORS 限制）但拿不到字节。file:// 本地图同理走主进程
+ * 读文件。data:/blob: 没有跨域问题，渲染层 fetch 成 ArrayBuffer 后再
+ * 传进来（旧调用方式同样兼容）。
+ */
+/**
+ * nativeImage 只解 PNG/JPEG 等少数格式，WebP/AVIF 会解出空图（对话里
+ * 生成图和素材图大量是 WebP，复制时报「图片数据无效」就是这个原因）。
+ * 兜底用隐藏窗口的 Chromium 解码：img.decode 后画到 canvas 转 PNG
+ * dataURL，再交给 nativeImage 写剪贴板。不引入图片库依赖，解码能力
+ * 与页面里 <img> 能显示的格式一致。动图只取首帧，剪贴板本来也是静态图。
+ */
+function sniffImageMime(buffer: Buffer): string {
+  if (buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') {
+    return 'image/webp'
+  }
+  if (buffer.length >= 12 && buffer.toString('ascii', 4, 8) === 'ftyp') {
+    const brand = buffer.toString('ascii', 8, 12)
+    if (brand === 'avif' || brand === 'avis') return 'image/avif'
+    if (brand === 'heic' || brand === 'heix' || brand === 'hevc' || brand === 'mif1') return 'image/heic'
+  }
+  if (buffer.length >= 8 && buffer[0] === 0x89 && buffer[1] === 0x50) return 'image/png'
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8) return 'image/jpeg'
+  if (buffer.length >= 6 && buffer.toString('ascii', 0, 3) === 'GIF') return 'image/gif'
+  if (buffer.length >= 2 && buffer.toString('ascii', 0, 2) === 'BM') return 'image/bmp'
+  const head = buffer.toString('utf8', 0, Math.min(buffer.length, 512)).trimStart()
+  if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg'))) return 'image/svg+xml'
+  return 'application/octet-stream'
+}
+
+async function decodeImageWithChromium(buffer: Buffer) {
+  const dataUrl = `data:${sniffImageMime(buffer)};base64,${buffer.toString('base64')}`
+  const decodeWindow = new BrowserWindow({
+    show: false,
+    width: 1,
+    height: 1,
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  })
   try {
-    const buffer = Buffer.from(payload)
-    const image = nativeImage.createFromBuffer(buffer)
-    if (image.isEmpty()) return { ok: false, error: '图片数据无效' }
+    await decodeWindow.loadURL('about:blank')
+    const pngDataUrl = await Promise.race([
+      decodeWindow.webContents.executeJavaScript(
+        `(async () => {
+          const img = new Image()
+          img.src = ${JSON.stringify(dataUrl)}
+          await img.decode()
+          const width = img.naturalWidth
+          const height = img.naturalHeight
+          if (!width || !height) return null
+          const maxSide = 8192
+          const scale = Math.min(1, maxSide / Math.max(width, height))
+          const canvas = document.createElement('canvas')
+          canvas.width = Math.max(1, Math.round(width * scale))
+          canvas.height = Math.max(1, Math.round(height * scale))
+          const ctx = canvas.getContext('2d')
+          if (!ctx) return null
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+          return canvas.toDataURL('image/png')
+        })()`,
+        true,
+      ) as Promise<unknown>,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 15000)),
+    ])
+    if (typeof pngDataUrl !== 'string' || !pngDataUrl.startsWith('data:image/png')) {
+      return null
+    }
+    const image = nativeImage.createFromDataURL(pngDataUrl)
+    return image.isEmpty() ? null : image
+  } catch {
+    return null
+  } finally {
+    if (!decodeWindow.isDestroyed()) decodeWindow.destroy()
+  }
+}
+
+ipcMain.handle('clipboard:write-image', async (_event, payload: unknown) => {
+  try {
+    let buffer: Buffer
+    if (typeof payload === 'string') {
+      const url = payload.trim()
+      if (/^file:\/\//i.test(url)) {
+        buffer = await fs.readFile(fileURLToPath(url))
+      } else if (/^https?:\/\//i.test(url)) {
+        const response = await net.fetch(url)
+        if (!response.ok) {
+          return { ok: false, error: `图片下载失败（HTTP ${response.status}）` }
+        }
+        buffer = Buffer.from(await response.arrayBuffer())
+      } else {
+        return { ok: false, error: '图片地址无效' }
+      }
+    } else if (payload instanceof ArrayBuffer || ArrayBuffer.isView(payload)) {
+      buffer = Buffer.from(payload as ArrayBuffer)
+    } else {
+      return { ok: false, error: '图片数据无效' }
+    }
+
+    if (buffer.length === 0) return { ok: false, error: '图片数据无效' }
+    if (buffer.length > 32 * 1024 * 1024) {
+      return { ok: false, error: '图片过大，无法复制' }
+    }
+    let image = nativeImage.createFromBuffer(buffer)
+    if (image.isEmpty()) {
+      // WebP/AVIF 等 nativeImage 解不了的格式走 Chromium 转 PNG 再写。
+      const decoded = await decodeImageWithChromium(buffer)
+      if (!decoded) return { ok: false, error: '图片数据无效' }
+      image = decoded
+    }
     clipboard.writeImage(image)
     return { ok: true }
   } catch (error) {

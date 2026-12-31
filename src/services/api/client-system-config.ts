@@ -29,6 +29,8 @@ export async function getSystemConfig(): Promise<SystemConfig> {
     '/client/system-config',
     undefined,
     {
+      // 公开接口：站点配置未登录也要加载
+      skipAuth: true,
       repeatable: true,
       skipErrorToast: true,
       unwrapResponse: false,

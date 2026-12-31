@@ -21,6 +21,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { ImageUpload } from "@/components/ui/image-upload";
 import { message } from "@/components/ui/message";
+import { RequireLogin } from "@/components/AuthGuard";
+import { LoginRequiredState } from "@/components/ui/empty-state";
 import {
   Input,
   Label,
@@ -118,7 +120,7 @@ const INITIAL_FORM: ExtensionForm = {
    页面
    ───────────────────────────────────────────── */
 
-export default function ExtensionCreate() {
+function ExtensionCreateContent() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const editingId = params.get("id") ? Number(params.get("id")) : null;
@@ -922,4 +924,58 @@ function ExtensionPreview({
   );
 }
 
-
+/**
+ * 页面层登录守卫：未登录保留顶栏框架（返回扩展中心/我的创作 +
+ * 面包屑 + 新建/编辑扩展标题，无保存/提交按钮），内容区统一未登录
+ * 卡片；表单组件不挂载，不请求我的扩展详情。
+ */
+export default function ExtensionCreate() {
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const fromScenes = params.get("from") === "scenes";
+  const backTarget = fromScenes ? "/scenes" : "/extensions";
+  const isEditing = params.get("id") != null;
+  return (
+    <RequireLogin
+      fallback={
+    <div className="relative min-h-full bg-(--color-bg-primary) text-(--color-text-primary)">
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-64 bg-[radial-gradient(ellipse_at_top,color-mix(in_srgb,var(--color-accent)_9%,transparent),transparent_70%)]" />
+      <header className="sticky top-0 z-20 border-b border-(--color-border)/60 bg-(--color-bg-primary)/80 backdrop-blur-xl">
+        <div className="mx-auto flex h-16 max-w-5xl items-center gap-3 px-5 sm:px-8">
+          <button
+            type="button"
+            onClick={() => navigate(backTarget)}
+            title={fromScenes ? "返回我的创作" : "返回扩展中心"}
+            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
+          >
+            <ArrowLeft className="size-4" />
+          </button>
+          <div className="h-7 w-px shrink-0 bg-(--color-border)" />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1 text-[10.5px] text-(--color-text-secondary)">
+              <button
+                type="button"
+                onClick={() => navigate(backTarget)}
+                className="transition-colors hover:text-(--color-text-primary)"
+              >
+                {fromScenes ? "我的创作" : "扩展中心"}
+              </button>
+              <ChevronRight className="size-3 opacity-60" />
+              <span>扩展</span>
+            </div>
+            <h1 className="truncate text-[18px] font-semibold tracking-[-0.02em] leading-tight">
+              {isEditing ? "编辑扩展" : "新建扩展"}
+            </h1>
+          </div>
+        </div>
+      </header>
+      <main className="relative mx-auto max-w-6xl px-5 pb-20 pt-8 sm:px-8">
+        <LoginRequiredState />
+      </main>
+    </div>
+      }
+    >
+      <ExtensionCreateContent />
+    </RequireLogin>
+  );
+}

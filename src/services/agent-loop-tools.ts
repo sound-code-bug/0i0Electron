@@ -1,6 +1,9 @@
 import type { ToolResultPayload } from '@/services/api/client-chat'
 import { getRuntimeTools } from '@/services/custom-tool-registry'
-import { LOAD_CAPABILITY_TOOL_NAME } from '@/services/progressive-catalog'
+import {
+  expandedCapabilityToolDefs,
+  LOAD_CAPABILITY_TOOL_NAME,
+} from '@/services/progressive-catalog'
 
 export function toolNameOf(tool: unknown): string {
   if (!tool || typeof tool !== 'object') return ''
@@ -47,10 +50,13 @@ export function appendSelfBuiltTools(tools: unknown[]): unknown[] {
 }
 
 /**
- * `load_capability` 的结果里带有真实工具 schema。
+ * 把 load_capability 已展开组的真实 schema 接回下一轮工具集。
  *
- * 这些 schema 必须在下一轮重新进入工具集，主模型才能直接调用；
- * 否则它只会在目录里“看见”工具，手里仍然没有可执行函数。
+ * load 结果只回 {ok, key, tools:[工具名]}，不内嵌 schema；
+ * 这里按 key 从 expandedCapabilityToolDefs 取定义（含 meta 组）——本地组表是唯一真源，
+ * 结果里再带一份只会让同一组参数在上下文里重复出现。
+ * 旧结果（中断恢复的历史工具结果）tools 里可能是内嵌的 schema 对象，
+ * 那种情况直接用对象本身，兼容恢复链路。
  */
 export function appendLoadedCapabilityTools(
   tools: unknown[],
@@ -62,10 +68,27 @@ export function appendLoadedCapabilityTools(
     try {
       const payload = JSON.parse(result.content || '{}') as {
         ok?: unknown
+        key?: unknown
         tools?: unknown
       }
-      if (payload.ok === false || !Array.isArray(payload.tools)) continue
-      additions.push(...payload.tools)
+      if (payload.ok === false) continue
+      const embedded = Array.isArray(payload.tools)
+        ? payload.tools.filter(
+            (tool) => tool && typeof tool === 'object',
+          )
+        : []
+      if (embedded.length > 0) {
+        additions.push(...embedded)
+        continue
+      }
+      let key = String(payload.key ?? '').trim()
+      if (!key) {
+        const args = JSON.parse(result.arguments || '{}') as {
+          key?: unknown
+        }
+        key = String(args.key ?? '').trim()
+      }
+      if (key) additions.push(...expandedCapabilityToolDefs([key]))
     } catch {
       // 失败的工具结果由模型读取并自行修正，这里只负责接回合法 schema。
     }

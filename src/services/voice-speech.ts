@@ -297,6 +297,8 @@ export function forgetPersistedVoiceBarRecord(...keys: Array<string | undefined>
 export interface SynthesizeSpeechOptions {
   voice?: string;
   speed?: number;
+  /** 音调档位 -12 到 12，0 为原调；省略时用专属音色档案保存的音调 */
+  pitch?: number;
   style?: string;
   /** 情绪与强度：由大模型决定，这里只透传给后端语音接口演绎。 */
   emotion?: string;
@@ -390,6 +392,7 @@ export async function synthesizeSpeechWithMeta(
           : {}),
         ...(options.style ? { style: options.style } : {}),
         ...(typeof options.speed === "number" ? { speed: options.speed } : {}),
+        ...(typeof options.pitch === "number" ? { pitch: options.pitch } : {}),
         ...(options.modelId ? { voice_model_id: options.modelId } : {}),
         ...(options.agentId ? { agent_id: options.agentId } : {}),
       }),

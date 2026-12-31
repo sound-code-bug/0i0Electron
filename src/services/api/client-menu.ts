@@ -107,8 +107,10 @@ export function normalizeMenus(records: BackendMenuRecord[]): ClientMenuItem[] {
 }
 
 export async function getClientMenus(): Promise<ClientMenuItem[]> {
+  // 公开接口：未登录也要能加载菜单，skipAuth 避免游客 401 / 登录失效锁存短路
   const response = await get<ClientMenuResponse>("/client/menus", undefined, {
     repeatable: true,
+    skipAuth: true,
     skipErrorToast: true,
     unwrapResponse: false,
   });

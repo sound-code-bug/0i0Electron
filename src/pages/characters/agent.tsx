@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { animate } from "animejs";
-import { Heart, Loader2, Mars, Transgender, Venus } from "lucide-react";
+import { Heart, Mars, SearchX, Transgender, Venus } from "lucide-react";
 import { Cover, IMAGE_URL } from "./agents";
 import { getAgents } from "@/services/api/client-characters";
+import { CardGridSkeleton, Skeleton } from "@/components/ui/skeleton";
+import { EmptyState } from "@/components/ui/empty-state";
+import { selectIsLoggedIn, useAuthStore } from "@/stores/authStore";
 
 const BRAND = "var(--color-accent)";
 const PAGE_SIZE = 16;
@@ -50,6 +53,7 @@ export function AgentsView({
   total = 0,
   hasMore: parentHasMore = false,
   loadingMore: parentLoadingMore = false,
+  loading: parentLoading = false,
   onLoadMore,
   header,
   search = "",
@@ -64,6 +68,8 @@ export function AgentsView({
   total?: number
   hasMore?: boolean
   loadingMore?: boolean
+  /** 首屏/搜索加载中：列表为空时显示骨架，不闪空状态 */
+  loading?: boolean
   onLoadMore?: () => void
   header?: ReactNode
   search?: string
@@ -235,6 +241,9 @@ export function AgentsView({
     return matchSearch;
   });
 
+  /** 首屏或分类/搜索加载且还没有内容：骨架占位，空状态等数据回来再说 */
+  const showSkeleton = (parentLoading || loading) && filtered.length === 0;
+
   const heroAgent = filtered[0] ?? displayAgents[0];
   /** 精选旁边两张：跳过主格那一位，取后面两位 */
   const featuredAgents = filtered.filter((item) => item.id !== heroAgent?.id).slice(0, 2);
@@ -250,6 +259,13 @@ export function AgentsView({
           <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.3em] text-(--color-accent-text)">
             0i0 · {isStory ? "Narrative" : "Characters"}
           </p>
+          {parentLoading && categories.length <= 1 ? (
+            <div className="flex flex-col gap-2" aria-busy="true" aria-label="加载中">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <Skeleton key={i} className="h-8 rounded-lg" />
+              ))}
+            </div>
+          ) : (
           <nav className="flex flex-col gap-0.5" aria-label={isStory ? "剧情分类" : "角色分类"}>
             {listedCategories.map((item) => {
               const active = category === item;
@@ -297,6 +313,7 @@ export function AgentsView({
               </button>
             )}
           </nav>
+          )}
         </div>
       </aside>
 
@@ -323,7 +340,19 @@ export function AgentsView({
         </div>
 
         {/* 精选：主格 + 右侧两张，右侧总高度与主格对齐 */}
-        {heroAgent && (
+        {showSkeleton ? (
+          <section
+            className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[2.2fr_minmax(0,1fr)]"
+            aria-busy="true"
+            aria-label="加载中"
+          >
+            <Skeleton className="min-h-[320px] rounded-[28px] sm:col-span-2 lg:col-span-1" />
+            <div className="flex min-w-0 flex-col gap-3 sm:col-span-2 sm:grid sm:grid-cols-2 lg:col-span-1 lg:flex lg:flex-col">
+              <Skeleton className="min-h-[168px] flex-1 rounded-2xl" />
+              <Skeleton className="min-h-[168px] flex-1 rounded-2xl" />
+            </div>
+          </section>
+        ) : heroAgent && (
           <section
             className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[2.2fr_minmax(0,1fr)]"
             data-anim
@@ -352,17 +381,14 @@ export function AgentsView({
               {isStory ? "全部剧情" : "全部角色"}
             </h3>
             <span className="text-[11px] tabular-nums text-(--color-text-secondary)">
-              共 {category === "全部" ? agents.length : filtered.length} {isStory ? "篇" : "位"}
+              {showSkeleton
+                ? "加载中…"
+                : `共 ${category === "全部" ? agents.length : filtered.length} ${isStory ? "篇" : "位"}`}
             </span>
           </div>
 
-          {loading ? (
-            <div className="flex min-h-64 flex-col items-center justify-center gap-3 rounded-2xl border border-(--color-border) bg-(--color-bg-secondary)/50">
-              <Loader2 className="size-5 animate-spin text-(--color-accent)" />
-              <span className="text-[12px] text-(--color-text-secondary)">
-                正在加载分类数据…
-              </span>
-            </div>
+          {showSkeleton ? (
+            <CardGridSkeleton count={12} lines={false} />
           ) : (
             <AllAgentsGrid
               agents={filtered}
@@ -387,6 +413,8 @@ export function AgentsView({
  * Hero —— 左图右文紧凑卡
  * ============================================================ */
 function HeroAgent({ agent, total, onOpen }) {
+  const navigate = useNavigate();
+  const isLoggedIn = useAuthStore(selectIsLoggedIn);
   const imageRef = useRef(null);
 
   useEffect(() => {
@@ -506,7 +534,11 @@ function HeroAgent({ agent, total, onOpen }) {
           <div className="mt-1 flex flex-wrap items-center gap-3">
             <button
               type="button"
-              onClick={() => onOpen?.(agent.id)}
+              onClick={() => {
+                // 「开始对话」是需登录动作；「查看档案」仍可公开看详情。
+                if (!isLoggedIn) navigate("/login");
+                else onOpen?.(agent.id);
+              }}
               className="
                 inline-flex h-10 items-center gap-2
                 rounded-xl bg-(--color-accent-strong) px-5
@@ -555,14 +587,13 @@ function AllAgentsGrid({
 }) {
   if (!agents.length) {
     return (
-      <div className="rounded-2xl border border-dashed border-(--color-border) py-16 text-center">
-        <div className="text-[13px] text-(--color-text-secondary)">
-          没找到符合条件的角色
-        </div>
-        <div className="mt-2 text-[11px] text-(--color-text-secondary)/60">
-          换个关键词试试
-        </div>
-      </div>
+      <EmptyState
+        compact
+        icon={SearchX}
+        title="没找到符合条件的角色"
+        description="换个关键词试试"
+        className="rounded-2xl border border-dashed border-(--color-border)"
+      />
     );
   }
 
@@ -640,6 +671,7 @@ function AgentCard({
 }) {
   const ref = useRef(null);
   const navigate = useNavigate();
+  const isLoggedIn = useAuthStore(selectIsLoggedIn);
 
   useEffect(() => {
     const el = ref.current;
@@ -753,7 +785,7 @@ function AgentCard({
             type="button"
             onClick={(event) => {
               event.stopPropagation();
-              navigate(`/dialogue?agent=${agent.id}`);
+              navigate(isLoggedIn ? `/dialogue?agent=${agent.id}` : "/login");
             }}
             className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 bg-(--color-accent-strong) text-[11.5px] font-bold text-(--color-accent-fg)"
           >

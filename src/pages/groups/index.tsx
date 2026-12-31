@@ -20,10 +20,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { message } from "@/components/ui/message";
+import { EmptyState, LoginRequiredState } from "@/components/ui/empty-state";
+import { RequireLogin } from "@/components/AuthGuard";
 import { AppPageShell } from "@/layout";
 
 /** 群聊列表页：我的角色群聊 + 新建群聊 */
-export default function GroupsPage() {
+function GroupsPageContent() {
   const navigate = useNavigate();
   const [groups, setGroups] = useState<GroupConversation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -144,7 +146,19 @@ export default function GroupsPage() {
             {loading ? (
               <SkeletonGrid />
             ) : groups.length === 0 ? (
-              <EmptyState onCreate={() => setCreateOpen(true)} />
+              <EmptyState
+                icon={Users}
+                title="还没有群聊"
+                description="创建角色群聊后，会话会集中显示在这里。"
+                actions={[
+                  {
+                    label: "创建第一个群聊",
+                    icon: Plus,
+                    primary: true,
+                    onClick: () => setCreateOpen(true),
+                  },
+                ]}
+              />
             ) : filtered.length === 0 ? (
               <div className="py-24 text-center">
                 <p className="text-[13px] text-(--color-text-secondary)">
@@ -322,53 +336,6 @@ function SkeletonGrid() {
           <div className="mt-4 h-14 rounded-xl bg-(--color-border) opacity-40" />
         </div>
       ))}
-    </div>
-  );
-}
-
-/* ==================== 空态 ==================== */
-function EmptyState({ onCreate }: { onCreate: () => void }) {
-  return (
-    <div className="mx-auto mt-16 max-w-md text-center">
-      <div className="relative mx-auto mb-6 w-20 h-20">
-        <div
-          className="absolute inset-0 rounded-full blur-3xl opacity-60"
-          style={{ background: "var(--color-accent)" }}
-        />
-        <div
-          className="relative w-full h-full rounded-full
-                     bg-(--color-bg-secondary)
-                     border border-(--color-border)
-                     flex items-center justify-center"
-        >
-          <Users
-            className="size-7 text-(--color-text-secondary)"
-            strokeWidth={1.5}
-          />
-        </div>
-      </div>
-
-      <h3 className="text-[18px] font-light text-(--color-text-primary) tracking-tight">
-        还没有群聊
-      </h3>
-      <p className="mt-2 text-[12.5px] leading-relaxed text-(--color-text-secondary)">
-        创建角色群聊后，会话会集中显示在这里。
-      </p>
-
-      <button
-        type="button"
-        onClick={onCreate}
-        className="mt-7 h-10 px-5 rounded-full
-                   text-[12.5px] font-medium
-                   bg-(--color-accent) text-white
-                   hover:opacity-90
-                   transition-all duration-300
-                   inline-flex items-center gap-2
-                   shadow-[0_8px_30px_-10px_color-mix(in_srgb,var(--color-accent)_70%,transparent)]"
-      >
-        <Plus className="size-3.5" strokeWidth={2.5} />
-        创建第一个群聊
-      </button>
     </div>
   );
 }
@@ -1138,5 +1105,37 @@ function Field({
       </div>
       {children}
     </div>
+  );
+}
+
+/**
+ * 页面层登录守卫：未登录保留 AppPageShell 标题框架（群聊）+
+ * 「全部群聊」区标题（无群聊计数/搜索/新建按钮），内容区统一
+ * 未登录卡片；列表组件不挂载，不请求群聊列表。登录后原样渲染。
+ */
+export default function GroupsPage() {
+  return (
+    <RequireLogin
+      fallback={
+    <AppPageShell title="群聊" description="管理角色群聊" icon={Users} scroll={false}>
+      <ScrollArea className="flex-1">
+        <div className="relative mx-auto w-full max-w-5xl px-8 pb-32 pt-8">
+          <div className="mb-8">
+            <div className="mb-3 flex items-center gap-2 text-[10px] uppercase tracking-[0.24em] text-(--color-text-secondary)">
+              <span className="w-5 h-px bg-(--color-border)" />
+              <span>Workspace</span>
+            </div>
+            <h2 className="text-[26px] font-light tracking-tight text-(--color-text-primary) leading-none">
+              全部群聊
+            </h2>
+          </div>
+          <LoginRequiredState />
+        </div>
+      </ScrollArea>
+    </AppPageShell>
+      }
+    >
+      <GroupsPageContent />
+    </RequireLogin>
   );
 }

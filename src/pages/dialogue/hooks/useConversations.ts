@@ -29,6 +29,15 @@ export function useConversations(loggedIn: boolean) {
    * 返回拉取到的列表，供 selectConversation 等异步回调直接判断，避免闭包过期。
    */
   const loadConversations = useCallback(async (): Promise<Conversation[]> => {
+    // 登录守卫兜底：未登录不发请求（事件监听/搜索防抖等入口都走这里），
+    // 并清掉残留列表与选中，避免登出后还挂着上一账号的会话。
+    if (!loggedIn) {
+      setConversations([])
+      setActiveId('')
+      setLoadingConvs(false)
+      loadedRef.current = false
+      return []
+    }
     try {
       // 仅首次加载显示 loading；已有数据的刷新静默更新
       if (!loadedRef.current) setLoadingConvs(true)
@@ -45,12 +54,18 @@ export function useConversations(loggedIn: boolean) {
     } finally {
       setLoadingConvs(false)
     }
-  }, [])
+  }, [loggedIn])
 
   useEffect(() => {
     if (loggedIn) {
       void loadConversations()
     } else {
+      // 登出清会话状态
+      setConversations([])
+      setActiveId('')
+      setKeyword('')
+      keywordRef.current = ''
+      loadedRef.current = false
       setLoadingConvs(false)
     }
   }, [loggedIn, loadConversations])
@@ -103,6 +118,7 @@ export function useConversations(loggedIn: boolean) {
   /** 删除会话；若删除的是当前选中会话则清空选中 */
   const removeConversation = useCallback(
     async (uuid: string): Promise<void> => {
+      if (!loggedIn) return
       try {
         await deleteConversation(uuid)
         setActiveId((prev) => {
@@ -114,7 +130,7 @@ export function useConversations(loggedIn: boolean) {
         // 删除失败静默处理
       }
     },
-    [loadConversations],
+    [loadConversations, loggedIn],
   )
 
   /** 新建会话：清空选中与历史 */

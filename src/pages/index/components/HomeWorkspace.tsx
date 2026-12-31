@@ -21,6 +21,7 @@ import { useSpeechInput } from "@/hooks/useSpeechInput";
 import { useModelCapabilities } from "@/pages/dialogue/hooks/useModelCapabilities";
 import { getHomeAssistant } from "@/services/api/client-characters";
 import { stashPendingHomeEntry } from "@/services/home-entry";
+import { selectIsLoggedIn, useAuthStore } from "@/stores/authStore";
 import { useScenesStore, type SceneItem } from "@/stores/scenesStore";
 import { shouldReduceMotion } from "@/utils/motion";
 import ComposerToolbar from "./ComposerToolbar";
@@ -55,6 +56,7 @@ function computePanelPosition(
 
 export default function HomeWorkspace() {
   const navigate = useNavigate();
+  const isLoggedIn = useAuthStore(selectIsLoggedIn);
   const [text, setText] = useState("");
   const [picked, setPicked] = useState<SceneItem[]>([]);
   const [plusOpen, setPlusOpen] = useState(false);
@@ -105,6 +107,11 @@ export default function HomeWorkspace() {
   );
 
   useEffect(() => {
+    // 首页可公开浏览；首页助手是登录后发送才用到的，未登录不发请求。
+    if (!isLoggedIn) {
+      setHomeAssistantId(null);
+      return;
+    }
     let active = true;
     void getHomeAssistant()
       .then((response) => {
@@ -117,7 +124,7 @@ export default function HomeWorkspace() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [isLoggedIn]);
 
   // 首页助手模型的图片识别开关：关闭后这里的输入框同样不接受图片
   const homeCapabilities = useModelCapabilities(homeAssistantId || undefined);
@@ -389,6 +396,11 @@ export default function HomeWorkspace() {
 
   const addFiles = useCallback((files: File[]) => {
     if (files.length === 0) return;
+    // 未登录先去登录：不先上传、也不弹图片识别/数量之类的错误。
+    if (!isLoggedIn) {
+      navigate("/login");
+      return;
+    }
     // 后台关闭「支持图片识别」时，图片不进输入框；文档附件照旧可用。
     let accepted = files;
     if (!homeCapabilities.vision) {
@@ -423,7 +435,7 @@ export default function HomeWorkspace() {
         );
       });
     });
-  }, [homeCapabilities.vision]);
+  }, [homeCapabilities.vision, isLoggedIn, navigate]);
 
   // 整窗拖放：文件丢在程序任意位置都能收进来，不再只认输入框那一小块。
   // 输入框自己处理过的 drop 会 preventDefault，这里跳过以免重复添加。
@@ -475,6 +487,11 @@ export default function HomeWorkspace() {
   const handleSend = async () => {
     const content = text.trim();
     if ((!content && attachments.length === 0) || sending) return;
+    // 未登录发送直接去登录，不查首页助手、不弹附件错误。
+    if (!isLoggedIn) {
+      navigate("/login");
+      return;
+    }
 
     const pending = attachments.filter(
       (item) => !item.isImage && item.uploadStatus === "uploading",

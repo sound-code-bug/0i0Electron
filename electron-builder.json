@@ -3,13 +3,35 @@
   "productName": "0i0 Studio",
   "appId": "com.0i0.studio",
   "asar": true,
+  "compression": "maximum",
+  "electronLanguages": [
+    "zh-CN"
+  ],
   "electronDist": "node_modules/electron/dist",
   "directories": {
     "output": "release/${version}"
   },
   "files": [
     "dist-electron",
-    "dist"
+    "dist",
+    "package.json",
+    "!**/*.map",
+    "!**/*.d.ts",
+    "!**/*.d.cts",
+    "!**/*.d.mts",
+    "!**/*.test.*",
+    "!**/*.spec.*",
+    "!**/__tests__/**",
+    "!**/test/**",
+    "!**/tests/**",
+    "!**/*.md",
+    "!**/docs/**",
+    "!**/doc/**",
+    "!**/example/**",
+    "!**/examples/**",
+    "!dist/digital-life/preview.gif",
+    "!node_modules/@napi-rs/**",
+    "!node_modules/pdfjs-dist/**"
   ],
   "extraResources": [
     {

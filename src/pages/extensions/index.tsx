@@ -6,6 +6,7 @@ import {
 } from "@/services/api/client-characters";
 import { SkillsView } from "@/pages/characters/skill";
 import { LOCAL_FEATURED_SKILLS } from "@/services/local-featured-skills";
+import { selectIsLoggedIn, useAuthStore } from "@/stores/authStore";
 
 /* ───────── 骨架屏 ───────── */
 
@@ -115,6 +116,7 @@ function ExtensionsSkeleton() {
 /* ───────── 页面 ───────── */
 
 export default function ExtensionsPage() {
+  const isLoggedIn = useAuthStore(selectIsLoggedIn);
   const [extensions, setExtensions] = useState<Skill[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -123,9 +125,10 @@ export default function ExtensionsPage() {
     setLoading(true);
     setLoadError("");
     try {
+      // 公开页：未登录只发公开目录请求，不发「我创建的」。
       const [publicResponse, mineResponse] = await Promise.all([
         getExtensions(),
-        getMyCreatedExtensions().catch(() => null),
+        isLoggedIn ? getMyCreatedExtensions().catch(() => null) : null,
       ]);
       /*
        * 扩展中心只展示正式可用的内容：模型自建工具（self_built）不进，
@@ -162,7 +165,7 @@ export default function ExtensionsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isLoggedIn]);
 
   useEffect(() => {
     void load();

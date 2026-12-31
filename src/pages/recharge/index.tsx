@@ -37,7 +37,7 @@ import {
 } from '@/services/api/client-points'
 import type { PaymentMethodOption } from './components/PayMethodPicker'
 import { AppPageShell } from '@/layout'
-import { useAuthStore } from '@/stores/authStore'
+import { selectIsLoggedIn, useAuthStore } from '@/stores/authStore'
 import type {} from '@/types/payment-window'
 
 /** Electron 内打开支付窗口；Web 端回退到新标签页 */
@@ -176,6 +176,7 @@ export default function RechargePage() {
   const navigate = useNavigate()
   // ── 积分余额：与对话页同一权威接口 getUserPoints（后端保证与线上一致），
   // 不再读 userInfo.points，避免两处来源不同导致显示不一致 ──
+  const isLoggedIn = useAuthStore(selectIsLoggedIn)
   const fetchUserInfo = useAuthStore((state) => state.fetchUserInfo)
   const [points, setPoints] = useState(0)
   const [pointsLoading, setPointsLoading] = useState(true)
@@ -234,6 +235,11 @@ export default function RechargePage() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
   // ── 页面挂载：拉取积分、套餐、记录 ──
   useEffect(() => {
+    // 套餐列表公开：未登录也照常拉取展示；只有余额需登录，
+    // 未登录不发积分请求，也不把「没登录」误报成积分服务不可用（无红条）。
+    setPointsUnavailable(false)
+    setPointsLoading(isLoggedIn)
+    setPlansLoading(true)
     let cancelled = false
 
     async function loadRechargeOptionsSafe() {
@@ -253,18 +259,21 @@ export default function RechargePage() {
 
     async function loadData() {
       const [pointsRes, optionsRes] = await Promise.all([
-        getUserPoints().catch(() => null),
+        isLoggedIn ? getUserPoints().catch(() => null) : Promise.resolve(null),
         loadRechargeOptionsSafe(),
       ])
 
       if (cancelled) return
 
-      // 积分：只认后端积分接口；不可用时明确报错并显示 --，不拿本地数据兜底
+      // 积分：只认后端积分接口；不可用时明确报错并显示 --，不拿本地数据兜底。
+      // 未登录不查余额、不报错，余额区显示登录引导。
       const balance =
         pointsRes && pointsRes.status === 200
           ? readPointsBalance(pointsRes)
           : null
-      if (balance !== null) {
+      if (!isLoggedIn) {
+        setPointsUnavailable(false)
+      } else if (balance !== null) {
         setPoints(balance)
         setPointsUnavailable(false)
       } else {
@@ -284,7 +293,7 @@ export default function RechargePage() {
     return () => {
       cancelled = true
     }
-  }, [fetchUserInfo])
+  }, [fetchUserInfo, isLoggedIn])
 
   // ── 切回窗口时静默刷新套餐 ──
   // 后台改完「一句话说明 / 角标 / 价格」后，页面若不重新挂载就会一直显示旧数据
@@ -369,6 +378,11 @@ export default function RechargePage() {
 
   // ── 提交充值 ──
   const handleRecharge = useCallback(async () => {
+    // 未登录可看套餐，点购买/充值才跳登录，不发下单请求
+    if (!isLoggedIn) {
+      navigate('/login')
+      return
+    }
     if (loading || !canPay) return
     setLoading(true)
     setError(null)
@@ -448,11 +462,11 @@ export default function RechargePage() {
     } finally {
       setLoading(false)
     }
-  }, [loading, canPay, order, payMethod, tab, fetchUserInfo])
+  }, [isLoggedIn, navigate, loading, canPay, order, payMethod, tab, fetchUserInfo])
 
   // ── 支付宝支付结果轮询 ──
   useEffect(() => {
-    if (!pendingOrder) return
+    if (!isLoggedIn || !pendingOrder) return
     let attempts = 0
     const tick = async () => {
       attempts += 1
@@ -502,7 +516,7 @@ export default function RechargePage() {
     return () => {
       if (pollTimerRef.current) window.clearInterval(pollTimerRef.current)
     }
-  }, [pendingOrder, fetchUserInfo])
+  }, [isLoggedIn, pendingOrder, fetchUserInfo])
 
   // ── 二维码倒计时 ──
   useEffect(() => {
@@ -532,7 +546,7 @@ export default function RechargePage() {
     >
       <div className="workspace-canvas flex w-full max-w-300 flex-col gap-5 pb-40">
         {/* 状态提示：统一放顶部，flex gap 保证彼此与主内容都有间距 */}
-        {pointsUnavailable && (
+        {isLoggedIn && pointsUnavailable && (
           <div className="flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-500">
             积分服务暂时不可用，请稍后重试
           </div>
@@ -637,7 +651,11 @@ export default function RechargePage() {
                 <Coins className="size-4 text-(--color-accent)" />
               </div>
               <div className="flex items-baseline gap-1.5">
-                {pointsLoading ? (
+                {!isLoggedIn ? (
+                  <span className="text-[18px] font-semibold leading-none tracking-tight text-(--color-accent)">
+                    登录后查看
+                  </span>
+                ) : pointsLoading ? (
                   <span className="h-8 w-28 animate-pulse rounded-md bg-(--color-border)/60" />
                 ) : (
                   <>
@@ -648,7 +666,7 @@ export default function RechargePage() {
                   </>
                 )}
               </div>
-              {order.amount > 0 && !pointsLoading && !pointsUnavailable && (
+              {isLoggedIn && order.amount > 0 && !pointsLoading && !pointsUnavailable && (
                 <p className="m-0 text-[10.5px] text-(--color-text-secondary)">
                   充值后共{' '}
                   <span className="font-medium tabular-nums text-(--color-text-primary)">
@@ -659,7 +677,7 @@ export default function RechargePage() {
               )}
               <button
                 type="button"
-                onClick={() => navigate('/recharge/records')}
+                onClick={() => navigate(isLoggedIn ? '/recharge/records' : '/login')}
                 className="flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-(--color-border) bg-(--color-bg-secondary) px-3 text-[11.5px] text-(--color-text-secondary) transition-colors hover:border-(--color-accent)/45 hover:text-(--color-text-primary)"
               >
                 <ReceiptText className="size-3.5" />
@@ -759,7 +777,7 @@ export default function RechargePage() {
         <div className="sticky bottom-0 z-20">
           <CheckoutPanel
             balance={points}
-            balanceLoading={pointsLoading || pointsUnavailable}
+            balanceLoading={!isLoggedIn || pointsLoading || pointsUnavailable}
             tab={tab}
             vipName={vip?.name}
             order={order}
@@ -767,7 +785,8 @@ export default function RechargePage() {
             selectedMethod={payMethod}
             onSelectMethod={setPayMethod}
             loading={loading}
-            disabled={!canPay}
+            disabled={isLoggedIn ? !canPay : false}
+            guest={!isLoggedIn}
             onRecharge={handleRecharge}
           />
         </div>

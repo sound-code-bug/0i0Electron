@@ -229,6 +229,14 @@ async function handleAuthExpired(
 ): Promise<unknown> {
   cleanupPending(config)
 
+  // 游客（请求未带 token、本地也无 token）的 401 是预期响应：
+  // 彻底静默——不 refresh、不清会话、不弹错、不跳转、不上报，
+  // 只把错误原样拒绝给调用方。需登录页面由路由守卫整页拦截，
+  // 公开页的附带请求不该打断浏览。
+  if (!config._authToken && !getToken()) {
+    return Promise.reject(requestError)
+  }
+
   if (!config._authRetry) {
     const usedToken = config._authToken ?? ''
     const latestToken = getToken() ?? ''

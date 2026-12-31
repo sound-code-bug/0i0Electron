@@ -31,6 +31,9 @@ import { skillCategoryLabel } from "@/services/capability-label";
 import { message } from "@/components/ui/message";
 import { attachUrl } from "@/utils/attach";
 import SceneDetailModal from "./components/SceneDetailModal";
+import { EmptyState, LoginRequiredState } from "@/components/ui/empty-state";
+import { CardGridSkeleton } from "@/components/ui/skeleton";
+import { selectIsLoggedIn, useAuthStore } from "@/stores/authStore";
 
 /* ───────── 类型 ───────── */
 
@@ -121,6 +124,7 @@ function toSkillSceneItem(skill: CreatedSkill): SceneItem {
 
 export default function Scenes() {
   const navigate = useNavigate();
+  const isLoggedIn = useAuthStore(selectIsLoggedIn);
 
   /** 「创建」入口：角色 / 剧情与扩展分两个页面 */
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
@@ -167,6 +171,7 @@ export default function Scenes() {
 
   /* 首屏只取第一页，后续滚动追加 */
   useEffect(() => {
+    if (!isLoggedIn) return;
     // 详情需要显示参与角色的头像与名称：先缓存一份自己创建的角色
     void getMyAgents({ page: 1, pageSize: 200 })
       .then((response) => {
@@ -200,9 +205,13 @@ export default function Scenes() {
         });
       })
       .catch(() => {});
-  }, []);
+  }, [isLoggedIn]);
 
   useEffect(() => {
+    if (!isLoggedIn) {
+      setLoading(false);
+      return;
+    }
     let active = true;
     void Promise.all([
       getMyAgents({ page: 1, pageSize: PAGE_SIZE }).catch(() => null),
@@ -231,7 +240,7 @@ export default function Scenes() {
     return () => {
       active = false;
     };
-  }, [setItems]);
+  }, [setItems, isLoggedIn]);
 
   const loadMore = async () => {
     if (loadingMore || (!agentHasMore && !skillHasMore)) return;
@@ -485,6 +494,7 @@ export default function Scenes() {
             </p>
           </div>
 
+          {isLoggedIn && (
           <div ref={createMenuRef} className="relative shrink-0">
             <button
               type="button"
@@ -535,8 +545,13 @@ export default function Scenes() {
               </div>
             )}
           </div>
+          )}
         </header>
 
+        {!isLoggedIn ? (
+          <LoginRequiredState />
+        ) : (
+        <>
         {/* ───── 工具栏 ───── */}
         <div className="mb-6 flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div
@@ -611,7 +626,7 @@ export default function Scenes() {
 
         {/* ───── 卡片网格 ───── */}
         {loading ? (
-          <Skeleton />
+          <CardGridSkeleton count={10} coverClassName="aspect-[4/5]" className="grid-cols-2 gap-4 gap-y-7 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5" />
         ) : visible.length > 0 ? (
           <div className="grid grid-cols-2 gap-4 gap-y-7 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
             {/* 新建入口，作为网格的第一张卡 */}
@@ -658,6 +673,8 @@ export default function Scenes() {
           />
         )}
 
+        </>
+        )}
         <div ref={loadMoreRef} className="h-1" aria-hidden="true" />
         {loadingMore && (
           <div className="py-8 text-center text-[12px] text-(--color-text-secondary)">
@@ -810,20 +827,6 @@ function IconBtn({
 
 /* ───────── 骨架 ───────── */
 
-function Skeleton() {
-  return (
-    <div className="grid grid-cols-2 gap-4 gap-y-7 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-      {Array.from({ length: 8 }).map((_, i) => (
-        <div key={i} className="animate-pulse">
-          <div className="aspect-[4/5] w-full rounded-2xl bg-(--color-surface-muted)" />
-          <div className="mt-3 h-3 w-2/3 rounded bg-(--color-surface-muted)" />
-          <div className="mt-2 h-3 w-full rounded bg-(--color-surface-muted)" />
-        </div>
-      ))}
-    </div>
-  );
-}
-
 /* ───────── 空状态 ───────── */
 
 function Empty({
@@ -838,45 +841,25 @@ function Empty({
   onExtension: () => void;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) px-6 py-16 text-center">
-      <span className="grid size-12 place-items-center rounded-2xl bg-(--color-accent)/10 text-(--color-accent-text)">
-        <Swords className="size-5" />
-      </span>
-      <p className="mt-4 text-[14px] font-semibold text-(--color-text-primary)">
-        {keyword ? "没有找到匹配的创作" : "还没有创作"}
-      </p>
-      <p className="mt-1.5 max-w-[44ch] text-[12.5px] leading-6 text-(--color-text-secondary)">
-        {keyword
+    <EmptyState
+      icon={Swords}
+      title={keyword ? "没有找到匹配的创作" : "还没有创作"}
+      description={
+        keyword
           ? "换个关键词，或者把分类切回「全部」再看看。"
-          : "先做一个角色或一段剧情，它们会出现在这里，随时可以回来继续写。"}
-      </p>
-      <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-        <button
-          type="button"
-          onClick={onAction}
-          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-(--color-accent-strong) px-4 text-[12.5px] font-semibold text-(--color-accent-fg) transition-colors hover:bg-(--color-accent-hover)"
-        >
-          <Plus className="size-3.5" />
-          创建角色
-        </button>
-        <button
-          type="button"
-          onClick={onPlot}
-          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-(--color-border) px-4 text-[12.5px] font-medium text-(--color-text-primary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
-        >
-          <BookOpen className="size-3.5" />
-          创建剧情
-        </button>
-        <button
-          type="button"
-          onClick={onExtension}
-          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-(--color-border) px-4 text-[12.5px] font-medium text-(--color-text-primary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
-        >
-          <Swords className="size-3.5" />
-          新建扩展
-        </button>
-      </div>
-    </div>
+          : "先做一个角色或一段剧情，它们会出现在这里，随时可以回来继续写。"
+      }
+      className="rounded-2xl border border-dashed border-(--color-border) bg-(--color-bg-secondary)"
+      actions={
+        keyword
+          ? undefined
+          : [
+              { label: "创建角色", icon: Plus, primary: true, onClick: onAction },
+              { label: "创建剧情", icon: BookOpen, onClick: onPlot },
+              { label: "新建扩展", icon: Swords, onClick: onExtension },
+            ]
+      }
+    />
   );
 }
 

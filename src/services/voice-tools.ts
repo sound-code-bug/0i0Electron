@@ -27,7 +27,7 @@ export const VOICE_TOOLS = [
           },
           voice: {
             type: 'string',
-            description: '可选音色名。省略时使用后台 TTS 模型配置的默认音色。',
+            description: '可选音色名：用户不喜欢当前音色时，可指定换成音色库里的另一个音色。音色性别必须与当前角色性别一致（女角色只能用女声，男角色只能用男声），不一致时后端会忽略。省略时使用当前角色的音色（默认音色或已保存的专属音色）。',
           },
           emotion: {
             type: 'string',
@@ -45,6 +45,10 @@ export const VOICE_TOOLS = [
             type: 'number',
             description: '语速，0.5 到 2.0，默认 1.0。',
           },
+          pitch: {
+            type: 'number',
+            description: '音调档位，-12 到 12，0 为原调。正数更高更清亮（年轻女声可试 +2 到 +4），负数更低沉。省略时用已保存的音调。',
+          },
           expression: {
             type: 'string',
             description: '这条语音旁显示的表情，必须与 emotion 一致，由你决定，一个 emoji 或简短表情词，如撒娇配 🥺、开心配 😊、委屈配 🥹。',
@@ -59,7 +63,7 @@ export const VOICE_TOOLS = [
     function: {
       name: 'adjust_voice',
       description:
-        '调整你自己的声音。每个角色有默认音色；用户对当前音色不满意、或想要某种感觉时调用，例如“声音年轻一点”“嗲一点”“语速慢点”“俏皮一点”“换个声音”“恢复默认音色”。系统会在角色默认音色（或已保存的专属音色）基础上调整音色/语速/风格，播放一段试听，并保存为该用户对该角色的专属音色，后续语音消息与语音通话都用它。用户说满意/就这个时不用再调用；不满意就按新要求再调用一次。用户提出调整时必须调用本工具，不得以角色人设拒绝或只口头答应；调用完成后再以角色口吻问用户满意吗。计费：真调音色设计成功扣 300 积分（失败不扣）；只改语速/情绪等参数不扣；余额不足会拒绝且不调上游，不要原样重试，先告诉用户充值。调用后把工具结果里的扣费情况如实告诉用户。'
+        '调整你自己的声音。每个角色有默认音色；音色性别必须跟随当前角色的性别：女角色只能换成女声，男角色只能换成男声，与角色性别不符的要求会被忽略或拒绝。可以在 request 里写“22岁左右的女生，青春清亮”这类描述，也可以用 voice 直接指定音色库里的音色，用 pitch 调音调。用户对当前音色不满意、或想要某种感觉时调用，例如“声音年轻一点”“嗲一点”“语速慢点”“俏皮一点”“换个声音”“恢复默认音色”。系统会在角色默认音色（或已保存的专属音色）基础上调整音色/语速/风格，播放一段试听，并保存为该用户对该角色的专属音色，后续语音消息与语音通话都用它。用户说满意/就这个时不用再调用；不满意就按新要求再调用一次。用户提出调整时必须调用本工具，不得以角色人设拒绝或只口头答应；调用完成后再以角色口吻问用户满意吗。计费：真调音色设计成功扣 300 积分（失败不扣）；只改语速/情绪等参数不扣；余额不足会拒绝且不调上游，不要原样重试，先告诉用户充值。调用后把工具结果里的扣费情况如实告诉用户。'
         + '感情要求（试听也算发语音，每次必带，由你决定）：必须传 emotion 和 intensity，expression 必须与 emotion 一致；preview_text 要带感情演绎地写、带语气词和停顿，不要平读默认句。少女/亲昵人设试听默认嗲一点、亲昵一点，让用户一听就感受到感情。',
       parameters: {
         type: 'object',
@@ -97,6 +101,14 @@ export const VOICE_TOOLS = [
           speed: {
             type: 'number',
             description: '可选目标语速 0.5 到 1.5；不填则按 descriptors 微调。',
+          },
+          voice: {
+            type: 'string',
+            description: '可选：直接换成音色库里的某个音色 id 或名称。必须与当前角色性别一致，指定后不会再花钱设计新音色。',
+          },
+          pitch: {
+            type: 'number',
+            description: '可选音调档位，-12 到 12，0 为原调。正数更高更清亮，负数更低沉。只改音调不扣音色设计积分。',
           },
           style: {
             type: 'string',
@@ -268,6 +280,7 @@ export async function executeVoiceTool(
         intensity: intensityOf(args),
         style: args.style ? String(args.style) : undefined,
         speed: typeof args.speed === 'number' ? args.speed : undefined,
+        pitch: typeof args.pitch === 'number' ? args.pitch : undefined,
         agentId,
         cacheKey: buildVoiceCacheKey({
           agentId,
@@ -400,6 +413,8 @@ async function executeAdjustVoiceTool(
             : [],
           ...(args.request ? { request: String(args.request) } : {}),
           ...(typeof args.speed === 'number' ? { speed: args.speed } : {}),
+          ...(args.voice ? { voice: String(args.voice) } : {}),
+          ...(typeof args.pitch === 'number' ? { pitch: Math.round(args.pitch) } : {}),
           ...(args.style ? { style: String(args.style) } : {}),
           ...(emotionOf(args) ? { emotion: emotionOf(args) } : {}),
           ...(intensityOf(args) !== undefined

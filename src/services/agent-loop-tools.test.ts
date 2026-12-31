@@ -7,8 +7,11 @@ import {
   buildSkillCatalogForRound,
   clearSkillCatalogCache,
   executeAgentToolCall,
+  extractLoadedCapabilityKeys,
   finalizeAgentToolRound,
 } from './dialogue-agent-loop'
+import { capabilityToolNames } from './capability-groups'
+import { CLIENT_ACTION_TOOLS } from './client-action-tools'
 import { getAgentSystemPermissions, setAgentSystemPermission } from './system-permissions'
 import { getDialogueToolDefs } from './dialogue-toolset'
 import {
@@ -51,6 +54,28 @@ describe('appendLoadedCapabilityTools', () => {
       'list_capabilities',
       'desktop_read_file',
     ])
+  })
+
+  it('resolves name-only load results from local defs by key', () => {
+    const result = appendLoadedCapabilityTools([], [
+      {
+        tool_call_id: 'call_memory',
+        name: 'load_capability',
+        arguments: '{"key":"memory"}',
+        content: JSON.stringify({
+          ok: true,
+          key: 'memory',
+          tools: ['remember_memory'],
+        }),
+      },
+    ])
+    const names = result.map(toolNameOf)
+    expect(names).toContain('remember_memory')
+    expect(names).toContain('save_agent_learning')
+    // memory 组只带记忆工具，不再陪跑定时任务/技能/摄像头
+    expect(names).not.toContain('create_scheduled_task')
+    expect(names).not.toContain('create_client_skill')
+    expect(names).not.toContain('camera_look')
   })
 
   it('ignores failed or duplicate capability results', () => {
@@ -190,10 +215,19 @@ describe('native skill calls across agent rounds', () => {
     const secondTools = buildAgentRoundTools(first.toolsForRequest, allowed, 2)
     expect(secondTools.map(toolNameOf)).not.toContain(read)
     const second = await round([expand], secondTools)
-    expect(JSON.parse(second.toolResults[0].content).tools.map(toolNameOf)).toEqual([read])
-    const thirdTools = buildAgentRoundTools(second.toolsForRequest, allowed, 3)
+    // load 结果只回工具名，不内嵌 schema
+    const loadPayload = JSON.parse(second.toolResults[0].content)
+    expect(loadPayload.key).toBe('files')
+    expect(loadPayload.tools).toContain(read)
+    expect(loadPayload.tools.every((tool: unknown) => typeof tool === 'string')).toBe(true)
+    expect(second.expandedCapabilityKeys).toEqual(['files'])
+    const thirdTools = buildAgentRoundTools(
+      second.toolsForRequest,
+      allowed,
+      3,
+      second.expandedCapabilityKeys,
+    )
     expect(thirdTools.map(toolNameOf)).toContain(read)
-    expect(thirdTools.map(toolNameOf)).not.toContain('desktop_write_file')
     expect(tool).not.toHaveBeenCalled()
     const third = await round([business], thirdTools)
     expect(tool).toHaveBeenCalledWith(read, { path: 'report.txt' })
@@ -326,7 +360,7 @@ describe('progressive capability loading', () => {
     expect(options.map((option) => option.key)).not.toContain('terminal')
   })
 
-  it('filters expanded schemas by the client permission-filtered toolset', async () => {
+  it('load result carries tool names only, plus skill guidelines for skills', async () => {
     const result = await executeProgressiveTool(
       {
         tool_call_id: 'call_1',
@@ -338,11 +372,19 @@ describe('progressive capability loading', () => {
     )
     const payload = JSON.parse(result?.content ?? '{}') as {
       ok?: boolean
+      key?: string
       tools?: unknown[]
+      skill_authoring_guidelines?: string
     }
 
     expect(payload.ok).toBe(true)
-    expect(payload.tools?.map(toolNameOf)).toEqual(['run_skill_script'])
+    expect(payload.key).toBe('skills')
+    expect(payload.tools).toEqual([
+      'run_skill_script',
+      'create_client_skill',
+      'manage_client_skill',
+    ])
+    expect(payload.skill_authoring_guidelines).toContain('SKILL.md')
   })
 
   it('keeps a partially allowed expanded group in the next round', () => {
@@ -357,7 +399,7 @@ describe('progressive capability loading', () => {
     expect(tools.map(toolNameOf)).toContain('load_capability')
   })
 
-  it('starts with discovery tools instead of every available schema', () => {
+  it('starts with only load_capability instead of every available schema', () => {
     const tools = buildProgressiveTools({
       selectedCapabilityKeys: [],
       expandedCapabilityKeys: [],
@@ -365,9 +407,9 @@ describe('progressive capability loading', () => {
       allowedTools: [executableTool],
     })
 
-    expect(tools.map(toolNameOf)).not.toContain('run_skill_script')
-    expect(tools.map(toolNameOf)).toContain('list_capabilities')
-    expect(tools.map(toolNameOf)).toContain('load_capability')
+    // 首轮完整定义只有 load_capability（finish_turn 由后端下发/透传）；
+    // list_capabilities / load_skill 在 meta 组索引里，展开后才出现。
+    expect(tools.map(toolNameOf)).toEqual(['load_capability'])
   })
 
   // speak_text / adjust_voice / set_agent_avatar 非常驻：留在 voice / media
@@ -402,12 +444,14 @@ describe('progressive capability loading', () => {
       )
       const payload = JSON.parse(result?.content ?? '{}') as {
         ok?: boolean
+        key?: string
         tools?: unknown[]
       }
       const next = buildAgentRoundTools(
         appendLoadedCapabilityTools(initial, result ? [result] : []),
         availableTools,
         1,
+        result ? extractLoadedCapabilityKeys([result]) : [],
       )
       return { initial, payload, next }
     } finally {
@@ -418,8 +462,9 @@ describe('progressive capability loading', () => {
   it('does not expose voice/avatar business tools in the first round', () => {
     const initial = buildAgentRoundTools([], availableTools, 0)
     const names = initial.map(toolNameOf)
-    expect(names).toContain('list_capabilities')
-    expect(names).toContain('load_capability')
+    expect(names).toEqual(['load_capability'])
+    expect(names).not.toContain('list_capabilities')
+    expect(names).not.toContain('load_skill')
     expect(names).not.toContain('speak_text')
     expect(names).not.toContain('adjust_voice')
     expect(names).not.toContain('set_agent_avatar')
@@ -440,7 +485,7 @@ describe('progressive capability loading', () => {
   it('load_capability(voice) puts speak_text + adjust_voice into the next request', async () => {
     const { payload, next } = await loadAndCompose('voice')
     expect(payload.ok).toBe(true)
-    expect(payload.tools?.map(toolNameOf)).toEqual(
+    expect(payload.tools).toEqual(
       expect.arrayContaining(['speak_text', 'adjust_voice']),
     )
     const names = next.map(toolNameOf)
@@ -490,7 +535,11 @@ describe('progressive capability loading', () => {
   it('load_capability(media) puts set_agent_avatar into the next request', async () => {
     const { payload, next } = await loadAndCompose('media')
     expect(payload.ok).toBe(true)
-    expect(payload.tools?.map(toolNameOf)).toContain('set_agent_avatar')
+    expect(payload.tools).toContain('set_agent_avatar')
+    // media 不再带 client-action 超集
+    expect(payload.tools).not.toContain('remember_memory')
+    expect(payload.tools).not.toContain('create_scheduled_task')
+    expect(payload.tools).not.toContain('camera_look')
     const names = next.map(toolNameOf)
     expect(names).toContain('set_agent_avatar')
     expect(names).toContain('generate_image')
@@ -500,6 +549,144 @@ describe('progressive capability loading', () => {
     const idsPayload = toToolIdsPayload(next)
     expect(idsPayload.toolIds).toEqual(expect.arrayContaining([105, 113]))
     expect(idsPayload.fallbackDefs.map(toolNameOf)).toContain('set_agent_avatar')
+  })
+
+  it('client-action tools are split across groups without loss', () => {
+    const all = [
+      'memory',
+      'schedule',
+      'skills',
+      'desktop',
+      'interaction',
+      'media',
+    ].flatMap((key) => capabilityToolNames([key]))
+    for (const tool of CLIENT_ACTION_TOOLS) {
+      expect(all).toContain(tool.function.name)
+    }
+    expect(capabilityToolNames(['memory'])).toEqual([
+      'remember_memory',
+      'write_local_memory',
+      'read_local_memory',
+      'save_agent_learning',
+    ])
+    expect(capabilityToolNames(['schedule'])).toEqual([
+      'create_scheduled_task',
+      'list_scheduled_tasks',
+      'resolve_scheduled_task',
+    ])
+    expect(capabilityToolNames(['media'])).not.toContain('send_progress_message')
+    // 写作规范不再内嵌进两个技能工具的 description
+    for (const name of ['create_client_skill', 'manage_client_skill']) {
+      const tool = CLIENT_ACTION_TOOLS.find(
+        (item) => item.function.name === name,
+      )
+      expect(tool?.function.description).not.toContain('frontmatter')
+      expect(tool?.function.description).toContain('load_capability')
+    }
+  })
+
+  // 原常驻工具（interaction / web / weather / list+load_skill）同样渐进披露：
+  // 首轮只有 load_capability + finish_turn 完整定义，其余是索引条目，
+  // 模型 load 对应 key 后下一轮才带完整 schema。
+  const residentPool = [
+    'finish_turn',
+    'list_capabilities',
+    'load_skill',
+    'ask_user_choice',
+    'request_user_approval',
+    'send_progress_message',
+    'send_proactive_message',
+    'web_search',
+    'web_fetch',
+    'weather_now',
+  ].map(fakeTool)
+
+  async function loadResident(key: string, pool = residentPool) {
+    const initial = buildAgentRoundTools([], pool, 0)
+    const result = await executeProgressiveTool(
+      {
+        tool_call_id: `call_load_${key}`,
+        name: 'load_capability',
+        arguments: JSON.stringify({ key }),
+      },
+      initial,
+      pool,
+    )
+    const payload = JSON.parse(result?.content ?? '{}') as {
+      ok?: boolean
+      key?: string
+      tools?: unknown[]
+    }
+    const next = buildAgentRoundTools(
+      appendLoadedCapabilityTools(initial, result ? [result] : []),
+      pool,
+      1,
+      result ? extractLoadedCapabilityKeys([result]) : [],
+    )
+    return { initial, payload, next }
+  }
+
+  it('first round keeps only load_capability + finish_turn full schemas', () => {
+    const names = buildAgentRoundTools([], residentPool, 0).map(toolNameOf)
+    expect(names).toEqual(['load_capability', 'finish_turn'])
+  })
+
+  it('load_capability(meta/interaction/web/weather) expands resident tools next round', async () => {
+    const meta = await loadResident('meta')
+    expect(meta.payload.ok).toBe(true)
+    expect(meta.payload.tools).toEqual(['list_capabilities', 'load_skill'])
+    expect(meta.next.map(toolNameOf)).toEqual(
+      expect.arrayContaining(['load_capability', 'list_capabilities', 'load_skill']),
+    )
+
+    const interaction = await loadResident('interaction')
+    expect(interaction.payload.ok).toBe(true)
+    expect(interaction.next.map(toolNameOf)).toEqual(
+      expect.arrayContaining([
+        'ask_user_choice',
+        'request_user_approval',
+        'send_progress_message',
+        'send_proactive_message',
+      ]),
+    )
+    expect(interaction.next.map(toolNameOf)).not.toContain('web_search')
+
+    const web = await loadResident('web')
+    expect(web.payload.tools).toEqual(['web_search', 'web_fetch'])
+    expect(web.next.map(toolNameOf)).toEqual(
+      expect.arrayContaining(['web_search', 'web_fetch']),
+    )
+    expect(web.next.map(toolNameOf)).not.toContain('weather_now')
+
+    const weather = await loadResident('weather')
+    expect(weather.payload.tools).toEqual(['weather_now'])
+    expect(weather.next.map(toolNameOf)).toContain('weather_now')
+    expect(weather.next.map(toolNameOf)).not.toContain('web_search')
+  })
+
+  it('refuses to expand web/weather when the available pool lacks them', async () => {
+    // 联网查询关闭时可用池不含 web/weather 工具，load 必须明确拒绝，
+    // 不能把本地 schema 凭空复活。
+    const poolWithoutWeb = residentPool.filter(
+      (tool) => !['web_search', 'web_fetch', 'weather_now'].includes(toolNameOf(tool)),
+    )
+    for (const key of ['web', 'weather']) {
+      const { payload, next } = await loadResident(key, poolWithoutWeb)
+      expect(payload.ok).toBe(false)
+      expect(next.map(toolNameOf)).not.toContain('web_search')
+      expect(next.map(toolNameOf)).not.toContain('weather_now')
+    }
+  })
+
+  it('catalog options include meta/web/weather/interaction index entries', () => {
+    const options = capabilityOptions([], residentPool)
+    const byKey = new Map(options.map((option) => [option.key, option]))
+    expect(byKey.get('meta')?.tools).toEqual(['list_capabilities', 'load_skill'])
+    expect(byKey.get('web')?.tools).toEqual(['web_search', 'web_fetch'])
+    expect(byKey.get('weather')?.tools).toEqual(['weather_now'])
+    expect(byKey.get('interaction')?.tools).toEqual(
+      expect.arrayContaining(['ask_user_choice', 'send_progress_message']),
+    )
   })
 
   it('finish_turn still delivers speech when backend adds self-check params', async () => {

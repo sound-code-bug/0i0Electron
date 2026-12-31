@@ -68,6 +68,8 @@ import {
   uninstallClientTool,
 } from "@/services/api/client-characters";
 import { message } from "@/components/ui/message";
+import { EmptyState } from "@/components/ui/empty-state";
+import { selectIsLoggedIn, useAuthStore } from "@/stores/authStore";
 import { loadCustomToolRegistry } from "@/services/custom-tool-registry";
 
 type ExtensionFilter = "all" | "skill" | "tool";
@@ -241,7 +243,7 @@ function CategoryNavItem({
 }: {
   active: boolean;
   label: string;
-  count: number;
+  count: number | null;
   onClick: () => void;
 }) {
   return (
@@ -256,21 +258,39 @@ function CategoryNavItem({
       }`}
     >
       <span className="truncate">{label}</span>
-      <span
-        className={`shrink-0 rounded-full px-1.5 py-px text-[10.5px] tabular-nums ${
-          active
-            ? "bg-(--color-accent)/15 font-semibold text-(--color-accent-text)"
-            : "bg-(--color-surface-muted) text-(--color-text-secondary)"
-        }`}
-      >
-        {count}
-      </span>
+      {count !== null && count > 0 && (
+        <span
+          className={`shrink-0 rounded-full px-1.5 py-px text-[10.5px] tabular-nums ${
+            active
+              ? "bg-(--color-accent)/15 font-semibold text-(--color-accent-text)"
+              : "bg-(--color-surface-muted) text-(--color-text-secondary)"
+          }`}
+        >
+          {count}
+        </span>
+      )}
     </button>
   );
 }
 
-export function SkillsView({ skills }: { skills: Skill[] }) {
+export function SkillsView({
+  skills,
+  loading = false,
+}: {
+  skills: Skill[];
+  /** 目录加载中：tab/分类计数不显示 0，列表区不闪空状态 */
+  loading?: boolean;
+}) {
   const navigate = useNavigate();
+  const isLoggedIn = useAuthStore(selectIsLoggedIn);
+  /** 需登录动作统一入口：未登录去登录，不发请求、不弹错 */
+  const requireLogin = () => {
+    if (isLoggedIn) return true;
+    navigate("/login");
+    return false;
+  };
+  /** 已安装快照是否已拉回（未拉回前「我安装的」不显示 0） */
+  const [installedLoaded, setInstalledLoaded] = useState(false);
   // id -> 是否启用；已安装但停用也算已安装
   const [installSnapshot, setInstallSnapshot] = useState<{
     skills: Map<number, boolean>;
@@ -284,8 +304,15 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
   const [category, setCategory] = useState("all");
   const [sort, setSort] = useState<SortKey>("default");
 
-  const reloadInstalled = () =>
-    Promise.all([
+  const reloadInstalled = () => {
+    // 未登录不请求已安装，并清空快照（登出残留一并清掉）。
+    if (!isLoggedIn) {
+      setInstallSnapshot({ skills: new Map(), tools: new Map() });
+      setLocalInstalled(new Set());
+      setInstalledLoaded(false);
+      return Promise.resolve();
+    }
+    return Promise.all([
       getMySkills().catch(() => null),
       getInstalledClientTools().catch(() => null),
       (async () => {
@@ -307,6 +334,7 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
       })(),
     ])
       .then(([skillResponse, toolResponse, localIds]) => {
+        setInstalledLoaded(true);
         setInstallSnapshot({
           skills: new Map(
             (skillResponse?.data?.data ?? []).map((item) => [
@@ -326,10 +354,15 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
       .catch(() => {
         setInstallSnapshot({ skills: new Map(), tools: new Map() });
         setLocalInstalled(new Set());
+        setInstalledLoaded(true);
       });
+  };
 
   useEffect(() => {
     void reloadInstalled();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoggedIn]);
+  useEffect(() => {
     // 分类优先走后端接口，失败回退到列表推导
     getExtensionCategories()
       .then((r) => {
@@ -341,6 +374,7 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
   useEffect(() => { setPage(1); }, [filter, category, keyword, sort]);
 
   const toggleInstall = async (extension: Skill) => {
+    if (!requireLogin()) return;
     const isTool = extension.extension_type === "tool";
     // 本地精选技能直接写入/移除本地 skills 目录，AI 可通过注册表加载。
     if (isLocalFeaturedSkill(extension.id) && extension.source === "featured") {
@@ -478,27 +512,33 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
     { key: "latest", label: "最新" },
   ];
 
-  const typeTabs: { key: ExtensionFilter; label: string; count: number }[] = [
+  const typeTabs: { key: ExtensionFilter; label: string; count: number | null }[] = [
     {
       key: "all",
       label: "全部",
-      count: skills.filter((skill) => skill.publish_status !== "draft").length,
+      count: loading
+        ? null
+        : skills.filter((skill) => skill.publish_status !== "draft").length,
     },
     {
       key: "skill",
       label: "技能",
-      count: skills.filter(
-        (skill) =>
-          skill.extension_type !== "tool" && skill.publish_status !== "draft",
-      ).length,
+      count: loading
+        ? null
+        : skills.filter(
+            (skill) =>
+              skill.extension_type !== "tool" && skill.publish_status !== "draft",
+          ).length,
     },
     {
       key: "tool",
       label: "工具",
-      count: skills.filter(
-        (skill) =>
-          skill.extension_type === "tool" && skill.publish_status !== "draft",
-      ).length,
+      count: loading
+        ? null
+        : skills.filter(
+            (skill) =>
+              skill.extension_type === "tool" && skill.publish_status !== "draft",
+          ).length,
     },
   ];
 
@@ -514,7 +554,7 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
             <CategoryNavItem
               active={category === "all"}
               label="全部"
-              count={scoped.length}
+              count={loading ? null : scoped.length}
               onClick={() => setCategory("all")}
             />
             {categories.map((entry) => (
@@ -522,7 +562,7 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
                 key={entry.key}
                 active={category === entry.key}
                 label={entry.label}
-                count={entry.count}
+                count={loading ? null : entry.count}
                 onClick={() => setCategory(entry.key)}
               />
             ))}
@@ -564,17 +604,23 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
             </label>
             <button
               type="button"
-              onClick={() => navigate("/extensions/installed")}
+              onClick={() => {
+                if (requireLogin()) navigate("/extensions/installed");
+              }}
               className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-(--color-border) bg-(--color-bg-primary) px-4 text-[13px] font-medium text-(--color-text-primary) transition-all hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
             >
               我安装的
-              <span className="text-[11px] text-(--color-text-secondary) tabular-nums">
-                {installedTotal}
-              </span>
+              {isLoggedIn && installedLoaded && (
+                <span className="text-[11px] text-(--color-text-secondary) tabular-nums">
+                  {installedTotal}
+                </span>
+              )}
             </button>
             <button
               type="button"
-              onClick={() => navigate("/extensions/create")}
+              onClick={() => {
+                if (requireLogin()) navigate("/extensions/create");
+              }}
               className="inline-flex h-10 cursor-pointer items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-accent-strong)_78%,#14532d)] px-4 text-[13px] font-semibold text-(--color-accent-fg) transition-all hover:bg-[color-mix(in_srgb,var(--color-accent-strong)_88%,#14532d)] active:scale-[0.98]"
             >
               <Plus className="size-3.5" />
@@ -595,7 +641,7 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
                 : "border-(--color-border) text-(--color-text-secondary) hover:bg-(--color-surface-muted)"
             }`}
           >
-            全部 {scoped.length}
+            全部{!loading && scoped.length > 0 ? ` ${scoped.length}` : ""}
           </button>
           {categories.map((entry) => (
             <button
@@ -608,7 +654,8 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
                   : "border-(--color-border) text-(--color-text-secondary) hover:bg-(--color-surface-muted)"
               }`}
             >
-              {entry.label} {entry.count}
+              {entry.label}
+              {!loading && entry.count > 0 ? ` ${entry.count}` : ""}
             </button>
           ))}
         </div>
@@ -634,19 +681,23 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
                   }`}
                 >
                   {tab.label}
-                  <span
-                    className={`text-[10.5px] tabular-nums ${active ? "opacity-70" : "opacity-60"}`}
-                  >
-                    {tab.count}
-                  </span>
+                  {tab.count !== null && (
+                    <span
+                      className={`text-[10.5px] tabular-nums ${active ? "opacity-70" : "opacity-60"}`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
 
-          <span className="text-[12px] text-(--color-text-secondary) tabular-nums">
-            {filter === "tool" ? "工具" : filter === "skill" ? "技能" : "全部"} · {visible.length} 个
-          </span>
+          {!loading && (
+            <span className="text-[12px] text-(--color-text-secondary) tabular-nums">
+              {filter === "tool" ? "工具" : filter === "skill" ? "技能" : "全部"} · {visible.length} 个
+            </span>
+          )}
 
           <div className="ml-auto flex items-center gap-0.5">
             {sortOptions.map((option) => {
@@ -670,35 +721,40 @@ export function SkillsView({ skills }: { skills: Skill[] }) {
           </div>
         </div>
 
-        {visible.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-(--color-border) bg-(--color-bg-secondary)/60 px-6 py-16 text-center">
-            <span className="mb-4 grid size-14 place-items-center rounded-2xl bg-(--color-accent)/10 text-(--color-accent-text)">
-              <Search className="size-6" />
-            </span>
-            <p className="text-[13px] font-medium text-(--color-text-primary)">
-              {keyword.trim() || category !== "all" ? "没有匹配的扩展" : "还没有可用的扩展"}
-            </p>
-            <p className="mt-1 max-w-[40ch] text-[12px] leading-5 text-(--color-text-secondary)">
-              {keyword.trim() || category !== "all"
+        {visible.length === 0 && !loading ? (
+          <EmptyState
+            icon={Search}
+            title={
+              keyword.trim() || category !== "all"
+                ? "没有匹配的扩展"
+                : "还没有可用的扩展"
+            }
+            description={
+              keyword.trim() || category !== "all"
                 ? "换个关键词或分类试试。"
-                : "创建一个属于自己的技能扩展。"}
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                if (keyword.trim() || category !== "all") {
-                  setKeyword("");
-                  setCategory("all");
-                } else {
-                  navigate("/extensions/create");
-                }
-              }}
-              className="mt-3 inline-flex h-7 cursor-pointer items-center rounded-full border border-(--color-border) px-3 text-[12px] font-medium text-(--color-text-primary) transition-colors hover:border-(--color-accent)/40 hover:text-(--color-accent-text)"
-            >
-              {keyword.trim() || category !== "all" ? "清除筛选" : "创建扩展"}
-            </button>
-          </div>
-        ) : (
+                : "创建一个属于自己的技能扩展。"
+            }
+            className="rounded-3xl border border-dashed border-(--color-border) bg-(--color-bg-secondary)/60"
+            actions={[
+              keyword.trim() || category !== "all"
+                ? {
+                    label: "清除筛选",
+                    onClick: () => {
+                      setKeyword("");
+                      setCategory("all");
+                    },
+                  }
+                : {
+                    label: "创建扩展",
+                    icon: Plus,
+                    primary: true,
+                    onClick: () => {
+                      if (requireLogin()) navigate("/extensions/create");
+                    },
+                  },
+            ]}
+          />
+        ) : visible.length === 0 ? null : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(236px,1fr))] gap-3">
             {visible.slice((page - 1) * 24, page * 24).map((skill) => (
               <ExtensionCard

@@ -31,6 +31,9 @@ import {
   updateMyAgent,
 } from "@/services/api/client-characters";
 import { message } from "@/components/ui/message";
+import { RequireLogin } from "@/components/AuthGuard";
+import { LoginRequiredState } from "@/components/ui/empty-state";
+import { selectIsLoggedIn, useAuthStore } from "@/stores/authStore";
 import { attachUrl } from "@/utils/attach";
 import { PlotCreate } from "./caeate/PlotCreate";
 import "./scenes.css";
@@ -79,8 +82,9 @@ const CREATE_TIPS: Record<CreateType, string[]> = {
    页面
    ───────────────────────────────────────────── */
 
-export default function SceneCreate() {
+function SceneCreateContent() {
   const navigate = useNavigate();
+  const isLoggedIn = useAuthStore(selectIsLoggedIn);
   const [params] = useSearchParams();
   const editingId = params.get("id") ? Number(params.get("id")) : null;
 
@@ -121,6 +125,7 @@ export default function SceneCreate() {
     setForm((current) => ({ ...current, ...next }));
 
   useEffect(() => {
+    if (!isLoggedIn) return;
     // 剧情只能选择「用户自己创建且已通过审核」的角色
     void getMyAgents({ page: 1, pageSize: 200 })
       .then((response) => {
@@ -143,7 +148,7 @@ export default function SceneCreate() {
         }));
       })
       .catch(() => {});
-  }, []);
+  }, [isLoggedIn]);
 
   /* ── 找到真正的滚动容器，抽屉打开时锁滚动 ── */
   useEffect(() => {
@@ -215,7 +220,7 @@ export default function SceneCreate() {
 
   /* ── 编辑回填 ── */
   useEffect(() => {
-    if (editingId == null) return;
+    if (!isLoggedIn || editingId == null) return;
     let cancelled = false;
 
     const syncForm = (src: SceneItem) => {
@@ -321,12 +326,16 @@ export default function SceneCreate() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editingId]);
+  }, [editingId, isLoggedIn]);
 
   const goBack = () => navigate("/scenes");
 
   /* ── 打开 / 关闭测试抽屉 ── */
   const openTest = () => {
+    if (!isLoggedIn) {
+      navigate("/login");
+      return;
+    }
     setTestOpen(true);
     setTestMounted(true);
   };
@@ -361,6 +370,10 @@ export default function SceneCreate() {
 
   /* ── 提交 ── */
   const handleSubmit = async () => {
+    if (!isLoggedIn) {
+      navigate("/login");
+      return;
+    }
     if (!form.name.trim() || submitting) return;
     setSubmitting(true);
     const payload = {
@@ -770,6 +783,8 @@ function TestPanel({
   config: TestConfig;
   onClose: () => void;
 }) {
+  const navigate = useNavigate();
+  const isLoggedIn = useAuthStore(selectIsLoggedIn);
   const [messages, setMessages] = useState<TestMessage[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -791,6 +806,10 @@ function TestPanel({
   const canSend = !!config.name.trim() && !loading;
 
   const handleSend = async () => {
+    if (!isLoggedIn) {
+      navigate("/login");
+      return;
+    }
     const text = input.trim();
     if (!text || !canSend) return;
     setMessages((c) => [
@@ -976,9 +995,58 @@ function Bubble({ msg }: { msg: TestMessage }) {
   );
 }
 
-
-
-
-
-
-
+/**
+ * 页面层登录守卫：未登录保留顶栏框架（返回我的创作 + 面包屑 +
+ * 新建/编辑角色·剧情标题，无测试/提交按钮），内容区统一未登录卡片；
+ * 表单组件不挂载，不请求我的角色等需登录数据。
+ */
+export default function SceneCreate() {
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const typeLabel = params.get("type") === "plot" ? "剧情" : "角色";
+  const isEditing = params.get("id") != null;
+  return (
+    <RequireLogin
+      fallback={
+    <div className="relative min-h-full bg-(--color-bg-primary) text-(--color-text-primary)">
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-64 bg-[radial-gradient(ellipse_at_top,color-mix(in_srgb,var(--color-accent)_9%,transparent),transparent_70%)]" />
+      <header className="sticky top-0 z-20 border-b border-(--color-border)/60 bg-(--color-bg-primary)/80 backdrop-blur-xl">
+        <div className="mx-auto flex h-16 max-w-6xl items-center gap-3 px-5 sm:px-8">
+          <button
+            type="button"
+            onClick={() => navigate("/scenes")}
+            title="返回我的创作"
+            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
+          >
+            <ArrowLeft className="size-4" />
+          </button>
+          <div className="h-7 w-px shrink-0 bg-(--color-border)" />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1 text-[11px] text-(--color-text-secondary)">
+              <button
+                type="button"
+                onClick={() => navigate("/scenes")}
+                className="transition-colors hover:text-(--color-text-primary)"
+              >
+                我的创作
+              </button>
+              <ChevronRight className="size-3 opacity-60" />
+              <span>{typeLabel}</span>
+            </div>
+            <h1 className="truncate text-[18px] font-semibold tracking-[-0.02em] leading-tight">
+              {isEditing ? "编辑" : "新建"}
+              {typeLabel}
+            </h1>
+          </div>
+        </div>
+      </header>
+      <main className="relative mx-auto max-w-6xl px-5 pb-20 pt-8 sm:px-8">
+        <LoginRequiredState />
+      </main>
+    </div>
+      }
+    >
+      <SceneCreateContent />
+    </RequireLogin>
+  );
+}

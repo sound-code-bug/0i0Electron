@@ -26,6 +26,8 @@ import {
   type ScheduledTaskStatus,
 } from '@/services/api/client-scheduled-tasks'
 import { cn } from '@/lib/utils'
+import { RequireLogin } from '@/components/AuthGuard'
+import { LoginRequiredState } from '@/components/ui/empty-state'
 
 type TaskFilter = 'all' | 'active' | 'waiting' | 'paused' | 'failed'
 
@@ -123,7 +125,7 @@ function isFinishedTask(task: ScheduledTask): boolean {
   return task.status === 'completed' || task.status === 'cancelled'
 }
 
-export default function ScheduledTasksPage() {
+function ScheduledTasksPageContent() {
   const { settings, update, syncError } = useSettings()
   const [tasks, setTasks] = useState<ScheduledTask[]>([])
   const [loading, setLoading] = useState(true)
@@ -554,5 +556,31 @@ export default function ScheduledTasksPage() {
       </div>
       {dialog}
     </AppPageShell>
+  )
+}
+
+/**
+ * 页面层登录守卫：未登录保留 AppPageShell 标题框架（定时任务），
+ * 内容区统一未登录卡片；任务组件不挂载，不请求任务列表，
+ * 不显示 0 计数筛选。登录后原样渲染。
+ */
+export default function ScheduledTasksPage() {
+  return (
+    <RequireLogin
+      fallback={
+    <AppPageShell
+      header
+      title="定时任务"
+      description="管理 Agent 的定时研究与主动提醒"
+      icon={CalendarClock}
+    >
+      <div className="workspace-canvas">
+        <LoginRequiredState />
+      </div>
+    </AppPageShell>
+      }
+    >
+      <ScheduledTasksPageContent />
+    </RequireLogin>
   )
 }

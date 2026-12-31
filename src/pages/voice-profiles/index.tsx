@@ -13,6 +13,9 @@ import {
 } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
+import { EmptyState, LoginRequiredState } from '@/components/ui/empty-state'
+import { RowListSkeleton } from '@/components/ui/skeleton'
+import { selectIsLoggedIn, useAuthStore } from '@/stores/authStore'
 import { message } from '@/components/ui/message'
 import {
   createVoiceProfile,
@@ -50,6 +53,7 @@ function StatusPill({ profile }: { profile: VoiceProfile }) {
 }
 
 export default function VoiceProfilesPage() {
+  const isLoggedIn = useAuthStore(selectIsLoggedIn)
   const [profiles, setProfiles] = useState<VoiceProfile[]>([])
   const [models, setModels] = useState<VoiceCloneModelOption[]>([])
   const [loading, setLoading] = useState(true)
@@ -72,6 +76,7 @@ export default function VoiceProfilesPage() {
   const selectedModel = models.find((model) => model.id === modelId)
 
   const load = useCallback(async (quiet = false) => {
+    if (!isLoggedIn) { setLoading(false); return }
     if (!quiet) setLoading(true)
     try {
       const [profileResult, modelResult] = await Promise.all([
@@ -90,19 +95,21 @@ export default function VoiceProfilesPage() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [isLoggedIn])
 
   useEffect(() => {
+    if (!isLoggedIn) { setLoading(false); return }
     void load()
-  }, [load])
+  }, [load, isLoggedIn])
 
   useEffect(() => {
+    if (!isLoggedIn) return
     if (!profiles.some((profile) => !READY_STATUSES.has(profile.status) && profile.status !== 9)) {
       return
     }
     const timer = window.setInterval(() => void load(true), 8000)
     return () => window.clearInterval(timer)
-  }, [load, profiles])
+  }, [isLoggedIn, load, profiles])
 
   useEffect(
     () => () => {
@@ -112,6 +119,7 @@ export default function VoiceProfilesPage() {
   )
 
   const handleUpload = async () => {
+    if (!isLoggedIn) return
     if (!file || !name.trim() || !modelId || !consent) {
       setError('请填写名称、选择模型、上传样本并确认声音授权')
       return
@@ -160,6 +168,7 @@ export default function VoiceProfilesPage() {
   }
 
   const handleRefresh = async (profile: VoiceProfile) => {
+    if (!isLoggedIn) return
     try {
       const result = await refreshVoiceProfile(profile.id)
       if (result.status !== 200) throw new Error(result.info || '状态更新失败')
@@ -233,17 +242,24 @@ export default function VoiceProfilesPage() {
               上传声音样本并绑定复刻模型。每次成功克隆扣 300 积分，失败不扣。设为默认后，语音通话会优先使用这个音色。
             </p>
           </div>
-          <div className="rounded-full border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 py-1.5 text-xs text-[var(--color-text-secondary)]">
-            当前通话音色：{defaultProfile?.name || '模型默认'}
-          </div>
+          {isLoggedIn && (
+            <div className="rounded-full border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 py-1.5 text-xs text-[var(--color-text-secondary)]">
+              当前通话音色：{defaultProfile?.name || '模型默认'}
+            </div>
+          )}
         </header>
 
-        {error && (
+        {isLoggedIn && error && (
           <div className="mt-5 rounded-xl border border-rose-500/30 bg-rose-500/8 px-4 py-3 text-sm text-rose-500">
             {error}
           </div>
         )}
 
+        {!isLoggedIn ? (
+          <div className="mt-2">
+            <LoginRequiredState />
+          </div>
+        ) : (
         <div className="mt-6 grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
           <section aria-labelledby="voice-list-title">
             <div className="mb-3 flex items-center justify-between">
@@ -261,24 +277,17 @@ export default function VoiceProfilesPage() {
             </div>
 
             {loading ? (
-              <div className="space-y-3">
-                {[0, 1, 2].map((item) => (
-                  <div
-                    key={item}
-                    className="h-28 animate-pulse rounded-2xl bg-[var(--color-bg-secondary)]"
-                  />
-                ))}
-              </div>
+              <RowListSkeleton
+                count={4}
+                className="divide-y divide-[var(--color-border)] rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)]"
+              />
             ) : profiles.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-[var(--color-border)] px-6 py-12 text-center">
-                <AudioWaveform className="mx-auto size-8 text-[var(--color-text-muted)]" />
-                <h3 className="mt-4 text-sm font-medium text-[var(--color-text-primary)]">
-                  还没有复刻音色
-                </h3>
-                <p className="mx-auto mt-2 max-w-sm text-xs leading-5 text-[var(--color-text-secondary)]">
-                  使用右侧表单上传一段 10–60 秒的清晰人声。训练完成后即可试听并设为通话音色。
-                </p>
-              </div>
+              <EmptyState
+                icon={AudioWaveform}
+                title="还没有复刻音色"
+                description="使用右侧表单上传一段 10–60 秒的清晰人声。训练完成后即可试听并设为通话音色。"
+                className="rounded-2xl border border-dashed border-[var(--color-border)] bg-[var(--color-bg-secondary)]"
+              />
             ) : (
               <div className="divide-y divide-[var(--color-border)] rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)]">
                 {profiles.map((profile) => (
@@ -452,6 +461,7 @@ export default function VoiceProfilesPage() {
             </div>
           </aside>
         </div>
+        )}
       </div>
     </div>
   )

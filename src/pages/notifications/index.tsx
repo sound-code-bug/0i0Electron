@@ -17,6 +17,9 @@ import {
   type NotificationItem,
 } from '@/stores/notificationStore'
 import { cn } from '@/lib/utils'
+import { EmptyState, LoginRequiredState } from '@/components/ui/empty-state'
+import { RowListSkeleton } from '@/components/ui/skeleton'
+import { selectIsLoggedIn, useAuthStore } from '@/stores/authStore'
 
 type NotificationFilter = 'all' | 'model' | 'system'
 
@@ -78,6 +81,7 @@ function NotificationIcon({ item }: { item: NotificationItem }) {
 /** 模型主动消息与系统通知共用同一个消息列表。 */
 export default function NotificationsPage() {
   const navigate = useNavigate()
+  const isLoggedIn = useAuthStore(selectIsLoggedIn)
   const notifications = useNotificationStore((state) => state.notifications)
   const loading = useNotificationStore((state) => state.loading)
   const unreadCount = useNotificationStore(selectUnreadCount)
@@ -88,15 +92,21 @@ export default function NotificationsPage() {
   const markAllRead = useNotificationStore((state) => state.markAllRead)
   const [filter, setFilter] = useState<NotificationFilter>('all')
 
-  useEffect(() => {
+  const refreshNotifications = () => {
+    if (!isLoggedIn) return
     void fetchNotifications()
-  }, [fetchNotifications])
+  }
+
+  useEffect(() => {
+    if (!isLoggedIn) return
+    void fetchNotifications()
+  }, [fetchNotifications, isLoggedIn])
 
   // 消息列表本身就是已阅入口：打开页面或页面停留期间收到新消息，
   // 都同步清除左下角角标；列表和历史消息仍然保留。
   useEffect(() => {
-    if (unreadCount > 0) markAllRead()
-  }, [markAllRead, unreadCount])
+    if (isLoggedIn && unreadCount > 0) markAllRead()
+  }, [isLoggedIn, markAllRead, unreadCount])
 
   const counts = useMemo(
     () => ({
@@ -145,26 +155,33 @@ export default function NotificationsPage() {
                   <h2 className="text-[15px] font-semibold text-(--color-text-primary)">
                     消息中心
                   </h2>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-(--color-accent)/10 px-2 py-0.5 text-[10px] font-medium text-(--color-accent-text)">
-                    <CheckCheck className="size-3" />
-                    已阅后清除角标
-                  </span>
+                  {isLoggedIn && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-(--color-accent)/10 px-2 py-0.5 text-[10px] font-medium text-(--color-accent-text)">
+                      <CheckCheck className="size-3" />
+                      已阅后清除角标
+                    </span>
+                  )}
                 </div>
-                <p className="mt-1 text-[11.5px] text-(--color-text-secondary)">
-                  {counts.model} 条模型消息 · {counts.system} 条系统通知
-                </p>
+                {isLoggedIn && (
+                  <p className="mt-1 text-[11.5px] text-(--color-text-secondary)">
+                    {counts.model} 条模型消息 · {counts.system} 条系统通知
+                  </p>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => void fetchNotifications()}
-                disabled={loading}
-                className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary) disabled:cursor-wait disabled:opacity-50"
-              >
-                <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-                刷新
-              </button>
+              {isLoggedIn && (
+                <button
+                  type="button"
+                  onClick={refreshNotifications}
+                  disabled={loading}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] text-(--color-text-secondary) transition-colors hover:bg-(--color-sidebar-hover) hover:text-(--color-text-primary) disabled:cursor-wait disabled:opacity-50"
+                >
+                  <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+                  刷新
+                </button>
+              )}
             </div>
 
+            {isLoggedIn && (
             <div className="mt-4 flex flex-wrap items-center gap-1.5">
               {FILTERS.map((item) => {
                 const active = filter === item.value
@@ -188,25 +205,20 @@ export default function NotificationsPage() {
                 )
               })}
             </div>
+            )}
           </header>
 
-          {loading && notifications.length === 0 ? (
-            <div className="flex min-h-64 items-center justify-center gap-2 text-[12px] text-(--color-text-secondary)">
-              <RefreshCw className="size-4 animate-spin" />
-              正在加载消息…
-            </div>
+          {!isLoggedIn ? (
+            <LoginRequiredState />
+          ) : loading && notifications.length === 0 ? (
+            <RowListSkeleton count={6} className="divide-y divide-(--color-border)" />
           ) : visibleNotifications.length === 0 ? (
-            <div className="flex min-h-64 flex-col items-center justify-center px-6 text-center">
-              <span className="flex size-12 items-center justify-center rounded-2xl bg-(--color-surface-muted) text-(--color-text-muted)">
-                <Inbox className="size-5" />
-              </span>
-              <p className="mt-3 text-[13px] font-medium text-(--color-text-primary)">
-                {filter === 'all' ? '暂无消息通知' : '这个分类里还没有消息'}
-              </p>
-              <p className="mt-1 text-[11.5px] text-(--color-text-secondary)">
-                模型主动发送消息后，会在这里实时出现
-              </p>
-            </div>
+            <EmptyState
+              icon={Inbox}
+              title={filter === 'all' ? '暂无消息通知' : '这个分类里还没有消息'}
+              description="模型主动发送消息后，会在这里实时出现"
+              className="min-h-64"
+            />
           ) : (
             <div className="divide-y divide-(--color-border)">
               {visibleNotifications.map((item) => (

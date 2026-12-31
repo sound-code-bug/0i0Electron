@@ -5,10 +5,6 @@ import {
   appendLoadedCapabilityTools,
   appendSelfBuiltTools,
 } from '@/services/agent-loop-tools'
-import {
-  capabilityToolNames,
-  localCapabilityKeys,
-} from '@/services/capability-groups'
 import { getActiveSkillUserUid } from '@/services/local-skill-identity'
 import {
   buildAvailableSkillCandidates,
@@ -84,31 +80,14 @@ export async function buildSkillCatalogForRound(): Promise<SkillRoundOptions> {
   }
 }
 
-export function collectExpandedCapabilityKeys(
-  tools: unknown[],
-  availableTools: unknown[],
-): string[] {
-  const names = loadedToolNames(tools)
-  const keys: string[] = []
-  for (const key of localCapabilityKeys()) {
-    const groupNames = capabilityToolNames([key])
-    // 已展开的 schema 本身就是证据：load_capability 执行时已经按
-    // availableTools 做过权限过滤，下一轮不能再要求 availableTools
-    // 里也有这些工具才承认展开——实测 available 池与展开结果不一致时，
-    // voice/media 工具会被这里整组丢掉，模型取了工具却拿不到。
-    if (groupNames.some((name) => names.has(name))) {
-      keys.push(key)
-    }
-  }
-  return keys
-}
-
 /**
  * 从 load_capability 的成功结果里提取已展开的能力组 key。
  *
- * 这是跨轮保持展开状态的权威来源：调用方把 key 累积起来，每轮
- * compose 时显式传入，不再靠「当前工具集里有没有组内工具」反推。
- * 反推在工具被映射成 tool_ids / 内联 schema 拆分后很容易断链。
+ * 这是保持展开状态的唯一权威来源：调用方在本用户回合内把 key 累积
+ * 起来，每轮 compose 时显式传入；跨用户回合清零（新发言从空开始）。
+ * 不再靠「当前工具集里有没有组内工具」反推——组间共享工具名时
+ * （如过去 client-action 超集、files/system 共用桌面工具）反推会把
+ * 没展开过的组也误判为已展开，整组 schema 跟着陪跑（交叉污染）。
  */
 export function extractLoadedCapabilityKeys(
   results: ReadonlyArray<ToolResultPayload>,
@@ -124,7 +103,12 @@ export function extractLoadedCapabilityKeys(
       }
       if (payload.ok === false) continue
       const key = String(payload.key ?? '').trim()
-      if (key && Array.isArray(payload.tools) && payload.tools.length > 0) {
+      // 新结果 tools 是工具名数组；旧结果是内嵌 schema 数组。两者都算展开证据。
+      if (
+        key &&
+        (payload.ok === true ||
+          (Array.isArray(payload.tools) && payload.tools.length > 0))
+      ) {
         if (!keys.includes(key)) keys.push(key)
         continue
       }
@@ -140,8 +124,11 @@ export function extractLoadedCapabilityKeys(
 }
 
 /**
- * 把完整工具目录收口成渐进式目录：只保留元工具、常驻组和已展开组的
- * 真实 schema。模型需要其它工具时先 load_capability 展开。
+ * 把完整工具目录收口成渐进式目录：首轮只保留 load_capability 与
+ * finish_turn（池里有时）的完整定义，其余工具（含原常驻的
+ * interaction / web / weather 与 list_capabilities / load_skill）
+ * 只以索引条目出现在 load_capability 描述里；模型 load_capability(key)
+ * 展开后，下一轮才带该组真实 schema。展开不跨用户回合。
  */
 export function composeProgressiveToolset(
   tools: unknown[],
@@ -149,15 +136,15 @@ export function composeProgressiveToolset(
   availableTools: unknown[] = tools,
   expandedCapabilityKeys: string[] = [],
 ): unknown[] {
-  const expanded = Array.from(
-    new Set([
-      ...expandedCapabilityKeys,
-      ...collectExpandedCapabilityKeys(tools, availableTools),
-    ]),
-  )
+  // 展开状态只认调用方显式传入的 expandedCapabilityKeys
+  // （extractLoadedCapabilityKeys 从 load 结果提取、本用户回合内累积）。
+  // 不再从 tools 里反推：tools 里出现某组的一个工具名不代表模型
+  // 展开过那组，反推正是交叉污染的来源。tools 参数保留作调用兼容，
+  // 实际装配只看展开键 + availableTools 里的 finish_turn 透传项。
+  void tools
   return buildProgressiveTools({
     selectedCapabilityKeys: [],
-    expandedCapabilityKeys: expanded,
+    expandedCapabilityKeys: Array.from(new Set(expandedCapabilityKeys)),
     availableTools,
     allowedTools: availableTools,
   })
@@ -252,7 +239,7 @@ export interface FinalizeAgentToolRoundInput {
  * 一轮本地工具执行结束后的统一收口：
  * 1. 补齐缺失结果（防止服务端一直停在 pending_tool_calls）；
  * 2. 压缩回传模型的正文并做整轮预算；
- * 3. 把 load_capability 返回的 schema 接回下一轮工具集。
+ * 3. 按 load_capability 返回的 key 把本地 schema 接回下一轮工具集。
  */
 export function finalizeAgentToolRound(
   input: FinalizeAgentToolRoundInput,

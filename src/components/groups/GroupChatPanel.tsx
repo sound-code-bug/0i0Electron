@@ -862,6 +862,9 @@ export default function GroupChatPanel({
             atAgentId: nextAgentId,
             toolResults: undefined,
             toolsForRequest: undefined,
+            // 接话是新发言人的一轮：展开键清零，不继承上一位成员
+            // 展开过的能力组，需要时由接话成员自己 load_capability。
+            expandedCapabilityKeys: undefined,
             hadToolActivity: false,
             assistantReasoningContent: undefined,
             images: undefined,

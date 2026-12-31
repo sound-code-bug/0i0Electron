@@ -5,21 +5,33 @@ import { AppPageShell } from "@/layout";
 import { getAgents, type Agent } from "@/services/api/client-characters";
 import { loadSelection, saveSelection } from "@/services/ai-selection";
 import { attachUrl } from "@/utils/attach";
+import { EmptyState } from "@/components/ui/empty-state";
+import { CardGridSkeleton } from "@/components/ui/skeleton";
+import { selectIsLoggedIn, useAuthStore } from "@/stores/authStore";
 
 export default function StoriesPage() {
   const navigate = useNavigate();
+  const isLoggedIn = useAuthStore(selectIsLoggedIn);
   const [stories, setStories] = useState<Agent[]>([]);
   const [keyword, setKeyword] = useState("");
   const [loading, setLoading] = useState(true);
+  /** 加载失败与真空分开：失败给重试，不冒充「暂无剧情」 */
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setLoadFailed(false);
     getAgents({ category: 2 })
       .then((response) => {
         if (active) setStories(response.data?.data ?? []);
       })
       .catch(() => {
-        if (active) setStories([]);
+        if (active) {
+          setStories([]);
+          setLoadFailed(true);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -27,7 +39,7 @@ export default function StoriesPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [reloadNonce]);
 
   const filtered = useMemo(() => {
     const query = keyword.trim().toLowerCase();
@@ -40,6 +52,11 @@ export default function StoriesPage() {
   }, [keyword, stories]);
 
   const openStory = (story: Agent) => {
+    // 进入剧情对话是需登录动作：未登录先去登录，不写选择、不跳转对话。
+    if (!isLoggedIn) {
+      navigate("/login");
+      return;
+    }
     saveSelection({
       ...loadSelection(),
       agentId: story.id,
@@ -68,9 +85,24 @@ export default function StoriesPage() {
         </label>
 
         {loading ? (
-          <p className="py-16 text-center text-sm text-(--color-text-secondary)">
-            加载中…
-          </p>
+          <CardGridSkeleton
+            count={6}
+            coverClassName="aspect-[16/7]"
+            className="grid-cols-1 sm:grid-cols-2 xl:grid-cols-3"
+          />
+        ) : loadFailed ? (
+          <EmptyState
+            icon={BookOpen}
+            title="剧情没有加载出来"
+            description="检查网络后重试。"
+            actions={[
+              {
+                label: "重新加载",
+                primary: true,
+                onClick: () => setReloadNonce((value) => value + 1),
+              },
+            ]}
+          />
         ) : filtered.length ? (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {filtered.map((story) => (
@@ -103,9 +135,16 @@ export default function StoriesPage() {
             ))}
           </div>
         ) : (
-          <p className="py-16 text-center text-sm text-(--color-text-secondary)">
-            暂无剧情
-          </p>
+          <EmptyState
+            icon={BookOpen}
+            title={keyword.trim() ? "没有匹配的剧情" : "暂无剧情"}
+            description={keyword.trim() ? "换个关键词试试。" : undefined}
+            actions={
+              keyword.trim()
+                ? [{ label: "清除搜索", onClick: () => setKeyword("") }]
+                : undefined
+            }
+          />
         )}
       </div>
     </AppPageShell>

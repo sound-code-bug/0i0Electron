@@ -31,7 +31,23 @@ export default defineConfig({
     pages({
       pagesDir: 'src/pages',
       extensions: ['tsx', 'ts'],
-      exclude: ['**/*.test.{ts,tsx}', '**/*.spec.{ts,tsx}'],
+      exclude: [
+        '**/*.test.{ts,tsx}',
+        '**/*.spec.{ts,tsx}',
+        // 与 vite.config.ts 一致：组件/caeate 不是路由页面
+        '**/components/**',
+        '**/caeate/**',
+        // memodemo 是假数据演示页，不进路由
+        '**/memodemo/**',
+        // memory 下只有 index.tsx 是页面，其余是组件/模型/工具文件
+        '**/memory/MemoryCore.tsx',
+        '**/memory/MemoryGraph3D.tsx',
+        '**/memory/MemoryNebula.tsx',
+        '**/memory/MemoryNebula3D.tsx',
+        '**/memory/loom-links.ts',
+        '**/memory/loom-model.ts',
+        '**/memory/memory-links.ts',
+      ],
     }),
   ],
 })

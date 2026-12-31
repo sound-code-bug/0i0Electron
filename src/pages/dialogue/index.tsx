@@ -7,12 +7,17 @@ import { useTheme } from "@/contexts/ThemeContext";
 import BrowserSidebar, {
   type BrowserControlApi,
 } from "@/components/browser-sidebar";
-import type { ComposerAttachment } from "@/components/composer/attachments";
+import {
+  dataUrlToBlob,
+  type ComposerAttachment,
+} from "@/components/composer/attachments";
 import { message } from "@/components/ui/message";
 import { useConfirm } from "@/components/ui/use-confirm";
 import { getClientToken } from "@/services/api";
 import { getUserPoints } from "@/services/api/client-points";
 import { useAuthStore } from "@/stores/authStore";
+import { RequireLogin } from "@/components/AuthGuard";
+import { LoginRequiredState } from "@/components/ui/empty-state";
 import { ErrorKind, isRequestError } from "@/utils/request";
 import { getAgentDetail } from "@/services/api/client-characters";
 import { ackBatchProactive, toggleCurrent } from "@/services/api/client-proactive";
@@ -130,7 +135,7 @@ const CONVERSATION_PAGE_SIZE = 20;
  */
 const CACHE_FIRST_PAINT_DELAY = 250;
 
-export default function Dialogue() {
+function DialogueContent() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const [conversations, setConversations] =
@@ -141,6 +146,8 @@ export default function Dialogue() {
   const conversationLoadingMoreRef = useRef(false);
   const [conversationHasMore, setConversationHasMore] = useState(false);
   const [conversationLoadingMore, setConversationLoadingMore] = useState(false);
+  /** 首屏会话列表加载中（侧栏骨架）；有缓存列表时不盖住 */
+  const [conversationsLoading, setConversationsLoading] = useState(false);
   const [storyParticipants, setStoryParticipants] = useState<
     Array<{ id: number; name: string; avatar: string; description: string }>
   >([]);
@@ -653,6 +660,7 @@ export default function Dialogue() {
       return;
     }
     bootLoadKeyRef.current = bootLoadKey;
+    setConversationsLoading(true);
     let active = true;
     let activatedFromCache = false;
     /** 接口第 1 页是否已经成功返回，决定还要不要拿缓存兜底。 */
@@ -737,6 +745,9 @@ export default function Dialogue() {
       })
       .catch(() => {
         // 未登录或接口失败时保留缓存里的列表。
+      })
+      .finally(() => {
+        if (active) setConversationsLoading(false);
       });
     return () => {
       active = false;
@@ -771,7 +782,10 @@ export default function Dialogue() {
     if (activeId || (!pendingAgentId && !pendingAgentsId)) return;
     void ensurePendingConversation().catch((error) => {
       clearPendingHomeEntry(pendingAgentsId || pendingAgentId || "");
-      message.error(error instanceof Error ? error.message : "创建会话失败");
+      // 未登录不弹错（守卫会引导登录）；已登录的真实失败才提示。
+      if (getClientToken()) {
+        message.error(error instanceof Error ? error.message : "创建会话失败");
+      }
     });
   }, [activeId, ensurePendingConversation, pendingAgentId, pendingAgentsId]);
 
@@ -898,6 +912,22 @@ export default function Dialogue() {
   // 登录失效后暂停积分轮询：refresh 已失败并清 token 时继续每 20 秒
   // 请求只会重复 401。重新登录（user 恢复）或 token 静默轮换成功后恢复。
   const authUser = useAuthStore((state) => state.user);
+  // 登出清会话状态：列表/选中/剧情参与者/建群弹窗与首屏加载标记一并清，
+  // 不让上一账号的会话残留在界面上（重新登录走首屏加载重新拉）。
+  const prevAuthUserRef = useRef(authUser);
+  useEffect(() => {
+    const prev = prevAuthUserRef.current;
+    prevAuthUserRef.current = authUser;
+    if (prev && !authUser) {
+      setConversations([]);
+      setActiveId("");
+      setStoryParticipants([]);
+      setCreateGroupOpen(false);
+      setConversationsLoading(false);
+      bootLoadKeyRef.current = "";
+      pendingStartRef.current = null;
+    }
+  }, [authUser]);
   const [pointsPollingPaused, setPointsPollingPaused] = useState(false);
   const pointsPollingPausedRef = useRef(false);
   // 回复完成后的余额刷新可能瞬时失败/竞态：警告延迟确认，避免闪现。
@@ -1199,17 +1229,68 @@ export default function Dialogue() {
   /** 图片复制到系统剪贴板 */
   const copyImageToClipboard = useCallback(async (src: string) => {
     try {
-      const response = await fetch(src);
-      if (!response.ok) throw new Error("图片读取失败");
-      const buffer = await response.arrayBuffer();
-      if (window.ipcRenderer) {
+      // http(s)/file 图片交给主进程下载/读取再写剪贴板：打包后页面在
+      // file:// 下，渲染层 fetch 远端附件会被 CORS 拦截（Failed to fetch）。
+      if (/^(https?|file):\/\//i.test(src) && window.clipboardImage) {
+        const result = await window.clipboardImage.writeImage(src);
+        if (!result?.ok) throw new Error(result?.error || "复制图片失败");
+        message.success("图片已复制到剪贴板");
+        return;
+      }
+      // data:/blob: 不能 fetch：页面 CSP 的 connect-src 只放行
+      // 'self'/https:/wss:，fetch(data:/blob:) 会被拦截报 Failed to fetch
+      // （输入框附件预览图正是 blob: 地址）。data: 直接解码 base64；
+      // blob: 用 img+canvas 转 PNG 字节（img-src 放行 blob:）。
+      // 无主进程接口（浏览器环境）时退回 Clipboard API。
+      let buffer: ArrayBuffer;
+      let type = "image/png";
+      if (src.startsWith("data:")) {
+        const blob = dataUrlToBlob(src);
+        type = blob.type || type;
+        buffer = await blob.arrayBuffer();
+      } else if (src.startsWith("blob:")) {
+        buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+          const image = new Image();
+          image.onload = () => {
+            try {
+              const canvas = document.createElement("canvas");
+              canvas.width = image.naturalWidth;
+              canvas.height = image.naturalHeight;
+              const context = canvas.getContext("2d");
+              if (!context || !canvas.width || !canvas.height) {
+                throw new Error("图片读取失败");
+              }
+              context.drawImage(image, 0, 0);
+              canvas.toBlob((blob) => {
+                if (!blob) {
+                  reject(new Error("图片读取失败"));
+                  return;
+                }
+                blob.arrayBuffer().then(resolve, reject);
+              }, "image/png");
+            } catch (error) {
+              reject(error);
+            }
+          };
+          image.onerror = () => reject(new Error("图片读取失败"));
+          image.src = src;
+        });
+      } else {
+        const response = await fetch(src);
+        if (!response.ok) throw new Error("图片读取失败");
+        type = response.headers.get("content-type") || type;
+        buffer = await response.arrayBuffer();
+      }
+      if (window.clipboardImage) {
+        const result = await window.clipboardImage.writeImage(buffer);
+        if (!result?.ok) throw new Error(result?.error || "复制图片失败");
+      } else if (window.ipcRenderer) {
         const result = (await window.ipcRenderer.invoke(
           "clipboard:write-image",
           buffer,
         )) as { ok?: boolean; error?: string } | null;
         if (!result?.ok) throw new Error(result?.error || "复制图片失败");
       } else {
-        const type = response.headers.get("content-type") || "image/png";
         const blob = new Blob([buffer], { type });
         await navigator.clipboard.write([new ClipboardItem({ [type]: blob })]);
       }
@@ -1716,6 +1797,11 @@ export default function Dialogue() {
   }, [stop, clearQueuedMessages, setConversations, setActiveId, navigate]);
 
   const createConversation = () => {
+    // 新建会话未登录拦截（路由守卫之外组件自身兜底）
+    if (!authUser) {
+      navigate("/login");
+      return;
+    }
     setCreateGroupOpen(true);
   };
 
@@ -1897,6 +1983,7 @@ export default function Dialogue() {
             visible={leftOpen}
             hasMore={conversationHasMore}
             loadingMore={conversationLoadingMore}
+            loading={conversationsLoading}
             onLoadMore={() => void loadMoreConversations()}
             onSelect={handleSelectConversation}
             onCreate={createConversation}
@@ -2331,4 +2418,40 @@ function highlightClientElement(input: {
   }, duration);
   window.setTimeout(() => bubble.remove(), duration);
   return true;
+}
+
+/**
+ * 页面层登录守卫（不依赖路由整页守卫）：未登录保留会话栏框架
+ * （「会话」标题栏，无计数/搜索/新建）+ 主内容区统一未登录卡片；
+ * DialogueContent 不挂载，会话/积分等需登录请求不会发出，
+ * 也不展示初始假会话。登录后原样渲染对话页。
+ */
+export default function Dialogue() {
+  return (
+    <RequireLogin
+      fallback={
+    <div className="dialogue-root relative flex h-full w-full overflow-hidden bg-(--dlg-bg) font-sans text-(--dlg-text)">
+      <aside
+        aria-label="会话列表"
+        className="dialogue-panel flex h-full w-[var(--dlg-left-w)] shrink-0 flex-col border-r border-(--dlg-border) bg-(--dlg-panel) backdrop-blur-2xl max-[1023px]:hidden"
+      >
+        <div className="shrink-0 px-3 pb-3 pt-4">
+          <div className="flex items-center gap-2 px-1">
+            <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-(--dlg-text)">
+              会话
+            </h2>
+          </div>
+        </div>
+      </aside>
+      <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+        <div className="flex min-h-full items-center justify-center">
+          <LoginRequiredState />
+        </div>
+      </main>
+    </div>
+      }
+    >
+      <DialogueContent />
+    </RequireLogin>
+  );
 }

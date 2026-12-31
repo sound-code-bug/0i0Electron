@@ -5,6 +5,8 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { LABEL, type SceneItem } from "@/stores/scenesStore";
 import { getMyAgents, type MyAgent } from "@/services/api/client-characters";
 import { attachUrl } from "@/utils/attach";
+import { EmptyState, LoginRequiredState } from "@/components/ui/empty-state";
+import { selectIsLoggedIn, useAuthStore } from "@/stores/authStore";
 
 function toSceneItem(agent: MyAgent): SceneItem {
   return {
@@ -44,19 +46,71 @@ const auditTone = (status?: number) =>
 
 export default function SceneDetail() {
   const navigate = useNavigate();
+  const isLoggedIn = useAuthStore(selectIsLoggedIn);
   const [params] = useSearchParams();
   const [item, setItem] = useState<SceneItem | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const id = params.get("id");
   useEffect(() => {
-    void getMyAgents({ page: 1, pageSize: 200 }).then((response) => {
-      const rows = (response.data?.data ?? []).map(toSceneItem);
-      setItem(rows.find((row) => String(row.id) === id) ?? rows[0] ?? null);
-    });
-  }, [id]);
+    // 登录守卫兜底：未登录不请求我的创作，登出清掉已展示的详情。
+    if (!isLoggedIn) {
+      setItem(null);
+      return;
+    }
+    let active = true;
+    setLoadFailed(false);
+    getMyAgents({ page: 1, pageSize: 200 })
+      .then((response) => {
+        if (!active) return;
+        const rows = (response.data?.data ?? []).map(toSceneItem);
+        const found = rows.find((row) => String(row.id) === id) ?? null;
+        setItem(found);
+        if (!found) setLoadFailed(true);
+      })
+      .catch(() => {
+        if (active) setLoadFailed(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, isLoggedIn]);
+
+  if (!isLoggedIn) {
+    // 保留详情页框架（返回栏）+ 内容区未登录卡片，不整页只剩未登录
+    return (
+      <div className="min-h-full bg-(--color-bg-primary) text-(--color-text-primary)">
+        <div className="mx-auto w-full max-w-[1120px] px-[clamp(16px,2.4vw,36px)] pt-[clamp(18px,2.6vw,30px)] pb-16">
+          <header className="mb-7 flex flex-wrap items-center justify-between gap-4 border-b border-(--color-border) pb-4">
+            <button
+              type="button"
+              onClick={() => navigate("/scenes")}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium text-(--color-text-secondary) transition-colors hover:bg-(--color-surface-muted) hover:text-(--color-text-primary)"
+            >
+              <ArrowLeft className="size-4" />
+              返回我的创作
+            </button>
+            <h1 className="m-0 text-[15px] font-semibold tracking-[-0.01em]">
+              创作详情
+            </h1>
+          </header>
+          <LoginRequiredState />
+        </div>
+      </div>
+    );
+  }
 
   if (!item) {
-    return (
+    return loadFailed ? (
+      <EmptyState
+        icon={ImageIcon}
+        title="没有找到这件创作"
+        description="检查网络后重试，或返回我的创作。"
+        actions={[
+          { label: "返回我的创作", primary: true, onClick: () => navigate("/scenes") },
+        ]}
+      />
+    ) : (
       <div className="flex min-h-80 items-center justify-center text-[13px] text-(--color-text-secondary)">
         加载中…
       </div>

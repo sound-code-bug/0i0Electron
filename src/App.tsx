@@ -79,9 +79,14 @@ function App() {
     return <ReferencePickerWindowPage />
   }
 
-  // 独立语音通话窗口：无主布局，专用于通话，可拖到副屏并置顶。
+  // 独立语音通话窗口：无主布局、无页面框架，专用于通话，可拖到副屏并置顶。
+  // 需登录：未登录不挂载通话页，整窗只显示统一登录引导（此窗口无框架可保留）。
   if (location.pathname === '/voice-call-window') {
-    return <VoiceCallWindowPage />
+    return (
+      <AuthGuard fullScreen>
+        <VoiceCallWindowPage />
+      </AuthGuard>
+    )
   }
 
   // 登录页只隐藏侧边栏，顶部菜单栏等全局 UI 仍常驻显示
@@ -95,6 +100,9 @@ function App() {
           {hideSidebar ? (
             <AppContent />
           ) : (
+            // 不做路由级整页拦截：页面照常挂载保留标题/框架/公开区，
+            // 未登录只在各页面需登录内容区显示 LoginRequiredState
+            // （页面内 RequireLogin 守卫，见 components/AuthGuard）。
             <AuthGuard>
               <AppContent />
             </AuthGuard>

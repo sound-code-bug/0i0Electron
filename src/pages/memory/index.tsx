@@ -8,6 +8,8 @@ import {
 } from '@/services/api/client-settings'
 import { getAgentDetail, getAgents, type Agent } from '@/services/api/client-characters'
 import { message } from '@/components/ui/message'
+import { RequireLogin } from '@/components/AuthGuard'
+import { LoginRequiredState } from '@/components/ui/empty-state'
 import { useConfirm } from '@/components/ui/use-confirm'
 import type { LocalMemoryNote } from '@/types/memory-notes'
 import { attachUrl } from '@/utils/attach'
@@ -116,7 +118,7 @@ function buildDays(items: LoomMemory[]): DayColumn[] {
   return days
 }
 
-export default function MemoryLoomPage() {
+function MemoryLoomPageContent() {
   const [cloudMemories, setCloudMemories] = useState<AgentMemoryItem[]>([])
   const [localNotes, setLocalNotes] = useState<LocalMemoryNote[]>([])
   const [agents, setAgents] = useState<Agent[]>([])
@@ -813,5 +815,53 @@ export default function MemoryLoomPage() {
 
       {confirmDialog.dialog}
     </div>
+  )
+}
+
+/**
+ * 页面层登录守卫：未登录保留织忆框架（左侧角色栏空栏 + 顶栏
+ * 「织忆」品牌，无针脚/连线等 0 统计与搜索工具），内容区统一
+ * 未登录卡片；织忆组件不挂载，不请求记忆/角色数据。登录后原样渲染。
+ */
+export default function MemoryLoomPage() {
+  return (
+    <RequireLogin
+      fallback={
+    <div className="loom-shell">
+      <div className="loom">
+        <header className="loom-bar">
+          <div className="brand">
+            <span className="brand-mark" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                width="22"
+                height="22"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              >
+                <path d="M4 6h16M4 12h16M4 18h16" opacity=".55" />
+                <path d="M7 3.5v17M12 3.5v17M17 3.5v17" opacity=".3" />
+                <path d="M4 8.5c3.4 2.6 12.6 2.6 16-1.4" />
+                <path d="M4 16.5c4.6-3.4 11.6-2.2 16 1.2" />
+              </svg>
+            </span>
+            <span className="brand-text">
+              <strong className="brand-name">织忆</strong>
+            </span>
+          </div>
+        </header>
+        <main className="min-h-0 flex-1 overflow-y-auto">
+          <div className="flex min-h-full items-center justify-center">
+            <LoginRequiredState />
+          </div>
+        </main>
+      </div>
+    </div>
+      }
+    >
+      <MemoryLoomPageContent />
+    </RequireLogin>
   )
 }

@@ -17,6 +17,7 @@ import type { DesktopControlApi } from './types/desktop-control'
 import type { ModelProviderApi } from './types/model-provider'
 import type { ModelKeysApi } from './types/model-keys'
 import type { AuthTokensApi } from './types/auth-tokens'
+import type { ClipboardImageApi } from './types/clipboard-image'
 
 declare global {
   /** 构建时注入的应用版本（取自 package.json，见 vite.config.ts 的 define） */
@@ -128,6 +129,8 @@ interface ImportMetaEnv {
      * 绑定/收发消息/长轮询，对接微信官方 iLink Bot 协议（ilinkai.weixin.qq.com）。
      */
     wechatGateway?: WechatGatewayApi
+    /** 复制图片到系统剪贴板 API（由 preload 暴露；浏览器环境不存在，需先判空） */
+    clipboardImage?: ClipboardImageApi
   }
 }
 

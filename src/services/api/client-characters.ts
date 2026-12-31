@@ -1,7 +1,7 @@
 /**
  * 客户端角色（专家 / 技能）API。
  *
- * 对应后端路由（需要 customerAuth token）：
+ * 对应后端路由（公开浏览接口 skipAuth 未登录可看；其余需 customerAuth token）：
  * - GET /client/agents           专家/角色列表
  * - GET /client/agents/{id}      专家/角色详情
  * - GET /client/agents/contacts  聊过的角色（联系人，清空会话后仍保留）
@@ -144,7 +144,8 @@ export interface Skill {
 export function getAgents(
   params?: Record<string, unknown>,
 ): Promise<ApiResp<{ data: Agent[]; total?: number }>> {
-  return get('/client/agents', params, { repeatable: true })
+  // 公开接口：未登录可看，skipAuth 避免被登录失效锁存短路
+  return get('/client/agents', params, { repeatable: true, skipAuth: true })
 }
 
 const ALL_AGENTS_PAGE_SIZE = 100
@@ -220,7 +221,7 @@ export interface AgentStats {
 
 /** 拉取角色/剧情/技能统计（GET /client/agents/stats） */
 export function getAgentStats(): Promise<ApiResp<AgentStats>> {
-  return get('/client/agents/stats', undefined, { repeatable: true })
+  return get('/client/agents/stats', undefined, { repeatable: true, skipAuth: true })
 }
 
 /** 当前可用角色分类及数量 */
@@ -232,7 +233,7 @@ export interface AgentCategory {
 export function getAgentCategories(): Promise<
   ApiResp<{ data: AgentCategory[]; total: number }>
 > {
-  return get('/client/agents/categories', undefined, { repeatable: true })
+  return get('/client/agents/categories', undefined, { repeatable: true, skipAuth: true })
 }
 
 /** 我创建的 Agent（agents/mine 返回） */
@@ -317,7 +318,7 @@ export function cancelMyCreatedAgent(
 
 /** 专家/角色详情 */
 export function getAgentDetail(id: number | string): Promise<ApiResp<AgentDetail>> {
-  return get(`/client/agents/${id}`, undefined, { repeatable: true })
+  return get(`/client/agents/${id}`, undefined, { repeatable: true, skipAuth: true })
 }
 
 /** 串门：往她那边投一句带自己名字的留言（会落进她的对话框） */
@@ -354,29 +355,29 @@ export function getAgentDossier(
 
 /** 精选角色（随机，data 内层包裹 { data: [...] }） */
 export function getFeaturedAgents(): Promise<ApiResp<{ data: Agent[] }>> {
-  return get('/client/agents/featured', undefined, { repeatable: true })
+  return get('/client/agents/featured', undefined, { repeatable: true, skipAuth: true })
 }
 
 /** 热度排名（data 内层包裹 { data: [...] }） */
 export function getTopAgents(): Promise<ApiResp<{ data: Agent[] }>> {
-  return get('/client/agents/top', undefined, { repeatable: true })
+  return get('/client/agents/top', undefined, { repeatable: true, skipAuth: true })
 }
 
 /** 后台标记的首页通用助手（0i0） */
 export function getHomeAssistant(): Promise<ApiResp<Agent>> {
-  return get('/client/agents/home-assistant', undefined, { repeatable: true })
+  return get('/client/agents/home-assistant', undefined, { repeatable: true, skipAuth: true })
 }
 
 /** 技能列表（data 内层包裹 { data: [...] }） */
 export function getSkills(params?: Record<string, unknown>): Promise<ApiResp<{ data: Skill[] }>> {
-  return get('/client/skills', params, { repeatable: true })
+  return get('/client/skills', params, { repeatable: true, skipAuth: true })
 }
 
 /** 扩展目录：同时返回工具与技能。 */
 export function getExtensions(
   params?: Record<string, unknown>,
 ): Promise<ApiResp<{ data: Skill[] }>> {
-  return get('/client/extensions', params, { repeatable: true })
+  return get('/client/extensions', params, { repeatable: true, skipAuth: true })
 }
 
 /** 客户端可用的系统插件清单（key / 名称 / 工具名），用于同步本地插件副本 */
@@ -386,7 +387,7 @@ export function getClientSystemPlugins(): Promise<
   return get('/client/plugins', undefined, { repeatable: true })
 }
 export function getExtensionCategories(): Promise<ApiResp<string[]>> {
-  return get('/client/extensions/categories', undefined, { repeatable: true })
+  return get('/client/extensions/categories', undefined, { repeatable: true, skipAuth: true })
 }
 
 export function getMyCreatedExtensions(): Promise<ApiResp<{ data: Skill[] }>> {
@@ -510,7 +511,7 @@ export function deleteClientTool(id: number): Promise<ApiResp<unknown>> {
 
 /** 技能分类列表（去重，data 为字符串数组） */
 export function getSkillCategories(): Promise<ApiResp<string[]>> {
-  return get('/client/skills/categories', undefined, { repeatable: true })
+  return get('/client/skills/categories', undefined, { repeatable: true, skipAuth: true })
 }
 
 /** 我安装的技能（与用户绑定，skills/mine 返回） */

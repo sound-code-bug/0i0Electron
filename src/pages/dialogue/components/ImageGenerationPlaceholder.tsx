@@ -1,6 +1,6 @@
 import { Image as ImageIcon, ImageOff } from "lucide-react";
 import { useMediaFrame } from "@/hooks/use-media-frame";
-import { CHAT_IMAGE_WIDTH } from "@/utils/media-layout";
+import { chatImageWidth } from "@/utils/media-layout";
 
 interface ImageGenerationPlaceholderProps {
   /** 画面描述（来自工具参数），不传则显示默认文案 */
@@ -43,7 +43,7 @@ export default function ImageGenerationPlaceholder({
       style={{
         aspectRatio: String(ratio),
         maxWidth: "100%",
-        width: Math.min(frame.width, CHAT_IMAGE_WIDTH), 
+        width: Math.min(frame.width, chatImageWidth(ratio)),
       }}
       role="status"
       aria-live="polite"

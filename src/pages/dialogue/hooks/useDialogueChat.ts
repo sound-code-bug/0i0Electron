@@ -26,6 +26,7 @@ import {
   buildSkillCatalogForRound,
   composeProgressiveToolset,
   executeAgentToolCall,
+  extractLoadedCapabilityKeys,
   finalizeAgentToolRound,
   toolResultFailed,
   toolResultSucceeded,
@@ -1385,10 +1386,13 @@ export function useDialogueChat({
         // 没有登记 id 的工具回退带完整 schema，链路永远可用。
         // 注意：映射在每轮请求前重新做（见 roundToolIdsPayload），
         // 因为动态注册表有 TTL，工具集也会随轮次变化。
-        // 本回合模型已 load_capability 展开的能力组（跨轮累积）。
-        // 下一轮 compose 显式传入，不靠工具集反推，避免展开工具在
-        // tool_ids/内联拆分后断链（实测 voice 组展开后下一轮只剩元工具）。
-        let expandedCapabilityKeys: string[] = [];
+        // 本用户回合内模型已 load_capability 展开的能力组（工具轮间累积）。
+        // 每个新用户回合从空开始清零，不把上一回合展开的 schema 带下去；
+        // 唯一例外是中断恢复的 initialToolResults 里已有的 load 结果，
+        // 用 extractLoadedCapabilityKeys 播种，保证恢复后工具还在。
+        // 下一轮 compose 显式传入，不靠工具集反推（反推会交叉污染）。
+        let expandedCapabilityKeys: string[] =
+          extractLoadedCapabilityKeys(initialToolResults);
         let toolResults: ToolResultPayload[] = [...initialToolResults];
         let toolRoundReasoning = "";
         let forceFinal = false;

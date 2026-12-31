@@ -24,6 +24,7 @@ import type { TaskRunnerApi } from '../../src/types/task-runner'
 import type { SoulToolsApi } from '../../src/types/soul-tools'
 import type { DesktopControlApi } from '../../src/types/desktop-control'
 import type { AuthTokensApi } from '../../src/types/auth-tokens'
+import type { ClipboardImageApi } from '../../src/types/clipboard-image'
 
 // --------- IPC 通道白名单 ---------
 //
@@ -324,6 +325,15 @@ contextBridge.exposeInMainWorld('windowActions', {
   /** 真正退出应用（关闭确认弹窗的「直接退出」）；置位 isQuitting 后 app.quit() */
   quit: () => invokeChannel('app:quit'),
 })
+
+/**
+ * 复制图片到系统剪贴板：http(s) 只传地址、主进程下载（渲染层 fetch 远端
+ * 图片会被 CORS 拦截）；data:/blob: 由渲染层 fetch 成 ArrayBuffer 再传。
+ */
+const clipboardImageApi: ClipboardImageApi = {
+  writeImage: (source) => invokeChannel('clipboard:write-image', source),
+}
+contextBridge.exposeInMainWorld('clipboardImage', clipboardImageApi)
 
 contextBridge.exposeInMainWorld('desktopTools', {
   tool: (name: string, args: unknown) => invokeChannel('desktop:tool', name, args),
